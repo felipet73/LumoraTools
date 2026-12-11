@@ -1,0 +1,140 @@
+"""IFC builder tests (need IfcOpenShell: pip install ifcopenshell)."""
+
+import os
+import tempfile
+import unittest
+
+import importlib.util
+
+# ifc_builder.py has no Blender imports; load it without the add-on package (which needs bpy).
+_spec = importlib.util.spec_from_file_location(
+    "ifc_builder", os.path.join(os.path.dirname(__file__), "..", "blender", "lumora_blender", "ifc_builder.py")
+)
+ib = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ib)
+
+
+def cube(x0, y0, z0, sx, sy, sz):
+    v = [
+        (x0, y0, z0), (x0 + sx, y0, z0), (x0 + sx, y0 + sy, z0), (x0, y0 + sy, z0),
+        (x0, y0, z0 + sz), (x0 + sx, y0, z0 + sz), (x0 + sx, y0 + sy, z0 + sz), (x0, y0 + sy, z0 + sz),
+    ]
+    f = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    return v, f
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_names_in_spanish_and_english(self):
+        self.assertEqual(ib.classify("Muro_Norte.001"), "IfcWall")
+        self.assertEqual(ib.classify("Losa N+3.00"), "IfcSlab")
+        self.assertEqual(ib.classify("column-C1"), "IfcColumn")
+        self.assertEqual(ib.classify("VIGA V-101"), "IfcBeam")
+        self.assertEqual(ib.classify("Muro cortina fachada"), "IfcCurtainWall")
+        self.assertEqual(ib.classify("Cube.004"), "IfcBuildingElementProxy")
+
+    def test_explicit_class_wins(self):
+        self.assertEqual(ib.classify("Cube", "IfcSlab"), "IfcSlab")
+        self.assertEqual(ib.classify("Cube", "beam"), "IfcBeam")
+        self.assertEqual(ib.classify("Muro", "IfcInventado"), "IfcWall")
+
+
+class MetricsTest(unittest.TestCase):
+    def test_closed_box(self):
+        v, f = cube(0, 0, 0, 2, 3, 4)
+        m = ib.mesh_metrics(v, f)
+        self.assertAlmostEqual(m["area"], 2 * (6 + 8 + 12))
+        self.assertAlmostEqual(m["volume"], 24)
+        self.assertTrue(m["closed"])
+
+    def test_open_mesh_has_no_volume(self):
+        v, f = cube(0, 0, 0, 1, 1, 1)
+        m = ib.mesh_metrics(v, f[:-1])
+        self.assertFalse(m["closed"])
+        self.assertIsNone(m["volume"])
+        self.assertAlmostEqual(m["area"], 5)
+
+
+def scene():
+    wall_v, wall_f = cube(0, 0, 0, 5, 0.2, 2.8)
+    slab_v, slab_f = cube(0, 0, 2.8, 5, 4, 0.2)
+    col_v, col_f = cube(0, 0, 3.0, 0.3, 0.3, 2.7)
+    return {
+        "project": "Casa de prueba",
+        "objects": [
+            {"name": "Muro Norte", "vertices": wall_v, "faces": wall_f, "storey": "Planta baja", "material": "Bloque"},
+            {"name": "Losa N+2.80", "vertices": slab_v, "faces": slab_f, "storey": "Planta baja", "material": "Hormigón"},
+            {
+                "name": "Columna C1",
+                "vertices": col_v,
+                "faces": col_f,
+                "storey": "Planta alta",
+                "material": "Hormigón",
+                "properties": {"Resistencia": "f'c 240", "Codigo": 7},
+            },
+        ],
+    }
+
+
+class TakeoffTest(unittest.TestCase):
+    def test_tables(self):
+        summary, detail = ib.takeoff_tables(scene()["objects"])
+        self.assertEqual(summary["columns"][0], "Clase IFC")
+        rows = {r[0]: r for r in summary["rows"]}
+        self.assertEqual(rows["IfcWall"][1], 1)
+        self.assertAlmostEqual(rows["IfcWall"][3], 2.8)
+        self.assertEqual(len(detail["rows"]), 3)
+        self.assertEqual(detail["rows"][2][:4], ["Columna C1", "IfcColumn", "Planta alta", "Hormigón"])
+
+
+try:
+    import ifcopenshell  # noqa: F401
+    import ifcopenshell.util.element as eu
+except ImportError:  # pragma: no cover
+    ifcopenshell = None
+
+
+@unittest.skipIf(ifcopenshell is None, "IfcOpenShell is not installed")
+class BuildIfcTest(unittest.TestCase):
+    def test_build_and_reopen(self):
+        f = ib.build_ifc(scene())
+        self.assertEqual(f.schema, "IFC4")
+        self.assertEqual(f.by_type("IfcProject")[0].Name, "Casa de prueba")
+        storeys = sorted(f.by_type("IfcBuildingStorey"), key=lambda s: s.Elevation)
+        self.assertEqual([s.Name for s in storeys], ["Planta baja", "Planta alta"])
+        self.assertEqual([s.Elevation for s in storeys], [0.0, 3.0])
+        self.assertEqual(len(f.by_type("IfcWall")), 1)
+        self.assertEqual(len(f.by_type("IfcSlab")), 1)
+        column = f.by_type("IfcColumn")[0]
+        self.assertEqual(eu.get_container(column).Name, "Planta alta")
+        self.assertEqual(eu.get_material(column).Name, "Hormigón")
+        self.assertEqual(len(f.by_type("IfcMaterial")), 2)
+        psets = eu.get_psets(column)
+        self.assertEqual(psets["Lumora_Propiedades"]["Codigo"], 7)
+        self.assertAlmostEqual(psets["Qto_LumoraCantidades"]["GrossVolume"], 0.243, places=3)
+        self.assertEqual(psets["Lumora_Origen"]["NombreOriginal"], "Columna C1")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "casa.ifc")
+            f.write(path)
+            again = ifcopenshell.open(path)
+            self.assertEqual(len(again.by_type("IfcBuildingElement")), 3)
+
+    def test_geometry_is_placed_in_world(self):
+        import ifcopenshell.geom
+
+        f = ib.build_ifc(scene())
+        settings = ifcopenshell.geom.settings()
+        settings.set("use-world-coords", True)
+        column = f.by_type("IfcColumn")[0]
+        shape = ifcopenshell.geom.create_shape(settings, column)
+        verts = shape.geometry.verts
+        zs = verts[2::3]
+        self.assertAlmostEqual(min(zs), 3.0, places=4)
+        self.assertAlmostEqual(max(zs), 5.7, places=4)
+
+    def test_empty_scene(self):
+        with self.assertRaisesRegex(RuntimeError, "NO_ELEMENTS"):
+            ib.build_ifc({"objects": []})
+
+
+if __name__ == "__main__":
+    unittest.main()

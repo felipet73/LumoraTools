@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage SchemaVersion="1.0"
+                    AutodeskProduct="AutoCAD"
+                    Name="Lumora para Civil 3D"
+                    Description="Panel de LumoraNet en Civil 3D: alineamientos, superficies, corte y relleno, LandXML"
+                    AppVersion="0.1.0"
+                    ProductCode="{8F2A51C3-6E0D-4B7A-9C41-2D3B5E7F9A10}"
+                    UpgradeCode="{3C7E9B21-4A5F-4D86-B0E2-71A9C4D3F5B6}">
+  <CompanyDetails Name="Lumora" />
+  <Components>
+    <RuntimeRequirements OS="Win64" Platform="Civil3D" SeriesMin="R26.0" SeriesMax="R26.0" />
+    <ComponentEntry AppName="Lumora.Civil3D"
+                    ModuleName="./Contents/Windows/Lumora.Civil3D.dll"
+                    LoadOnCommandInvocation="True"
+                    LoadOnAutoCADStartup="True">
+      <Commands GroupName="LumoraCivil">
+        <Command Global="LUMORACIVIL" Local="LUMORACIVIL" />
+        <Command Global="LUMORACIVILRECARGAR" Local="LUMORACIVILRECARGAR" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+</ApplicationPackage>

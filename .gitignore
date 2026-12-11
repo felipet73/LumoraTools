@@ -1,0 +1,8 @@
+dist/
+__pycache__/
+*.pyc
+bin/
+obj/
+.vs/
+*.user
+.venv/

@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "lumora_blender"
+version = "0.1.0"
+name = "Lumora"
+tagline = "Vincula Blender con LumoraNet y crea IFC con Bonsai"
+maintainer = "Lumora"
+type = "add-on"
+tags = ["Import-Export", "Pipeline"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+network = "Abre un vínculo local en 127.0.0.1 para el panel de LumoraNet"
+files = "Escribe archivos IFC y GLB temporales para enviarlos a Lumora"

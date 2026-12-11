@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lumora tab of the Navisworks ribbon (loaded by the LumoraRibbon command handler plug-in). -->
+<RibbonControl
+    xmlns="clr-namespace:Autodesk.Windows;assembly=AdWindows"
+    xmlns:local="clr-namespace:Autodesk.Navisworks.Gui.Roamer.AIRLook;assembly=navisworks.gui.roamer"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <RibbonTab Id="ID_LumoraTab" KeyTip="L">
+    <RibbonPanel Id="ID_LumoraPanel">
+      <RibbonPanelSource Title="LumoraNet">
+        <local:NWRibbonButton Id="ID_OpenLumora" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="A" />
+        <local:NWRibbonButton Id="ID_ReloadLumora" Size="Standard" ShowText="True" KeyTip="R" />
+      </RibbonPanelSource>
+    </RibbonPanel>
+  </RibbonTab>
+</RibbonControl>

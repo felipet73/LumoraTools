@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import bpy
 
-from . import ifc_builder
+from . import ifc_builder, model_files
 from .link import LinkError
 
 
@@ -173,4 +173,45 @@ def open_url(message: Dict[str, Any]) -> bool:
     return True
 
 
-HANDLERS = {"info": info, "takeoff": takeoff, "export": export, "openUrl": open_url}
+def _models_folder() -> str:
+    """Stable folder for models from Lumora, so re-sending a newer version replaces it."""
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.join(base, "Lumora", "Blender", "Modelos")
+
+
+def _bonsai_load(path: str) -> None:
+    """Opens the IFC as the Bonsai project (Bonsai, or BlenderBIM before 2024)."""
+    if not hasattr(bpy.ops, "bim") or not hasattr(bpy.ops.bim, "load_project"):
+        raise LinkError("IFC_UNAVAILABLE")
+    if _bonsai_file()[1] is not None:
+        # A Bonsai project is already open; loading another would replace it.
+        raise LinkError("IFC_PROJECT_OPEN")
+    bpy.ops.bim.load_project(filepath=path)
+
+
+def import_model(message: Dict[str, Any]) -> Dict[str, str]:
+    """Imports a Lumora model: IFC with Bonsai, glTF/GLB, FBX or OBJ with Blender's importers."""
+    path = model_files.store(_models_folder(), message.get("name"), message.get("base64"))
+    ext = os.path.splitext(path)[1].lower()
+    before = set(bpy.data.objects)
+    if ext == ".ifc":
+        _bonsai_load(path)
+    elif ext in (".glb", ".gltf"):
+        bpy.ops.import_scene.gltf(filepath=path)
+    elif ext == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=path)
+    elif hasattr(bpy.ops.wm, "obj_import"):  # Blender 3.3+
+        bpy.ops.wm.obj_import(filepath=path)
+    else:
+        bpy.ops.import_scene.obj(filepath=path)
+    added = len(set(bpy.data.objects) - before)
+    return {"message": f"{os.path.basename(path)} importado en Blender ({added} objetos)."}
+
+
+HANDLERS = {
+    "info": info,
+    "takeoff": takeoff,
+    "export": export,
+    "import": import_model,
+    "openUrl": open_url,
+}

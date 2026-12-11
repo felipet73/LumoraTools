@@ -20,16 +20,18 @@ Respuesta con error:
 { "type": "lumora.<programa>.<acción>.result", "id": "uuid", "ok": false, "error": "CODIGO" }
 ```
 
-`<programa>` es `sketchup`, `civil3d`, `blender` o `archicad`.
+`<programa>` es `sketchup`, `civil3d`, `navisworks`, `blender` o `archicad`.
 
 ## Acciones
 
 | Acción | Datos | Resultado |
 | --- | --- | --- |
-| `hello` | — | `{ "host": "SketchUp" \| "Civil3D" \| "Blender" \| "Archicad" }` |
+| `hello` | — | `{ "host": "SketchUp" \| "Civil3D" \| "Navisworks" \| "Blender" \| "Archicad" }` |
 | `info` | — | `{ host, version, document, units?, elements?, details?: { nombre: valor } }` |
 | `takeoff` | `locale?` | `[{ title, columns: string[], rows: (texto \| número)[][] }]` |
-| `export` | `format` (`skp`, `ifc`, `glb`, `landxml`) | `{ name, mime, base64 }` |
+| `export` | `format` (`skp`, `ifc`, `glb`, `landxml`, `nwd`) | `{ name, mime, base64 }` |
+| `append` (Navisworks) | `name`, `base64` | `{ message }`: agrega el modelo de Lumora al documento abierto |
+| `import` (Blender) | `name`, `base64` | `{ message }`: importa IFC (Bonsai), GLB/glTF, FBX u OBJ en la escena |
 | `openUrl` | `url` (`https://` o local) | `true` |
 
 ## Códigos de error
@@ -43,6 +45,8 @@ Respuesta con error:
 | `ARCHICAD_UNREACHABLE` | Archicad no responde en su API JSON |
 | `TAPIR_MISSING` | Falta el complemento Tapir en Archicad |
 | `CIVIL_UNAVAILABLE` | El dibujo no es de Civil 3D |
+| `FORMAT_UNSUPPORTED` | El programa no puede agregar o importar ese formato |
+| `FILE_TOO_LARGE`, `INVALID_FILE` | El archivo supera 200 MB o no es base64 válido |
 | `INVALID_URL` | La dirección no es `https://` ni local |
 | `UNKNOWN_ACTION`, `BAD_REQUEST`, `HOST_ERROR` | Errores genéricos |
 
@@ -52,7 +56,7 @@ El panel traduce cada código a un mensaje en español (`toolError` en `tool-hos
 
 | Transporte | Envío desde el panel | Respuesta del programa |
 | --- | --- | --- |
-| WebView2 (Civil 3D) | `chrome.webview.postMessage(msg)` | `PostWebMessageAsJson(reply)` |
+| WebView2 (Civil 3D, Navisworks) | `chrome.webview.postMessage(msg)` | `PostWebMessageAsJson(reply)` |
 | SketchUp | `window.sketchup.lumora(JSON.stringify(msg))` | `dialog.execute_script("window.__lumoraHostReply(...)")` |
 | Vínculo local (Blender, Archicad) | `POST http://127.0.0.1:<puerto>/lumora` con la cabecera `X-Lumora-Token` | Cuerpo JSON de la respuesta |
 

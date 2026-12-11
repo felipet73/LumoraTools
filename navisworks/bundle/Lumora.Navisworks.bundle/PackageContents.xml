@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage SchemaVersion="1.0"
+                    AutodeskProduct="Navisworks"
+                    ProductType="Application"
+                    Name="Lumora para Navisworks"
+                    Description="Panel de LumoraNet en Navisworks: agrega modelos de Lumora (IFC de Blender, Revit, DWG), cuantifica y guarda el NWD en Archivos"
+                    AppVersion="0.1.0"
+                    ProductCode="{5D1B7E42-9A3C-4F68-B2D0-8E4C1A7F3B95}"
+                    UpgradeCode="{A2F64C19-3E7B-4D51-9C08-6B1E5D2F7A43}">
+  <CompanyDetails Name="Lumora" />
+  <Components Description="Navisworks 2025 y 2026">
+    <!-- Nw22 = 2025, Nw23 = 2026 (Manage y Simulate). -->
+    <RuntimeRequirements OS="Win64" Platform="NAVMAN|NAVSIM" SeriesMin="Nw22" SeriesMax="Nw23" />
+    <ComponentEntry AppName="Lumora.Navisworks"
+                    AppType="ManagedPlugin"
+                    ModuleName="./Contents/Lumora.Navisworks.dll"
+                    AppDescription="Pestaña Lumora y panel de LumoraNet" />
+  </Components>
+</ApplicationPackage>

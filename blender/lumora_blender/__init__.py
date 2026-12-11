@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import scene  # noqa: E402
+from . import model_files, scene  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -50,6 +50,7 @@ def start_link() -> LinkServer:
             scene.HANDLERS,
             web_url=_web_url(),
             dispatch=lambda fn: _queue.submit(fn),
+            max_body=model_files.LINK_BODY,
         )
         server.start()
         _server = server

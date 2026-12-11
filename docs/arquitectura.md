@@ -16,7 +16,7 @@ Lo único que cambia entre programas es el **transporte** de los mensajes entre 
 
 | Forma | Cuándo conviene | Programas |
 | --- | --- | --- |
-| **Panel integrado**: el programa muestra la web dentro de su ventana | El programa tiene un navegador embebible y una API en su propio proceso | SketchUp (`UI::HtmlDialog`), Civil 3D (paleta WebView2), igual que AutoCAD, Revit y MS Project |
+| **Panel integrado**: el programa muestra la web dentro de su ventana | El programa tiene un navegador embebible y una API en su propio proceso | SketchUp (`UI::HtmlDialog`), Civil 3D (paleta WebView2), Navisworks (panel acoplable WebView2), igual que AutoCAD, Revit y MS Project |
 | **Vínculo local**: el panel se abre en el navegador y habla con un servidor local del programa | El programa no tiene un navegador embebido útil, o su API es externa (JSON o Python) | Blender (complemento Python con su panel nativo), Archicad (API JSON en `localhost:19723`) |
 | **Conversión de archivos**: sin complemento | El programa intercambia por archivos estándar o la instalación es corporativa | Primavera P6 (XER), con la API REST de P6 EPPM como paso siguiente |
 
@@ -24,6 +24,7 @@ Lo único que cambia entre programas es el **transporte** de los mensajes entre 
 
 - **SketchUp:** `UI::HtmlDialog` es Chromium embebido y estable desde SketchUp 2017. El puente es la API oficial, `window.sketchup.<callback>` y `execute_script`. Es la experiencia más integrada y no necesita instalar nada más que el `.rbz`.
 - **Civil 3D:** es AutoCAD con la API de Civil, así que reutiliza el patrón ya probado del complemento de AutoCAD (paleta, WebView2, `postMessage`). Lee la API de Civil por reflexión para no depender de ensamblados que no están en NuGet.
+- **Navisworks:** tiene una API .NET en su propio proceso y paneles acoplables (`DockPanePlugin`), así que usa el mismo patrón que AutoCAD y Civil 3D con WebView2 para WinForms. Es el punto de coordinación: agrega los modelos que viven en Lumora (el IFC creado en Blender, RVT, DWG) al modelo federado y devuelve el NWD publicado a Archivos. Navisworks 2025–2026 cargan .NET Framework 4.8, por eso el núcleo es `netstandard2.0` y se prueba en el CI sin la API de Autodesk, que no está en NuGet.
 - **Blender:** la interfaz de Blender no puede alojar una web. Lo natural es un complemento Python con un panel nativo mínimo (abrir el vínculo, crear IFC) y el panel completo de Lumora en el navegador. Además Python es el lenguaje de IfcOpenShell y Bonsai, así que la creación de IFC vive en Python (`ifc_builder.py`), con pruebas fuera de Blender.
 - **Archicad:** su automatización moderna es la API JSON (y el complemento Tapir), que se usa desde un proceso externo. Un pequeño programa Python hace de vínculo sin compilar un complemento C++ para cada versión de Archicad. Si más adelante hace falta una paleta dentro de Archicad, un complemento C++ con `DGBrowser` puede cargar la misma página.
 - **Primavera P6:** P6 Professional no tiene un lugar práctico donde alojar una web. El XER es el formato de intercambio universal de P6 y se convierte en el navegador (`xer.ts`), con el mismo modelo neutro de cronograma que usan Excel y MS Project. Así se reutiliza el guardado en Gestión de Proyectos, incluida la actualización conservando ids.

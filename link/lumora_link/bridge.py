@@ -113,6 +113,7 @@ class LinkServer:
         dispatch: Optional[Callable[[Callable[[], Any]], Any]] = None,
         token: Optional[str] = None,
         port_range: tuple = PORT_RANGE,
+        max_body: int = MAX_BODY,
     ) -> None:
         self.kind = kind
         self.host_name = host_name
@@ -124,6 +125,8 @@ class LinkServer:
         self.dispatch = dispatch or (lambda fn: fn())
         self.token = token or secrets.token_urlsafe(24)
         self.port_range = port_range
+        # Larger only for programs that receive models from Lumora (Blender import).
+        self.max_body = max_body
         self.port: Optional[int] = None
         self._server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
@@ -252,7 +255,7 @@ class LinkServer:
                     length = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
                     length = -1
-                if length <= 0 or length > MAX_BODY:
+                if length <= 0 or length > link.max_body:
                     self._send(413, origin=origin)
                     return
                 try:

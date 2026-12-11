@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Navisworks Manage/Simulate 2025-2026 load .NET Framework 4.8 plug-ins. -->
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>Lumora.Navisworks</RootNamespace>
+    <AssemblyName>Lumora.Navisworks</AssemblyName>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- The Navisworks API is not on NuGet: build on a computer with Navisworks installed, or pass
+         -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2026". -->
+    <NavisworksDir Condition="'$(NavisworksDir)' == ''">C:\Program Files\Autodesk\Navisworks Manage 2026</NavisworksDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Autodesk.Navisworks.Api">
+      <HintPath>$(NavisworksDir)\Autodesk.Navisworks.Api.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Windows.Forms" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" />
+    <ProjectReference Include="../Lumora.Navisworks.Core/Lumora.Navisworks.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Ribbon layout and names: Navisworks reads them from the language folder next to the DLL. -->
+    <None Include="en-US/LumoraRibbon.xaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="en-US/LumoraRibbon.name" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -54,3 +54,16 @@ jobs:
           foreach ($f in @("Lumora.Civil3D.dll", "Lumora.Civil3D.Core.dll", "Microsoft.Web.WebView2.Wpf.dll")) {
             if (-not (Test-Path "$out/$f")) { throw "Missing $f" }
           }
+
+  navisworks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      # The plug-in needs Autodesk.Navisworks.Api.dll (not on NuGet); CI tests the core it uses.
+      - name: Test the Navisworks core
+        run: dotnet test navisworks/tests/Lumora.Navisworks.Tests/Lumora.Navisworks.Tests.csproj -c Release
+      - name: Build the core for .NET Standard 2.0
+        run: dotnet build navisworks/src/Lumora.Navisworks.Core/Lumora.Navisworks.Core.csproj -c Release

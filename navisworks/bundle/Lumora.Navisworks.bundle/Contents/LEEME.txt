@@ -1,0 +1,1 @@
+Copia aquí la salida de compilación de Lumora.Navisworks (DLL, carpeta en-US y WebView2).

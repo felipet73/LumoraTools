@@ -1,0 +1,56 @@
+name: LumoraTools
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install IfcOpenShell
+        run: pip install ifcopenshell
+      - name: Test Lumora Link, Blender IFC builder, Archicad and packages
+        run: python -m unittest discover -s tests -v
+      - name: Build packages
+        run: python scripts/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumora-tools-packages
+          path: dist/
+
+  sketchup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+      - name: Check Ruby syntax
+        run: for f in sketchup/lumora_sketchup.rb sketchup/lumora_sketchup/*.rb; do ruby -c "$f"; done
+      - name: Test the SketchUp bridge
+        run: ruby tests/test_sketchup_bridge.rb
+
+  civil3d:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test the Civil 3D core
+        run: dotnet test civil3d/tests/Lumora.Civil3D.Tests/Lumora.Civil3D.Tests.csproj -c Release
+      - name: Build the Civil 3D add-in
+        run: dotnet build civil3d/src/Lumora.Civil3D/Lumora.Civil3D.csproj -c Release
+      - name: Verify the add-in output
+        shell: pwsh
+        run: |
+          $out = "civil3d/src/Lumora.Civil3D/bin/Release/net10.0-windows"
+          foreach ($f in @("Lumora.Civil3D.dll", "Lumora.Civil3D.Core.dll", "Microsoft.Web.WebView2.Wpf.dll")) {
+            if (-not (Test-Path "$out/$f")) { throw "Missing $f" }
+          }

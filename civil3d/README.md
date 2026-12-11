@@ -1,0 +1,39 @@
+# Lumora para Civil 3D
+
+Complemento .NET para Civil 3D 2027 (AutoCAD R26, .NET 10). Abre el panel de LumoraNet en una **paleta WebView2** y lee el modelo de obra civil.
+
+## Proyectos
+
+| Proyecto | Contenido |
+| --- | --- |
+| `src/Lumora.Civil3D.Core` | Protocolo de mensajes, tablas de cantidades y escritura de LandXML 1.2. No depende de Autodesk y tiene pruebas. |
+| `src/Lumora.Civil3D` | Comandos, cinta "Lumora Civil", paleta WebView2 y lectura de alineamientos y superficies. |
+| `tests/Lumora.Civil3D.Tests` | Pruebas xUnit del núcleo. |
+| `bundle/Lumora.Civil3D.bundle` | Manifiesto del paquete para la carga automática (`ApplicationPlugins`). |
+
+La API de Civil (`AeccDbMgd`) no está publicada en NuGet, así que el complemento la usa **por reflexión** en tiempo de ejecución. Si un miembro no existe en una versión de Civil, ese dato queda vacío en lugar de fallar.
+
+## Compilar e instalar
+
+```bash
+dotnet build civil3d/src/Lumora.Civil3D/Lumora.Civil3D.csproj -c Release
+```
+
+1. Copia `bundle/Lumora.Civil3D.bundle` a `%APPDATA%\Autodesk\ApplicationPlugins\`.
+2. Copia la salida de `bin/Release/net10.0-windows/` en su carpeta `Contents/Windows/`.
+3. Define `LUMORA_WEB_URL` con la URL de LumoraNet. Si no la defines, usa `http://127.0.0.1:4305/tools/civil3d/`.
+
+## Uso
+
+- Comando `LUMORACIVIL` o la pestaña **Lumora Civil › Abrir Lumora**.
+- `LUMORACIVILRECARGAR` recarga el panel.
+
+Los comandos tienen nombres distintos a los del complemento de AutoCAD (`LUMORA`), así que los dos pueden cargarse a la vez.
+
+## Desde el panel
+
+- **Cantidades:**
+  - alineamientos: longitud, PK inicial y final, perfiles;
+  - superficies: puntos, área 2D y 3D, cotas;
+  - superficies de volumen: corte, relleno y neto.
+- **Enviar modelo:** genera un LandXML 1.2 con las superficies TIN (puntos y caras) y los alineamientos (muestreados como polilínea por PK) y lo guarda en Archivos del proyecto.

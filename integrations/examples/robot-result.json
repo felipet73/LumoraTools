@@ -1,0 +1,6 @@
+{
+  "source": "uipath",
+  "jobId": "12345",
+  "status": "completed",
+  "result": {"processed": 10, "failed": 0}
+}

@@ -1,0 +1,31 @@
+{
+  "swagger": "2.0",
+  "info": {"title": "Lumora Automatización", "version": "0.1.0", "description": "Ejecuta flujos INBOUND existentes. Configura host/basePath de tu Backend antes de importar."},
+  "host": "lumora.example.com",
+  "basePath": "/api",
+  "schemes": ["https"],
+  "consumes": ["application/json"],
+  "produces": ["application/json"],
+  "securityDefinitions": {"LumoraToken": {"type": "apiKey", "in": "header", "name": "Authorization", "description": "Bearer lmn_...; guardar en la conexión, no en el flujo."}},
+  "security": [{"LumoraToken": []}],
+  "paths": {
+    "/automation/inbound/{key}": {
+      "post": {
+        "operationId": "RunInboundFlow",
+        "summary": "Ejecutar flujo de Lumora",
+        "description": "Desactiva reintentos en la acción. Un 202 puede contener ejecuciones FAILED; inspecciona runs. executionKey es metadato, no idempotencia del servidor.",
+        "x-ms-summary": "Ejecutar flujo de Lumora",
+        "parameters": [
+          {"name": "key", "in": "path", "required": true, "type": "string", "pattern": "^[a-z0-9-]{2,60}$", "x-ms-summary": "Clave del flujo INBOUND"},
+          {"name": "payload", "in": "body", "required": true, "schema": {"type": "object", "properties": {"executionKey": {"type": "string", "description": "Identificador estable para correlación; no garantiza deduplicación del servidor."}, "data": {"type": "object", "additionalProperties": true}}, "required": ["executionKey", "data"]}}
+        ],
+        "responses": {
+          "202": {"description": "Petición aceptada. Revisar estado de cada ejecución.", "schema": {"type": "object", "properties": {"accepted": {"type": "boolean"}, "runs": {"type": "array", "items": {"type": "object", "properties": {"ruleId": {"type": "string"}, "runId": {"type": "string"}, "rule": {"type": "string"}, "status": {"type": "string"}, "steps": {"type": "integer"}}}}}}},
+          "401": {"description": "Token inválido o revocado"},
+          "404": {"description": "No hay flujo INBOUND habilitado para esta clave"},
+          "413": {"description": "Cuerpo demasiado grande: usar menos de 64 KB"}
+        }
+      }
+    }
+  }
+}

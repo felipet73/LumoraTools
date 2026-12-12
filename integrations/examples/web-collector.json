@@ -1,0 +1,11 @@
+{
+  "allowedOrigins": ["https://catalog.example.com"],
+  "urls": ["https://catalog.example.com/products"],
+  "delaySeconds": 2,
+  "rows": ".product",
+  "fields": {
+    "name": {"selector": "h2"},
+    "priceText": {"selector": ".price"},
+    "link": {"selector": "a", "attribute": "href"}
+  }
+}

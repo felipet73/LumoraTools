@@ -1,0 +1,115 @@
+{
+  "name": "Lumora · enviar resultado a un flujo INBOUND",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "manual",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "config",
+      "name": "Configurar envío",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "url",
+              "name": "inboundUrl",
+              "type": "string",
+              "value": "https://lumora.example.com/api/automation/inbound/n8n-result"
+            },
+            {
+              "id": "key",
+              "name": "executionKey",
+              "type": "string",
+              "value": "revision-001"
+            },
+            {
+              "id": "data",
+              "name": "data",
+              "type": "object",
+              "value": "={{ {source: 'n8n', status: 'completed'} }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "send",
+      "name": "Enviar a Lumora · sin reintentos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        0
+      ],
+      "retryOnFail": false,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.inboundUrl }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({executionKey:$json.executionKey,data:$json.data}) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [
+        [
+          {
+            "node": "Configurar envío",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configurar envío": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Lumora · sin reintentos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "tags": []
+}

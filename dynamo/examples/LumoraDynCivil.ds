@@ -1,0 +1,11 @@
+// Copiar a un bloque Código de Dynamo para Civil 3D 2027.
+// Requiere un dibujo con al menos un alineamiento. No modifica el dibujo.
+drawing = LumoraDynCivil.Drawing.Current();
+alignments = LumoraDynCivil.Alignments.List(1000);
+first = alignments[0];
+properties = LumoraDynCivil.Alignments.Properties(first["handle"]);
+point = LumoraDynCivil.Alignments.PointAtStation(first["handle"], properties["StartingStation"], 0);
+rows = [[first["handle"], properties["Name"], properties["Length"]]];
+payload = LumoraDynCivil.Data.Table(drawing["Name"], ["Handle", "Name", "Length"], rows, drawing["DrawingUnits"], drawing["DocumentKey"]);
+connection = LumoraDynCivil.Session.FromEnvironment("LUMORA");
+result = LumoraDynCivil.Automation.Send(connection, "dynamo-civil", payload, "civil-demo-001", false);

@@ -1,0 +1,8 @@
+// Copiar a un bloque Código de Dynamo para Revit 2027, con un proyecto abierto.
+// Ejecutar en modo Manual. El último false mantiene DESACTIVADO el envío.
+document = LumoraDynRvt.RevitDocument.Current();
+walls = LumoraDynRvt.Elements.ByCategory("OST_Walls", 1000);
+rows = List.Transpose([walls["UniqueIds"], walls["Names"]]);
+payload = LumoraDynRvt.Data.Table(document["Title"], ["UniqueId", "Name"], rows, "identificadores", document["DocumentKey"]);
+connection = LumoraDynRvt.Session.FromEnvironment("LUMORA");
+result = LumoraDynRvt.Automation.Send(connection, "dynamo-revit", payload, "revit-demo-001", false);

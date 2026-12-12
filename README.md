@@ -4,6 +4,7 @@ Herramientas que conectan programas de diseño y planificación con **LumoraNet*
 
 | Programa | Cómo se conecta | Carpeta | Qué hace hoy |
 | --- | --- | --- | --- |
+| **Power BI y automatizaciones** | Conector Power Query, puente de eventos y adaptadores | [`integrations/`](integrations/README.md) | Genera un reporte de actividad; conecta UiPath, Power Automate y n8n, y recopila HTML público configurable |
 | **LumoraDynRvt** | Nodos Zero-Touch en Dynamo para Revit **2027** | [`dynamo/`](dynamo/README.md) | Lee elementos y parámetros, prepara tablas y las envía a automatizaciones de Lumora |
 | **LumoraDynCivil** | Nodos Zero-Touch en Dynamo para Civil 3D **2027** | [`dynamo/`](dynamo/README.md) | Consulta alineamientos, PK, superficies y cantidades; prepara y envía datos a Lumora |
 | SketchUp | Panel **dentro** del programa (`UI::HtmlDialog`, Ruby) | [`sketchup/`](sketchup/README.md) | Cuantifica componentes, áreas por material o etiqueta y volúmenes; exporta SKP o IFC (Pro) a Archivos |
@@ -29,6 +30,7 @@ Más detalle en [docs/arquitectura.md](docs/arquitectura.md) (por qué cada prog
 
 ```
 dynamo/               LumoraDynRvt + LumoraDynCivil: nodos 2027, transporte común, ejemplos y paquetes
+integrations/         Power BI, UiPath, Power Automate, n8n y extracción HTML
 link/lumora_link/      Vínculo local en Python (Blender y Archicad): HTTP en 127.0.0.1, token, CORS
 blender/lumora_blender Complemento de Blender (panel N › Lumora) + ifc_builder.py
 archicad/              Programa acompañante para la API JSON de Archicad

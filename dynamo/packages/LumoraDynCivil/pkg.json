@@ -1,0 +1,26 @@
+{
+  "name": "LumoraDynCivil",
+  "version": "0.1.0",
+  "description": "Nodos C# de Lumora para Dynamo Civil 3D 2027.",
+  "keywords": [
+    "Lumora",
+    "Dynamo",
+    "Civil 3D",
+    "2027"
+  ],
+  "group": "",
+  "dependencies": {},
+  "license": "",
+  "engine": "dynamo",
+  "engine_version": "4.0.2",
+  "engine_metadata": "",
+  "site_url": "https://github.com/felipet73/LumoraTools",
+  "repository_url": "https://github.com/felipet73/LumoraTools",
+  "contains_binaries": true,
+  "node_libraries": [
+    "LumoraDynCivil, Version=0.1.0.0, Culture=neutral, PublicKeyToken=null"
+  ],
+  "host_dependencies": [
+    "Civil 3D"
+  ]
+}

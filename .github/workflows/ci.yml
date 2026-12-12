@@ -67,3 +67,41 @@ jobs:
         run: dotnet test navisworks/tests/Lumora.Navisworks.Tests/Lumora.Navisworks.Tests.csproj -c Release
       - name: Build the core for .NET Standard 2.0
         run: dotnet build navisworks/src/Lumora.Navisworks.Core/Lumora.Navisworks.Core.csproj -c Release
+
+  dynamo:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test shared Dynamo transport and execution receipts
+        run: dotnet test dynamo/tests/Lumora.Dynamo.Tests/Lumora.Dynamo.Tests.csproj -c Release
+      - name: Build Revit 2027 zero-touch nodes
+        run: dotnet build dynamo/src/LumoraDynRvt/LumoraDynRvt.csproj -c Release
+      - name: Build Civil 3D 2027 zero-touch nodes
+        run: dotnet build dynamo/src/LumoraDynCivil/LumoraDynCivil.csproj -c Release
+      - name: Verify node assembly identities and host dependency isolation
+        shell: pwsh
+        run: |
+          foreach ($name in @("LumoraDynRvt", "LumoraDynCivil")) {
+            $out = "dynamo/src/$name/bin/Release/net10.0-windows"
+            $identity = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path "$out/$name.dll")).FullName
+            if ($identity -ne "$name, Version=0.1.0.0, Culture=neutral, PublicKeyToken=null") { throw "Wrong node library identity: $identity" }
+            foreach ($forbidden in @("RevitAPI.dll", "RevitServices.dll", "DynamoServices.dll", "ProtoGeometry.dll", "AcMgd.dll", "AcDbMgd.dll", "AeccDbMgd.dll")) {
+              if (Test-Path "$out/$forbidden") { throw "Host dependency copied to package output: $forbidden" }
+            }
+          }
+      - name: Verify package isolation and safe examples
+        run: python -m unittest discover -s tests -p test_dynamo_packages.py -v
+      - name: Build Dynamo packages
+        run: python scripts/package_dynamo.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumora-dynamo-2027
+          path: |
+            dist/LumoraDynRvt-0.1.0.zip
+            dist/LumoraDynCivil-0.1.0.zip

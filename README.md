@@ -1,9 +1,11 @@
 # LumoraTools
 
-Herramientas que conectan programas de diseño y planificación con **LumoraNet**. Todas usan la misma interfaz web de Lumora (`/tools/<programa>/` en LumoraFrontEnd), con la misma sesión, contexto, proyecto y Archivos, y una portada animada en 3D para cada programa.
+Herramientas que conectan programas de diseño y planificación con **LumoraNet**. Las paletas y los vínculos usan la interfaz web de Lumora (`/tools/<programa>/` en LumoraFrontEnd), con la misma sesión, contexto, proyecto y Archivos. Los paquetes Dynamo ofrecen nodos C# y se conectan a flujos INBOUND de Lumora mediante perfiles del entorno, sin guardar credenciales en los gráficos.
 
 | Programa | Cómo se conecta | Carpeta | Qué hace hoy |
 | --- | --- | --- | --- |
+| **LumoraDynRvt** | Nodos Zero-Touch en Dynamo para Revit **2027** | [`dynamo/`](dynamo/README.md) | Lee elementos y parámetros, prepara tablas y las envía a automatizaciones de Lumora |
+| **LumoraDynCivil** | Nodos Zero-Touch en Dynamo para Civil 3D **2027** | [`dynamo/`](dynamo/README.md) | Consulta alineamientos, PK, superficies y cantidades; prepara y envía datos a Lumora |
 | SketchUp | Panel **dentro** del programa (`UI::HtmlDialog`, Ruby) | [`sketchup/`](sketchup/README.md) | Cuantifica componentes, áreas por material o etiqueta y volúmenes; exporta SKP o IFC (Pro) a Archivos |
 | Civil 3D | Panel **dentro** del programa (paleta WebView2, .NET) | [`civil3d/`](civil3d/README.md) | Lee alineamientos, superficies y corte y relleno; exporta LandXML a Archivos |
 | Navisworks | Panel **dentro** del programa (panel acoplable WebView2, .NET Framework 4.8) | [`navisworks/`](navisworks/README.md) | Agrega modelos de Lumora (IFC de Blender, RVT, DWG) al modelo federado, cuantifica por modelo y categoría y guarda el NWD en Archivos |
@@ -26,6 +28,7 @@ Más detalle en [docs/arquitectura.md](docs/arquitectura.md) (por qué cada prog
 ## Estructura
 
 ```
+dynamo/               LumoraDynRvt + LumoraDynCivil: nodos 2027, transporte común, ejemplos y paquetes
 link/lumora_link/      Vínculo local en Python (Blender y Archicad): HTTP en 127.0.0.1, token, CORS
 blender/lumora_blender Complemento de Blender (panel N › Lumora) + ifc_builder.py
 archicad/              Programa acompañante para la API JSON de Archicad
@@ -64,3 +67,13 @@ dotnet test navisworks/tests/Lumora.Navisworks.Tests
 ```
 
 El panel web se sirve en desarrollo con `corepack pnpm --filter @lumora/lumoranet-tools dev` (LumoraFrontEnd, puerto 4305). Para que los complementos apunten a otro servidor, define `LUMORA_WEB_URL` o configura la dirección en cada programa.
+
+
+## Dynamo 2027
+
+```powershell
+dotnet test dynamo/tests/Lumora.Dynamo.Tests -c Release
+python scripts/package_dynamo.py --build
+```
+
+Genera `dist/LumoraDynRvt-0.1.0.zip` y `dist/LumoraDynCivil-0.1.0.zip`. Consulta [instalación, nodos, conexión y límites](dynamo/README.md). Son paquetes iniciales de lectura y envío explícito a automatizaciones; la ejecución dentro de cada anfitrión requiere la comprobación manual indicada en esa guía.

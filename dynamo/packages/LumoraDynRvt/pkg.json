@@ -1,0 +1,26 @@
+{
+  "name": "LumoraDynRvt",
+  "version": "0.1.0",
+  "description": "Nodos C# de Lumora para Dynamo Revit 2027.",
+  "keywords": [
+    "Lumora",
+    "Dynamo",
+    "Revit",
+    "2027"
+  ],
+  "group": "",
+  "dependencies": {},
+  "license": "",
+  "engine": "dynamo",
+  "engine_version": "4.0.2",
+  "engine_metadata": "",
+  "site_url": "https://github.com/felipet73/LumoraTools",
+  "repository_url": "https://github.com/felipet73/LumoraTools",
+  "contains_binaries": true,
+  "node_libraries": [
+    "LumoraDynRvt, Version=0.1.0.0, Culture=neutral, PublicKeyToken=null"
+  ],
+  "host_dependencies": [
+    "Revit"
+  ]
+}

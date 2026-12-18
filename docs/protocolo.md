@@ -33,6 +33,24 @@ Respuesta con error:
 | `append` (Navisworks) | `name`, `base64` | `{ message }`: agrega el modelo de Lumora al documento abierto |
 | `import` (Blender) | `name`, `base64` | `{ message }`: importa IFC (Bonsai), GLB/glTF, FBX u OBJ en la escena |
 | `openUrl` | `url` (`https://` o local) | `true` |
+| `interiorScene` (Blender) | `name`, `glb` (base64), `camera`, `light`, `sky`, `settings` | `{ message }`: arma la escena de Interiorismo (colección «Lumora», sol, cielo Nishita, luces y cámara) |
+| `interiorRender` (Blender) | Igual que `interiorScene` | `{ name, mime, base64, width, height, seconds }`: PNG renderizado con Cycles o EEVEE |
+| `runScript` (Blender) | `script`, `title?` | `{ message, output }`: solo con «Permitir scripts de Interiorismo» activado; el script se vuelve a validar |
+
+### Interiorismo en Blender
+
+El visor de Lumora usa three.js (Y arriba, −Z norte, +X este, metros). El complemento convierte cada
+vector `(x, y, z)` a Blender como `(x, −z, y)`:
+
+- `camera`: `{ position, target, fov }` con `fov` vertical en grados.
+- `light`: `{ sun: { direction, intensity, color }, environment, exposure, sky, background, lamps: [{ kind, position, target, color, intensity }] }`;
+  `direction` apunta hacia el sol y `intensity` de las lámparas está en candelas (se convierten a vatios).
+- `sky`: `{ azimuth, altitude, turbidity, preset, background }` del lugar, fecha y hora del proyecto.
+- `settings`: `{ engine: "CYCLES" | "BLENDER_EEVEE_NEXT", samples, width, height, denoise, exposure }`;
+  la exposición lineal de three.js se pasa a pasos (`log2`).
+
+Interiorismo se abre vinculado desde el botón «Abrir Interiorismo» del panel (o pegando el código
+`puerto:clave` que copia «Copiar código»).
 
 ## Códigos de error
 
@@ -48,6 +66,9 @@ Respuesta con error:
 | `FORMAT_UNSUPPORTED` | El programa no puede agregar o importar ese formato |
 | `FILE_TOO_LARGE`, `INVALID_FILE` | El archivo supera 200 MB o no es base64 válido |
 | `INVALID_URL` | La dirección no es `https://` ni local |
+| `SCRIPTS_DISABLED` | Los scripts de Interiorismo están desactivados en las preferencias del complemento |
+| `SCRIPT_BLOCKED` | El script usa módulos o funciones no permitidos |
+| `RENDER_FAILED` | Blender no produjo la imagen |
 | `UNKNOWN_ACTION`, `BAD_REQUEST`, `HOST_ERROR` | Errores genéricos |
 
 El panel traduce cada código a un mensaje en español (`toolError` en `tool-host.ts`).

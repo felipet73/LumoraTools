@@ -145,7 +145,7 @@ def interior_url(web_url: str, port: int, token: str) -> str:
         base = base[: -len("/tools")]
     if not base.startswith(("https://", "http://127.0.0.1", "http://localhost")):
         raise LinkError("INVALID_URL")
-    return f"{base}/aplicaciones?app=interior-design#link={port}&token={token}"
+    return f"{base}/?app=interior-design#aplicaciones&link={port}&token={token}"
 
 
 def link_code(port: int, token: str) -> str:

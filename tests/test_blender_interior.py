@@ -90,11 +90,11 @@ class InteriorPlanTest(unittest.TestCase):
     def test_interior_url_and_code(self):
         self.assertEqual(
             plan.interior_url("https://lumora.example/tools/", 47812, "abc"),
-            "https://lumora.example/aplicaciones?app=interior-design#link=47812&token=abc",
+            "https://lumora.example/?app=interior-design#aplicaciones&link=47812&token=abc",
         )
         self.assertEqual(
             plan.interior_url("http://127.0.0.1:4300", 47812, "abc"),
-            "http://127.0.0.1:4300/aplicaciones?app=interior-design#link=47812&token=abc",
+            "http://127.0.0.1:4300/?app=interior-design#aplicaciones&link=47812&token=abc",
         )
         with self.assertRaises(LinkError):
             plan.interior_url("http://evil.example/tools/", 1, "t")

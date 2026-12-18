@@ -3,10 +3,10 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
-    "description": "Vincula Blender con LumoraNet: cuantifica, crea IFC con Bonsai/IfcOpenShell y guarda modelos en Archivos.",
+    "description": "Vincula Blender con LumoraNet: cuantifica, crea IFC con Bonsai/IfcOpenShell, guarda modelos en Archivos y renderiza Interiorismo.",
     "category": "Import-Export",
 }
 
@@ -14,10 +14,10 @@ import os  # noqa: E402
 import webbrowser  # noqa: E402
 
 import bpy  # noqa: E402
-from bpy.props import StringProperty  # noqa: E402
+from bpy.props import BoolProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import model_files, scene  # noqa: E402
+from . import interior, interior_plan, model_files, scene  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -47,9 +47,10 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            scene.HANDLERS,
+            {**scene.HANDLERS, **interior.HANDLERS},
             web_url=_web_url(),
-            dispatch=lambda fn: _queue.submit(fn),
+            # Cycles renders can take long; the panel waits up to an hour.
+            dispatch=lambda fn: _queue.submit(fn, timeout=3600),
             max_body=model_files.LINK_BODY,
         )
         server.start()
@@ -77,9 +78,17 @@ class LUMORA_Preferences(bpy.types.AddonPreferences):
         default="",
     )
 
+    allow_scripts: BoolProperty(
+        name="Permitir scripts de Interiorismo",
+        description="Deja que Interiorismo ejecute scripts escritos por la IA después de que los revises en el panel",
+        default=False,
+    )
+
     def draw(self, context):
         self.layout.prop(self, "web_url")
         self.layout.label(text="Vacío: usa LUMORA_WEB_URL o el servidor local de desarrollo.")
+        self.layout.prop(self, "allow_scripts")
+        self.layout.label(text="Los scripts se revisan en el navegador y aquí se vuelven a validar.")
 
 
 class LUMORA_OT_open(bpy.types.Operator):
@@ -95,6 +104,35 @@ class LUMORA_OT_open(bpy.types.Operator):
             self.report({"ERROR"}, f"No se pudo abrir el vínculo: {exc}")
             return {"CANCELLED"}
         self.report({"INFO"}, f"Lumora vinculado en el puerto {server.port}")
+        return {"FINISHED"}
+
+
+class LUMORA_OT_open_interior(bpy.types.Operator):
+    bl_idname = "lumora.open_interior"
+    bl_label = "Abrir Interiorismo"
+    bl_description = "Abre Interiorismo de LumoraNet vinculado con Blender para renders de producción"
+
+    def execute(self, context):
+        try:
+            server = start_link()
+            webbrowser.open(interior_plan.interior_url(server.web_url, server.port, server.token))
+        except Exception as exc:
+            self.report({"ERROR"}, f"No se pudo abrir Interiorismo: {getattr(exc, 'code', exc)}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Interiorismo vinculado en el puerto {server.port}")
+        return {"FINISHED"}
+
+
+class LUMORA_OT_copy_code(bpy.types.Operator):
+    bl_idname = "lumora.copy_code"
+    bl_label = "Copiar código"
+    bl_description = "Copia el código de vínculo para pegarlo en Interiorismo (Blender › Vincular)"
+
+    def execute(self, context):
+        if _server is None:
+            return {"CANCELLED"}
+        context.window_manager.clipboard = interior_plan.link_code(_server.port, _server.token)
+        self.report({"INFO"}, "Código copiado")
         return {"FINISHED"}
 
 
@@ -142,9 +180,16 @@ class LUMORA_PT_panel(bpy.types.Panel):
     def draw(self, context):
         col = self.layout.column(align=True)
         col.operator(LUMORA_OT_open.bl_idname, icon="URL")
+        col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
         if _server is not None:
             col.label(text=f"Vínculo activo · puerto {_server.port}", icon="LINKED")
+            col.operator(LUMORA_OT_copy_code.bl_idname, icon="COPYDOWN")
             col.operator(LUMORA_OT_stop.bl_idname, icon="UNLINKED")
+        prefs = _prefs()
+        col.label(
+            text="Scripts de IA: " + ("permitidos" if prefs and prefs.allow_scripts else "desactivados"),
+            icon="SCRIPT",
+        )
         col.separator()
         col.operator(LUMORA_OT_export_ifc.bl_idname, icon="EXPORT")
         box = self.layout.box()
@@ -154,12 +199,21 @@ class LUMORA_PT_panel(bpy.types.Panel):
         box.label(text="Colecciones = niveles.")
 
 
-classes = (LUMORA_Preferences, LUMORA_OT_open, LUMORA_OT_stop, LUMORA_OT_export_ifc, LUMORA_PT_panel)
+classes = (
+    LUMORA_Preferences,
+    LUMORA_OT_open,
+    LUMORA_OT_open_interior,
+    LUMORA_OT_copy_code,
+    LUMORA_OT_stop,
+    LUMORA_OT_export_ifc,
+    LUMORA_PT_panel,
+)
 
 
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
+    interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
 
 
 def unregister():

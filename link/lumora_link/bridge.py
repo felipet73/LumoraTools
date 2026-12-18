@@ -122,6 +122,8 @@ class LinkServer:
         self.origins = {origin_of(web_url)} | {origin_of(o) for o in extra_origins}
         # The local development panel can always connect.
         self.origins |= {"http://127.0.0.1:4305", "http://localhost:4305"}
+        # …and the main web app in development (Interiorismo orchestrates Blender).
+        self.origins |= {"http://127.0.0.1:4300", "http://localhost:4300"}
         self.dispatch = dispatch or (lambda fn: fn())
         self.token = token or secrets.token_urlsafe(24)
         self.port_range = port_range

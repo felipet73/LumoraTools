@@ -29,7 +29,7 @@ Respuesta con error:
 | `hello` | — | `{ "host": "SketchUp" \| "Civil3D" \| "Navisworks" \| "Blender" \| "Archicad" }` |
 | `info` | — | `{ host, version, document, units?, elements?, details?: { nombre: valor } }` |
 | `takeoff` | `locale?` | `[{ title, columns: string[], rows: (texto \| número)[][] }]` |
-| `export` | `format` (`skp`, `ifc`, `glb`, `landxml`, `nwd`) | `{ name, mime, base64 }` |
+| `export` | `format` (`skp`, `ifc`, `glb`, `landxml`, `nwd`); en Blender, `selected: true` con `glb` exporta solo la selección (familias de Interiorismo; `NOTHING_SELECTED` si no hay nada) | `{ name, mime, base64 }` |
 | `append` (Navisworks) | `name`, `base64` | `{ message }`: agrega el modelo de Lumora al documento abierto |
 | `import` (Blender) | `name`, `base64` | `{ message }`: importa IFC (Bonsai), GLB/glTF, FBX u OBJ en la escena |
 | `openUrl` | `url` (`https://` o local) | `true` |

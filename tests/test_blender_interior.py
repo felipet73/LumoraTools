@@ -96,6 +96,15 @@ class InteriorPlanTest(unittest.TestCase):
             plan.interior_url("http://127.0.0.1:4300", 47812, "abc"),
             "http://127.0.0.1:4300/?app=interior-design#aplicaciones&link=47812&token=abc",
         )
+        # Development: the tools server (:4305) hands over to the LumoraNet app (:4300).
+        self.assertEqual(
+            plan.interior_url("http://127.0.0.1:4305/tools/", 48731, "abc"),
+            "http://127.0.0.1:4300/?app=interior-design#aplicaciones&link=48731&token=abc",
+        )
+        self.assertEqual(
+            plan.interior_url("http://localhost:4305/tools", 48731, "abc"),
+            "http://localhost:4300/?app=interior-design#aplicaciones&link=48731&token=abc",
+        )
         with self.assertRaises(LinkError):
             plan.interior_url("http://evil.example/tools/", 1, "t")
         self.assertEqual(plan.link_code(47812, "abc"), "47812:abc")

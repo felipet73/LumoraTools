@@ -138,6 +138,10 @@ def lamp_power(kind: str, intensity: object) -> float:
     return min(5000.0, v * (1.25 if kind != "AREA" else 2.0))
 
 
+DEV_TOOLS_PORT = 4305
+DEV_APP_PORT = 4300
+
+
 def interior_url(web_url: str, port: int, token: str) -> str:
     """Interiorismo with the link in the fragment (never sent to servers)."""
     base = web_url.split("#", 1)[0].split("?", 1)[0].rstrip("/")
@@ -145,6 +149,11 @@ def interior_url(web_url: str, port: int, token: str) -> str:
         base = base[: -len("/tools")]
     if not base.startswith(("https://", "http://127.0.0.1", "http://localhost")):
         raise LinkError("INVALID_URL")
+    # In development the tools panel runs on its own server (:4305) and the
+    # LumoraNet app on :4300; in production both share one origin.
+    for host in ("http://127.0.0.1", "http://localhost"):
+        if base == f"{host}:{DEV_TOOLS_PORT}":
+            base = f"{host}:{DEV_APP_PORT}"
     return f"{base}/?app=interior-design#aplicaciones&link={port}&token={token}"
 
 

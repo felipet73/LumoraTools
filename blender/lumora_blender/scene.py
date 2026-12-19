@@ -140,13 +140,19 @@ def ifc_bytes() -> bytes:
     return f.to_string().encode("utf-8")
 
 
-def _glb_bytes() -> bytes:
+def _glb_bytes(selected: bool = False) -> bytes:
+    """Binary glTF of the visible scene, or only of the selected objects (families)."""
+    if selected and not bpy.context.selected_objects:
+        raise LinkError("NOTHING_SELECTED")
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "modelo.glb")
         window = bpy.context.window_manager.windows[0] if bpy.context.window_manager.windows else None
         override = {"window": window} if window else {}
         with bpy.context.temp_override(**override):
-            bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True)
+            if selected:
+                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=True)
+            else:
+                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True)
         with open(path, "rb") as fh:
             return fh.read()
 
@@ -157,10 +163,19 @@ def export(message: Dict[str, Any]) -> Dict[str, str]:
     if fmt == "ifc":
         data, name, mime = ifc_bytes(), base + ".ifc", "application/x-step"
     elif fmt == "glb":
-        data, name, mime = _glb_bytes(), base + ".glb", "model/gltf-binary"
+        selected = message.get("selected") is True
+        data = _glb_bytes(selected)
+        name = (_selection_name() if selected else base) + ".glb"
+        mime = "model/gltf-binary"
     else:
         raise LinkError("EXPORT_UNSUPPORTED")
     return {"name": name, "mime": mime, "base64": base64.b64encode(data).decode("ascii")}
+
+
+def _selection_name() -> str:
+    active = bpy.context.active_object
+    name = active.name if active else "familia"
+    return "".join(c if c.isalnum() or c in "-_ " else "_" for c in name).strip() or "familia"
 
 
 def open_url(message: Dict[str, Any]) -> bool:

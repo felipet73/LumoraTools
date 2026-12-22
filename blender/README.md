@@ -4,7 +4,7 @@ Complemento de Blender que vincula la escena con el panel de LumoraNet y crea **
 
 ## Instalación
 
-1. Para el panel integrado, descarga el artefacto **lumora-blender-windows-x64** de una ejecución exitosa en [GitHub Actions](https://github.com/felipet73/LumoraTools/actions/workflows/ci.yml). Extrae el ZIP que descargaste para obtener el instalador `lumora_blender_windows_x64.zip`. Requiere Windows x64 y [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+1. Para el panel integrado, descarga `lumora_blender_windows_x64.zip` de una ejecución exitosa en [GitHub Actions](https://github.com/felipet73/LumoraTools/actions/workflows/ci.yml). Puedes seleccionar ese archivo directamente en Blender. Si tienes una descarga anterior llamada `lumora-blender-windows-x64.zip`, extrae ese archivo para obtener el instalador con guiones bajos. Requiere Windows x64 y [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 2. En Blender, abre **Editar › Preferencias › Complementos › Instalar desde disco** y selecciona el ZIP.
    - En Blender 4.2 o posterior se instala como extensión; en 3.6–4.1, como complemento clásico.
 3. Para crear IFC instala también [Bonsai](https://extensions.blender.org/add-ons/bonsai/), que trae IfcOpenShell. Otra opción es instalar `ifcopenshell` en el Python de Blender.

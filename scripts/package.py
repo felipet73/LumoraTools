@@ -41,7 +41,7 @@ def publish_webview():
     print(
         "Se generará el ZIP estándar, que abre Lumora en el navegador. "
         "Para obtener el panel integrado, instala el SDK de .NET 10 o descarga "
-        "lumora-blender-windows-x64 desde las Acciones de LumoraTools.\n"
+        "lumora_blender_windows_x64.zip desde las Acciones de LumoraTools.\n"
         "https://github.com/felipet73/LumoraTools/actions/workflows/ci.yml",
         file=sys.stderr,
         flush=True,

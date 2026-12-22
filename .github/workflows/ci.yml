@@ -66,15 +66,15 @@ jobs:
           python-version: '3.11'
       - name: Build the installable Blender extension with WebView2
         run: python scripts/package.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lumora-blender-windows-x64
-          path: dist/lumora_blender_windows_x64.zip
-          if-no-files-found: error
       - name: Verify the packaged web pane is a resizable Windows child
         run: |
           Expand-Archive dist/lumora_blender_windows_x64.zip build/smoke
           python tests/check_blender_webview_win.py build/smoke/lumora_blender/webview/Lumora.Blender.WebView.exe
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          path: dist/lumora_blender_windows_x64.zip
+          archive: false
+          if-no-files-found: error
 
   civil3d:
     runs-on: windows-latest

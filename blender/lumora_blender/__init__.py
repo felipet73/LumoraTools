@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 5, 0),
+    "version": (0, 6, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import interior, interior_plan, model_files, scene, web_pane  # noqa: E402
+from . import interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -48,7 +48,7 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            {**scene.HANDLERS, **interior.HANDLERS},
+            {**scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
             dispatch=lambda fn: _queue.submit(fn, timeout=3600),
@@ -182,6 +182,22 @@ class LUMORA_OT_open_interior(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class LUMORA_OT_open_ai(bpy.types.Operator):
+    bl_idname = "lumora.open_ai"
+    bl_label = "Modificar con IA"
+    bl_description = "Propone cambios para los objetos seleccionados y permite revisarlos antes de aplicar"
+
+    def execute(self, context):
+        try:
+            base, fragment = start_link().panel_url().split("#", 1)
+            location = _open_web(context, base + "?view=ai#" + fragment, "Lumora · IA", False)
+        except Exception as exc:
+            self.report({"ERROR"}, f"No se pudo abrir la edición con IA: {getattr(exc, 'code', exc)}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, location)
+        return {"FINISHED"}
+
+
 class LUMORA_OT_toggle_panel(bpy.types.Operator):
     bl_idname = "lumora.toggle_panel"
     bl_label = "Ocultar / mostrar panel"
@@ -271,6 +287,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
                 col.label(text="Panel integrado no instalado", icon="INFO")
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
+        col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
         if _server is not None:
             col.label(text=f"Vínculo activo · puerto {_server.port}", icon="LINKED")
             col.operator(LUMORA_OT_copy_code.bl_idname, icon="COPYDOWN")
@@ -293,6 +310,8 @@ classes = (
     LUMORA_Preferences,
     LUMORA_OT_open,
     LUMORA_OT_open_interior,
+    LUMORA_OT_open_ai,
+    scene_edit.LUMORA_OT_apply_ai_edits,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,

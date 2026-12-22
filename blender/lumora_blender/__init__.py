@@ -3,10 +3,10 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 3, 1),
+    "version": (0, 5, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
-    "description": "Vincula Blender con LumoraNet: cuantifica, crea IFC con Bonsai/IfcOpenShell, guarda modelos en Archivos y renderiza Interiorismo.",
+    "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
     "category": "Import-Export",
 }
 
@@ -83,7 +83,7 @@ def _pane_tick():
         return None
     try:
         prefs = _prefs()
-        if _pane.update(bpy.context.window_manager.windows, prefs.panel_width if prefs else 55):
+        if _pane.update(bpy.context.window_manager.windows, prefs.panel_width if prefs else web_pane.DEFAULT_WIDTH):
             return 0.1
     except (AttributeError, OSError, ReferenceError):
         pass
@@ -131,9 +131,9 @@ class LUMORA_Preferences(bpy.types.AddonPreferences):
         name="Ancho del panel en la vista 3D",
         description="Porcentaje de la vista 3D que ocupa el panel integrado",
         subtype="PERCENTAGE",
-        min=35,
+        min=30,
         max=80,
-        default=55,
+        default=web_pane.DEFAULT_WIDTH,
     )
 
     def draw(self, context):
@@ -182,6 +182,26 @@ class LUMORA_OT_open_interior(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class LUMORA_OT_toggle_panel(bpy.types.Operator):
+    bl_idname = "lumora.toggle_panel"
+    bl_label = "Ocultar / mostrar panel"
+    bl_description = "Alterna el panel integrado y conserva la página que está abierta"
+
+    @classmethod
+    def poll(cls, context):
+        return (_pane is not None and context.window is not None and context.area is not None
+                and _pane.process.poll() is None and _pane.owns(context))
+
+    def execute(self, context):
+        try:
+            _pane.send(action="toggle")
+        except OSError:
+            _close_pane()
+            self.report({"WARNING"}, "El panel se cerró. Puedes abrirlo de nuevo.")
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 class LUMORA_OT_copy_code(bpy.types.Operator):
     bl_idname = "lumora.copy_code"
     bl_label = "Copiar código"
@@ -218,7 +238,7 @@ class LUMORA_OT_export_ifc(bpy.types.Operator, ExportHelper):
         except Exception as exc:
             code = getattr(exc, "code", str(exc))
             msg = {
-                "IFC_UNAVAILABLE": "Instala Bonsai (o IfcOpenShell) para crear IFC.",
+                "IFC_INVALID_GEOMETRY": "El IFC contiene coordenadas inválidas. Revisa las mallas de la escena.",
                 "NO_ELEMENTS": "La escena no tiene mallas visibles.",
             }.get(code, code)
             self.report({"ERROR"}, msg)
@@ -241,6 +261,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
         if web_pane.executable():
             col.operator(LUMORA_OT_open.bl_idname, text="Lumora en Blender", icon="WINDOW")
             col.operator(LUMORA_OT_open_interior.bl_idname, text="Interiorismo en Blender", icon="SHADING_RENDERED")
+            if LUMORA_OT_toggle_panel.poll(context):
+                col.operator(LUMORA_OT_toggle_panel.bl_idname, icon="HIDE_OFF")
             browser = col.row(align=True)
             browser.operator(LUMORA_OT_open.bl_idname, text="Lumora ↗", icon="URL").external = True
             browser.operator(LUMORA_OT_open_interior.bl_idname, text="Interiorismo ↗").external = True
@@ -271,6 +293,7 @@ classes = (
     LUMORA_Preferences,
     LUMORA_OT_open,
     LUMORA_OT_open_interior,
+    LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
     LUMORA_OT_export_ifc,

@@ -170,7 +170,10 @@ def build_ifc(scene: Dict[str, Any]):
 
     f = api.project.create_file(version="IFC4")
     project = api.root.create_entity(f, ifc_class="IfcProject", name=scene.get("project") or "Proyecto Lumora")
-    api.unit.assign_unit(f)
+    api.unit.assign_unit(f, units=[
+        api.unit.add_si_unit(f, unit_type=unit)
+        for unit in ("LENGTHUNIT", "AREAUNIT", "VOLUMEUNIT")
+    ])
     model = api.context.add_context(f, context_type="Model")
     body = api.context.add_context(
         f, context_type="Model", context_identifier="Body", target_view="MODEL_VIEW", parent=model

@@ -1,21 +1,23 @@
 # Lumora para Blender (con Bonsai)
 
-Complemento de Blender que vincula la escena con el panel de LumoraNet y crea **IFC 4** con Python, usando IfcOpenShell y Bonsai.
+Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y **GLB**.
 
 ## Instalación
 
 1. Para el panel integrado, descarga `lumora_blender_windows_x64.zip` de una ejecución exitosa en [GitHub Actions](https://github.com/felipet73/LumoraTools/actions/workflows/ci.yml). Puedes seleccionar ese archivo directamente en Blender. Si tienes una descarga anterior llamada `lumora-blender-windows-x64.zip`, extrae ese archivo para obtener el instalador con guiones bajos. Requiere Windows x64 y [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 2. En Blender, abre **Editar › Preferencias › Complementos › Instalar desde disco** y selecciona el ZIP.
    - En Blender 4.2 o posterior se instala como extensión; en 3.6–4.1, como complemento clásico.
-3. Para crear IFC instala también [Bonsai](https://extensions.blender.org/add-ons/bonsai/), que trae IfcOpenShell. Otra opción es instalar `ifcopenshell` en el Python de Blender.
+3. Para abrir proyectos IFC en Blender, instala [Bonsai](https://extensions.blender.org/add-ons/bonsai/). El complemento puede exportar la geometría IFC 4 de una escena sin instalar dependencias adicionales.
 4. Opcional: en las preferencias del complemento escribe la dirección de LumoraNet. Si la dejas vacía, usa `LUMORA_WEB_URL` o el servidor local de desarrollo.
 
 ## Uso
 
 - En la vista 3D pulsa **N › Lumora › Lumora en Blender** o **Interiorismo en Blender**. Puedes iniciar sesión dentro del panel y seguir trabajando en la escena al lado.
-- El panel sigue el tamaño de la vista 3D. Puedes ajustar su ancho en las preferencias y cerrarlo desde su barra superior. Al cambiar de espacio de trabajo se oculta y reaparece al volver a la vista original.
+- Arrastra el título del panel para moverlo dentro de la vista 3D. **Ocultar** lo reduce a una pestaña **Mostrar Lumora** y conserva la página. También puedes usar **Ocultar / mostrar panel** en la pestaña Lumora de Blender.
+- Ajusta su ancho en las preferencias o usa **Cerrar** para cerrar el visor. Al cambiar de espacio de trabajo, el panel se oculta y recupera su posición al volver.
 - Los botones con **↗** abren las mismas herramientas en tu navegador. El ZIP estándar `lumora_blender.zip` utiliza el navegador del sistema, también en macOS y Linux.
 - **Crear IFC** guarda un IFC en disco sin pasar por Lumora.
+- En el panel, abre **Familias**, busca un elemento de la biblioteca de Interiorismo y pulsa **Insertar en el cursor 3D**. Los elementos se añaden a la colección **Familias Lumora**.
 
 ## Compilar el complemento
 

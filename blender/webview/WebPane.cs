@@ -8,11 +8,37 @@ namespace Lumora.Blender.WebView;
 
 internal sealed class WebPane : Panel
 {
+    private sealed class DragLabel : Label
+    {
+        protected override void WndProc(ref Message message)
+        {
+            // Treat the title as a client input surface, even when Windows
+            // would pass pointer events through a static label.
+            const int hitTest = 0x0084, mouseMove = 0x0200, leftDown = 0x0201, leftUp = 0x0202;
+            if (message.Msg == hitTest)
+            {
+                message.Result = 1; // HTCLIENT
+                return;
+            }
+            if (message.Msg is leftDown or leftUp || (message.Msg == mouseMove && Capture))
+            {
+                long coordinates = message.LParam.ToInt64();
+                var args = new MouseEventArgs(MouseButtons.Left, 1,
+                    unchecked((short)coordinates), unchecked((short)(coordinates >> 16)), 0);
+                if (message.Msg == leftDown) OnMouseDown(args);
+                else if (message.Msg == leftUp) OnMouseUp(args);
+                else OnMouseMove(args);
+                return;
+            }
+            base.WndProc(ref message);
+        }
+    }
+
     private static readonly Color Surface = Color.FromArgb(35, 41, 49);
     private static readonly Color Ink = Color.FromArgb(235, 241, 248);
     private readonly nint parent;
     private readonly Panel header = new() { Dock = DockStyle.Top, BackColor = Surface };
-    private readonly Label heading = new()
+    private readonly DragLabel heading = new()
     {
         Text = "⠿  Lumora", ForeColor = Ink, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
         AutoEllipsis = true, Cursor = Cursors.SizeAll

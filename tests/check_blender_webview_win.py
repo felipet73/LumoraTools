@@ -125,7 +125,10 @@ def verify(binary: Path):
                 header = find_control("⠿  Lumora")
                 assert user.PostMessageW(header, 0x0201, 1, (8 << 16) | 12)  # WM_LBUTTONDOWN
                 assert user.PostMessageW(header, 0x0200, 1, (75 << 16) | ((12 - 138) & 0xFFFF))  # WM_MOUSEMOVE
-                wait_for(lambda: child_rect()[0] < initial[0] - 80 and child_rect()[1] > initial[1] + 30, "arrastrar el panel")
+                try:
+                    wait_for(lambda: child_rect()[0] < initial[0] - 80 and child_rect()[1] > initial[1] + 30, "arrastrar el panel")
+                except TimeoutError as error:
+                    raise TimeoutError(f"{error}: {initial} → {child_rect()}") from error
                 assert user.PostMessageW(header, 0x0202, 0, (8 << 16) | 12)  # WM_LBUTTONUP
                 moved = child_rect()
 

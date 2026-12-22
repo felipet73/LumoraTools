@@ -97,12 +97,16 @@ internal sealed class WebPane : Panel
         };
         heading.MouseMove += (_, e) =>
         {
-            if (drag is not { } start) return;
+            if (e.Button != MouseButtons.Left || drag is not { } start) return;
             var mouse = heading.PointToScreen(e.Location);
             preferredPosition = new Point(start.Origin.X + mouse.X - start.Mouse.X, start.Origin.Y + mouse.Y - start.Mouse.Y);
             Place();
         };
-        heading.MouseUp += (_, _) => heading.Capture = false;
+        heading.MouseUp += (_, _) =>
+        {
+            drag = null;
+            heading.Capture = false;
+        };
         heading.MouseCaptureChanged += (_, _) => { if (!heading.Capture) drag = null; };
     }
 

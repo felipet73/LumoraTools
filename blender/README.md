@@ -13,7 +13,8 @@ Complemento de Blender que vincula la escena con el panel de LumoraNet y crea **
 ## Uso
 
 - En la vista 3D pulsa **N › Lumora › Lumora en Blender** o **Interiorismo en Blender**. Puedes iniciar sesión dentro del panel y seguir trabajando en la escena al lado.
-- El panel sigue el tamaño de la vista 3D. Puedes ajustar su ancho en las preferencias y cerrarlo desde su barra superior. Al cambiar de espacio de trabajo se oculta y reaparece al volver a la vista original.
+- Arrastra el título del panel para moverlo dentro de la vista 3D. **Ocultar** lo reduce a una pestaña **Mostrar Lumora** y conserva la página. También puedes usar **Ocultar / mostrar panel** en la pestaña Lumora de Blender.
+- Ajusta su ancho en las preferencias o usa **Cerrar** para cerrar el visor. Al cambiar de espacio de trabajo, el panel se oculta y recupera su posición al volver.
 - Los botones con **↗** abren las mismas herramientas en tu navegador. El ZIP estándar `lumora_blender.zip` utiliza el navegador del sistema, también en macOS y Linux.
 - **Crear IFC** guarda un IFC en disco sin pasar por Lumora.
 

@@ -11,7 +11,18 @@ internal sealed class WebPane : Panel
     private static readonly Color Surface = Color.FromArgb(35, 41, 49);
     private static readonly Color Ink = Color.FromArgb(235, 241, 248);
     private readonly nint parent;
-    private readonly ToolStripLabel heading = new("Lumora");
+    private readonly Panel header = new() { Dock = DockStyle.Top, BackColor = Surface };
+    private readonly Label heading = new()
+    {
+        Text = "⠿  Lumora", ForeColor = Ink, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+        AutoEllipsis = true, Cursor = Cursors.SizeAll
+    };
+    private readonly FlowLayoutPanel actions = new()
+    {
+        Dock = DockStyle.Right, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false
+    };
+    private readonly Button restore;
+    private readonly ToolTip tooltips = new();
     private readonly Panel viewport = new() { Dock = DockStyle.Fill };
     private readonly Label status = new()
     {
@@ -23,6 +34,12 @@ internal sealed class WebPane : Panel
     private Uri? address;
     private bool initializing;
     private bool shown;
+    private bool minimized;
+    private Rectangle available;
+    private Rectangle displayed;
+    private int widthPercent = 42;
+    private Point? preferredPosition;
+    private (Point Mouse, Point Origin)? drag;
 
     public event Action? CloseRequested;
 
@@ -30,23 +47,56 @@ internal sealed class WebPane : Panel
     {
         this.parent = parent;
         BackColor = Surface;
-        var toolbar = new ToolStrip
-        {
-            GripStyle = ToolStripGripStyle.Hidden,
-            Dock = DockStyle.Top,
-            BackColor = Surface,
-            ForeColor = Ink,
-            Padding = new Padding(6, 3, 6, 3)
-        };
-        var reload = new ToolStripButton("Recargar", null, (_, _) => Reload());
-        var close = new ToolStripButton("Cerrar panel", null, (_, _) => CloseRequested?.Invoke())
-        {
-            Alignment = ToolStripItemAlignment.Right
-        };
-        toolbar.Items.AddRange([heading, new ToolStripSeparator(), reload, close]);
+        restore = HeaderButton("Mostrar Lumora", (_, _) => SetMinimized(false));
+        restore.Dock = DockStyle.Fill;
+        var reload = HeaderButton("Recargar", (_, _) => Reload());
+        var hide = HeaderButton("Ocultar", (_, _) => SetMinimized(true));
+        var close = HeaderButton("Cerrar", (_, _) => CloseRequested?.Invoke());
+        actions.Controls.AddRange([reload, hide, close]);
+        header.Controls.Add(heading);
+        header.Controls.Add(actions);
+        header.Controls.Add(restore);
         viewport.Controls.Add(status);
         Controls.Add(viewport);
-        Controls.Add(toolbar);
+        Controls.Add(header);
+        tooltips.SetToolTip(heading, "Arrastra la barra para mover el panel");
+        tooltips.SetToolTip(hide, "Reduce Lumora a una pestaña y conserva la página");
+
+        heading.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            drag = (heading.PointToScreen(e.Location), new Point(displayed.X - available.X, displayed.Y - available.Y));
+            heading.Capture = true;
+        };
+        heading.MouseMove += (_, e) =>
+        {
+            if (drag is not { } start) return;
+            var mouse = heading.PointToScreen(e.Location);
+            preferredPosition = new Point(start.Origin.X + mouse.X - start.Mouse.X, start.Origin.Y + mouse.Y - start.Mouse.Y);
+            Place();
+        };
+        heading.MouseUp += (_, _) => heading.Capture = false;
+        heading.MouseCaptureChanged += (_, _) => { if (!heading.Capture) drag = null; };
+    }
+
+    private static Button HeaderButton(string label, EventHandler click)
+    {
+        var button = new Button
+        {
+            Text = label, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ForeColor = Ink, BackColor = Surface, FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(2, 0, 0, 0), Padding = new Padding(5, 0, 5, 0),
+            UseVisualStyleBackColor = false, Cursor = Cursors.Hand
+        };
+        button.FlatAppearance.BorderSize = 0;
+        button.Click += click;
+        return button;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) tooltips.Dispose();
+        base.Dispose(disposing);
     }
 
     protected override CreateParams CreateParams
@@ -66,27 +116,65 @@ internal sealed class WebPane : Panel
     {
         if (command.Action == "layout")
         {
-            UpdateBounds(command.Bounds);
+            available = command.Bounds is [var x, var y, > 0 and var width, > 0 and var height]
+                ? new Rectangle(x, y, width, height) : Rectangle.Empty;
+            widthPercent = Math.Clamp(command.WidthPercent ?? 42, 30, 80);
+            Place();
         }
+        else if (command.Action == "toggle") SetMinimized(!minimized);
+        else if (command.Action == "show") SetMinimized(false);
         else if (command.Action == "open" && WebAddress(command.Url) is { } url)
         {
             address = url;
-            heading.Text = command.Title ?? "Lumora";
+            heading.Text = "⠿  " + (command.Title ?? "Lumora");
+            SetMinimized(false);
             if (browser?.CoreWebView2 is { } core) core.Navigate(url.AbsoluteUri);
             else _ = Initialize();
         }
     }
 
-    private void UpdateBounds(int[]? bounds)
+    private void SetMinimized(bool value)
+    {
+        minimized = value;
+        Place();
+    }
+
+    private int ScalePixels(int pixels) => (int)Math.Round(pixels * DeviceDpi / 96.0);
+
+    private void Place()
     {
         const uint noActivate = 0x10, noZOrder = 0x04;
-        if (bounds is not [var x, var y, > 0 and var width, > 0 and var height])
+        var region = Rectangle.Inflate(available, -ScalePixels(8), -ScalePixels(8));
+        var tabSize = new Size(ScalePixels(144), ScalePixels(36));
+        if (region.Width < tabSize.Width || region.Height < tabSize.Height)
         {
             if (shown) ShowWindow(Handle, 0);
             shown = false;
             return;
         }
-        SetWindowPos(Handle, 0, x, y, width, height, shown ? noActivate | noZOrder : noActivate);
+
+        var compact = minimized || region.Width < ScalePixels(360) || region.Height < ScalePixels(250);
+        restore.Visible = compact;
+        heading.Visible = actions.Visible = viewport.Visible = !compact;
+        header.Height = tabSize.Height;
+        header.Padding = new Padding(ScalePixels(6), ScalePixels(3), ScalePixels(5), ScalePixels(3));
+        Rectangle target;
+        if (compact)
+        {
+            target = new Rectangle(region.Right - tabSize.Width, region.Bottom - tabSize.Height, tabSize.Width, tabSize.Height);
+        }
+        else
+        {
+            int width = Math.Min(Math.Clamp(region.Width * widthPercent / 100, ScalePixels(360), ScalePixels(630)), region.Width);
+            int height = Math.Min(Math.Clamp(region.Height * 68 / 100, ScalePixels(250), ScalePixels(740)), region.Height);
+            var position = preferredPosition ?? new Point(region.Right - width - available.X, region.Top - available.Y);
+            int left = Math.Clamp(available.X + position.X, region.Left, region.Right - width);
+            int top = Math.Clamp(available.Y + position.Y, region.Top, region.Bottom - height);
+            target = new Rectangle(left, top, width, height);
+        }
+        if (displayed != target || !shown)
+            SetWindowPos(Handle, 0, target.X, target.Y, target.Width, target.Height, shown ? noActivate | noZOrder : noActivate);
+        displayed = target;
         if (!shown) ShowWindow(Handle, 4); // SW_SHOWNOACTIVATE
         shown = true;
     }

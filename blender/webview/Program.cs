@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Lumora.Blender.WebView;
 
-internal sealed record Command(string Action, string? Url, string? Title, int[]? Bounds);
+internal sealed record Command(string Action, string? Url, string? Title, int[]? Bounds, int? WidthPercent);
 
 internal static class Program
 {

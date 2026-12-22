@@ -11,6 +11,8 @@ import platform
 import subprocess
 import sys
 
+DEFAULT_WIDTH = 42
+
 
 def supports_platform():
     return sys.platform == "win32" and platform.machine().upper() in {"AMD64", "X86_64"}
@@ -23,7 +25,7 @@ def executable():
     return path if path.is_file() else None
 
 
-def pane_bounds(window_size, client_size, area, width_percent):
+def viewport_bounds(window_size, client_size, area):
     """Convert the 3D region from Blender's bottom-left origin to Win32 client pixels."""
     width, height = window_size
     client_width, client_height = client_size
@@ -34,11 +36,9 @@ def pane_bounds(window_size, client_size, area, width_percent):
     right = min(client_width, round((x + area_width) * client_width / width))
     top = max(0, round((height - y - area_height) * client_height / height))
     bottom = min(client_height, round((height - y) * client_height / height))
-    viewport_width = right - left
-    if viewport_width < 520 or bottom - top < 220:
+    if right <= left or bottom <= top:
         return None
-    pane_width = min(viewport_width - 140, max(380, round(viewport_width * width_percent / 100)))
-    return [right - pane_width, top, pane_width, bottom - top]
+    return [left, top, right - left, bottom - top]
 
 
 class Win32:
@@ -75,7 +75,7 @@ class WebPane:
         self.window = context.window.as_pointer()
         self.workspace = context.workspace.as_pointer()
         self.area = context.area.as_pointer()
-        self.bounds = None
+        self.layout = None
         self.url = None
         self.process = subprocess.Popen(
             [str(binary), str(self.handle), str(os.getpid())],
@@ -96,9 +96,11 @@ class WebPane:
         self.process.stdin.flush()
 
     def open(self, url, title):
-        if self.url != url:
-            self.send(action="open", url=url, title=title)
-            self.url = url
+        if self.url == url:
+            self.send(action="show")
+            return
+        self.send(action="open", url=url, title=title)
+        self.url = url
 
     def update(self, windows, width_percent):
         if self.process.poll() is not None:
@@ -117,11 +119,12 @@ class WebPane:
                     right = region.x + region.width
                     if sidebar and sidebar.width > 1 and region.x < sidebar.x < right:
                         right = sidebar.x
-                    bounds = pane_bounds((window.width, window.height), self.win32.client_size(self.handle),
-                                         (region.x, region.y, right - region.x, region.height), width_percent)
-        if self.bounds != bounds:
-            self.send(action="layout", bounds=bounds)
-            self.bounds = bounds
+                    bounds = viewport_bounds((window.width, window.height), self.win32.client_size(self.handle),
+                                             (region.x, region.y, right - region.x, region.height))
+        layout = bounds, width_percent
+        if self.layout != layout:
+            self.send(action="layout", bounds=bounds, widthPercent=width_percent)
+            self.layout = layout
         return True
 
     def close(self):

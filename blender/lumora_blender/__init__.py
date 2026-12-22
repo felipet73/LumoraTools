@@ -3,10 +3,10 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 4, 0),
+    "version": (0, 5, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
-    "description": "Vincula Blender con LumoraNet: cuantifica, crea IFC con Bonsai/IfcOpenShell, guarda modelos en Archivos y renderiza Interiorismo.",
+    "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
     "category": "Import-Export",
 }
 
@@ -238,7 +238,7 @@ class LUMORA_OT_export_ifc(bpy.types.Operator, ExportHelper):
         except Exception as exc:
             code = getattr(exc, "code", str(exc))
             msg = {
-                "IFC_UNAVAILABLE": "Instala Bonsai (o IfcOpenShell) para crear IFC.",
+                "IFC_INVALID_GEOMETRY": "El IFC contiene coordenadas inválidas. Revisa las mallas de la escena.",
                 "NO_ELEMENTS": "La escena no tiene mallas visibles.",
             }.get(code, code)
             self.report({"ERROR"}, msg)

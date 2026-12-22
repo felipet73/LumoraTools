@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import bpy
 
-from . import ifc_builder, model_files
+from . import ifc_builder, ifc_step, model_files
 from .link import LinkError
 
 
@@ -54,9 +54,12 @@ def collect(context=None) -> Dict[str, Any]:
         evaluated = obj.evaluated_get(depsgraph)
         mesh = evaluated.to_mesh()
         try:
-            mw = obj.matrix_world
+            mw = evaluated.matrix_world
             vertices = [tuple(c * scale for c in (mw @ v.co)) for v in mesh.vertices]
-            faces = [tuple(p.vertices) for p in mesh.polygons]
+            mesh.calc_loop_triangles()
+            faces = [tuple(triangle.vertices) for triangle in mesh.loop_triangles]
+            if mw.to_3x3().determinant() < 0:
+                faces = [tuple(reversed(face)) for face in faces]
         finally:
             evaluated.to_mesh_clear()
         if not faces:
@@ -136,7 +139,12 @@ def ifc_bytes() -> bytes:
     try:
         f = ifc_builder.build_ifc(data)
     except RuntimeError as exc:
-        raise LinkError(str(exc)) from exc
+        if str(exc) != "IFC_UNAVAILABLE":
+            raise
+        try:
+            return ifc_step.export(data)
+        except ValueError as error:
+            raise LinkError("IFC_INVALID_GEOMETRY") from error
     return f.to_string().encode("utf-8")
 
 
@@ -169,6 +177,8 @@ def export(message: Dict[str, Any]) -> Dict[str, str]:
         mime = "model/gltf-binary"
     else:
         raise LinkError("EXPORT_UNSUPPORTED")
+    if len(data) > model_files.MAX_BYTES:
+        raise LinkError("FILE_TOO_LARGE")
     return {"name": name, "mime": mime, "base64": base64.b64encode(data).decode("ascii")}
 
 
@@ -223,10 +233,59 @@ def import_model(message: Dict[str, Any]) -> Dict[str, str]:
     return {"message": f"{os.path.basename(path)} importado en Blender ({added} objetos)."}
 
 
+def import_family(message: Dict[str, Any]) -> Dict[str, Any]:
+    """Append a GLB from the Interiorismo library at the 3D cursor."""
+    raw = model_files.decode(message.get("base64"))
+    if not raw.startswith(b"glTF"):
+        raise LinkError("INVALID_FILE")
+    name = message.get("name")
+    name = name.strip()[:100] if isinstance(name, str) else ""
+    name = name or "Familia de Lumora"
+    context = bpy.context
+    window = context.window
+    if window is None and context.window_manager.windows:
+        window = context.window_manager.windows[0]
+    override = {"window": window} if window else {}
+    before = set(bpy.data.objects)
+    try:
+        with tempfile.TemporaryDirectory() as tmp, context.temp_override(**override):
+            path = os.path.join(tmp, "familia.glb")
+            with open(path, "wb") as fh:
+                fh.write(raw)
+            if "FINISHED" not in bpy.ops.import_scene.gltf(filepath=path):
+                raise LinkError("INVALID_FILE")
+            added = [obj for obj in bpy.data.objects if obj not in before]
+            if not any(obj.type == "MESH" for obj in added):
+                raise LinkError("NO_ELEMENTS")
+            scene = context.scene
+            collection = scene.collection.children.get("Familias Lumora")
+            if collection is None:
+                collection = bpy.data.collections.new("Familias Lumora")
+                scene.collection.children.link(collection)
+            roots = set(added)
+            for obj in added:
+                collection.objects.link(obj)
+                for other in list(obj.users_collection):
+                    if other != collection:
+                        other.objects.unlink(obj)
+                if obj.parent not in roots:
+                    obj.location += scene.cursor.location
+                    obj.name = name
+                if obj.type == "MESH" and isinstance(message.get("ifcClass"), str):
+                    obj["ifc_class"] = message["ifcClass"][:80]
+            return {"message": f"{name} se añadió en el cursor 3D.", "objects": len(added)}
+    except Exception:
+        for obj in list(bpy.data.objects):
+            if obj not in before:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        raise
+
+
 HANDLERS = {
     "info": info,
     "takeoff": takeoff,
     "export": export,
     "import": import_model,
+    "importFamily": import_family,
     "openUrl": open_url,
 }

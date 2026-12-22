@@ -1,0 +1,144 @@
+"""Self-contained IFC4 tessellated export for Blender without IfcOpenShell."""
+
+from datetime import datetime, timezone
+import math
+from uuid import uuid4
+
+from .ifc_builder import describe, _simple
+
+_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
+
+
+def guid():
+    value = uuid4().int
+    return "'" + "".join(_ALPHABET[(value >> shift) & 63] for shift in range(126, -1, -6)) + "'"
+
+
+def label(value):
+    """Encode STEP strings, including literal quotes and Unicode."""
+    parts = []
+    for char in value[:255]:
+        if char == "'":
+            parts.append("''")
+        elif ord(char) > 0xFFFF:
+            parts.append(f"\\X4\\{ord(char):08X}\\X0\\")
+        elif char == "\\" or not 32 <= ord(char) < 127:
+            parts.append("\\X2\\" + char.encode("utf-16be").hex().upper() + "\\X0\\")
+        else:
+            parts.append(char)
+    return "'" + "".join(parts) + "'"
+
+
+def real(value):
+    if not math.isfinite(value):
+        raise ValueError("IFC_INVALID_GEOMETRY")
+    return repr(float(value)).upper()
+
+
+def aggregate(parts):
+    return "(" + ",".join(parts) + ")"
+
+
+class Step:
+    def __init__(self):
+        self.lines = []
+
+    def add(self, entity, *attributes):
+        ref = "#" + str(len(self.lines) + 1)
+        self.lines.append(f"{ref}={entity.upper()}{aggregate(attributes)};")
+        return ref
+
+    def placement(self, parent="$", center=(0, 0, 0)):
+        point = self.add("IfcCartesianPoint", aggregate(map(real, center)))
+        axes = self.add("IfcAxis2Placement3D", point, "$", "$")
+        return self.add("IfcLocalPlacement", parent, axes)
+
+    def pset(self, element, name, values):
+        properties = []
+        for key, value in values.items():
+            if isinstance(value, bool):
+                typed = "IFCBOOLEAN(" + (".T." if value else ".F.") + ")"
+            elif isinstance(value, int) and -(2**63) <= value < 2**63:
+                typed = f"IFCINTEGER({value})"
+            elif isinstance(value, float) and math.isfinite(value):
+                typed = f"IFCREAL({real(value)})"
+            else:
+                typed = f"IFCLABEL({label(str(value))})"
+            properties.append(self.add("IfcPropertySingleValue", label(key), "$", typed, "$"))
+        if properties:
+            pset = self.add("IfcPropertySet", guid(), "$", label(name), "$", aggregate(properties))
+            self.add("IfcRelDefinesByProperties", guid(), "$", "$", "$", aggregate([element]), pset)
+
+
+def export(scene):
+    items = describe(scene["objects"])
+    step = Step()
+    length = step.add("IfcSIUnit", "*", ".LENGTHUNIT.", "$", ".METRE.")
+    area = step.add("IfcSIUnit", "*", ".AREAUNIT.", "$", ".SQUARE_METRE.")
+    volume = step.add("IfcSIUnit", "*", ".VOLUMEUNIT.", "$", ".CUBIC_METRE.")
+    units = step.add("IfcUnitAssignment", aggregate([length, area, volume]))
+    origin = step.add("IfcCartesianPoint", "(0.,0.,0.)")
+    axes = step.add("IfcAxis2Placement3D", origin, "$", "$")
+    model = step.add("IfcGeometricRepresentationContext", "$", "'Model'", "3", "0.00001", axes, "$")
+    body = step.add("IfcGeometricRepresentationSubContext", "'Body'", "'Model'", "*", "*", "*", "*", model, "$", ".MODEL_VIEW.", "$")
+    project = step.add("IfcProject", guid(), "$", label(scene["project"]), "$", "$", "$", "$", aggregate([model]), units)
+
+    def relate(parent, children, kind="IfcRelAggregates"):
+        step.add(kind, guid(), "$", "$", "$", parent, aggregate(children))
+
+    site_place = step.placement()
+    site = step.add("IfcSite", guid(), "$", label(scene.get("site") or "Terreno"), "$", "$", site_place, "$", "$", ".ELEMENT.", "$", "$", "$", "$", "$")
+    building_place = step.placement(site_place)
+    building = step.add("IfcBuilding", guid(), "$", label(scene.get("building") or "Edificio"), "$", "$", building_place, "$", "$", ".ELEMENT.", "$", "$", "$")
+    relate(project, [site])
+    relate(site, [building])
+    groups = {}
+    for item in items:
+        groups.setdefault(item.get("storey") or "Nivel 0", []).append(item)
+    storeys = []
+    materials = {}
+    for name, objects in sorted(groups.items(), key=lambda group: min(item["min_z"] for item in group[1])):
+        elevation = min(item["min_z"] for item in objects)
+        storey_place = step.placement(building_place, (0, 0, elevation))
+        storey = step.add("IfcBuildingStorey", guid(), "$", label(name), "$", "$", storey_place, "$", "$", ".ELEMENT.", real(elevation))
+        storeys.append(storey)
+        elements = []
+        for item in objects:
+            vertices = item["vertices"]
+            offset = tuple(min(axis) for axis in zip(*vertices))
+            place = step.placement(storey_place, (offset[0], offset[1], offset[2] - elevation))
+            local = (aggregate(real(value - shift) for value, shift in zip(vertex, offset)) for vertex in vertices)
+            points = step.add("IfcCartesianPointList3D", aggregate(local))
+            faces = [
+                step.add("IfcIndexedPolygonalFace", aggregate(str(index + 1) for index in face))
+                for face in item["faces"] if len(face) >= 3
+            ]
+            mesh = step.add("IfcPolygonalFaceSet", points, ".T." if item["closed"] else ".F.", aggregate(faces), "$")
+            shape = step.add("IfcShapeRepresentation", body, "'Body'", "'Tessellation'", aggregate([mesh]))
+            product = step.add("IfcProductDefinitionShape", "$", "$", aggregate([shape]))
+            kind = item["ifc_class"]
+            optional = ["$"] * (6 if kind in ("IfcDoor", "IfcWindow") else 2)
+            element = step.add(kind, guid(), "$", label(item["name"]), "$", "$", place, product, *optional)
+            elements.append(element)
+            if material := item.get("material"):
+                if material not in materials:
+                    materials[material] = step.add("IfcMaterial", label(material), "$", "$")
+                step.add("IfcRelAssociatesMaterial", guid(), "$", "$", "$", aggregate([element]), materials[material])
+            step.pset(element, "Lumora_Origen", {
+                "Programa": "Blender", "NombreOriginal": item["name"], "Coleccion": name, "Cerrado": item["closed"],
+            })
+            step.pset(element, "Lumora_Propiedades", {
+                key: value for key, value in item.get("properties", {}).items() if _simple(value)
+            })
+            measures = [step.add("IfcQuantityArea", "'GrossSurfaceArea'", "$", "$", real(item["area"]), "$")]
+            if item["volume"] is not None:
+                measures.append(step.add("IfcQuantityVolume", "'GrossVolume'", "$", "$", real(item["volume"]), "$"))
+            qto = step.add("IfcElementQuantity", guid(), "$", "'Qto_LumoraCantidades'", "$", "$", aggregate(measures))
+            step.add("IfcRelDefinesByProperties", guid(), "$", "$", "$", aggregate([element]), qto)
+        step.add("IfcRelContainedInSpatialStructure", guid(), "$", "$", "$", aggregate(elements), storey)
+    relate(building, storeys)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    header = ("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\n"
+              f"FILE_NAME({label(scene['project'] + '.ifc')},'{stamp}',(''),(''),'Lumora','Blender','');\n"
+              "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n")
+    return (header + "\n".join(step.lines) + "\nENDSEC;\nEND-ISO-10303-21;\n").encode("ascii")

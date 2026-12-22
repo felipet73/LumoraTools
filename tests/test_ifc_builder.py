@@ -5,13 +5,15 @@ import tempfile
 import unittest
 
 import importlib.util
+import sys
+from types import ModuleType
 
 # ifc_builder.py has no Blender imports; load it without the add-on package (which needs bpy).
-_spec = importlib.util.spec_from_file_location(
-    "ifc_builder", os.path.join(os.path.dirname(__file__), "..", "blender", "lumora_blender", "ifc_builder.py")
-)
-ib = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ib)
+_package = ModuleType("ifc_test_addon")
+_package.__path__ = [os.path.join(os.path.dirname(__file__), "..", "blender", "lumora_blender")]
+sys.modules[_package.__name__] = _package
+ib = importlib.import_module("ifc_test_addon.ifc_builder")
+step = importlib.import_module("ifc_test_addon.ifc_step")
 
 
 def cube(x0, y0, z0, sx, sy, sz):
@@ -95,6 +97,27 @@ except ImportError:  # pragma: no cover
 
 @unittest.skipIf(ifcopenshell is None, "IfcOpenShell is not installed")
 class BuildIfcTest(unittest.TestCase):
+    def test_dependency_free_ifc_preserves_world_geometry_and_properties(self):
+        import ifcopenshell.geom
+        import ifcopenshell.validate
+
+        source = scene()
+        source["project"] = "Edificio Ñ 'Norte'"
+        f = ifcopenshell.file.from_string(step.export(source).decode("ascii"))
+        log = ifcopenshell.validate.json_logger()
+        ifcopenshell.validate.validate(f, log)
+        self.assertEqual(log.statements, [])
+        self.assertEqual(f.by_type("IfcProject")[0].Name, source["project"])
+        column = f.by_type("IfcColumn")[0]
+        self.assertEqual(eu.get_container(column).Elevation, 3.0)
+        self.assertEqual(eu.get_material(column).Name, "Hormigón")
+        self.assertEqual(eu.get_psets(column)["Lumora_Propiedades"]["Resistencia"], "f'c 240")
+        settings = ifcopenshell.geom.settings()
+        settings.set("use-world-coords", True)
+        shape = ifcopenshell.geom.create_shape(settings, column)
+        self.assertAlmostEqual(min(shape.geometry.verts[2::3]), 3.0)
+        self.assertAlmostEqual(max(shape.geometry.verts[2::3]), 5.7)
+
     def test_build_and_reopen(self):
         f = ib.build_ifc(scene())
         self.assertEqual(f.schema, "IFC4")

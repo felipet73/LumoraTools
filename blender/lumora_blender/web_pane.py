@@ -12,8 +12,12 @@ import subprocess
 import sys
 
 
+def supports_platform():
+    return sys.platform == "win32" and platform.machine().upper() in {"AMD64", "X86_64"}
+
+
 def executable():
-    if sys.platform != "win32" or platform.machine().upper() not in {"AMD64", "X86_64"}:
+    if not supports_platform():
         return None
     path = Path(__file__).parent / "webview" / "Lumora.Blender.WebView.exe"
     return path if path.is_file() else None

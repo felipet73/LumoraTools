@@ -4,7 +4,7 @@ Complemento de Blender que vincula la escena con el panel de LumoraNet y crea **
 
 ## Instalación
 
-1. Para el panel integrado, usa `lumora_blender_windows_x64.zip` del artefacto **lumora-blender-windows-x64** de GitHub Actions. Requiere Windows x64 y [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+1. Para el panel integrado, descarga el artefacto **lumora-blender-windows-x64** de una ejecución exitosa en [GitHub Actions](https://github.com/felipet73/LumoraTools/actions/workflows/ci.yml). Extrae el ZIP que descargaste para obtener el instalador `lumora_blender_windows_x64.zip`. Requiere Windows x64 y [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 2. En Blender, abre **Editar › Preferencias › Complementos › Instalar desde disco** y selecciona el ZIP.
    - En Blender 4.2 o posterior se instala como extensión; en 3.6–4.1, como complemento clásico.
 3. Para crear IFC instala también [Bonsai](https://extensions.blender.org/add-ons/bonsai/), que trae IfcOpenShell. Otra opción es instalar `ifcopenshell` en el Python de Blender.
@@ -19,14 +19,15 @@ Complemento de Blender que vincula la escena con el panel de LumoraNet y crea **
 
 ## Compilar el complemento
 
-Desde la raíz del repositorio, con el SDK de .NET 10 y Python:
+En Windows x64, con el SDK de .NET 10 y Python, ejecuta este comando desde la raíz del repositorio.
 
 ```powershell
-dotnet publish blender/webview/Lumora.Blender.WebView.csproj -c Release -r win-x64 --self-contained -o blender/webview/bin/host-win-x64
-python scripts/package.py --blender-webview blender/webview/bin/host-win-x64
+python scripts/package.py
 ```
 
-Para generar solo el ZIP estándar y los paquetes de las demás herramientas, ejecuta `python scripts/package.py`.
+Instala `dist/lumora_blender_windows_x64.zip` para abrir Lumora dentro de Blender. Si falta el SDK o no se puede compilar el panel, el comando indica que generó el ZIP para el navegador del sistema. Puedes obtener el instalador de Windows ya compilado en GitHub Actions.
+
+Usa `python scripts/package.py --standard` para generar el ZIP de Blender que abre el navegador del sistema. Si ya compilaste el host, `--blender-webview <carpeta>` empaqueta esa publicación de Windows x64.
 
 ## Vincular los modelos con Lumora
 

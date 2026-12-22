@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 3, 0),
+    "version": (0, 3, 1),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet: cuantifica, crea IFC con Bonsai/IfcOpenShell, guarda modelos en Archivos y renderiza Interiorismo.",
@@ -141,6 +141,8 @@ class LUMORA_Preferences(bpy.types.AddonPreferences):
         self.layout.label(text="Vacío: usa LUMORA_WEB_URL o el servidor local de desarrollo.")
         if web_pane.executable():
             self.layout.prop(self, "panel_width", slider=True)
+        elif web_pane.supports_platform():
+            self.layout.label(text="Para el panel integrado, instala lumora_blender_windows_x64.zip.", icon="INFO")
         self.layout.prop(self, "allow_scripts")
         self.layout.label(text="Los scripts se revisan en el navegador y aquí se vuelven a validar.")
 
@@ -243,6 +245,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
             browser.operator(LUMORA_OT_open.bl_idname, text="Lumora ↗", icon="URL").external = True
             browser.operator(LUMORA_OT_open_interior.bl_idname, text="Interiorismo ↗").external = True
         else:
+            if web_pane.supports_platform():
+                col.label(text="Panel integrado no instalado", icon="INFO")
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
         if _server is not None:

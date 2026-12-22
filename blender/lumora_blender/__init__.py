@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet: cuantifica, crea IFC con Bonsai/IfcOpenShell, guarda modelos en Archivos y renderiza Interiorismo.",
@@ -14,14 +14,15 @@ import os  # noqa: E402
 import webbrowser  # noqa: E402
 
 import bpy  # noqa: E402
-from bpy.props import BoolProperty, StringProperty  # noqa: E402
+from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import interior, interior_plan, model_files, scene  # noqa: E402
+from . import interior, interior_plan, model_files, scene, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
 _server = None
+_pane = None
 
 
 def _prefs():
@@ -62,11 +63,53 @@ def start_link() -> LinkServer:
 
 def stop_link():
     global _server
+    _close_pane()
     if _server is not None:
         _server.stop()
     _server = None
     if bpy.app.timers.is_registered(_drain):
         bpy.app.timers.unregister(_drain)
+
+
+def _close_pane():
+    global _pane
+    if _pane is not None:
+        _pane.close()
+        _pane = None
+
+
+def _pane_tick():
+    if _pane is None:
+        return None
+    try:
+        prefs = _prefs()
+        if _pane.update(bpy.context.window_manager.windows, prefs.panel_width if prefs else 55):
+            return 0.1
+    except (AttributeError, OSError, ReferenceError):
+        pass
+    _close_pane()
+    return None
+
+
+def _open_web(context, url, title, external):
+    global _pane
+    addon_can_embed = context.window and context.area and context.area.type == "VIEW_3D"
+    binary = web_pane.executable() if not external and addon_can_embed else None
+    if binary is None:
+        if not webbrowser.open(url):
+            raise RuntimeError("No se pudo iniciar el navegador del sistema.")
+        return "Abierto en el navegador"
+    if _pane is None or _pane.process.poll() is not None or not _pane.owns(context):
+        _close_pane()
+        _pane = web_pane.WebPane(binary, context)
+    try:
+        _pane.open(url, title)
+    except OSError:
+        _close_pane()
+        raise RuntimeError("No se pudo iniciar WebView2.") from None
+    if not bpy.app.timers.is_registered(_pane_tick):
+        bpy.app.timers.register(_pane_tick, first_interval=0.0, persistent=True)
+    return "Abierto dentro de Blender"
 
 
 class LUMORA_Preferences(bpy.types.AddonPreferences):
@@ -84,9 +127,20 @@ class LUMORA_Preferences(bpy.types.AddonPreferences):
         default=False,
     )
 
+    panel_width: IntProperty(
+        name="Ancho del panel en la vista 3D",
+        description="Porcentaje de la vista 3D que ocupa el panel integrado",
+        subtype="PERCENTAGE",
+        min=35,
+        max=80,
+        default=55,
+    )
+
     def draw(self, context):
         self.layout.prop(self, "web_url")
         self.layout.label(text="Vacío: usa LUMORA_WEB_URL o el servidor local de desarrollo.")
+        if web_pane.executable():
+            self.layout.prop(self, "panel_width", slider=True)
         self.layout.prop(self, "allow_scripts")
         self.layout.label(text="Los scripts se revisan en el navegador y aquí se vuelven a validar.")
 
@@ -94,16 +148,17 @@ class LUMORA_Preferences(bpy.types.AddonPreferences):
 class LUMORA_OT_open(bpy.types.Operator):
     bl_idname = "lumora.open"
     bl_label = "Abrir Lumora"
-    bl_description = "Abre el panel de LumoraNet en el navegador, vinculado con esta sesión de Blender"
+    bl_description = "Abre LumoraNet vinculado con esta sesión de Blender"
+    external: BoolProperty(default=False, options={"SKIP_SAVE"})
 
     def execute(self, context):
         try:
             server = start_link()
-            webbrowser.open(server.panel_url())
+            location = _open_web(context, server.panel_url(), "Lumora", self.external)
         except Exception as exc:  # shown in the status bar
             self.report({"ERROR"}, f"No se pudo abrir el vínculo: {exc}")
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Lumora vinculado en el puerto {server.port}")
+        self.report({"INFO"}, location)
         return {"FINISHED"}
 
 
@@ -111,15 +166,17 @@ class LUMORA_OT_open_interior(bpy.types.Operator):
     bl_idname = "lumora.open_interior"
     bl_label = "Abrir Interiorismo"
     bl_description = "Abre Interiorismo de LumoraNet vinculado con Blender para renders de producción"
+    external: BoolProperty(default=False, options={"SKIP_SAVE"})
 
     def execute(self, context):
         try:
             server = start_link()
-            webbrowser.open(interior_plan.interior_url(server.web_url, server.port, server.token))
+            url = interior_plan.interior_url(server.web_url, server.port, server.token)
+            location = _open_web(context, url, "Lumora · Interiorismo", self.external)
         except Exception as exc:
             self.report({"ERROR"}, f"No se pudo abrir Interiorismo: {getattr(exc, 'code', exc)}")
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Interiorismo vinculado en el puerto {server.port}")
+        self.report({"INFO"}, location)
         return {"FINISHED"}
 
 
@@ -179,8 +236,15 @@ class LUMORA_PT_panel(bpy.types.Panel):
 
     def draw(self, context):
         col = self.layout.column(align=True)
-        col.operator(LUMORA_OT_open.bl_idname, icon="URL")
-        col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
+        if web_pane.executable():
+            col.operator(LUMORA_OT_open.bl_idname, text="Lumora en Blender", icon="WINDOW")
+            col.operator(LUMORA_OT_open_interior.bl_idname, text="Interiorismo en Blender", icon="SHADING_RENDERED")
+            browser = col.row(align=True)
+            browser.operator(LUMORA_OT_open.bl_idname, text="Lumora ↗", icon="URL").external = True
+            browser.operator(LUMORA_OT_open_interior.bl_idname, text="Interiorismo ↗").external = True
+        else:
+            col.operator(LUMORA_OT_open.bl_idname, icon="URL")
+            col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
         if _server is not None:
             col.label(text=f"Vínculo activo · puerto {_server.port}", icon="LINKED")
             col.operator(LUMORA_OT_copy_code.bl_idname, icon="COPYDOWN")

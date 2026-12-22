@@ -10,7 +10,7 @@ Herramientas que conectan programas de diseño y planificación con **LumoraNet*
 | SketchUp | Panel **dentro** del programa (`UI::HtmlDialog`, Ruby) | [`sketchup/`](sketchup/README.md) | Cuantifica componentes, áreas por material o etiqueta y volúmenes; exporta SKP o IFC (Pro) a Archivos |
 | Civil 3D | Panel **dentro** del programa (paleta WebView2, .NET) | [`civil3d/`](civil3d/README.md) | Lee alineamientos, superficies y corte y relleno; exporta LandXML a Archivos |
 | Navisworks | Panel **dentro** del programa (panel acoplable WebView2, .NET Framework 4.8) | [`navisworks/`](navisworks/README.md) | Agrega modelos de Lumora (IFC de Blender, RVT, DWG) al modelo federado, cuantifica por modelo y categoría y guarda el NWD en Archivos |
-| Blender + Bonsai | **Vínculo** local (complemento Python y navegador) | [`blender/`](blender/README.md) | Crea IFC 4 con IfcOpenShell o Bonsai, cuantifica por clase IFC y exporta GLB; importa modelos de Lumora (IFC, GLB, FBX, OBJ) |
+| Blender + Bonsai | **Vínculo** local, panel integrado con WebView2 en Windows x64 | [`blender/`](blender/README.md) | Abre LumoraNet e Interiorismo, crea IFC 4 con IfcOpenShell o Bonsai, cuantifica por clase IFC y exporta GLB; importa modelos de Lumora (IFC, GLB, FBX, OBJ) |
 | Archicad | **Vínculo** local (API JSON y Tapir) | [`archicad/`](archicad/README.md) | Cuenta elementos por tipo, lee propiedades y publica IFC a Archivos |
 | Primavera P6 | **Conversión** en el panel (XER), sin complemento | [`primavera/`](primavera/README.md) | Importa XER a Gestión de Proyectos y exporta cronogramas de Lumora como XER |
 

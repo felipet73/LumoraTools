@@ -54,6 +54,29 @@ jobs:
       - name: Test the SketchUp bridge
         run: ruby tests/test_sketchup_bridge.rb
 
+  blender-webview:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build the installable Blender extension with WebView2
+        run: |
+          dotnet publish blender/webview/Lumora.Blender.WebView.csproj -c Release -r win-x64 --self-contained -o build/blender-webview
+          python scripts/package.py --blender-webview build/blender-webview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumora-blender-windows-x64
+          path: dist/lumora_blender_windows_x64.zip
+      - name: Verify the packaged web pane is a resizable Windows child
+        run: |
+          Expand-Archive dist/lumora_blender_windows_x64.zip build/smoke
+          python tests/check_blender_webview_win.py build/smoke/lumora_blender/webview/Lumora.Blender.WebView.exe
+
   civil3d:
     runs-on: windows-latest
     steps:

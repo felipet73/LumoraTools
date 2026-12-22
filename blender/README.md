@@ -4,16 +4,29 @@ Complemento de Blender que vincula la escena con el panel de LumoraNet y crea **
 
 ## Instalación
 
-1. Genera el paquete con `python scripts/package.py`, que crea `dist/lumora_blender.zip`.
-2. En Blender, ve a **Editar › Preferencias › Complementos › Instalar desde disco** y elige `lumora_blender.zip`.
+1. Para el panel integrado, usa `lumora_blender_windows_x64.zip` del artefacto **lumora-blender-windows-x64** de GitHub Actions. Requiere Windows x64 y [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+2. En Blender, abre **Editar › Preferencias › Complementos › Instalar desde disco** y selecciona el ZIP.
    - En Blender 4.2 o posterior se instala como extensión; en 3.6–4.1, como complemento clásico.
 3. Para crear IFC instala también [Bonsai](https://extensions.blender.org/add-ons/bonsai/), que trae IfcOpenShell. Otra opción es instalar `ifcopenshell` en el Python de Blender.
 4. Opcional: en las preferencias del complemento escribe la dirección de LumoraNet. Si la dejas vacía, usa `LUMORA_WEB_URL` o el servidor local de desarrollo.
 
 ## Uso
 
-- En la vista 3D pulsa **N › Lumora › Abrir Lumora**. Se abre el navegador con el panel vinculado a esta sesión de Blender.
+- En la vista 3D pulsa **N › Lumora › Lumora en Blender** o **Interiorismo en Blender**. Puedes iniciar sesión dentro del panel y seguir trabajando en la escena al lado.
+- El panel sigue el tamaño de la vista 3D. Puedes ajustar su ancho en las preferencias y cerrarlo desde su barra superior. Al cambiar de espacio de trabajo se oculta y reaparece al volver a la vista original.
+- Los botones con **↗** abren las mismas herramientas en tu navegador. El ZIP estándar `lumora_blender.zip` utiliza el navegador del sistema, también en macOS y Linux.
 - **Crear IFC** guarda un IFC en disco sin pasar por Lumora.
+
+## Compilar el complemento
+
+Desde la raíz del repositorio, con el SDK de .NET 8 y Python:
+
+```powershell
+dotnet publish blender/webview/Lumora.Blender.WebView.csproj -c Release -r win-x64 --self-contained -o build/blender-webview
+python scripts/package.py --blender-webview build/blender-webview
+```
+
+Para generar solo el ZIP estándar y los paquetes de las demás herramientas, ejecuta `python scripts/package.py`.
 
 ## Vincular los modelos con Lumora
 
@@ -52,3 +65,4 @@ El módulo `ifc_builder.py` no depende de Blender y tiene pruebas automáticas (
 - Limita el tamaño de las peticiones: 1 MB en general y lo justo para un modelo de 200 MB en Blender, que recibe modelos para importar.
 - Las acciones se ejecutan en el hilo principal de Blender.
 - Blender nunca recibe credenciales de Lumora: el panel sube los archivos con la sesión del usuario.
+- El panel integrado guarda su sesión en el perfil local de WebView2 en `%LOCALAPPDATA%\Lumora\Blender\WebView2`. El complemento entrega la URL al WebView por una tubería privada, incluida la parte del vínculo que va en el fragmento.

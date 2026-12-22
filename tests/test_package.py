@@ -1,11 +1,15 @@
 """The packages vendor Lumora Link and import without the repository on the path."""
 
 import os
+from contextlib import redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -61,6 +65,26 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(web_pane.pane_bounds((1000, 800), (1000, 800), (0, 20, 530, 700), 80),
                          [140, 80, 390, 700])
         self.assertIsNone(web_pane.pane_bounds((1000, 800), (1000, 800), (0, 20, 400, 700), 55))
+
+    def test_windows_command_packages_the_embedded_pane_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp) / "publish"
+            host.mkdir()
+            for name in ("Lumora.Blender.WebView.exe", "Lumora.Blender.WebView.dll",
+                         "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll", "coreclr.dll"):
+                (host / name).touch()
+            dist = Path(tmp) / "dist"
+            with (patch.object(package, "DIST", dist),
+                  patch.object(package.sys, "platform", "win32"),
+                  patch.object(package.platform, "machine", return_value="AMD64"),
+                  patch.object(package, "publish_webview", return_value=host) as publish,
+                  redirect_stdout(StringIO()) as output):
+                package.main([])
+            publish.assert_called_once()
+            self.assertIn("lumora_blender_windows_x64.zip", output.getvalue())
+            self.assertFalse((dist / "lumora_blender.zip").exists())
+            with zipfile.ZipFile(dist / "lumora_blender_windows_x64.zip") as zf:
+                self.assertIn("lumora_blender/webview/Lumora.Blender.WebView.exe", zf.namelist())
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ sketchup/              Extensión de SketchUp (.rbz)
 civil3d/               Complemento .NET de Civil 3D (núcleo con pruebas + paleta WebView2)
 navisworks/            Complemento .NET Framework de Navisworks (núcleo con pruebas + panel WebView2)
 primavera/             Documentación del intercambio XER (la conversión vive en LumoraFrontEnd)
-scripts/package.py     Genera dist/lumora_blender.zip, dist/lumora_sketchup.rbz, dist/lumora_archicad.zip
+scripts/package.py     Genera los instaladores de Blender, SketchUp y Archicad
 tests/                 Pruebas de Python y Ruby
 ```
 

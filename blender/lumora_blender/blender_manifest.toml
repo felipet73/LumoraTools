@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "lumora_blender"
-version = "0.2.0"
+version = "0.3.0"
 name = "Lumora"
 tagline = "Vincula Blender con LumoraNet y crea IFC con Bonsai"
 maintainer = "Lumora"
@@ -12,4 +12,4 @@ license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
 network = "Abre un vínculo local en 127.0.0.1 para el panel de LumoraNet"
-files = "Escribe archivos IFC y GLB temporales para enviarlos a Lumora"
+files = "Guarda archivos de modelos y el perfil local del panel WebView2"

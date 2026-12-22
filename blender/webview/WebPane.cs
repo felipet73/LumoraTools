@@ -14,13 +14,14 @@ internal sealed class WebPane : Panel
         {
             // Treat the title as a client input surface, even when Windows
             // would pass pointer events through a static label.
-            const int hitTest = 0x0084, mouseMove = 0x0200, leftDown = 0x0201, leftUp = 0x0202;
+            const int hitTest = 0x0084, mouseMove = 0x0200, leftDown = 0x0201, leftUp = 0x0202, leftButton = 0x0001;
             if (message.Msg == hitTest)
             {
                 message.Result = 1; // HTCLIENT
                 return;
             }
-            if (message.Msg is leftDown or leftUp || (message.Msg == mouseMove && Capture))
+            bool dragging = message.Msg == mouseMove && Capture && (message.WParam.ToInt64() & leftButton) != 0;
+            if (message.Msg is leftDown or leftUp || dragging)
             {
                 long coordinates = message.LParam.ToInt64();
                 var args = new MouseEventArgs(MouseButtons.Left, 1,

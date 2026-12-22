@@ -19,11 +19,11 @@ Complemento de Blender que vincula la escena con el panel de LumoraNet y crea **
 
 ## Compilar el complemento
 
-Desde la raíz del repositorio, con el SDK de .NET 8 y Python:
+Desde la raíz del repositorio, con el SDK de .NET 10 y Python:
 
 ```powershell
-dotnet publish blender/webview/Lumora.Blender.WebView.csproj -c Release -r win-x64 --self-contained -o build/blender-webview
-python scripts/package.py --blender-webview build/blender-webview
+dotnet publish blender/webview/Lumora.Blender.WebView.csproj -c Release -r win-x64 --self-contained -o blender/webview/bin/host-win-x64
+python scripts/package.py --blender-webview blender/webview/bin/host-win-x64
 ```
 
 Para generar solo el ZIP estándar y los paquetes de las demás herramientas, ejecuta `python scripts/package.py`.

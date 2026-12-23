@@ -15,7 +15,7 @@ def status():
     # also invalidates an in-flight focus request.
     return {"model": bim_draft.model_key(),
             "document": bim_draft._digest([bim_draft._session, bpy.data.filepath, _uid(bpy.context.scene)]),
-            "busy": bim_compare.active() or bim_restore._current is not None}
+            "importElements": True, "busy": bim_compare.active() or bim_restore._current is not None}
 
 
 def check(document):
@@ -29,17 +29,14 @@ def check(document):
     return state
 
 
-def focus(message):
-    state = check(message.get("document"))
-    keys = message.get("members")
-    if (state["model"] != message.get("model") or not isinstance(keys, list)
+def resolve(keys):
+    if (not isinstance(keys, list)
             or not 1 <= len(keys) <= 400000
             or any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{64}", k) for k in keys)
             or len(set(keys)) != len(keys)):
         raise LinkError("BLEND_GROUP_STALE")
 
     context = bpy.context
-    window, area, region = bim_ai._viewport()
     wanted = set(keys)
     matches = {}
     for obj in context.scene.objects:
@@ -49,6 +46,17 @@ def focus(message):
             # A duplicated identifier must not resolve via collection visibility.
             matches[key] = obj if key not in matches else None
 
+    return matches
+
+
+def focus(message):
+    state = check(message.get("document"))
+    if state["model"] != message.get("model"):
+        raise LinkError("BLEND_GROUP_STALE")
+    keys = message.get("members")
+    matches = resolve(keys)
+    context = bpy.context
+    window, area, region = bim_ai._viewport()
     with context.temp_override(window=window, area=area, region=region):
         allowed = set(context.selectable_objects)
         selected = [obj for obj in matches.values() if obj is not None and obj in allowed
@@ -59,28 +67,32 @@ def focus(message):
                   "blocked": len(matches) - ambiguous - len(selected)}
         if not selected:
             return counts
-        if not context.region_data or not bpy.ops.view3d.view_selected.poll():
-            raise LinkError("BIM_NO_VIEWPORT")
-        old = list(context.selected_objects)
-        active = context.view_layer.objects.active
-        perspective = context.region_data.view_perspective
-        try:
-            if perspective == "CAMERA":
-                context.region_data.view_perspective = "PERSP"
-            for obj in old:
-                obj.select_set(False)
-            for obj in selected:
-                obj.select_set(True)
-            context.view_layer.objects.active = selected[0]
-            if "FINISHED" not in bpy.ops.view3d.view_selected(use_all_regions=False):
-                raise RuntimeError
-        except RuntimeError:
-            for obj in selected:
-                obj.select_set(False)
-            for obj in old:
-                obj.select_set(True)
-            context.view_layer.objects.active = active
-            context.region_data.view_perspective = perspective
-            raise LinkError("BIM_NO_VIEWPORT") from None
-        area.tag_redraw()
+        frame(context, selected)
         return counts
+
+
+def frame(context, selected):
+    if not context.region_data or not bpy.ops.view3d.view_selected.poll():
+        raise LinkError("BIM_NO_VIEWPORT")
+    old = list(context.selected_objects)
+    active = context.view_layer.objects.active
+    perspective = context.region_data.view_perspective
+    try:
+        if perspective == "CAMERA":
+            context.region_data.view_perspective = "PERSP"
+        for obj in old:
+            obj.select_set(False)
+        for obj in selected:
+            obj.select_set(True)
+        context.view_layer.objects.active = selected[0]
+        if "FINISHED" not in bpy.ops.view3d.view_selected(use_all_regions=False):
+            raise RuntimeError
+    except RuntimeError:
+        for obj in selected:
+            obj.select_set(False)
+        for obj in old:
+            obj.select_set(True)
+        context.view_layer.objects.active = active
+        context.region_data.view_perspective = perspective
+        raise LinkError("BIM_NO_VIEWPORT") from None
+    context.area.tag_redraw()

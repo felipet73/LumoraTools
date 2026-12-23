@@ -563,7 +563,7 @@ Abrir la lista o sincronizar grupos privados no genera actividades.
    o restauración antes de confirmar.
 
 El permiso **Usar** es independiente de **Modificar** y **Eliminar**.
-La actividad no comparte el archivo privado de quien creó el grupo.
+Por defecto, la actividad mantiene privado el archivo de quien creó el grupo.
 Lumora comprueba los permisos vigentes y la versión antes de entregar la
 selección a un solo equipo. Si el grupo cambió, vuelve a enviar la solicitud.
 
@@ -575,13 +575,13 @@ restaura geometría ni aplica los cambios de la revisión.
 
 ### Compartir el .blend con texturas (0.33.0)
 
-En **Grupos del proyecto → Compartir grupo**, activa **Compartir .blend con
-texturas**. También puedes adjuntar, sustituir o retirar el archivo de una
+En **Grupos del proyecto → Compartir grupo**, elige **Modelo completo**
+en **Contenido para compartir**. También puedes adjuntar, sustituir o retirar el archivo de una
 copia existente desde **Permisos**.
 
-- **Versión de LumoraCloud** reutiliza la versión de la vista previa si fue
+- **Modelo completo · LumoraCloud** reutiliza la versión de la vista previa si fue
   empaquetada y su informe confirma que está completa.
-- **Empaquetar modelo abierto** crea una copia del documento actual en tus
+- **Modelo completo · Blender** crea una copia del documento actual en tus
   Documentos personales. Puede ser distinta a la versión en vista previa.
   Guarda los cambios de las imágenes y corrige los recursos faltantes o
   externos antes de compartir. El límite del paquete es de 200 MB.
@@ -599,5 +599,40 @@ se interrumpió tras la entrega, envía otra solicitud desde la actividad.
 
 Retirar el permiso impide nuevas descargas. Las copias ya descargadas siguen
 en los equipos de los destinatarios. Para retirar el archivo del grupo,
-desactiva **Compartir .blend con texturas** y guarda los permisos. La copia
+elige **Solo selección** y guarda los permisos. La copia
 de Documentos sigue siendo tuya.
+
+### Importar únicamente las piezas compartidas (0.34.0)
+
+1. En **Grupos del proyecto → Compartir grupo**, abre **Contenido para
+   compartir** y elige **Solo piezas con materiales y texturas**. Para un grupo
+   ya compartido, abre **Permisos** y elige la misma opción.
+2. Marca **Importar piezas** para cada destinatario y confirma. Esto incluye
+   **Usar**. El permiso de importación solo permite obtener la biblioteca de
+   piezas. Si cambias al modelo completo, debes autorizar de nuevo a los
+   destinatarios. **Solo selección** sigue siendo la opción predeterminada.
+3. El destinatario pulsa **Importar en Blender** en la actividad. Con el
+   complemento vinculado al mismo proyecto, abre el modelo de destino en
+   modo Objeto y confirma **Importar y enfocar** antes de cinco minutos.
+   Puede trabajar en un documento sin guardar.
+4. Blender crea una colección **Lumora · nombre del grupo** en la escena
+   activa, selecciona las piezas y las encuadra. Las piezas conservan sus
+   coordenadas de origen. Si hay nombres repetidos, Blender añade un sufijo.
+   Guarda el modelo de destino para conservar la colección.
+
+Se usa el grupo guardado y la geometría del documento abierto en el fotograma
+actual. La vista previa puede corresponder a otra versión. Las mallas, curvas,
+superficies y textos compatibles se copian como mallas estáticas independientes.
+Se incluyen materiales locales, nodos y texturas empaquetables. Quedan fuera
+las escenas, los padres, las colecciones originales, los datos BIM privados
+del objeto, los esqueletos y las animaciones. Revisa los materiales y el
+contenido de las imágenes antes de enviar.
+
+Guarda las imágenes editadas y corrige los archivos que falten. Los objetos
+ausentes o ambiguos, las instancias, los materiales con referencias externas
+o scripts y otros tipos incompatibles impiden crear el paquete. El límite de
+la biblioteca es de 200 MB. La copia de las piezas se guarda en Documentos
+del propietario. Para actualizarla, vuelve a empaquetarla desde **Permisos**.
+Al sustituir la selección del grupo se desvincula la biblioteca anterior.
+Retirar el permiso bloquea las descargas futuras. Las copias ya importadas
+permanecen en los modelos de sus destinatarios.

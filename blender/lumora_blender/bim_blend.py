@@ -51,7 +51,8 @@ def _encoded(path, name, scene, resources=None, preview=None):
 
 class _PackingJob:
     """Only plain values cross to the link thread. Never call bpy there."""
-    def __init__(self, tmp, name, scene, edited, preview):
+    def __init__(self, tmp, name, scene, edited, preview, worker=bim_resources.__file__):
+        self.worker = worker
         self.tmp = tmp
         self.name = name
         self.scene = scene
@@ -67,7 +68,7 @@ class _PackingJob:
             try:
                 subprocess.run(
                     [self.binary, "--background", "--factory-startup", "--disable-autoexec",
-                     "--threads", "2", "--python-exit-code", "1", "--python", bim_resources.__file__,
+                     "--threads", "2", "--python-exit-code", "1", "--python", self.worker,
                      "--", str(root / "source.blend"), str(target), str(manifest)],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     check=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -183,6 +184,9 @@ def handle(message):
     try:
         if operation == "activityStatus":
             return bim_activity.status()
+        if operation == "importElements":
+            from .bim_group_elements import insert
+            return insert(message)
         if operation == "activityFocus":
             return bim_activity.focus(message)
         if operation == "copy":

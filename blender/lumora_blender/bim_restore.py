@@ -248,11 +248,19 @@ class Session:
             self.discard_candidate()
             return {}
         key, indices, state = self.plan
-        if msg["operation"] in ("inspect", "projectGroup", "packGroup"):
+        if msg["operation"] in ("inspect", "projectGroup", "packGroup", "packElements"):
             if not self.preview and msg["operation"] == "inspect":
                 return {"visible": False, "row": None, "colors": False}
             if not isinstance(self.preview, bim_preview_3d.InteractivePreview):
                 raise LinkError(_CHANGED)
+            if msg["operation"] == "packElements":
+                from .bim_group_elements import package
+                if msg.get("version") != self.preview.selection.version:
+                    raise LinkError("BLEND_GROUP_STALE")
+                if "name" in msg and self.groups.project(
+                        dict(msg, action="share"), self.preview.selection)["members"] != msg.get("members"):
+                    raise LinkError("BLEND_GROUP_STALE")
+                return package(msg)
             if msg["operation"] == "packGroup":
                 from .bim_blend import package_group
                 if msg.get("version") != self.preview.selection.version:
@@ -598,7 +606,7 @@ def handle(msg):
             return {"token": _current.token, "supportsParts": True, "interactivePreview": True,
                     "previewEditing": True, "batchPreview": True, "areaPreview": True,
                     "cloudGroups": bool(session.workspace), "projectGroups": bool(session.workspace),
-                    "packGroup": True}
+                    "packGroup": True, "packElements": True}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}
@@ -625,7 +633,7 @@ def handle(msg):
             return result
         if op == "review":
             return _current.review(msg)
-        if op in ("preview", "show", "hide", "navigate", "inspect", "projectGroup", "packGroup", "revise", "promote", "discard"):
+        if op in ("preview", "show", "hide", "navigate", "inspect", "projectGroup", "packGroup", "packElements", "revise", "promote", "discard"):
             return _current.display(msg)
         if op == "apply":
             return _current.apply(msg)

@@ -41,7 +41,7 @@ def _document() -> str:
     return os.path.basename(bpy.data.filepath) or "Sin guardar.blend"
 
 
-def collect(context=None) -> Dict[str, Any]:
+def collect(context=None, *, skip_represented=False) -> Dict[str, Any]:
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
@@ -51,6 +51,14 @@ def collect(context=None) -> Dict[str, Any]:
     objects: List[Dict[str, Any]] = []
     for obj in scene.objects:
         if obj.type != "MESH" or not obj.visible_get():
+            continue
+        entity = None
+        if tool is not None:
+            try:
+                entity = tool.Ifc.get_entity(obj)
+            except (AttributeError, RuntimeError, KeyError):
+                pass
+        if skip_represented and entity is not None and getattr(entity, "Representation", None):
             continue
         evaluated = obj.evaluated_get(depsgraph)
         mesh = evaluated.to_mesh()
@@ -68,13 +76,8 @@ def collect(context=None) -> Dict[str, Any]:
         collection = obj.users_collection[0] if obj.users_collection else None
         storey = None if collection is None or collection == scene.collection else collection.name
         explicit = obj.get("ifc_class")
-        if tool is not None:
-            try:
-                entity = tool.Ifc.get_entity(obj)
-                if entity is not None:
-                    explicit = entity.is_a()
-            except Exception:
-                pass
+        if entity is not None:
+            explicit = entity.is_a()
         props = {}
         for key in obj.keys():
             if key.startswith("_") or key in ("ifc_class", "cycles"):
@@ -132,7 +135,19 @@ def takeoff(message: Dict[str, Any]) -> List[Dict[str, Any]]:
 def ifc_bytes() -> bytes:
     """IFC of the active Bonsai project, or a new IFC 4 built from the scene."""
     _, bonsai = _bonsai_file()
-    if bonsai is not None:
+    # A newly created Bonsai project often contains only site/building/storey.
+    # Export the evaluated Blender meshes instead of passing that empty file to APS.
+    if bonsai is not None and any(
+        e.Representation and any(r.Items and r.RepresentationIdentifier in ("Body", "Facetation")
+                                 for r in e.Representation.Representations)
+        for e in bonsai.by_type("IfcElement")
+    ):
+        extra = collect(skip_represented=True)["objects"]
+        if extra:
+            try:
+                bonsai = ifc_builder.merge_bonsai(bonsai, extra)
+            except RuntimeError as exc:
+                raise LinkError("IFC_INVALID_GEOMETRY") from exc
         return bonsai.to_string().encode("utf-8")
     data = collect()
     if not data["objects"]:
@@ -176,7 +191,7 @@ def _glb_bytes(selected: bool = False) -> bytes:
                     for child in added:
                         child.select_set(False)
             else:
-                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True)
+                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True, export_extras=True)
         with open(path, "rb") as fh:
             return fh.read()
 

@@ -202,10 +202,29 @@ def build_ifc(scene: Dict[str, Any]):
         storeys[name] = storey
     api.aggregate.assign_object(f, relating_object=building, products=list(storeys.values()))
 
+    return append_meshes(f, items, body, storeys)
+
+
+def merge_bonsai(source, objects):
+    """Keep original GUIDs, relationships and property sets in a separate export copy."""
+    ifcopenshell = _api()
+    f = ifcopenshell.file.from_string(source.to_string())
+    contexts = [c for c in f.by_type("IfcGeometricRepresentationContext")
+                if c.ContextType == "Model"]
+    body = next((c for c in contexts if c.ContextIdentifier == "Body"), None)
+    storeys = {s.Name: s for s in f.by_type("IfcBuildingStorey")}
+    if not contexts or not storeys:
+        raise RuntimeError("IFC_INVALID_GEOMETRY")
+    return append_meshes(f, describe(objects), body or contexts[0], storeys)
+
+
+def append_meshes(f, items, body, storeys):
+    import numpy as np
+    api = _api().api
     materials: Dict[str, Any] = {}
     for o in items:
         element = api.root.create_entity(f, ifc_class=o["ifc_class"], name=o["name"][:255])
-        storey = storeys[o.get("storey") or "Nivel 0"]
+        storey = storeys.get(o.get("storey") or "Nivel 0") or next(iter(storeys.values()))
         api.spatial.assign_container(f, relating_structure=storey, products=[element])
         verts = o["vertices"]
         # Place the element at its lowest-left corner; the mesh keeps world shape.

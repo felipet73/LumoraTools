@@ -118,7 +118,7 @@ class Session:
         self.token = uuid4().hex
         self.temp = tempfile.TemporaryDirectory(prefix="lumora-elements-")
         self.root = Path(self.temp.name)
-        self.rows = None
+        self.rows = self.groups = None
         self.staged = False
         self.preview = None
         self.interactive = None
@@ -159,6 +159,7 @@ class Session:
         if self.rows is None:
             manifest = json.loads((self.root / "index.json").read_text(encoding="utf-8"))
             self.rows = manifest["rows"]
+            self.groups = SelectionGroups(self.workspace, self.context[-1], self.rows)
             self.marker = manifest["marker"]
         self.plan = None
         matches = _matches(self.rows)
@@ -276,8 +277,7 @@ class Session:
         try:
             if self.interactive:
                 if not self.preview:
-                    groups = SelectionGroups(self.workspace, self.context[-1], self.rows)
-                    self.preview = bim_preview_3d.InteractivePreview(self.root / key, groups)
+                    self.preview = bim_preview_3d.InteractivePreview(self.root / key, self.groups)
                 self.preview.show(msg["side"], msg.get("opacity", .5))
             else:
                 if msg["side"] == "overlay":
@@ -574,7 +574,8 @@ def handle(msg):
             reset()
             _current = session
             return {"token": _current.token, "supportsParts": True, "interactivePreview": True,
-                    "previewEditing": True, "batchPreview": True, "areaPreview": True}
+                    "previewEditing": True, "batchPreview": True, "areaPreview": True,
+                    "cloudGroups": bool(session.workspace)}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}
@@ -588,6 +589,17 @@ def handle(msg):
             return _current.stage(msg)
         if op == "catalog":
             return _current.catalog()
+        if op == "syncGroups":
+            groups = _current.groups
+            if groups is None:
+                raise LinkError(_CHANGED)
+            previous = groups.groups
+            result = groups.sync(msg)
+            preview = _current.preview
+            if previous is not groups.groups and isinstance(preview, bim_preview_3d.InteractivePreview):
+                # Refresh only the group list. Leave the active selection, camera and masks intact.
+                preview.selection._changed()
+            return result
         if op == "review":
             return _current.review(msg)
         if op in ("preview", "show", "hide", "navigate", "inspect", "revise", "promote", "discard"):

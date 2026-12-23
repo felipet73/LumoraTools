@@ -474,11 +474,43 @@ Previsualizar en Blender** para limitar el trabajo a esa propuesta.
   la selección. Para restaurar exclusivamente el grupo, parte de una propuesta
   vacía con **Seleccionar en 3D**.
 
-Los grupos persisten en la configuración local de Blender para la cuenta,
-el contexto, el proyecto, el nombre de archivo y la escena. No se incluyen
-en el archivo .blend ni se sincronizan con LumoraCloud. Entre versiones se
+En 0.29.0 los grupos se guardan solo en la configuración local de Blender.
+Desde 0.30.0 también se sincronizan con LumoraCloud. Entre versiones se
 usa el identificador persistente y el tipo de cada pieza. Si falta el
 identificador en ambas versiones se compara el nombre exacto y el tipo.
 Las identidades ambiguas se excluyen. Conviene revisar las coincidencias
 si se han reutilizado nombres. Se requiere el panel actualizado y el
 complemento 0.29.0 para las nuevas herramientas.
+
+
+### Sincronizar grupos con LumoraCloud (0.30.0)
+
+1. Instala Lumora Blender 0.30.0 y usa el panel actualizado. En el primer
+   equipo abre **Historial de versiones → Restaurar elementos seleccionados**.
+   Los grupos anteriores de ese modelo se sincronizan automáticamente.
+2. Al crear, sustituir o eliminar un grupo, el panel guarda el cambio en el
+   equipo y lo envía a tu espacio privado. En **Grupos de selección** comprueba
+   que aparezca **Sincronizado con LumoraCloud** antes de cambiar de equipo.
+3. En el otro equipo inicia sesión con la misma cuenta, contexto y proyecto.
+   Abre el mismo modelo y escena desde LumoraCloud y entra en la revisión de
+   cualquier versión. En **Seleccionar en 3D → Grupos de selección** elige
+   el grupo y pulsa **Seleccionar grupo** o **Añadir a selección**.
+4. Las piezas ausentes o filtradas siguen guardadas en el grupo. Para
+   sustituir sus miembros por la selección visible utiliza **Actualizar grupo**.
+   La sincronización por sí sola no aplica una restauración.
+
+Durante la revisión se consultan los cambios cada 45 segundos. Puedes usar
+**Sincronizar** para comprobarlos antes. Si falla la conexión, los cambios
+quedan pendientes en el equipo. Se reintentan al recuperar la conexión, cada
+15 segundos durante la revisión y al volver a abrirla en el equipo de origen.
+Las modificaciones de grupos diferentes se combinan. Ante ediciones
+simultáneas del mismo grupo, se conserva la selección remota y se guarda
+la variante local con el sufijo «(copia)». Una edición simultánea con un
+borrado conserva la selección editada.
+
+Se sincronizan el nombre de cada grupo y las claves de identidad de sus
+piezas, con un máximo de 2048 grupos y 400 000 pertenencias por modelo.
+La vista, los trazos y las opciones de restauración permanecen en el equipo.
+Los grupos son independientes del historial. Restaurar una versión anterior
+del .blend no revierte los grupos. Cambiar el nombre del archivo o de la
+escena identifica un modelo diferente.

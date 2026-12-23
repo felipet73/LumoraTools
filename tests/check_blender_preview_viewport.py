@@ -189,9 +189,89 @@ def check_groups():
     print("PASS named Blender selections: persist, reorder, scope, ambiguous IDs, isolate and conflicts")
 
 
+def check_cloud_groups():
+    from uuid import uuid4
+    # Two independent profile directories with the same model, regenerated row IDs
+    # and only a partial set of objects on the second machine.
+    left, right = uuid4().hex, uuid4().hex
+    model = uuid4().hex
+    rows = [dict(name="Wall", uid="id1", type="MESH"), dict(name="Door", uid="id2", type="MESH")]
+    def load(profile, objects=rows):
+        return PreviewSelection(range(len(objects)), [], groups=SelectionGroups(profile, model, objects))
+    def edit(state, action, name="Sala"):
+        state.update({"group": dict(name=name, action=action, version=state.version)})
+    def merge(state, remote):
+        return state.groups.sync(dict(action="merge", **remote))
+    def upload(state, remote, ack=True):
+        result = merge(state, remote)
+        write = result["upload"]
+        assert write["expected"] == remote["revision"]
+        if ack:
+            assert not state.groups.sync(dict(action="ack", revision=write["revision"]))["dirty"]
+        return dict(revision=write["revision"], groups=write["groups"])
+    a, b = load(left), load(right, [dict(rows[1], name="New door")])
+    try:
+        a.update({"selection": "all"})
+        edit(a, "save")
+        # Pre-0.30 on-disk format, imported on first contact.
+        a.groups.path.write_text(json.dumps({"version": 1, "groups": a.groups.groups}))
+        a = load(left)
+        cloud = upload(a, dict(revision=None, groups=[]))
+        assert "Wall" not in json.dumps(cloud) and "id1" not in json.dumps(cloud)
+        assert "upload" not in merge(b, cloud)
+        assert b.report()["groups"] == [dict(name="Sala", total=2, present=1, visible=1)]
+        edit(b, "load")
+        assert b.rows == {0}
+        b = load(right, rows[::-1])
+        edit(b, "load")
+        assert b.rows == {0, 1}
+        # Simultaneous edits to different groups are merged. A lost reply
+        # must not roll back the next offline deletion after reopening.
+        edit(a, "delete")
+        edit(b, "save", "Otra")
+        cloud = upload(b, cloud)
+        cloud = upload(load(left), cloud, ack=False)
+        a = load(left)
+        edit(a, "delete", "Otra")
+        cloud = upload(load(left), cloud)
+        assert not cloud["groups"]
+        assert "upload" not in merge(b, cloud)
+        assert not load(right).groups.groups
+        a = load(left)
+        a.update({"row": 0})
+        edit(a, "save")
+        b.update({"row": 0})
+        edit(b, "save")
+        cloud = upload(a, cloud)
+        result = merge(b, cloud)
+        assert result["conflicts"] == 1
+        assert set(b.groups.groups) == {"Sala", "Sala (copia)"}
+        assert b.groups.groups["Sala"] != b.groups.groups["Sala (copia)"]
+        assert merge(b, cloud)["upload"] == result["upload"]
+        edit(b, "delete", "Sala (copia)")
+        assert b.groups.sync(dict(action="ack", revision=result["upload"]["revision"]))["dirty"]
+        same = dict(unchanged=True, revision=result["upload"]["revision"])
+        cloud = upload(b, same)
+        assert len(cloud["groups"]) == 1
+        assert "upload" not in merge(b, dict(unchanged=True, revision=cloud["revision"]))
+        for invalid in (dict(revision=None, groups=[]), dict(revision=None, groups=[dict(name="X", members=[1])]),
+                        dict(revision="x", groups=[]), dict(unchanged=True, revision="1"*32)):
+            try:
+                merge(b, invalid)
+                assert False
+            except LinkError:
+                pass
+        assert load(right).groups.groups == b.groups.groups
+    finally:
+        for profile in (a, b):
+            profile.groups.path.unlink(missing_ok=True)
+    print("PASS selection groups across profiles and versions, offline changes, lost ACK and competing edits")
+
+
 if __name__ == "__main__":
     assert not bpy.app.background and not bpy.data.filepath and "--factory-startup" in sys.argv
     check_groups()
+    check_cloud_groups()
     polygon = [(0, 0), (10, 0), (10, 4), (4, 4), (4, 10), (0, 10)]
     mask = _inside(polygon, 0, 0, 10, 10)
     assert mask.sum() == 64 and not mask[5, 5] and mask[9, 2] and mask[1, 9]

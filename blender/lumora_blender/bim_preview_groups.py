@@ -6,7 +6,7 @@ from unicodedata import normalize
 
 import bpy
 
-from . import bim_draft
+from . import bim_draft, bim_group_sync
 from .link import LinkError
 
 
@@ -27,6 +27,7 @@ def _key(row):
 class SelectionGroups:
     def __init__(self, workspace, model, rows):
         self.available = False
+        self.synced = None
         self.groups = {}
         self.indices = {}
         if not isinstance(workspace, str) or not 1 <= len(workspace) <= 1024:
@@ -36,7 +37,7 @@ class SelectionGroups:
             if not root:
                 return
             self.path = Path(root) / (bim_draft._digest([workspace, model]) + ".json")
-            self.groups = self._read()
+            self.groups, self.cloud = self._read()
         except (OSError, ValueError, RecursionError):
             return
         self.keys = [_key(row) for row in rows]
@@ -47,13 +48,18 @@ class SelectionGroups:
 
     def _read(self):
         if not self.path.exists():
-            return {}
+            return {}, {}
         if self.path.stat().st_size > bim_draft._MAX_SIZE:
             raise ValueError
         record = json.loads(self.path.read_bytes())
         if not isinstance(record, dict) or record.get("version") != 1:
             raise ValueError
-        groups = record.get("groups")
+        cloud = record.get("cloud", {})
+        bim_group_sync.validate_checkpoint(cloud)
+        return self._validate(record.get("groups")), cloud
+
+    @staticmethod
+    def _validate(groups):
         if not isinstance(groups, dict):
             raise ValueError
         for name, members in groups.items():
@@ -61,7 +67,18 @@ class SelectionGroups:
                     or any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{64}", k) for k in members)
                     or len(members) != len(set(members))):
                 raise ValueError
+        if len({k.casefold() for k in groups}) != len(groups):
+            raise ValueError
         return groups
+
+    def _decode(self, rows):
+        if (not isinstance(rows, list) or len(rows) > 2048 or
+                any(not isinstance(r, dict) or not isinstance(r.get("name"), str) for r in rows)):
+            raise ValueError
+        groups = {row["name"]: row.get("members") for row in rows}
+        if len(groups) != len(rows):
+            raise ValueError
+        return self._validate(groups)
 
     def _resolve(self):
         self.resolved = {name: {self.indices[k] for k in keys if self.indices.get(k) is not None}
@@ -101,12 +118,38 @@ class SelectionGroups:
             if not selection.rows or any(self.indices[self.keys[i]] != i for i in selection.rows):
                 raise LinkError("BLEND_GROUP_STALE")
             groups[name] = [self.keys[i] for i in sorted(selection.rows)]
+        self._store(groups, self.cloud)
+
+    def _store(self, groups, cloud):
         try:
             # Detect edits made in another open Blender session before replacing the file.
-            if self._read() != self.groups:
+            if self._read() != (self.groups, self.cloud):
                 raise LinkError("BLEND_GROUP_CONFLICT")
-            bim_draft._replace(self.path, {"version": 1, "groups": groups})
+            bim_draft._replace(self.path, {"version": 1, "groups": groups, "cloud": cloud})
         except (ValueError, OSError, RecursionError):
             raise LinkError("BLEND_GROUP_IO") from None
-        self.groups = groups
-        self._resolve()
+        self.cloud = cloud
+        if self.groups != groups:
+            self.groups = groups
+            self._resolve()
+
+    def sync(self, message):
+        if not self.available:
+            raise LinkError("BLEND_GROUP_IO")
+        if message.get("action") == "status":
+            return {"revision": self.cloud.get("revision")}
+        # On an idle poll avoid hashing large, already-acknowledged memberships
+        # on Blender's main thread. Group edits always replace the mapping.
+        if (message.get("action") == "merge" and message.get("unchanged") is True
+                and message.get("revision") == self.cloud.get("revision")
+                and self.groups is self.synced and self.cloud.get("revision")):
+            return {}
+        try:
+            groups, cloud, response = bim_group_sync.exchange(
+                self.groups, self.cloud, message, self._decode)
+        except (TypeError, ValueError, KeyError):
+            raise LinkError("BLEND_GROUP_STALE") from None
+        if (groups, cloud) != (self.groups, self.cloud):
+            self._store(groups, cloud)
+        self.synced = None if response.get("dirty") or "upload" in response else self.groups
+        return response

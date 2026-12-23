@@ -324,3 +324,35 @@ El panel verifica la autorización de la copia antes de descargarla y antes de
 aplicar. La selección se procesa localmente. Si la copia cambia, el acceso deja
 de estar disponible o una pieza revisada cambia de identidad, vuelve a cargar
 la lista y revisa la selección.
+
+### Elegir qué recuperar y previsualizar en Blender (0.25.0)
+
+Dentro de **Restaurar elementos seleccionados**, cada pieza existente tiene sus
+propios botones. **Completo** recupera el objeto original, incluidos el nombre,
+la jerarquía y la animación. Al elegir un componente pasas al modo parcial.
+Puedes combinar varios componentes por pieza en el mismo lote.
+
+| Opción | Qué recupera |
+| --- | --- |
+| Geometría | Datos base de la malla o curva. Se mantienen los modificadores actuales. |
+| Posición | Coordenadas X, Y y Z en el espacio global. Conserva rotación y escala. |
+| Propiedades | Propiedades personalizadas del objeto y sus datos, incluidos los campos BIM. |
+| Materiales | Materiales, sombreadores, ranuras y asignación a caras. Mantiene las imágenes y los UV actuales si no eliges Texturas. |
+| Texturas | Imágenes de los nodos, vínculos, opciones de muestreo y mapas UV. Conserva los parámetros del material si no eliges Materiales. |
+
+Si falta el objeto, solo se ofrece la recuperación completa. Para cámaras,
+luces y otros objetos sin malla o curva se ofrecen posición y propiedades.
+Si las ranuras, los nodos de imagen o las caras son incompatibles, el panel
+indica qué opciones combinar. Las imágenes externas deben seguir disponibles.
+
+1. Pulsa **Revisar selección** y después **Previsualizar en Blender**. Un proceso
+   local de Blender lee una copia temporal de la escena, incluidos los cambios de
+   objetos sin guardar. Cycles genera dos imágenes fijas de la selección con el
+   mismo encuadre e iluminación de estudio. No se cambian la cámara ni las luces
+   del archivo abierto.
+2. Alterna **Antes** y **Después**. El panel muestra coordenadas y hasta 30
+   cambios de propiedades por pieza. Puedes ocultar la vista previa desde el
+   panel o la pestaña Lumora de la barra lateral de Blender.
+3. **Editar selección** permite cambiar las opciones. **Cancelar** descarta la
+   vista previa. Solo **Confirmar restauración** aplica los componentes elegidos.
+   La autorización de la versión y el estado local se comprueban de nuevo.

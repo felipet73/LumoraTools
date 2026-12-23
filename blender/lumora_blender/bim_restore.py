@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import bpy
 
-from . import bim_ai, bim_compare, bim_draft, model_files
+from . import bim_ai, bim_compare, bim_draft, bim_preview, bim_restore_parts, model_files
 from .bim_diff_worker import Capture, _persistent_id, _properties
 from .link import LinkError
 from .scene_edit import _uid
@@ -116,6 +116,8 @@ class Session:
         self.root = Path(self.temp.name)
         self.rows = None
         self.staged = False
+        self.preview = None
+        self.parts = {}
         self.plan = None
         self.receipt = None
 
@@ -131,7 +133,14 @@ class Session:
         self.staged = True
         return IndexJob(self.temp)
 
+    def hide(self):
+        if self.preview:
+            self.preview.close()
+            self.preview = None
+        return {}
+
     def catalog(self):
+        self.hide()
         if self.receipt:
             raise LinkError(_CHANGED)
         if self.rows is None:
@@ -145,10 +154,12 @@ class Session:
         return {"rows": [
             {"id": i, "name": row["name"], "type": row["type"],
              "materials": row["materials"], "textures": row["textures"], "external": row["external"],
+             "parts": bim_restore_parts.available(obj.type) if obj else [],
              "target": obj.name if obj else None, "issue": issue, "selected": obj in selected}
             for i, (row, (obj, issue)) in enumerate(zip(self.rows, matches))]}
 
     def review(self, msg):
+        self.hide()
         self.plan = None
         indices = msg.get("ids")
         if (self.receipt or not self.rows or not isinstance(indices, list) or not indices
@@ -160,13 +171,35 @@ class Session:
             obj, issue = matches[i]
             if issue or self.targets[i] != ((_uid(obj), obj.name) if obj else None):
                 raise LinkError(_CHANGED)
+        self.parts = bim_restore_parts.choices(msg, indices, matches)
         key = uuid4().hex
         self.plan = (key, indices, _state(indices, matches))
-        return {"key": key, "replace": sum(bool(matches[i][0]) for i in indices),
+        return {"key": key, "partial": len(self.parts), "replace": sum(bool(matches[i][0]) for i in indices),
                 "recover": sum(not matches[i][0] for i in indices)}
+
+    def display(self, msg):
+        if not self.plan or self.receipt or msg.get("key") != self.plan[0]:
+            raise LinkError(_CHANGED)
+        if msg["operation"] == "hide":
+            return self.hide()
+        key, indices, state = self.plan
+        matches = _matches(self.rows)
+        if _state(indices, matches) != state:
+            self.hide()
+            raise LinkError(_CHANGED)
+        if msg["operation"] == "preview":
+            self.hide()
+            return bim_preview.PreviewJob(self, matches)
+        if msg.get("side") not in ("before", "after"):
+            raise LinkError(_CHANGED)
+        if not self.preview:
+            self.preview = bim_preview.Preview(self.root / key)
+        self.preview.show(msg["side"])
+        return {}
 
     def apply(self, msg):
         global _pending
+        self.hide()
         if not self.plan or msg.get("key") != self.plan[0] or msg.get("confirmed") is not True:
             raise LinkError(_CHANGED)
         if self.receipt:
@@ -203,7 +236,7 @@ def _destination(row):
     return scene.collection
 
 
-def _append(session, indices, matches):
+def _append(session, indices):
     rows, marker = session.rows, session.marker
     names = [rows[i]["name"] for i in indices]
     with bpy.data.libraries.load(str(session.root / "objects.blend"), link=False) as (source, dest):
@@ -253,21 +286,34 @@ def _restore(session, indices, matches):
     remaps, renamed, children = [], [], []
     replacing = {matches[i][0] for i in indices if matches[i][0]}
     try:
-        loaded = _append(session, indices, matches)
+        # Position is recorded in the index, so it does not depend on any
+        # historical parent, material, external library or armature.
+        needed = [i for i in indices if session.parts.get(i) != {"position"}]
+        loaded = _append(session, needed) if needed else {}
         _dependencies(set(bpy.data.user_map()) - before, loaded, session.marker, matches)
+        originals = [loaded[i] for i in session.parts if i in loaded]
+        bim_restore_parts.mix(loaded, matches, session.parts)
+        if originals:
+            bpy.data.batch_remove(ids=originals)
+            bim_restore_parts.discard_unused(before, loaded)
+        partial = {matches[i][0]: loaded[i] for i in session.parts}
+        moving = {matches[i][0] for i, fields in session.parts.items() if "position" in fields}
         for old in replacing:
+            if old in partial and old not in moving:
+                continue
             for child in old.children:
-                if child not in replacing:
+                if child not in replacing or child in partial:
                     if child.parent_type != 'OBJECT' or child.library or child.override_library:
                         raise LinkError("BLEND_ELEMENTS_DEPENDENCY")
                     children.append((child, old.matrix_world.copy(), child.matrix_parent_inverse.copy()))
+        names = {i: matches[i][0].name if i in session.parts else session.rows[i]["name"] for i in indices}
         for i, obj in loaded.items():
             old = matches[i][0]
             if old:
                 renamed.append((old, old.name))
                 old.name = "_lumora_old_" + uuid4().hex
-            obj.name = session.rows[i]["name"]
-            if obj.name != session.rows[i]["name"]:
+            obj.name = names[i]
+            if obj.name != names[i]:
                 raise LinkError(_CHANGED)
         for i, obj in loaded.items():
             old = matches[i][0]
@@ -277,10 +323,7 @@ def _restore(session, indices, matches):
             else:
                 _destination(session.rows[i]).objects.link(obj)
         bpy.context.view_layer.update()
-        # A restored parent's original position must not move unrelated children.
-        for child, world, inverse in children:
-            child.matrix_parent_inverse = child.parent.matrix_world.inverted() @ world @ inverse
-        bpy.context.view_layer.update()
+        bim_restore_parts.positions(loaded, session.parts, session.rows, children, partial)
         if any(obj.name not in bpy.context.scene.objects for obj in loaded.values()):
             raise LinkError(_FAILED)
         for old, obj in remaps:
@@ -302,6 +345,21 @@ def _restore(session, indices, matches):
         raise
     if replacing:
         bpy.data.batch_remove(ids=list(replacing))
+    return loaded
+
+
+class LUMORA_OT_hide_restore_preview(bpy.types.Operator):
+    bl_idname = "lumora.hide_restore_preview"
+    bl_label = "Ocultar vista previa"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(_current and _current.preview)
+
+    def execute(self, context):
+        if _current:
+            _current.hide()
+        return {"FINISHED"}
 
 
 class LUMORA_OT_restore_elements(bpy.types.Operator):
@@ -327,6 +385,8 @@ class LUMORA_OT_restore_elements(bpy.types.Operator):
 @bpy.app.handlers.persistent
 def reset(*_):
     global _current
+    if _current:
+        _current.hide()
     _current = None
 
 
@@ -335,8 +395,10 @@ def handle(msg):
     try:
         op = msg.get("operation")
         if op == "begin":
-            _current = Session(msg)
-            return {"token": _current.token}
+            session = Session(msg)
+            reset()
+            _current = session
+            return {"token": _current.token, "supportsParts": True}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}
@@ -352,6 +414,8 @@ def handle(msg):
             return _current.catalog()
         if op == "review":
             return _current.review(msg)
+        if op in ("preview", "show", "hide"):
+            return _current.display(msg)
         if op == "apply":
             return _current.apply(msg)
         raise LinkError("UNKNOWN_ACTION")

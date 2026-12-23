@@ -9,7 +9,7 @@ import tempfile
 
 import bpy
 
-from . import bim_ai, bim_compare, bim_draft, bim_relink, bim_resources, bim_restore, bim_thumbnail, model_files
+from . import bim_ai, bim_compare, bim_draft, bim_preview, bim_relink, bim_resources, bim_restore, bim_thumbnail, model_files
 from .link import LinkError
 
 
@@ -81,7 +81,7 @@ class _PackingJob:
 
 def finish(value):
     # The HTTP request waits for the worker, leaving the UI timer free.
-    return value.run() if isinstance(value, (_PackingJob, bim_compare._Job, bim_restore.IndexJob)) else value
+    return value.run() if isinstance(value, (_PackingJob, bim_compare._Job, bim_restore.IndexJob, bim_preview.PreviewJob)) else value
 
 
 def _copy(message):

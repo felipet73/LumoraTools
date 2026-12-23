@@ -17,6 +17,9 @@ def index(root):
     if "FINISHED" not in result or scene_name not in bpy.data.scenes:
         raise ValueError("Scene unavailable")
     scene = bpy.data.scenes[scene_name]
+    if scene != bpy.context.scene:
+        bpy.context.window.scene = scene
+    bpy.context.view_layer.update()
     marker = "_lumora_" + uuid4().hex
     rows, materials, images = [], {}, {}
     objects = sorted(scene.objects, key=lambda o: o.name)
@@ -26,6 +29,7 @@ def index(root):
         _, refs, _ = _appearance(obj, materials, images)
         rows.append({
             "name": obj.name, "type": obj.type, "uid": _persistent_id(props),
+            "position": list(obj.matrix_world.translation),
             "linked": bool(obj.library or obj.override_library),
             "collections": [c.name for c in obj.users_collection if c != scene.collection],
             "root": scene.collection in obj.users_collection,

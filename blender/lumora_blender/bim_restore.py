@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import bpy
 
-from . import bim_ai, bim_compare, bim_draft, bim_preview, bim_restore_parts, model_files
+from . import bim_ai, bim_compare, bim_draft, bim_preview, bim_preview_3d, bim_restore_parts, model_files
 from .bim_diff_worker import Capture, _persistent_id, _properties
 from .link import LinkError
 from .scene_edit import _uid
@@ -117,6 +117,7 @@ class Session:
         self.rows = None
         self.staged = False
         self.preview = None
+        self.interactive = None
         self.parts = {}
         self.plan = None
         self.receipt = None
@@ -161,6 +162,7 @@ class Session:
     def review(self, msg):
         self.hide()
         self.plan = None
+        self.interactive = None
         indices = msg.get("ids")
         if (self.receipt or not self.rows or not isinstance(indices, list) or not indices
                 or any(type(i) is not int or not 0 <= i < len(self.rows) for i in indices)
@@ -183,18 +185,39 @@ class Session:
         if msg["operation"] == "hide":
             return self.hide()
         key, indices, state = self.plan
+        if msg["operation"] == "navigate":
+            # Navigation reads only the immutable staged meshes. Rechecking all
+            # live geometry on every slider event would stall the UI thread.
+            if not isinstance(self.preview, bim_preview_3d.InteractivePreview):
+                raise LinkError(_CHANGED)
+            self.preview.show(msg.get("side"), msg.get("opacity", .5), msg.get("action"))
+            return {}
         matches = _matches(self.rows)
         if _state(indices, matches) != state:
             self.hide()
             raise LinkError(_CHANGED)
         if msg["operation"] == "preview":
             self.hide()
-            return bim_preview.PreviewJob(self, matches)
-        if msg.get("side") not in ("before", "after"):
+            if not isinstance(msg.get("interactive", False), bool):
+                raise LinkError(_CHANGED)
+            self.interactive = msg.get("interactive", False)
+            return bim_preview.PreviewJob(self, matches, self.interactive)
+        if msg.get("side") not in ("before", "after", "overlay") or self.interactive is None:
             raise LinkError(_CHANGED)
-        if not self.preview:
-            self.preview = bim_preview.Preview(self.root / key)
-        self.preview.show(msg["side"])
+        try:
+            if self.interactive:
+                if not self.preview:
+                    self.preview = bim_preview_3d.InteractivePreview(self.root / key)
+                self.preview.show(msg["side"], msg.get("opacity", .5))
+            else:
+                if msg["side"] == "overlay":
+                    raise LinkError(_CHANGED)
+                if not self.preview:
+                    self.preview = bim_preview.Preview(self.root / key)
+                self.preview.show(msg["side"])
+        except (RuntimeError, OSError, ValueError, TypeError, AttributeError, KeyError):
+            self.hide()
+            raise LinkError("BLEND_PREVIEW_FAILED") from None
         return {}
 
     def apply(self, msg):
@@ -398,7 +421,7 @@ def handle(msg):
             session = Session(msg)
             reset()
             _current = session
-            return {"token": _current.token, "supportsParts": True}
+            return {"token": _current.token, "supportsParts": True, "interactivePreview": True}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}
@@ -414,7 +437,7 @@ def handle(msg):
             return _current.catalog()
         if op == "review":
             return _current.review(msg)
-        if op in ("preview", "show", "hide"):
+        if op in ("preview", "show", "hide", "navigate"):
             return _current.display(msg)
         if op == "apply":
             return _current.apply(msg)

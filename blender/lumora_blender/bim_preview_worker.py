@@ -116,7 +116,12 @@ def run(folder):
     old = [matches[i][0] for i in indices]
     if any(matches[i][1] for i in indices) or [o.name if o else None for o in old] != job["targets"]:
         raise restore.LinkError("BLEND_ELEMENTS_CHANGED")
-    points = bounds(old)
+    interactive = job.get("interactive", False)
+    if interactive:
+        writer = importlib.import_module(package.name + ".bim_preview_mesh").MeshWriter
+        count = writer(folder, "before").save(old)
+    else:
+        points = bounds(old)
     before = [diff._properties(o) if o else {} for o in old]
     locations = [[round(v, 4) for v in o.matrix_world.translation] if o else None for o in old]
     loaded = restore._restore(session, indices, matches)
@@ -137,6 +142,9 @@ def run(folder):
         if not image.library and not image.packed_files and image.filepath.startswith("//"):
             image.filepath = bpy.path.abspath(image.filepath, start=job["base"])
     result = set(loaded.values())
+    if interactive:
+        count += writer(folder, "after").save(loaded.values())
+        return {"details": details, "proxies": count}
     points += bounds(result)
     studio(folder, "after", result, points)
     scene = open_copy(folder, job["scene"])

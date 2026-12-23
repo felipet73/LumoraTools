@@ -50,13 +50,13 @@ def _area(pointer):
                 return area
 
 
-class _Overlay:
+class Viewport:
+    """Keep native orbit/zoom controls while temporarily hiding the working scene."""
     def __init__(self, area):
         space = area.spaces.active
         self.pointer = space.as_pointer()
+        self.screen = area.id_data
         self.handler = None
-        self.batch = None
-        self.shader = None
         self.settings = {p.identifier: getattr(space, p.identifier) for p in space.bl_rna.properties
                          if p.identifier.startswith("show_object_viewport_") and not p.is_readonly}
         self.settings.update({key: getattr(space, key) for key in
@@ -64,7 +64,59 @@ class _Overlay:
         self.overlays = space.overlay.show_overlays
         self.mode = space.shading.type
         rv = space.region_3d
+        self.lock_rotation = rv.lock_rotation
         self.view = (rv.view_perspective, rv.view_location.copy(), rv.view_rotation.copy(), rv.view_distance)
+
+    def frame(self, area, low, high, phase):
+        space = area.spaces.active
+        region = next(r for r in area.regions if r.type == 'WINDOW')
+        aspect = max(region.width, region.height) / max(1, min(region.width, region.height))
+        distance = max(.15, math.dist(low, high) * max(1.65, .9 * aspect))
+        if not self.handler:
+            self.handler = bpy.types.SpaceView3D.draw_handler_add(self.draw, (), "WINDOW", phase)
+            for key in self.settings:
+                if key.startswith("show_object_viewport_"):
+                    setattr(space, key, False)
+            space.shading.type = 'SOLID'
+            space.lens = 50.
+            space.show_gizmo = space.overlay.show_overlays = False
+            space.lock_camera = space.lock_cursor = False
+            space.region_3d.lock_rotation = False
+            space.region_3d.view_perspective = 'PERSP'
+            space.region_3d.view_rotation = Vector((-1, 1, -.8)).to_track_quat('-Z', 'Y')
+        space.clip_start = max(.001, distance / 10000)
+        space.clip_end = max(100., distance * 30)
+        space.region_3d.view_location = Vector((low + high) / 2)
+        space.region_3d.view_distance = distance
+        area.tag_redraw()
+
+    def close(self):
+        if self.handler:
+            bpy.types.SpaceView3D.draw_handler_remove(self.handler, "WINDOW")
+            self.handler = None
+        # A workspace switch can make the original screen inactive. Restore
+        # that space even if another editor now occupies the area.
+        try:
+            target = next(((area, space) for area in self.screen.areas for space in area.spaces
+                           if space.as_pointer() == self.pointer), None)
+        except ReferenceError:
+            return
+        if target:
+            area, space = target
+            for key, value in self.settings.items():
+                setattr(space, key, value)
+            space.overlay.show_overlays = self.overlays
+            space.shading.type = self.mode
+            rv = space.region_3d
+            rv.lock_rotation = self.lock_rotation
+            rv.view_perspective, rv.view_location, rv.view_rotation, rv.view_distance = self.view
+            area.tag_redraw()
+
+
+class _Overlay(Viewport):
+    def __init__(self, area):
+        super().__init__(area)
+        self.batch = self.shader = None
 
     def draw(self):
         if not self.batch or bpy.context.space_data.as_pointer() != self.pointer:
@@ -87,7 +139,6 @@ class _Overlay:
         area = _area(self.pointer)
         if not area:
             raise LinkError("BIM_NO_VIEWPORT")
-        space = area.spaces.active
         if not rows:
             raise LinkError("BIM_NOT_VISIBLE")
         # Only the selected viewport is changed. No objects, materials, helpers
@@ -105,45 +156,15 @@ class _Overlay:
             colors[offset:offset+n, :3] = block[:, 3:] * _COLORS[row["status"]]
             offset += n
         low, high = pos.min(axis=0), pos.max(axis=0)
-        region = next(r for r in area.regions if r.type == 'WINDOW')
-        aspect = max(region.width, region.height) / max(1, min(region.width, region.height))
-        distance = max(.15, math.dist(low, high) * max(1.65, .9 * aspect))
         if not self.shader:
             shader = "SMOOTH_COLOR" if bpy.app.version >= (4, 0, 0) else "3D_SMOOTH_COLOR"
             self.shader = gpu.shader.from_builtin(shader)
         self.batch = batch_for_shader(self.shader, "TRIS", {"pos": pos, "color": colors})
-        if not self.handler:
-            self.handler = bpy.types.SpaceView3D.draw_handler_add(self.draw, (), "WINDOW", "POST_VIEW")
-            for key in self.settings:
-                if key.startswith("show_object_viewport_"):
-                    setattr(space, key, False)
-            space.shading.type = 'SOLID'
-            space.lens = 50.
-            space.show_gizmo = space.overlay.show_overlays = False
-            space.lock_camera = space.lock_cursor = False
-            space.region_3d.view_perspective = 'PERSP'
-            space.region_3d.view_rotation = Vector((-1, 1, -.8)).to_track_quat('-Z', 'Y')
-        space.clip_start = max(.001, distance / 10000)
-        space.clip_end = max(100., distance * 30)
-        space.region_3d.view_location = Vector((low + high) / 2)
-        space.region_3d.view_distance = distance
-        area.tag_redraw()
+        self.frame(area, low, high, "POST_VIEW")
 
     def close(self):
-        if self.handler:
-            bpy.types.SpaceView3D.draw_handler_remove(self.handler, "WINDOW")
-            self.handler = None
+        super().close()
         self.batch = self.shader = None
-        area = _area(self.pointer)
-        if area:
-            space = area.spaces.active
-            for key, value in self.settings.items():
-                setattr(space, key, value)
-            space.overlay.show_overlays = self.overlays
-            space.shading.type = self.mode
-            rv = space.region_3d
-            rv.view_perspective, rv.view_location, rv.view_rotation, rv.view_distance = self.view
-            area.tag_redraw()
 
 
 class _Comparison:

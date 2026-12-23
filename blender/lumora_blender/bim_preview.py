@@ -10,14 +10,14 @@ from .link import LinkError
 
 
 class PreviewJob:
-    def __init__(self, session, matches):
+    def __init__(self, session, matches, interactive=False):
         self.binary = bpy.app.binary_path
         self.temp = session.temp
         key, indices, _ = session.plan
         self.folder = session.root / key
         self.folder.mkdir(exist_ok=True)
         scene = bpy.context.scene
-        request = {"scene": scene.name, "indices": indices, "base": str(Path(bpy.data.filepath).parent),
+        request = {"interactive": interactive, "scene": scene.name, "indices": indices, "base": str(Path(bpy.data.filepath).parent),
                    "parts": {i: sorted(parts) for i, parts in session.parts.items()},
                    "targets": [matches[i][0].name if matches[i][0] else None for i in indices]}
         (self.folder / "request.json").write_text(json.dumps(request), encoding="utf-8")

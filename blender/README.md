@@ -325,7 +325,7 @@ aplicar. La selección se procesa localmente. Si la copia cambia, el acceso deja
 de estar disponible o una pieza revisada cambia de identidad, vuelve a cargar
 la lista y revisa la selección.
 
-### Elegir qué recuperar y previsualizar en Blender (0.25.0)
+### Elegir qué recuperar y previsualizar en Blender (0.26.0)
 
 Dentro de **Restaurar elementos seleccionados**, cada pieza existente tiene sus
 propios botones. **Completo** recupera el objeto original, incluidos el nombre,
@@ -345,14 +345,29 @@ luces y otros objetos sin malla o curva se ofrecen posición y propiedades.
 Si las ranuras, los nodos de imagen o las caras son incompatibles, el panel
 indica qué opciones combinar. Las imágenes externas deben seguir disponibles.
 
-1. Pulsa **Revisar selección** y después **Previsualizar en Blender**. Un proceso
-   local de Blender lee una copia temporal de la escena, incluidos los cambios de
-   objetos sin guardar. Cycles genera dos imágenes fijas de la selección con el
-   mismo encuadre e iluminación de estudio. No se cambian la cámara ni las luces
-   del archivo abierto.
-2. Alterna **Antes** y **Después**. El panel muestra coordenadas y hasta 30
-   cambios de propiedades por pieza. Puedes ocultar la vista previa desde el
-   panel o la pestaña Lumora de la barra lateral de Blender.
-3. **Editar selección** permite cambiar las opciones. **Cancelar** descarta la
-   vista previa. Solo **Confirmar restauración** aplica los componentes elegidos.
+1. Pulsa **Revisar selección** y después **Previsualizar en Blender**. Blender
+   evalúa en una copia temporal los objetos elegidos y sus cambios sin guardar.
+   La vista 3D se abre en **Después**. No se insertan objetos en la escena.
+2. Arrastra con el botón central para girar, usa la rueda para el zoom y
+   Mayús + botón central para desplazar la vista. El panel también permite
+   girar en pasos de 15°, acercar, alejar y **Encuadrar** ambas versiones.
+3. Alterna **Antes**, **Superponer** y **Después** sin perder el ángulo.
+   En **Superponer**, ajusta **Opacidad de Después** con el deslizador o las
+   flechas del teclado. 0 % muestra el estado actual y 100 % la restauración
+   propuesta. Cada versión tiene su propia profundidad para evitar parpadeos
+   en caras coincidentes. La navegación y la mezcla se calculan localmente.
+4. **Ocultar vista previa** restaura la vista original. También puedes cerrarla
+   en la pestaña Lumora de Blender. El panel muestra coordenadas y hasta 30
+   cambios de propiedades por pieza. **Editar selección** permite cambiar
+   componentes y **Cancelar** descarta la propuesta.
+5. Solo **Confirmar restauración** aplica los componentes elegidos.
    La autorización de la versión y el estado local se comprueban de nuevo.
+
+El visor interactivo usa iluminación simplificada y aproxima los materiales
+con el color base, la rugosidad y las imágenes conectadas directamente al
+color base de Principled BSDF. Cada versión admite hasta 1,5 millones de
+triángulos y 4 megapíxeles de muestras de textura, con un máximo de 1024 px
+por lado. Se indican las piezas que requieren cajas por el límite o su tipo.
+**Render Cycles** genera dos imágenes fijas con luz de estudio para revisar
+acabados complejos. **Volver a 3D** permite seguir explorando. Con el
+complemento 0.25.0 solo está disponible la vista fija.

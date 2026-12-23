@@ -40,7 +40,7 @@ def check(folder):
         token = bim_restore.handle({"operation":"begin", "model":bim_draft.model_key(),"file":first[0]})
         def call(op, **data):
             return bim_restore.handle({**token,"operation":op,**data})
-        assert token["supportsParts"]
+        assert token["supportsParts"] and token["interactivePreview"]
         bim_blend.finish(call("stage", base64=first[1]))
         ids = {r["name"]:r["id"] for r in call("catalog")["rows"]}
         return token, call, ids
@@ -57,7 +57,30 @@ def check(folder):
                                            "parts":{str(deleted):["materials"]}})
     plan = call("review", ids=selected, parts=parts)
     assert plan["partial"] == 5
+    for op, data in [("navigate", {"key":"stale"}), ("navigate", {"side":"overlay"}),
+                     ("show", {"side":"overlay"}), ("preview", {"interactive":"false"})]:
+        check_error("BLEND_ELEMENTS_CHANGED", {**token, "operation":op, "key":plan["key"], **data})
+    # Invalid camera requests are rejected before touching GPU state.
+    view = object.__new__(bim_restore.bim_preview_3d.InteractivePreview)
+    for value, action in [(-.1,None), (1.01,None), (True,None), (float("nan"),None), (.5,"apply")]:
+        try:
+            view.show("overlay", value, action)
+            raise AssertionError("invalid navigation accepted")
+        except bim_restore.LinkError as e:
+            assert e.code == "BLEND_ELEMENTS_CHANGED"
     original = bpy.data.filepath, bpy.data.is_dirty, set(bpy.data.user_map())
+    job = call("preview", key=plan["key"], interactive=True)
+    try:
+        interactive = bim_blend.finish(job)
+    except Exception:
+        print((job.folder / "render.log").read_text()[-1800:])
+        raise
+    assert interactive["proxies"] == 0
+    for side in ("before", "after"):
+        assert (job.folder / (side+".bin")).stat().st_size == 5*36*48
+        assert json.loads((job.folder / (side+".json")).read_text())["batches"]
+    assert (job.folder/"before.bin").read_bytes() != (job.folder/"after.bin").read_bytes()
+    print("PASS evaluated before and after triangles for the interactive viewport")
     job = call("preview", key=plan["key"])
     try:
         rendered = bim_blend.finish(job)

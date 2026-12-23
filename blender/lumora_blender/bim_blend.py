@@ -9,7 +9,7 @@ import tempfile
 
 import bpy
 
-from . import bim_ai, bim_draft, bim_relink, bim_resources, bim_thumbnail, model_files
+from . import bim_ai, bim_compare, bim_draft, bim_relink, bim_resources, bim_thumbnail, model_files
 from .link import LinkError
 
 
@@ -81,7 +81,7 @@ class _PackingJob:
 
 def finish(value):
     # The HTTP request waits for the worker, leaving the UI timer free.
-    return value.run() if isinstance(value, _PackingJob) else value
+    return value.run() if isinstance(value, (_PackingJob, bim_compare._Job)) else value
 
 
 def _copy(message):
@@ -183,4 +183,4 @@ def handle(message):
         raise LinkError("BLEND_COPY_FAILED" if operation == "copy" else "BLEND_OPEN_FAILED") from None
 
 
-HANDLERS = {"bimReviewBlend": handle}
+HANDLERS = {"bimReviewBlend": handle, "bimCompare": bim_compare.handle}

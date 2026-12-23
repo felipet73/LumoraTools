@@ -255,3 +255,36 @@ anteriores a 0.22.0 solo se incorporan si aún están vinculadas al avance cuand
 vuelves a guardarlo. Pueden carecer de miniatura. Los archivos que permanecieron
 externos dependen de su ubicación o de la búsqueda de faltantes. Para que las
 texturas viajen con cada versión activa **Empaquetar texturas y recursos externos**.
+
+### Comparar dos versiones en Blender (0.23.0)
+
+1. En **Modo Objeto**, abre **Clasificar BIM con IA → Abrir .blend desde
+   LumoraCloud**. Elige archivo y escena y entra en **Historial de versiones**.
+   Con dos o más copias disponibles, pulsa **Comparar versiones**.
+2. Elige la versión **Base** y la de destino en **Comparar con**. La flecha
+   doble invierte la comparación. Pulsa **Comparar en Blender**.
+3. El visor temporal muestra en verde los objetos agregados, en rojo los
+   eliminados (con la geometría de la base) y en ámbar los modificados.
+   Pulsa un recuento para aislar ese grupo. **Modelo completo** incluye los
+   objetos sin cambios en gris. Puedes buscar por nombre, propiedad, valor,
+   material o textura y pulsar **Enfocar** para ver una pieza sola.
+4. Pulsa **Cerrar comparación** para recuperar el encuadre y el sombreado.
+   También está disponible en la pestaña Lumora de la barra lateral de Blender.
+   Salir del historial, guardar, abrir otro archivo o deshacer cierra la vista.
+
+Las dos copias (hasta 200 MiB cada una) se descargan y verifican por separado.
+Un proceso local de Blender las lee con la ejecución automática de scripts
+desactivada. La comparación no importa objetos a tu escena, no restaura ninguna
+versión y conserva el avance de la revisión.
+
+Se emparejan objetos por identificador persistente único, como GlobalId, o por
+nombre. Un cambio de nombre sin identificador fiable puede aparecer como una
+baja y un alta. Se comparan geometría evaluada, transformación, propiedades BIM
+y personalizadas, asignaciones por cara, parámetros y conexiones de materiales,
+mapas UV y referencias a imágenes. Se muestran hasta 30 valores cambiados por
+objeto. Para detectar cambios de contenido con el mismo nombre, **empaqueta
+las texturas** al guardar cada copia. En imágenes externas se compara el vínculo.
+
+Cada versión dispone de un presupuesto de dibujo de 1,5 millones de triángulos.
+Los objetos que lo exceden y los que carecen de superficies se representan con
+cajas. El panel indica cuántos hay. El análisis se hace sobre la geometría real.

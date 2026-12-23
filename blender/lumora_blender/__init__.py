@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 22, 0),
+    "version": (0, 23, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_blend, bim_draft, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -64,6 +64,7 @@ def start_link() -> LinkServer:
 def stop_link():
     global _server
     bim_ai.reset()
+    bim_compare.reset()
     _close_pane()
     if _server is not None:
         _server.stop()
@@ -76,6 +77,7 @@ def _close_pane():
     global _pane
     if _pane is not None:
         bim_ai.restore_view()
+        bim_compare.reset()
         _pane.close()
         _pane = None
 
@@ -321,6 +323,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
                     for key in keys.key_blocks[1:]:
                         box.prop(key, "value", text=key.name, slider=True)
                     break
+        if bim_compare.active():
+            col.operator(bim_compare.LUMORA_OT_close_comparison.bl_idname, icon='X')
         if _server is not None:
             col.label(text=f"Vínculo activo · puerto {_server.port}", icon="LINKED")
             col.operator(LUMORA_OT_copy_code.bl_idname, icon="COPYDOWN")
@@ -344,6 +348,7 @@ classes = (
     scene_edit.LUMORA_OT_apply_ai_edits,
     bim_ai.LUMORA_OT_apply_bim,
     bim_ai.LUMORA_OT_restore_bim_view,
+    bim_compare.LUMORA_OT_close_comparison,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
@@ -365,6 +370,7 @@ def register():
     bpy.app.handlers.load_pre.append(bim_blend.reset_recovery)
     for handlers in _review_handlers():
         handlers.append(bim_ai.restore_view)
+        handlers.append(bim_compare.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
@@ -378,6 +384,8 @@ def unregister():
     if bim_draft.new_file in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(bim_draft.new_file)
     for handlers in _review_handlers():
+        if bim_compare.reset in handlers:
+            handlers.remove(bim_compare.reset)
         if bim_ai.restore_view in handlers:
             handlers.remove(bim_ai.restore_view)
     for cls in reversed(classes):

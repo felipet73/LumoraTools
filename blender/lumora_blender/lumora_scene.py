@@ -21,7 +21,12 @@ def _revision(value):
                 or value["version"] < 1 or not isinstance(value["name"], str)
                 or not 1 <= len(value["name"]) <= 120):
             raise ValueError
-        return {key: value[key] for key in ("sceneId", "version", "name")}
+        result = {key: value[key] for key in ("sceneId", "version", "name")}
+        if type(value.get("original")) is int and 0 < value["original"] < result["version"]:
+            result["original"] = value["original"]
+        if value.get("partial") is True:
+            result["partial"] = True
+        return result
     except (TypeError, KeyError, AttributeError, ValueError):
         raise LinkError("SCENE_INVALID") from None
 
@@ -32,7 +37,7 @@ def _status():
         ref = _revision(json.loads(scene.get(_REF, "")))
     except (TypeError, ValueError, LinkError):
         ref = None
-    return {**bim_activity.status(), "name": scene.name, "revision": ref, "nativeSources": True}
+    return {**bim_activity.status(), "name": scene.name, "revision": ref, "nativeSources": True, "compare": True}
 
 
 def _validate(raw):
@@ -53,6 +58,8 @@ def _validate(raw):
 
 def _export():
     from .scene import _with_bim_metadata
+    from .scene_changes import identify
+    identify(bpy.context.scene)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "LumoraScene.glb"
         result = bpy.ops.export_scene.gltf(
@@ -163,6 +170,10 @@ def handle(message):
     bim_activity.check(message.get("document"))
     if message.get("confirmed") is not True:
         raise LinkError("BIM_DRAFT_CHANGED")
+    if op in {"baseline", "compare", "apply"}:
+        from . import scene_changes
+        result = scene_changes.handle(message, _status(), _revision, _validate, _REF)
+        return result if op != "apply" else _status()
     if op == "snapshot":
         return _snapshot(message["document"])
     if op == "blend":

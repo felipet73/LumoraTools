@@ -691,3 +691,35 @@ usa **Guardar copia**.
 
 Actualiza el panel de herramientas, la API y LumoraScene. Aplica en orden las
 migraciones 1790016000000 y 1790016100000 de Lumora antes de usar la API nueva.
+
+### Actualizar solo algunos elementos (0.37.0)
+
+1. Guarda una versión desde Blender con el complemento actualizado. En LumoraScene
+   abre su GLB, edita el modelo y sube una versión a la misma escena.
+2. En Blender, conserva abierto tu documento vinculado o recupera **Abrir original
+   .blend**. Pulsa **Actualizar** y selecciona esa escena. Si quieres otra versión,
+   elígela en **Historial**.
+3. Pulsa **Comparar cambios**. Revisa los elementos nuevos, modificados y ausentes.
+   La comparación utiliza la versión de origen, la versión entrante y el documento
+   activo. Si abres el .blend v1 desde la ficha v3, la base de comparación es v1.
+4. Filtra por nombre o tipo de cambio. Marca la transformación, la geometría y el
+   material de cada malla que quieras actualizar. La selección en lote excluye
+   conflictos y ocultaciones. Puedes resolver cada conflicto marcando el campo
+   que prefieras traer de la otra versión.
+5. Pulsa **Aplicar selección**. Las piezas nuevas compatibles se añaden como mallas
+   independientes. Una pieza ausente puede ocultarse en el visor, sin borrarla.
+   El cambio queda local hasta que pulses **Subir versión**, que guarda la escena
+   completa. Si editaste el modelo durante la revisión o pasan diez minutos,
+   vuelve a comparar.
+
+Los identificadores de intercambio viajan con cada malla en los archivos nativos
+y el GLB. No se emparejan piezas por nombre. Para escenas antiguas empieza por
+guardar una versión con el complemento o editor actualizado y ábrela en la otra
+aplicación. Las mallas sin identificador se omiten.
+
+Las actualizaciones conservan los objetos locales, propiedades, modificadores y
+animaciones. Los campos incompatibles quedan protegidos, por ejemplo geometría
+con esqueleto o claves de forma, transformaciones animadas y materiales con varios
+canales de asignación. Usa los originales para editar el rig, las pistas y los
+recorridos. La comparación requiere la API y ambos clientes actualizados y usa
+el historial existente de LumoraCloud.

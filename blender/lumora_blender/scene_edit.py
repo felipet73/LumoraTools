@@ -1,11 +1,12 @@
-"""Preview and apply a bounded plan to the user's current Blender selection."""
+"""Apply validated edits and assemblies in the active Blender scene."""
 
 import logging
-from math import degrees, isfinite, radians
+from math import cos, degrees, isfinite, radians, sin, tau
 import re
 from uuid import uuid4
 
 import bpy
+import bmesh
 from mathutils import Euler, Quaternion, Vector
 
 from .link import LinkError
@@ -13,6 +14,7 @@ from .link import LinkError
 
 MAX_OBJECTS = 24
 MAX_CHANGES = 72
+MAX_PARTS = 40
 _log = logging.getLogger(__name__)
 _capture = None
 _pending = None
@@ -24,11 +26,11 @@ def _uid(block):
     return str(getattr(block, "session_uid", block.as_pointer()))
 
 
-def _selection(context):
+def _selection(context, allow_empty=False):
     if context.mode != "OBJECT":
         raise LinkError("AI_OBJECT_MODE")
     objects = sorted(context.selected_objects, key=_uid)
-    if not objects:
+    if not objects and not allow_empty:
         raise LinkError("AI_NO_SELECTION")
     if len(objects) > MAX_OBJECTS:
         raise LinkError("AI_SELECTION_LIMIT")
@@ -83,14 +85,23 @@ def _state(context, objects):
     )
 
 
-def capture(_message):
+def _placement(context):
+    collection = context.view_layer.active_layer_collection.collection
+    return _uid(collection), tuple(context.scene.cursor.location)
+
+
+def capture(message):
     global _capture
     context = bpy.context
-    objects = _selection(context)
+    objects = _selection(context, allow_empty=message.get("allowEmpty") is True)
     context.view_layer.update()
     token = uuid4().hex
-    _capture = (token, _state(context, objects))
-    return {"snapshot": token, "objects": [_describe(obj, _unit(context)) for obj in objects]}
+    _capture = (token, _state(context, objects), _placement(context))
+    return {
+        "snapshot": token,
+        "objects": [_describe(obj, _unit(context)) for obj in objects],
+        "supportsCreation": True,
+    }
 
 
 def _number(value, minimum, maximum):
@@ -105,8 +116,20 @@ def _unlocked(values, locks, unchanged):
     return all(not lock or value == unchanged for value, lock in zip(values, locks))
 
 
+def _name(value):
+    return isinstance(value, str) and 1 <= len(value.strip()) <= 100 and value.isprintable()
+
+
+def _material_properties(values):
+    return (
+        isinstance(values, dict) and values.keys() == {"color", "roughness", "metallic"}
+        and isinstance(values["color"], str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", values["color"])
+        and _number(values["roughness"], 0, 1) and _number(values["metallic"], 0, 1)
+    )
+
+
 def _validate(changes, objects):
-    if not isinstance(changes, list) or not 1 <= len(changes) <= MAX_CHANGES:
+    if not isinstance(changes, list) or len(changes) > MAX_CHANGES:
         raise LinkError("AI_INVALID_EDITS")
     seen = set()
     for change in changes:
@@ -131,15 +154,9 @@ def _validate(changes, objects):
             ok = (values.keys() == {"factors"} and _vector(values.get("factors"), 0.01, 100)
                   and _unlocked(values["factors"], obj.lock_scale, 1))
         elif action == "RENAME":
-            name = values.get("name")
-            ok = values.keys() == {"name"} and isinstance(name, str) and 1 <= len(name.strip()) <= 100 and name.isprintable()
+            ok = values.keys() == {"name"} and _name(values.get("name"))
         elif action == "MATERIAL":
-            color = values.get("color")
-            ok = (
-                obj.type == "MESH" and values.keys() == {"color", "roughness", "metallic"}
-                and isinstance(color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", color)
-                and _number(values.get("roughness"), 0, 1) and _number(values.get("metallic"), 0, 1)
-            )
+            ok = obj.type == "MESH" and _material_properties(values)
         elif action == "BEVEL":
             segments = values.get("segments")
             ok = (
@@ -150,6 +167,38 @@ def _validate(changes, objects):
             ok = False
         if not ok:
             raise LinkError("AI_INVALID_EDITS")
+
+
+def _validate_assemblies(assemblies, objects):
+    if not isinstance(assemblies, list) or len(assemblies) > 4:
+        raise LinkError("AI_INVALID_EDITS")
+    total = 0
+    for group in assemblies:
+        fields = {"name", "offset", "parts"}
+        if not isinstance(group, dict) or not fields <= group.keys() <= fields | {"anchorId"}:
+            raise LinkError("AI_INVALID_EDITS")
+        if "anchorId" in group and (not isinstance(group["anchorId"], str) or group["anchorId"] not in objects):
+            raise LinkError("AI_INVALID_EDITS")
+        parts = group["parts"]
+        if not (_name(group["name"]) and _vector(group["offset"], -1000, 1000)
+                and isinstance(parts, list) and 1 <= len(parts) <= 24):
+            raise LinkError("AI_INVALID_EDITS")
+        total += len(parts)
+        if total > MAX_PARTS:
+            raise LinkError("AI_INVALID_EDITS")
+        for part in parts:
+            fields = {"name", "shape", "position", "size", "rotation"}
+            if not isinstance(part, dict) or not fields <= part.keys() <= fields | {"material", "bevel"}:
+                raise LinkError("AI_INVALID_EDITS")
+            if not (_name(part["name"]) and part["shape"] in ("BOX", "CYLINDER", "CONE", "SPHERE", "TORUS")
+                    and _vector(part["position"], -100, 100) and _vector(part["size"], 0.001, 100)
+                    and _vector(part["rotation"], -360, 360)):
+                raise LinkError("AI_INVALID_EDITS")
+            if "material" in part and not _material_properties(part["material"]):
+                raise LinkError("AI_INVALID_EDITS")
+            if "bevel" in part and (part["shape"] != "BOX"
+                    or not _number(part["bevel"], 0.001, min(1, min(part["size"]) / 2))):
+                raise LinkError("AI_INVALID_EDITS")
 
 
 def _set(obj, field, new_value, rollback):
@@ -230,6 +279,104 @@ def _apply_change(obj, change, unit, rollback):
         modifier.segments = change["segments"]
 
 
+def _torus(mesh, size):
+    rings = 40
+    sides = 16
+    vertices = []
+    faces = []
+    for i in range(rings):
+        around = tau * i / rings
+        for j in range(sides):
+            cross = tau * j / sides
+            radius = 0.36 + 0.14 * cos(cross)
+            vertices.append((size.x * radius * cos(around), size.y * radius * sin(around),
+                             size.z * 0.5 * sin(cross)))
+            a = i * sides
+            b = ((i + 1) % rings) * sides
+            k = (j + 1) % sides
+            faces.append((a + j, b + j, b + k, a + k))
+    mesh.from_pydata(vertices, [], faces)
+    mesh.update()
+
+
+def _primitive(mesh, shape, size):
+    if shape == "TORUS":
+        _torus(mesh, size)
+    else:
+        bm = bmesh.new()
+        try:
+            if shape == "BOX":
+                bmesh.ops.create_cube(bm, size=1)
+            elif shape == "SPHERE":
+                bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=0.5)
+            else:
+                bmesh.ops.create_cone(
+                    bm, cap_ends=True, segments=32, radius1=0.5,
+                    radius2=0 if shape == "CONE" else 0.5, depth=1,
+                )
+            for vert in bm.verts:
+                vert.co = tuple(co * span for co, span in zip(vert.co, size))
+            bm.to_mesh(mesh)
+        finally:
+            bm.free()
+    for face in mesh.polygons:
+        face.use_smooth = shape in ("SPHERE", "TORUS") or (
+            shape in ("CYLINDER", "CONE") and len(face.vertices) < 32
+        )
+
+
+def _new_object(collection, name, data, rollback):
+    obj = bpy.data.objects.new(name.strip(), data)
+    rollback.append(lambda: bpy.data.objects.remove(obj, do_unlink=True))
+    collection.objects.link(obj)
+    return obj
+
+
+def _insert_assemblies(context, assemblies, objects, unit, rollback):
+    collection = context.view_layer.active_layer_collection.collection
+    inserted = []
+    roots = []
+    for group in assemblies:
+        anchor = objects.get(group.get("anchorId"))
+        origin = anchor.matrix_world.translation if anchor else context.scene.cursor.location
+        root = _new_object(collection, group["name"], None, rollback)
+        root.location = origin + Vector(group["offset"]) / unit
+        root.empty_display_size = 0.1 / unit
+        roots.append(root)
+        inserted.append(root)
+        for part in group["parts"]:
+            mesh = bpy.data.meshes.new(part["name"].strip())
+            rollback.append(lambda mesh=mesh: bpy.data.meshes.remove(mesh))
+            _primitive(mesh, part["shape"], Vector(part["size"]) / unit)
+            obj = _new_object(collection, part["name"], mesh, rollback)
+            obj.parent = root
+            obj.location = Vector(part["position"]) / unit
+            obj.rotation_euler = tuple(radians(angle) for angle in part["rotation"])
+            if "material" in part:
+                _material(obj, part["material"], rollback)
+            if "bevel" in part:
+                _apply_change(obj, {"action": "BEVEL", "meters": part["bevel"], "segments": 3}, unit, rollback)
+            inserted.append(obj)
+    context.view_layer.update()
+    previous = list(context.selected_objects)
+    active = context.view_layer.objects.active
+
+    def restore_selection():
+        for obj in inserted:
+            obj.select_set(False)
+        for obj in previous:
+            obj.select_set(True)
+        context.view_layer.objects.active = active
+
+    rollback.append(restore_selection)
+    for obj in previous:
+        obj.select_set(False)
+    for obj in inserted:
+        obj.select_set(True)
+    context.view_layer.objects.active = roots[0]
+    return len(inserted) - len(roots)
+
+
 class LUMORA_OT_apply_ai_edits(bpy.types.Operator):
     bl_idname = "lumora.apply_ai_edits"
     bl_label = "Aplicar edición de IA de Lumora"
@@ -239,11 +386,14 @@ class LUMORA_OT_apply_ai_edits(bpy.types.Operator):
         global _result
         if _pending is None:
             return {"CANCELLED"}
-        objects, changes = _pending
+        objects, changes, assemblies = _pending
         rollback = []
         try:
             for change in changes:
                 _apply_change(objects[change["targetId"]], change, _unit(context), rollback)
+            if assemblies:
+                context.view_layer.update()
+                created = _insert_assemblies(context, assemblies, objects, _unit(context), rollback)
         except Exception:
             _log.exception("Could not apply a Lumora selection edit")
             for restore in reversed(rollback):
@@ -254,19 +404,21 @@ class LUMORA_OT_apply_ai_edits(bpy.types.Operator):
             return {"CANCELLED"}
         touched = {change["targetId"] for change in changes}
         _result = {"objects": len(touched), "changes": len(changes)}
+        if assemblies:
+            _result.update(assemblies=len(assemblies), parts=created)
         return {"FINISHED"}
 
 
 def apply(message):
     global _capture, _pending, _result, _receipt
-    snapshot, changes = message.get("snapshot"), message.get("operations")
-    if _receipt is not None and (snapshot, changes) == _receipt[:2]:
-        return _receipt[2]
+    snapshot, changes, assemblies = message.get("snapshot"), message.get("operations"), message.get("assemblies", [])
+    if _receipt is not None and (snapshot, changes, assemblies) == _receipt[:3]:
+        return _receipt[3]
     if _capture is None or snapshot != _capture[0]:
         raise LinkError("AI_SELECTION_CHANGED")
     context = bpy.context
     try:
-        selected = _selection(context)
+        selected = _selection(context, allow_empty=True)
         context.view_layer.update()
     except LinkError:
         raise LinkError("AI_SELECTION_CHANGED") from None
@@ -274,12 +426,21 @@ def apply(message):
         raise LinkError("AI_SELECTION_CHANGED")
     objects = {_uid(obj): obj for obj in selected}
     _validate(changes, objects)
-    _pending = (objects, changes)
+    _validate_assemblies(assemblies, objects)
+    if not changes and not assemblies:
+        raise LinkError("AI_INVALID_EDITS")
+    if assemblies:
+        if _placement(context) != _capture[2]:
+            raise LinkError("AI_SELECTION_CHANGED")
+        collection = context.view_layer.active_layer_collection.collection
+        if collection.library or not getattr(collection, "is_editable", True):
+            raise LinkError("AI_CREATE_READ_ONLY")
+    _pending = (objects, changes, assemblies)
     _result = None
     try:
         if "FINISHED" not in bpy.ops.lumora.apply_ai_edits() or _result is None:
             raise LinkError("AI_EDIT_FAILED")
-        _receipt = (snapshot, changes, _result)
+        _receipt = (snapshot, changes, assemblies, _result)
         _capture = None
         return _result
     finally:

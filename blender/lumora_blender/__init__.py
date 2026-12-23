@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 6, 0),
+    "version": (0, 7, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -184,8 +184,8 @@ class LUMORA_OT_open_interior(bpy.types.Operator):
 
 class LUMORA_OT_open_ai(bpy.types.Operator):
     bl_idname = "lumora.open_ai"
-    bl_label = "Modificar con IA"
-    bl_description = "Propone cambios para los objetos seleccionados y permite revisarlos antes de aplicar"
+    bl_label = "Crear y modificar con IA"
+    bl_description = "Propone objetos nuevos o cambios sobre la selección y permite revisarlos antes de aplicar"
 
     def execute(self, context):
         try:

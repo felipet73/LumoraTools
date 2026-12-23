@@ -325,7 +325,7 @@ aplicar. La selección se procesa localmente. Si la copia cambia, el acceso deja
 de estar disponible o una pieza revisada cambia de identidad, vuelve a cargar
 la lista y revisa la selección.
 
-### Elegir qué recuperar y previsualizar en Blender (0.27.0)
+### Elegir qué recuperar y previsualizar en Blender (0.28.0)
 
 Dentro de **Restaurar elementos seleccionados**, cada pieza existente tiene sus
 propios botones. **Completo** recupera el objeto original, incluidos el nombre,
@@ -407,8 +407,41 @@ Los colores son temporales y la selección del archivo abierto se conserva.
    sale sin cambiar el modelo. Cada actualización y la confirmación vuelven a
    validar la versión de LumoraCloud. Las selecciones se procesan en el equipo.
 
-Esta edición requiere la vista 3D y el complemento 0.27.0. El render de Cycles
+Esta edición requiere la vista 3D y el complemento 0.27.0 o posterior. El render de Cycles
 sigue siendo una imagen fija. El detector compara mallas evaluadas, transformaciones,
 nombre, propiedades, materiales, UV, vínculos e imágenes empaquetadas. No detecta
 cambios exclusivos de la animación en otros fotogramas ni el contenido anterior
 de un archivo externo sin empaquetar que conserve la misma ruta.
+
+### Selección múltiple y restauración por lotes (0.28.0)
+
+1. Usa **Seleccionar en 3D** para explorar las piezas compatibles o abre la
+   vista previa de un grupo ya marcado. Con un clic eliges una pieza.
+   **Mayús + clic** añade o quita piezas sin perder las demás. También puedes
+   usar las casillas de la lista. El contorno celeste identifica el grupo.
+2. En **Tipo de cambio** filtra la propuesta visible por estado (modificadas,
+   recuperadas o sin cambios) o por componente (geometría, posición, rotación
+   o escala, propiedades, materiales, texturas o nombre). Una pieza puede
+   aparecer en varios filtros. **Seleccionar resultados** incluye todas las
+   coincidencias, incluso las que quedan detrás de otras o fuera de la página
+   actual de la lista. Las recuperadas se ven en **Después**.
+3. **Aislar selección** deja a la vista el grupo elegido. Puedes afinar el
+   filtro o deseleccionar piezas sin modificar el aislamiento. **Salir del
+   aislamiento** conserva el filtro. **Mostrar todo** quita ambos límites.
+   Los filtros reducen la selección activa, pero conservan los ajustes de
+   restauración. El panel avisa si hay piezas incluidas fuera de la vista.
+4. En **Restaurar por lote**, **Completo** incluye cada pieza entera y
+   **Omitir** la excluye. Un guion indica que algunas piezas tienen marcada
+   esa opción. Al pulsarla, se añade a todas las compatibles y se conservan
+   los demás componentes elegidos de forma explícita. Si ya estaba marcada
+   en todas, se quita. Si era la última opción, la pieza se omite.
+   Para asignar exactamente los mismos componentes a un grupo, pulsa
+   **Omitir** y luego marca los que quieras. Las fracciones indican cuántas
+   piezas admiten el componente. Las eliminadas requieren **Completo**.
+5. Pulsa **Actualizar vista 3D**. Revisa el total y, si has filtrado o aislado
+   piezas, usa **Mostrar todo** para comprobar la propuesta completa. Solo
+   **Confirmar restauración** aplica el lote al archivo. Puedes deshacerlo
+   con Ctrl+Z. El aislamiento se limita al visor de la propuesta.
+
+Los controles de grupo necesitan la versión 0.28.0 del complemento y el panel
+actualizado. En 0.27.0 permanece disponible la selección individual.

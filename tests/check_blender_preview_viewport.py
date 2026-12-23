@@ -1,5 +1,6 @@
 """GPU smoke test. Run blender --factory-startup --python-exit-code 1 --python tests/check_blender_preview_viewport.py"""
 from pathlib import Path
+import json
 import sys
 import tempfile
 
@@ -27,6 +28,10 @@ def check(folder):
 
     original = state()
     objects = set(bpy.data.objects)
+    (folder / "result.json").write_text(json.dumps({"details":[
+        {"id":0, "status":"modified", "changes":["geometry", "materials"]},
+        {"id":65538, "status":"recovered", "changes":[]},
+    ]}))
     preview = InteractivePreview(folder)
     try:
         preview.show("overlay", .25)
@@ -40,9 +45,9 @@ def check(folder):
         from mathutils import Vector
         region = bim_ai._viewport()[2]
 
-        def click(x):
+        def click(x, extend=False):
             point = location_3d_to_region_2d(region, rv, Vector((x, 0, 0)))
-            preview.click = (point.x / region.width, point.y / region.height)
+            preview.clicks.append((point.x / region.width, point.y / region.height, extend))
             bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
             return preview.inspect({})["row"]
 
@@ -58,11 +63,33 @@ def check(folder):
         assert click(1) == 0
         preview.show("overlay", 1.)
         assert click(1) == 65538
+        preview.show("overlay", .5)
+        assert click(1, True) == 0
+        status = preview.inspect({})
+        assert status["rows"] == [0, 65538]
+        assert preview.inspect({"since":status["version"]}) == {"unchanged":True}
+        assert click(0, True) == 65538
+        assert preview.inspect({"isolate":True})["matches"] == [65538]
+        assert click(0) is None
+        assert click(1) == 65538
+        assert preview.inspect({"selection":"clear"})["rows"] == []
+        assert preview.inspect({"selection":"all"})["rows"] == [65538]
+        preview.inspect({"isolate":False})
+        assert preview.inspect({"filter":"geometry"})["matches"] == [0]
+        assert preview.inspect({})["rows"] == []
+        assert click(2) is None
+        assert click(1) == 0
+        assert preview.inspect({"filter":"materials"})["rows"] == [0]
+        assert preview.inspect({"filter":"unchanged"})["matches"] == []
+        assert click(1) is None
+        preview.inspect({"reset": True})
+        preview.inspect({"selection":"all"})
         preview.load(folder)
-        assert state() == frame and preview.colors
-        preview.click = (.02, .02)
+        assert preview.inspect({})["rows"] == [0, 65538]
+        assert state() == frame and preview.selection.colors
+        preview.clicks.append((.02, .02, False))
         bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
-        assert preview.selected is None
+        assert not preview.selection.rows
         preview.show("overlay", .75, "left")
         preview.show("overlay", .75, "in")
         moved = state()

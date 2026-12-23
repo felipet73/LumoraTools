@@ -8,6 +8,7 @@ import numpy as np
 
 from . import bim_ai, bim_compare
 from .link import LinkError
+from .bim_preview_selection import PreviewSelection
 
 
 def _geometry_shader(gpu):
@@ -15,6 +16,7 @@ def _geometry_shader(gpu):
     info.push_constant('MAT4', 'projectionView')
     info.push_constant('VEC3', 'eye')
     info.sampler(0, 'FLOAT_2D', 'albedo')
+    info.sampler(1, 'FLOAT_2D', 'rowFlags')
     interface = gpu.types.GPUStageInterfaceInfo("lumora_preview_surface")
     for index, (kind, attr) in enumerate((('VEC3', 'point'), ('VEC3', 'surfaceNormal'),
                                           ('VEC2', 'texCoord'), ('VEC4', 'tint'))):
@@ -36,6 +38,9 @@ def _geometry_shader(gpu):
         }""")
     info.fragment_source("""
         void main() {
+            int idx = int(v_identity.x) - 1;
+            int width = textureSize(rowFlags, 0).x;
+            if (texelFetch(rowFlags, ivec2(idx % width, idx / width), 0).r < 0.25) discard;
             uint code = uint(v_identity.x);
             piece = vec4(float(code & 255u), float((code >> 8u) & 255u),
                          float(code >> 16u), v_identity.y) / 255.0;
@@ -64,7 +69,7 @@ def _mix_shader(gpu):
     info.sampler(1, 'FLOAT_2D', 'newView')
     info.sampler(2, 'FLOAT_2D', 'oldIds')
     info.sampler(3, 'FLOAT_2D', 'newIds')
-    info.push_constant('INT', 'focusId')
+    info.sampler(4, 'FLOAT_2D', 'rowFlags')
     info.push_constant('INT', 'differences')
     info.vertex_in(0, 'VEC2', 'corner')
     interface = gpu.types.GPUStageInterfaceInfo("lumora_preview_mix")
@@ -93,7 +98,10 @@ def _mix_shader(gpu):
                     : vec3(0.56,0.63,0.72);
                 c.rgb = mix(c.rgb, tone * light, 0.86);
             }
-            if (code(id) == focusId) {
+            int focusId = code(id);
+            int idx = focusId - 1;
+            int width = textureSize(rowFlags, 0).x;
+            if (texelFetch(rowFlags, ivec2(idx % width, idx / width), 0).r > 0.75) {
                 c.rgb = mix(c.rgb, vec3(0.07,0.86,1.), 0.27);
                 ivec2 dx = ivec2(2,0), dy = ivec2(0,2);
                 if (code(texelFetch(ids, max(p-dx, ivec2(0)), 0)) != focusId ||
@@ -170,8 +178,8 @@ class InteractivePreview(bim_compare.Viewport):
         self.targets = []
         self.side = 'after'
         self.opacity = .5
-        self.selected = self.click = None
-        self.colors = False
+        self.selection = self.flags = None
+        self.clicks = []
         self.load(folder)
 
     def load(self, folder):
@@ -193,24 +201,43 @@ class InteractivePreview(bim_compare.Viewport):
         self.low = np.min([b[0] for b in bounds], axis=0)
         self.high = np.max([b[1] for b in bounds], axis=0)
         self.layers, self.names = layers, names
-        self.last_view = self.click = None
-        if self.selected not in names:
-            self.selected = None
+        self.selection = PreviewSelection(names, details, self.selection)
+        self.last_view = self.flags = None
+        self.clicks.clear()
 
     def inspect(self, message):
-        row, colors = message.get("row", self.selected), message.get("colors", self.colors)
-        if (row is not None and (type(row) is not int or row not in self.names)) or type(colors) is not bool:
-            raise LinkError("BLEND_ELEMENTS_CHANGED")
-        if self.selected != row or self.colors != colors:
-            self.selected, self.colors = row, colors
+        selection = self.selection
+        previous, version = selection.matches, selection.version
+        selection.update(message)
+        if version != selection.version:
+            if previous is not selection.matches:
+                # Visibility has to be applied before depth testing so the
+                # revealed geometry is both visible and pickable.
+                self.last_view = None
+            self.flags = None
             area = bim_compare._area(self.pointer)
             if area:
                 area.tag_redraw()
-        return {"row": row, "colors": colors}
+        return selection.report(message.get("since"))
 
-    def _pick(self, amount):
-        u, v = self.click
-        self.click = None
+    def _row_flags(self, gpu):
+        # R8 per row: hidden, visible, selected. Changing a selection only
+        # refreshes this small lookup texture, never the geometry buffers.
+        if self.flags is None:
+            count = max(self.names) + 1
+            width = min(count, 4096)
+            height = (count + width - 1) // width
+            values = np.zeros(width * height, np.float32)
+            if self.selection.matches is self.selection.all:
+                values.fill(.5)
+            else:
+                values[list(self.selection.matches)] = .5
+            values[list(self.selection.rows)] = 1.
+            data = gpu.types.Buffer("FLOAT", values.size, values)
+            self.flags = gpu.types.GPUTexture((width, height), format="R8", data=data)
+        return self.flags
+
+    def _pick(self, amount, u, v, extend):
         x, y = (min(n-1, max(0, int(f*n))) for f, n in zip((u, v), self.size))
         # Prefer the most visible side. A second click cycles overlapping
         # pieces. A zero-opacity layer must never capture a click.
@@ -218,10 +245,10 @@ class InteractivePreview(bim_compare.Viewport):
         for i in ((1, 0) if amount >= .5 else (0, 1)):
             if (amount if i else 1-amount) > 0:
                 row = self.targets[i].pick(x, y)
-                if row in self.names and row not in hits:
+                if row in self.selection.matches and row not in hits:
                     hits.append(row)
-        self.selected = (hits[1] if len(hits) > 1 and hits[0] == self.selected
-                         else hits[0] if hits else None)
+        self.selection.pick(hits, extend)
+        self.flags = None
 
     def show(self, side, opacity=.5, action=None):
         if (side not in ('before', 'after', 'overlay') or type(opacity) not in (float, int)
@@ -272,6 +299,7 @@ class InteractivePreview(bim_compare.Viewport):
                 self.shader.bind()
                 self.shader.uniform_float('projectionView', matrix)
                 self.shader.uniform_float('eye', eye)
+                self.shader.uniform_sampler('rowFlags', self._row_flags(gpu))
                 for batch, texture in layer:
                     self.shader.uniform_sampler("albedo", texture)
                     batch.draw(self.shader)
@@ -293,15 +321,16 @@ class InteractivePreview(bim_compare.Viewport):
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set('ALPHA')
             amount = {"before": 0., "after": 1., "overlay": self.opacity}[self.side]
-            if self.click is not None:
-                self._pick(amount)
+            for click in self.clicks:
+                self._pick(amount, *click)
+            self.clicks.clear()
             self.mix.bind()
             self.mix.uniform_sampler("oldView", self.targets[0].color)
             self.mix.uniform_sampler("newView", self.targets[1].color)
             self.mix.uniform_sampler("oldIds", self.targets[0].ids)
             self.mix.uniform_sampler("newIds", self.targets[1].ids)
-            self.mix.uniform_int("focusId", 0 if self.selected is None else self.selected + 1)
-            self.mix.uniform_int("differences", int(self.colors))
+            self.mix.uniform_sampler("rowFlags", self._row_flags(gpu))
+            self.mix.uniform_int("differences", int(self.selection.colors))
             self.mix.uniform_float("amount", amount)
             self.quad.draw(self.mix)
         except (RuntimeError, ValueError, MemoryError, ReferenceError):
@@ -321,8 +350,12 @@ class InteractivePreview(bim_compare.Viewport):
         caption = {"before":"Antes", "after":"Después",
                    "overlay":f"Antes {1-self.opacity:.0%}    /    Después {self.opacity:.0%}"}[self.side]
         caption = "LUMORA    /    " + caption
-        if self.selected is not None:
-            caption += "    /    " + self.names[self.selected][:45]
+        if len(self.selection.rows) > 1:
+            caption += f"    /    {len(self.selection.rows)} seleccionadas"
+        elif self.selection.active is not None:
+            caption += "    /    " + self.names[self.selection.active][:45]
+        if self.selection.isolated is not None or self.selection.filter != "all":
+            caption += f"    /    {len(self.selection.matches)} de {len(self.names)}"
         blf.position(0, (context.region.width-blf.dimensions(0, caption)[0])/2, context.region.height-57, 0)
         blf.color(0, .92, .95, 1., 1.)
         blf.draw(0, caption)
@@ -333,4 +366,4 @@ class InteractivePreview(bim_compare.Viewport):
         super().close()
         self.targets.clear()
         self.layers.clear()
-        self.shader = self.mix = self.quad = None
+        self.shader = self.mix = self.quad = self.flags = None

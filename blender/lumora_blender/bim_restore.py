@@ -455,8 +455,8 @@ class LUMORA_OT_pick_restore_preview(bpy.types.Operator):
         # Read the pixel on the next draw with the correct GPU context, even
         # if Blender has several windows or the viewport has just resized.
         region = context.region
-        _current.preview.click = (event.mouse_region_x / max(1, region.width),
-                                  event.mouse_region_y / max(1, region.height))
+        _current.preview.clicks.append((event.mouse_region_x / max(1, region.width),
+                                        event.mouse_region_y / max(1, region.height), event.shift))
         context.area.tag_redraw()
         return {"FINISHED"}
 
@@ -468,9 +468,10 @@ def register_pick():
     config = bpy.context.window_manager.keyconfigs.addon
     if config:
         keymap = config.keymaps.new(name="3D View", space_type='VIEW_3D', region_type='WINDOW')
-        item = keymap.keymap_items.new(LUMORA_OT_pick_restore_preview.bl_idname,
-                                       'LEFTMOUSE', 'PRESS', head=True)
-        _keymaps.append((keymap, item))
+        for extend in (False, True):
+            item = keymap.keymap_items.new(LUMORA_OT_pick_restore_preview.bl_idname,
+                                           'LEFTMOUSE', 'PRESS', shift=extend, head=True)
+            _keymaps.append((keymap, item))
 
 
 def unregister_pick():
@@ -529,7 +530,8 @@ def handle(msg):
             session = Session(msg)
             reset()
             _current = session
-            return {"token": _current.token, "supportsParts": True, "interactivePreview": True, "previewEditing": True}
+            return {"token": _current.token, "supportsParts": True, "interactivePreview": True,
+                    "previewEditing": True, "batchPreview": True}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}

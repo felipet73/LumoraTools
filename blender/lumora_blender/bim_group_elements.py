@@ -1,11 +1,12 @@
 """Export exact project-group members and append them into a separate local collection."""
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 
 import bpy
 
-from . import bim_activity, bim_ai, bim_draft, bim_element_library as library, model_files
+from . import bim_activity, bim_ai, bim_draft, bim_editable, bim_element_library as library, model_files
 from .link import LinkError
 
 
@@ -51,12 +52,20 @@ def package(message):
     matches = bim_activity.resolve(message.get("members"))
     if len(matches) != len(message["members"]) or None in matches.values():
         raise LinkError("BLEND_GROUP_MISSING")
-    graph = bpy.context.evaluated_depsgraph_get()
+    editable = message.get("editable") is True
     created = []
     tmp = tempfile.TemporaryDirectory()
     try:
-        pieces = {_snapshot(obj, key, graph, created) for key, obj in matches.items()}
-        blocks = library.dependencies(pieces, packed=False)
+        if editable:
+            pieces = bim_editable.closure(matches.values())
+            if len(pieces) > 2 * len(matches):
+                raise ValueError("Select the required rigs")
+            records = bim_editable.describe(matches)
+            (Path(tmp.name) / "members.json").write_text(json.dumps(records), encoding="utf-8")
+        else:
+            graph = bpy.context.evaluated_depsgraph_get()
+            pieces = {_snapshot(obj, key, graph, created) for key, obj in matches.items()}
+        blocks = library.dependencies(pieces, packed=False, editable=editable)
         for item in blocks:
             if isinstance(item, bpy.types.Image) and item.is_dirty:
                 raise LinkError("BLEND_UNSAVED_IMAGES")
@@ -65,7 +74,8 @@ def package(message):
         if path.stat().st_size > model_files.MAX_BYTES:
             raise LinkError("FILE_TOO_LARGE")
         selection = bim_draft._digest([message["model"], sorted(matches)])
-        job = _PackingJob(tmp, "Piezas-" + selection + ".blend", "Lumora", {"count": 0, "names": []},
+        prefix = "Editables-" if editable else "Piezas-"
+        job = _PackingJob(tmp, prefix + selection + ".blend", "Lumora", {"count": 0, "names": []},
                           None, worker=library.__file__)
         tmp = None
         return job
@@ -85,6 +95,8 @@ def insert(message):
     if (message.get("confirmed") is not True or type(total) is not int or not 1 <= total <= 400000
             or not isinstance(name, str) or not name.strip() or len(name) > 64):
         raise LinkError("BLEND_GROUP_STALE")
+    editable = message.get("editable") is True
+    prefix = "Editables-" if editable else "Piezas-"
     raw = model_files.decode(message.get("base64"))
     if (not raw.startswith(b"BLENDER") or len(raw) != message.get("size")
             or hashlib.sha256(raw).hexdigest() != message.get("digest")):
@@ -99,10 +111,11 @@ def insert(message):
             with tempfile.TemporaryDirectory() as folder:
                 path = Path(folder) / "pieces.blend"
                 path.write_bytes(raw)
-                pieces, _ = library.append(path, total)
-            keys = sorted(obj[library.KEY] for obj in pieces)
+                pieces, _ = library.append(path, total, editable=editable)
+            selected = [obj for obj in pieces if obj[library.KEY]]
+            keys = sorted(obj[library.KEY] for obj in selected)
             selection = bim_draft._digest([message.get("model"), keys])
-            if len(set(keys)) != total or message.get("name") != "Piezas-" + selection + ".blend":
+            if len(keys) != total or len(set(keys)) != total or message.get("name") != prefix + selection + ".blend":
                 raise ValueError("Selection mismatch")
             collection = bpy.data.collections.new("Lumora · " + name.strip())
             context.scene.collection.children.link(collection)
@@ -111,9 +124,9 @@ def insert(message):
                 del obj[library.KEY], obj[library.NAME]
                 collection.objects.link(obj)
             context.view_layer.update()
-            if not set(pieces).issubset(context.selectable_objects):
+            if not set(selected).issubset(context.selectable_objects):
                 raise ValueError("Hidden pieces")
-            bim_activity.frame(context, pieces)
+            bim_activity.frame(context, selected)
         except (ValueError, RuntimeError, AttributeError, TypeError, OSError, LinkError):
             added = set(bpy.data.user_map()) - before
             if added:

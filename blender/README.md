@@ -605,7 +605,7 @@ de Documentos sigue siendo tuya.
 ### Importar únicamente las piezas compartidas (0.34.0)
 
 1. En **Grupos del proyecto → Compartir grupo**, abre **Contenido para
-   compartir** y elige **Solo piezas con materiales y texturas**. Para un grupo
+   compartir** y elige **Piezas estáticas con materiales y texturas**. Para un grupo
    ya compartido, abre **Permisos** y elige la misma opción.
 2. Marca **Importar piezas** para cada destinatario y confirma. Esto incluye
    **Usar**. El permiso de importación solo permite obtener la biblioteca de
@@ -636,3 +636,44 @@ del propietario. Para actualizarla, vuelve a empaquetarla desde **Permisos**.
 Al sustituir la selección del grupo se desvincula la biblioteca anterior.
 Retirar el permiso bloquea las descargas futuras. Las copias ya importadas
 permanecen en los modelos de sus destinatarios.
+
+### Piezas editables y personajes (0.35.0)
+
+En **Contenido para compartir** elige **Piezas editables · BIM y animación**.
+Concede **Usar** y el permiso de importar piezas a cada destinatario. Desde la
+actividad se importan en una colección nueva. El complemento conserva las
+mallas originales, materiales, texturas, propiedades personalizadas, datos BIM,
+pesos, claves de forma, acciones y modificadores compatibles. Incluye los
+esqueletos que deforman las piezas. El archivo IFC original queda fuera.
+
+Revisa las propiedades antes de compartir, pueden incluir datos privados.
+Incluye los padres y objetos de los que dependen los modificadores. Los
+controladores, bibliotecas vinculadas, nodos de geometría, acciones con varios
+slots y otros recursos incompatibles impiden empaquetar la selección. Puedes
+elegir explícitamente la opción estática para enviar la forma evaluada.
+
+En **Crear y modificar con IA**, activa el personaje y su esqueleto. Elige
+**Respiración** o **Saludo** para crear cuatro segundos de animación desde el
+fotograma activo. Los retratos con claves de forma también parpadean y sonríen.
+Selecciona la armadura o una pieza y pulsa **Crear estudio para selección**.
+**Retrato** y **Neón** añaden un fondo curvo, tres luces y una cámara activa
+en una colección editable de la escena actual. Puedes deshacer la operación.
+
+### Intercambiar escenas con LumoraScene
+
+1. En el panel **Lumora** de Blender pulsa **LumoraScene**. Escribe un nombre
+   y pulsa **Guardar nueva escena**. En el editor web también puedes empezar
+   abriendo tu JSON y guardando la escena en la pestaña **Blender**.
+2. Usa la misma cuenta, perfil y proyecto. Pulsa **Actualizar** en la otra
+   aplicación, selecciona la escena y ábrela. Blender crea otra escena dentro
+   del archivo abierto. En el editor web puedes deshacer la sustitución.
+3. Edita y pulsa **Subir versión**. Guarda el archivo de Blender para recordar
+   el vínculo. Si alguien actualizó la escena desde otro equipo, puedes abrir
+   la versión nueva o conservar tu trabajo con **Guardar copia**.
+
+Los GLB (máximo 200 MB) se guardan en Documentos personales. La biblioteca
+muestra la última versión de cada escena del perfil y proyecto activos.
+Comprueba la visibilidad y los datos personalizados antes de guardar.
+Conserva el .blend y el JSON para editar modificadores, recorridos, scripts y
+otras funciones propias de cada programa. El intercambio usa las funciones
+compatibles con glTF 2.0, incluidas cámaras, luces puntuales y animaciones.

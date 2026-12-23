@@ -151,7 +151,7 @@ print("PASS Personaje con torso curvo cerrado, normales y dimensiones correctas"
 for obj in list(bpy.context.selected_objects):
     obj.select_set(False)
 selection = scene_edit.capture({"allowEmpty": True})
-assert selection["supportsCharacter"]
+assert selection["supportsCharacter"] and selection["supportsMotion"]
 parts = []
 def segment(role, x, z, height):
     parts.append({"name": "Test " + role, "bone": role, "shape": "SPHERE",
@@ -211,7 +211,13 @@ def with_face(value):
     return rig_payload([*parts[:2], {**face_part, "portrait": value}, *parts[3:]])
 reject(with_face({**portrait, "rgb": "invalid"}), "AI_INVALID_EDITS")
 reject(with_face({**portrait, "faces": [[0,1,649]] * 1294}), "AI_INVALID_EDITS")
-scene_edit.apply(with_face(portrait))
+proposal = with_face(portrait)
+proposal["assemblies"][0]["motion"] = "invalid"
+reject(proposal, "AI_INVALID_EDITS")
+proposal["assemblies"][0]["motion"] = "idle"
+scene_edit.apply(proposal)
+assert bpy.context.active_object.animation_data.action.name.startswith("Lumora · En reposo")
+assert bpy.data.objects["Portrait"].data.shape_keys.animation_data.action
 head = bpy.data.objects["Portrait"]
 assert head.active_material.node_tree.nodes.get("Image Texture").image.packed_file
 entry = next(x for x in catalog.materials({}) if x["name"] == head.active_material.name)

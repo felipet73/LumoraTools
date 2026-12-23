@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import bpy
 import mathutils
 
-from . import bim, ifc_builder, ifc_step, model_files
+from . import bim, ifc_builder, ifc_step, model_files, lumora_scene
 from .link import LinkError
 
 
@@ -199,6 +199,8 @@ def _with_bim_metadata(raw):
     # no changes to the binary geometry, embedded textures, or animation tracks.
     size = int.from_bytes(raw[12:16], "little")
     doc = json.loads(raw[20:20 + size])
+    for scene in doc.get("scenes", []):
+        scene.get("extras", {}).pop("_lumora_scene_revision", None)
     tool, _ = _bonsai_file()
     for node in doc.get("nodes", []):
         if "mesh" not in node or not node.get("name"):
@@ -399,6 +401,7 @@ def import_family(message: Dict[str, Any]) -> Dict[str, Any]:
 
 
 HANDLERS = {
+    "lumoraScene": lumora_scene.handle,
     "info": info,
     "takeoff": takeoff,
     "export": export,

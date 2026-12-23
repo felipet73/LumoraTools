@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 34, 0),
+    "version": (0, 35, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, interior, interior_plan, model_files, scene, scene_edit, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -157,12 +157,16 @@ class LUMORA_OT_open(bpy.types.Operator):
     bl_idname = "lumora.open"
     bl_label = "Abrir Lumora"
     bl_description = "Abre LumoraNet vinculado con esta sesión de Blender"
+    scenes: BoolProperty(default=False, options={"SKIP_SAVE"})
     external: BoolProperty(default=False, options={"SKIP_SAVE"})
 
     def execute(self, context):
         try:
             server = start_link()
-            location = _open_web(context, server.panel_url(), "Lumora", self.external)
+            url = server.panel_url()
+            if self.scenes:
+                url = url.replace("#", "?view=scenes#", 1)
+            location = _open_web(context, url, "Lumora", self.external)
         except Exception as exc:  # shown in the status bar
             self.report({"ERROR"}, f"No se pudo abrir el vínculo: {exc}")
             return {"CANCELLED"}
@@ -315,6 +319,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
+        col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
+        col.operator(LUMORA_OT_open.bl_idname, text="LumoraScene", icon="SCENE_DATA").scenes = True
         active = context.active_object
         if active:
             for part in [active, *active.children]:
@@ -349,6 +355,7 @@ classes = (
     LUMORA_OT_open,
     LUMORA_OT_open_interior,
     LUMORA_OT_open_ai,
+    studio.LUMORA_OT_studio,
     scene_edit.LUMORA_OT_apply_ai_edits,
     bim_ai.LUMORA_OT_apply_bim,
     bim_ai.LUMORA_OT_restore_bim_view,

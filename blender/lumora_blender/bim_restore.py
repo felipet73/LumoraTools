@@ -606,7 +606,7 @@ def handle(msg):
             return {"token": _current.token, "supportsParts": True, "interactivePreview": True,
                     "previewEditing": True, "batchPreview": True, "areaPreview": True,
                     "cloudGroups": bool(session.workspace), "projectGroups": bool(session.workspace),
-                    "packGroup": True, "packElements": True}
+                    "packGroup": True, "packElements": True, "editableElements": True}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}

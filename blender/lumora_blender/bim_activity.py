@@ -15,7 +15,7 @@ def status():
     # also invalidates an in-flight focus request.
     return {"model": bim_draft.model_key(),
             "document": bim_draft._digest([bim_draft._session, bpy.data.filepath, _uid(bpy.context.scene)]),
-            "importElements": True, "busy": bim_compare.active() or bim_restore._current is not None}
+            "importElements": True, "editableElements": True, "busy": bim_compare.active() or bim_restore._current is not None}
 
 
 def check(document):

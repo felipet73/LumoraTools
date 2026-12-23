@@ -77,6 +77,17 @@ def properties(obj):
     return props
 
 
+def restore_scene_properties(obj):
+    """Rehydrate editable property values emitted by scene._with_bim_metadata."""
+    prefix = "Lumora_Propiedades."
+    values = {k[len(prefix):]: obj[k] for k in obj.keys()
+              if k.startswith(prefix) and len(k) > len(prefix) and _scalar(obj[k])}
+    if values:
+        obj[_KEY] = json.dumps({"props": values}, ensure_ascii=False, allow_nan=False)
+        for name in values:
+            del obj[prefix + name]
+
+
 def _levels(self, context, edit_text):
     from .scene import _bonsai_file
     _, source = _bonsai_file()

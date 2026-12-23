@@ -84,3 +84,59 @@ def build_rig(context, root, parts):
         modifier = obj.modifiers.new("Lumora · Rig", 'ARMATURE')
         modifier.object = root
         modifier.use_deform_preserve_volume = True
+
+
+def animate(context, rig, parts, motion):
+    """A four-second FK action on a newly created rig, in the scene's frame rate."""
+    from math import radians
+    from mathutils import Euler
+    scene = context.scene
+    fps = scene.render.fps / scene.render.fps_base
+
+    def frame(t):
+        return scene.frame_current + round(t * fps)
+
+    def rotate(role, poses):
+        bone = rig.pose.bones[role]
+        bone.rotation_mode = "QUATERNION"
+        basis = bone.bone.matrix_local.to_quaternion()
+        previous = bone.rotation_quaternion.copy()
+        for t, x, y, z in poses:
+            # The AI may place the segments at different rest angles.
+            delta = Euler(tuple(radians(v) for v in (x, y, z))).to_quaternion()
+            q = basis.inverted() @ delta @ basis
+            if q.dot(previous) < 0:
+                q.negate()
+            bone.rotation_quaternion = q
+            bone.keyframe_insert("rotation_quaternion", frame=frame(t), group=role)
+            previous = q
+
+    start, end = (0, 0, 0, 0), (4, 0, 0, 0)
+    rotate("spine", [start, (1.65, -2.2, 0, 1.2), end])
+    if motion == "greet":
+        rotate("head", [start, (.7, 4, -5, 3), (1.5, -2, -3, 1), end])
+        rotate("upper_arm.L", [start, (.75, -18, -63, 0), (2.35, -17, -60, 0), (3.4, 0, 0, 0), end])
+        rotate("forearm.L", [start, (.8, -29, -103, 0), (2.55, -23, -109, 0), end])
+        rotate("hand.L", [start, (.8, 0, -13, 0), (1.2, 0, 18, 0),
+                          (1.6, 0, -12, 0), (2, 0, 17, 0), (2.4, 0, -13, 0), end])
+    else:
+        rotate("head", [start, (1.4, 1.5, 0, 8), (2.8, -1, 1, -4), end])
+    label = "Lumora · " + ("Saludo" if motion == "greet" else "En reposo")
+    rig.animation_data.action.name = label
+    for role, obj in parts:
+        keys = obj.data.shape_keys
+        if role != "head" or not keys:
+            continue
+        for name, high, frames in (
+            ("Blink.L", 1, [.48, .56, .67, 2.82, 2.9, 3.03]),
+            ("Blink.R", 1, [.48, .56, .67, 2.82, 2.9, 3.03]),
+            ("Smile", .82 if motion == "greet" else .22, [.2, 1.6, 3.95]),
+            ("BrowsUp", .42 if motion == "greet" else .1, [.35, 1, 2.4]),
+        ):
+            key = keys.key_blocks.get(name)
+            if key:
+                for i, t in enumerate(frames):
+                    key.value = high if i % 3 == 1 else 0
+                    key.keyframe_insert("value", frame=frame(t))
+        if keys.animation_data:
+            keys.animation_data.action.name = label + " · Rostro"

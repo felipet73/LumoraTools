@@ -11,7 +11,7 @@ from mathutils import Euler, Quaternion, Vector
 
 from .link import LinkError
 from . import portrait
-from .character import PARENTS, build_rig, face_point
+from .character import PARENTS, animate, build_rig, face_point
 
 
 MAX_OBJECTS = 41
@@ -105,6 +105,7 @@ def capture(message):
         "supportsCreation": True,
         "supportsLoft": True,
         "supportsCharacter": True,
+        "supportsMotion": True,
         "supportsPortrait": True,
     }
 
@@ -194,7 +195,7 @@ def _validate_assemblies(assemblies, objects):
     has_portrait = False
     for group in assemblies:
         fields = {"name", "offset", "parts"}
-        if not isinstance(group, dict) or not fields <= group.keys() <= fields | {"anchorId", "rig"}:
+        if not isinstance(group, dict) or not fields <= group.keys() <= fields | {"anchorId", "rig", "motion"}:
             raise LinkError("AI_INVALID_EDITS")
         if "anchorId" in group and (not isinstance(group["anchorId"], str) or group["anchorId"] not in objects):
             raise LinkError("AI_INVALID_EDITS")
@@ -203,6 +204,8 @@ def _validate_assemblies(assemblies, objects):
                 and isinstance(parts, list) and 1 <= len(parts) <= MAX_PARTS):
             raise LinkError("AI_INVALID_EDITS")
         rig = group.get("rig", False)
+        if "motion" in group and (not rig or group["motion"] not in ("greet", "idle")):
+            raise LinkError("AI_INVALID_EDITS")
         if type(rig) is not bool or (rig and len(assemblies) != 1):
             raise LinkError("AI_INVALID_EDITS")
         roles = set()
@@ -452,6 +455,8 @@ def _insert_assemblies(context, assemblies, objects, unit, rollback):
         if armature:
             context.view_layer.update()
             build_rig(context, root, bindings)
+            if group.get("motion"):
+                animate(context, root, bindings, group["motion"])
     context.view_layer.update()
     previous = list(context.selected_objects)
     active = context.view_layer.objects.active

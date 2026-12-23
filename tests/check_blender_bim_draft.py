@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as folder:
     path = str(Path(folder) / "example.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     data_key = bim_draft.model_key()
-    assert call("status") == {"unsavedFile": False, "saved": None, "model": data_key, "blendFiles": True}
+    assert call("status") == {"unsavedFile": False, "saved": None, "model": data_key, "blendFiles": True, "packResources": True}
     data = bim_ai.capture({"syncSelection": True})
     token = data["snapshot"]
     x, y = [o["id"] for o in data["objects"]]

@@ -128,7 +128,7 @@ La vista se restaura antes de aplicar, guardar el .blend o exportar el modelo IF
 Lumora. Al descartar la revisión se eliminan los cambios pendientes en el panel.
 
 
-### Decisiones y autoguardado en LumoraCloud (0.18.0)
+### Decisiones y autoguardado en LumoraCloud (0.19.0)
 
 Cada propuesta empieza **Pendiente**. Comprueba los valores y marca los campos que
 quieres aplicar. Pulsa **Aprobar** o **Rechazar** en la ficha. Para aprobar debes
@@ -164,29 +164,41 @@ Si cambia la versión en otro equipo, el panel avisa antes de sustituir la copia
 ### Continuar en otro equipo con el archivo de Blender
 
 1. Guarda el archivo en Blender antes de iniciar la revisión. Si el panel ya estaba
-   abierto, pulsa **Actualizar archivo actual**. Para llevar también las texturas y
-   otros recursos externos compatibles, usa **Archivo → Datos externos → Empaquetar
-   recursos** en Blender. Los recursos que dependan de rutas locales o de otros
-   complementos pueden necesitar configuración en el segundo equipo.
+   abierto, pulsa **Actualizar archivo actual**. Guarda también las imágenes editadas.
+   Activa **Empaquetar texturas y recursos externos** si quieres incluir los
+   recursos compatibles en cada copia de esta sesión. Blender prepara la copia en
+   segundo plano, sin empaquetar ni cambiar las rutas del archivo de trabajo.
+   Las bibliotecas enlazadas pueden incluirse completas, incluso si solo usas una
+   parte. Comprueba que quieras guardarlas en tu cuenta.
 2. En **Clasificar BIM con IA**, pulsa **Guardar .blend y avance**. Se toma una
    copia del archivo completo en memoria, incluidas las escenas y objetos que queden
    fuera de la revisión. Se guarda como archivo independiente en **Documentos**
    de tu cuenta personal de LumoraCloud. Cada copia consume cuota y puede ocupar
-   hasta 200 MiB sin comprimir. El archivo local original conserva su ubicación.
+   hasta 200 MiB sin comprimir, incluidos los recursos. Si faltan archivos, hay
+   imágenes sin guardar o al empaquetar quedan referencias externas, el panel
+   muestra una advertencia. Cancela para corregirlas y conservar el avance o
+   confirma para guardar una copia incompleta.
 3. Espera a **Copia vinculada**. Las decisiones siguientes actualizan el avance
    vinculado sin subir de nuevo el modelo. Si vas a aplicar cambios por partes,
    puedes marcar **Crear otra copia al aplicar aprobados si quedan pendientes**
    para esta sesión. Si dejas esa casilla desmarcada, vuelve a guardar el archivo
    actualizado tras aplicar cambios. Una copia anterior incompatible se conserva
    en Documentos, pero se desvincula de la revisión.
-4. En otro equipo, abre Blender con el complemento 0.18.0 y selecciona la misma
+4. En otro equipo, abre Blender con el complemento 0.19.0 y selecciona la misma
    cuenta, contexto y proyecto. En **Clasificar BIM con IA** elige **Abrir .blend
    desde LumoraCloud**, selecciona el archivo y la escena y pulsa **Abrir y
    continuar revisión**. Guarda antes cualquier cambio del archivo que esté abierto.
 5. El complemento verifica el archivo y abre una copia local en una carpeta nueva
    de `DATAFILES/lumora/cloud-models`, con la interfaz actual y la ejecución automática
    de scripts desactivada. Después comprueba que el modelo corresponda al avance.
+   El panel comprueba de nuevo las referencias en este equipo. Usa **Archivo →
+   Datos externos → Buscar archivos perdidos** para volver a vincular los recursos.
    Puedes usar **Guardar como** para elegir otra carpeta y conservar el nombre.
+
+El informe muestra hasta diez nombres por grupo, sin directorios. El empaquetado
+nativo puede dejar fuera vídeos, secuencias de imágenes, cachés y archivos de los
+que dependen las bibliotecas enlazadas. Transfiérelos por separado. Las rutas
+gestionadas por otros complementos pueden quedar fuera de la comprobación.
 
 Al terminar o eliminar la revisión se retira de la lista. Las copias en Documentos
 permanecen disponibles y se pueden administrar desde Archivos.

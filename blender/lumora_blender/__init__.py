@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 18, 0),
+    "version": (0, 19, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -51,7 +51,7 @@ def start_link() -> LinkServer:
             {**bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
-            dispatch=lambda fn: _queue.submit(fn, timeout=3600),
+            dispatch=lambda fn: bim_blend.finish(_queue.submit(fn, timeout=3600)),
             max_body=model_files.LINK_BODY,
         )
         server.start()

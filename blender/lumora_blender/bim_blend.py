@@ -1,13 +1,15 @@
 """Private, user-requested .blend copies for the BIM review panel."""
 import base64
 import hashlib
+import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 
 import bpy
 
-from . import bim_ai, bim_draft, model_files
+from . import bim_ai, bim_draft, bim_resources, model_files
 from .link import LinkError
 
 
@@ -21,26 +23,81 @@ def _name(value):
     return value
 
 
+def _encoded(path, name, scene, resources=None):
+    if path.stat().st_size > model_files.MAX_BYTES:
+        raise LinkError("FILE_TOO_LARGE")
+    raw = path.read_bytes()
+    if not raw.startswith(b"BLENDER"):
+        raise LinkError("INVALID_FILE")
+    result = {"name": name, "scene": scene, "size": len(raw),
+              "digest": hashlib.sha256(raw).hexdigest(), "base64": base64.b64encode(raw).decode("ascii")}
+    if resources is not None:
+        result["resources"] = resources
+    return result
+
+
+class _PackingJob:
+    """Only plain values cross to the link thread. Never call bpy there."""
+    def __init__(self, tmp, name, scene, edited):
+        self.tmp = tmp
+        self.name = name
+        self.scene = scene
+        self.edited = edited
+        self.binary = bpy.app.binary_path
+
+    def run(self):
+        with self.tmp as folder:
+            root = Path(folder)
+            target = root / "packed.blend"
+            manifest = root / "report.json"
+            try:
+                subprocess.run(
+                    [self.binary, "--background", "--factory-startup", "--disable-autoexec",
+                     "--threads", "2", "--python-exit-code", "1", "--python", bim_resources.__file__,
+                     "--", str(root / "source.blend"), str(target), str(manifest)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    check=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                resources = json.loads(manifest.read_text(encoding="utf-8"))
+                resources["edited"] = self.edited
+                return _encoded(target, self.name, self.scene, resources)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                raise LinkError("BLEND_PACK_FAILED") from None
+
+
+def finish(value):
+    # The HTTP request waits for the worker, leaving the UI timer free.
+    return value.run() if isinstance(value, _PackingJob) else value
+
+
 def _copy(message):
     snapshot = bim_ai._review(message)
     if not bpy.data.filepath or message.get("model") != bim_draft.model_key():
         raise LinkError("BLEND_NAME")
     name = _name(Path(bpy.data.filepath).name)
-    # Validate and restore transient review colors/visibility before serialization.
+    scene = bpy.context.scene.name
     bim_ai.validate_snapshot(snapshot, "BIM_DRAFT_CHANGED")
-    with tempfile.TemporaryDirectory(prefix="lumora-review-") as tmp:
-        path = Path(tmp) / name
+    pack = message.get("packResources") is True
+    tmp = tempfile.TemporaryDirectory(prefix="lumora-review-")
+    try:
+        path = Path(tmp.name) / "source.blend"
+        edited = bim_resources.edited_images() if pack else None
+        # Resolve // paths from the original location in the isolated worker.
         result = bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True, compress=False,
-                                             check_existing=False, relative_remap=False)
+                                             check_existing=False, relative_remap=pack)
         if "FINISHED" not in result or not path.is_file():
             raise LinkError("BLEND_COPY_FAILED")
-        if path.stat().st_size > model_files.MAX_BYTES:
-            raise LinkError("FILE_TOO_LARGE")
-        raw = path.read_bytes()
-    if not raw.startswith(b"BLENDER"):
-        raise LinkError("INVALID_FILE")
-    return {"name": name, "scene": bpy.context.scene.name, "size": len(raw),
-            "digest": hashlib.sha256(raw).hexdigest(), "base64": base64.b64encode(raw).decode("ascii")}
+        if pack:
+            if path.stat().st_size > model_files.MAX_BYTES:
+                raise LinkError("FILE_TOO_LARGE")
+            job = _PackingJob(tmp, name, scene, edited)
+            tmp = None  # the worker now owns the temporary directory
+            return job
+        resources = bim_resources.report() if "packResources" in message else None
+        return _encoded(path, name, scene, resources)
+    finally:
+        if tmp is not None:
+            tmp.cleanup()
 
 
 def _check_open():
@@ -84,7 +141,7 @@ def _open(message):
         bpy.context.window.scene = bpy.data.scenes[scene]
     if bim_draft.model_key() != message["model"]:
         raise LinkError("BIM_DRAFT_CHANGED")
-    return {"model": bim_draft.model_key()}
+    return {"model": bim_draft.model_key(), "resources": bim_resources.report()}
 
 
 def handle(message):

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 15, 0),
+    "version": (0, 16, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_draft, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -361,6 +361,7 @@ def _review_handlers():
 
 
 def register():
+    bpy.app.handlers.load_pre.append(bim_draft.new_file)
     for handlers in _review_handlers():
         handlers.append(bim_ai.restore_view)
     for cls in classes:
@@ -370,6 +371,8 @@ def register():
 
 def unregister():
     stop_link()
+    if bim_draft.new_file in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(bim_draft.new_file)
     for handlers in _review_handlers():
         if bim_ai.restore_view in handlers:
             handlers.remove(bim_ai.restore_view)

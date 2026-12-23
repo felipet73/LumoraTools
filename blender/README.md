@@ -109,7 +109,7 @@ de selección. Si la malla está oculta o fuera de la vista local, hazla visible
 
 En **Editar por lotes**, elige la selección de Blender o los resultados de la revisión, que pueden
 abarcar varias páginas. Las correcciones quedan pendientes en el panel. Solo **Aplicar** escribe
-los campos marcados en los objetos originales, aunque cambies la selección o el filtro.
+los campos marcados de las fichas aprobadas, aunque cambies la selección o el filtro.
 
 ### Visibilidad temporal y alertas de revisión (0.15.0)
 
@@ -126,3 +126,29 @@ vista de revisión** si pierdes la conexión con el panel.
 
 La vista se restaura antes de aplicar, guardar el .blend o exportar el modelo IFC o GLB desde
 Lumora. Al descartar la revisión se eliminan los cambios pendientes en el panel.
+
+
+### Decisiones y borradores locales (0.16.0)
+
+Cada propuesta empieza **Pendiente**. Comprueba los valores y marca los campos que
+quieres aplicar. Pulsa **Aprobar** o **Rechazar** en la ficha. Para aprobar debes
+marcar al menos un campo y corregir los errores. Si editas una ficha ya revisada,
+vuelve a pendiente. Puedes cambiar la decisión y deshacer el último lote.
+
+**Decidir por lotes** permite aprobar o rechazar pendientes de la selección de Blender,
+los elegidos en el panel o todos los resultados filtrados, incluso de otras páginas.
+**Volver a pendiente** reabre las decisiones del lote. Usa **Pendiente anterior** y
+**Siguiente pendiente** para recorrer las fichas que cumplen los filtros.
+
+1. Guarda el archivo `.blend` en su ubicación definitiva antes de guardar el avance.
+2. Usa **Guardar avance y salir**. Blender guarda un borrador local por usuario, contexto,
+   proyecto, archivo y escena en su directorio de configuración, bajo `lumora/bim-reviews`.
+   Incluye propuestas, decisiones, correcciones, casillas, filtros, lote y posición. Si tu
+   escena no tiene archivo, el borrador se asocia a una escena sin guardar del mismo nombre.
+3. Abre el mismo archivo y escena en el mismo equipo, entra en **Clasificar BIM con IA**
+   y pulsa **Continuar revisión**. La selección puede ser distinta. Se comprueban las mallas
+   y sus datos antes de reanudar, sin nuevas consultas a la IA. Si el modelo cambió,
+   vuelve a su versión original o elimina el borrador para empezar de nuevo.
+4. **Aplicar** escribe solo los campos marcados de los aprobados y cierra la revisión.
+   Si aún quedan pendientes, confirma el cierre o cancela y guarda el avance. Al aplicar
+   con éxito se elimina el borrador de esa revisión.

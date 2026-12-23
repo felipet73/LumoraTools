@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "lumora_blender"
-version = "0.15.0"
+version = "0.16.0"
 name = "Lumora"
 tagline = "Edita datos BIM y exporta IFC y GLB para LumoraNet"
 maintainer = "Lumora"
@@ -12,4 +12,4 @@ license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
 network = "Abre un vínculo local en 127.0.0.1 para el panel de LumoraNet"
-files = "Guarda archivos de modelos y el perfil local del panel WebView2"
+files = "Guarda borradores de revisión BIM, archivos de modelos y el perfil local del panel WebView2"

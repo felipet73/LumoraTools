@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import bpy
 
-from . import bim, ifc_builder
+from . import bim, bim_draft, ifc_builder
 from .bim_view import COLORS, ReviewView
 from .link import LinkError
 from .scene_edit import _uid
@@ -29,6 +29,7 @@ class _Snapshot:
     targets: dict
     sync: bool
     view: ReviewView
+    order: dict | None
 
 
 @bpy.app.handlers.persistent
@@ -93,7 +94,7 @@ def _geometry(obj, graph, unit):
         evaluated.to_mesh_clear()
 
 
-def _read(scope, batched=True, pinned=None):
+def _read(scope, batched=True, pinned=None, order=None):
     from .scene import _bonsai_file
     context = bpy.context
     if context.mode != "OBJECT":
@@ -109,7 +110,8 @@ def _read(scope, batched=True, pinned=None):
         source = context.visible_objects
     else:
         source = context.selected_objects
-    meshes = sorted((obj for obj in source if obj.type == "MESH"), key=_uid)
+    sort_key = _uid if order is None else lambda obj: order.get(obj.name, len(order))
+    meshes = sorted((obj for obj in source if obj.type == "MESH"), key=sort_key)
     if not meshes:
         raise LinkError("AI_NO_SELECTION")
     if not batched and len(meshes) > _LEGACY_LIMIT:
@@ -151,14 +153,34 @@ def _read(scope, batched=True, pinned=None):
 
 
 def _capture_scope(scope, batched, message):
-    global _capture
     restore_view()
-    objects, rows, state, skipped = _read(scope, batched)
+    return _begin(scope, message.get("syncSelection") is True, _read(scope, batched))
+
+
+def resume(record):
+    restore_view()
+    scope = record["scope"]
+    order = {name: i for i, name in enumerate(record["names"])}
+    pinned = None
+    if scope == "selected":
+        pinned = {_uid(o) for o in bpy.context.scene.objects if o.name in order}
+    try:
+        data = _read(scope, pinned=pinned, order=order)
+    except LinkError as exc:
+        if exc.code == "AI_OBJECT_MODE":
+            raise
+        raise LinkError("BIM_DRAFT_CHANGED") from None
+    bim_draft.verify(record, data[2])
+    return _begin(scope, True, data, order)
+
+
+def _begin(scope, sync, data, order=None):
+    global _capture
+    objects, rows, state, skipped = data
     token = uuid4().hex
-    sync = message.get("syncSelection") is True
     _capture = _Snapshot(
         token, scope, state, {_uid(o): r["id"] for o, r in zip(objects, rows)},
-        {r["id"]: (o.name, _uid(o), _uid(o.data)) for o, r in zip(objects, rows)}, sync, ReviewView(),
+        {r["id"]: (o.name, _uid(o), _uid(o.data)) for o, r in zip(objects, rows)}, sync, ReviewView(), order,
     )
     return {"snapshot": token, "objects": rows, "classes": sorted(ifc_builder.IFC_CLASSES),
             "skipped": skipped, "syncSelection": sync, "reviewView": sync}
@@ -373,6 +395,18 @@ class LUMORA_OT_apply_bim(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def validate_snapshot(snapshot, error):
+    restore_view()
+    try:
+        pinned = snapshot.by_uid if snapshot.sync and snapshot.scope == "selected" else None
+        objects, rows, state, _ = _read(snapshot.scope, pinned=pinned, order=snapshot.order)
+    except LinkError:
+        raise LinkError(error) from None
+    if state != snapshot.state:
+        raise LinkError(error)
+    return objects, rows
+
+
 def apply(message):
     global _capture, _pending, _receipt
     token, changes = message.get("snapshot"), message.get("changes")
@@ -380,14 +414,7 @@ def apply(message):
         return _receipt[2]
     if not _capture or _capture.token != token:
         raise LinkError("AI_SELECTION_CHANGED")
-    restore_view()
-    try:
-        pinned = _capture.by_uid if _capture.sync and _capture.scope == "selected" else None
-        objects, rows, state, _ = _read(_capture.scope, pinned=pinned)
-    except LinkError:
-        raise LinkError("AI_SELECTION_CHANGED") from None
-    if state != _capture.state:
-        raise LinkError("AI_SELECTION_CHANGED")
+    objects, rows = validate_snapshot(_capture, "AI_SELECTION_CHANGED")
     _pending = _prepare({r["id"]: o for r, o in zip(rows, objects)}, changes)
     try:
         if "FINISHED" not in bpy.ops.lumora.apply_bim():
@@ -402,6 +429,6 @@ def apply(message):
 
 HANDLERS = {
     "captureBim": capture, "captureBimModel": capture_model, "applyBim": apply,
-    "bimReviewView": review_view,
+    "bimReviewView": review_view, "bimReviewDraft": bim_draft.handle,
     "bimSelection": selection, "focusBim": focus,
 }

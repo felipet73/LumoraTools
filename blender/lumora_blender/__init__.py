@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 38, 0),
+    "version": (0, 39, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -335,6 +335,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
                         box.prop(key, "value", text=key.name, slider=True)
                     break
         if scene_preview.active():
+            scene_preview.draw_conflicts(col)
             col.operator(scene_preview.LUMORA_OT_close_scene_preview.bl_idname, icon='X')
         if bim_restore.LUMORA_OT_hide_restore_preview.poll(context):
             col.operator(bim_restore.LUMORA_OT_hide_restore_preview.bl_idname, icon='X')
@@ -369,6 +370,8 @@ classes = (
     bim_restore.LUMORA_OT_hide_restore_preview,
     bim_restore.LUMORA_OT_pick_restore_preview,
     scene_preview.LUMORA_OT_close_scene_preview,
+    scene_preview.LUMORA_OT_resolve_scene,
+    scene_preview.LUMORA_OT_scene_choices,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,

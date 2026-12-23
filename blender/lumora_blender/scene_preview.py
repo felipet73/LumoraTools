@@ -23,10 +23,12 @@ class _Layer(MeshWriter):
 
 
 class _Session:
-    def __init__(self, ticket, rows):
+    def __init__(self, ticket, rows, decisions):
+        self.decisions = decisions
         self.ticket = ticket
         self.directory = tempfile.TemporaryDirectory(prefix="lumora-scene-")
         self.rows = [row["id"] for row in rows]
+        self.labels = [row["name"] for row in rows]
         self.viewport = None
         self.last_contact = time.monotonic()
         self.proxies = 0
@@ -66,6 +68,10 @@ class _Session:
                 return {"closed": True}
             self.viewport = InteractivePreview(Path(self.directory.name))
             self.viewport.selection.colors = True
+            # Use comparison names, not the staging import's .001 suffixes.
+            self.viewport.names.update((i, self.labels[i]) for i in self.viewport.names)
+            if self.decisions:
+                self.viewport.selection_hint = _hint
         view = self.viewport
         selection = view.selection
 
@@ -85,9 +91,16 @@ class _Session:
         if "selected" in message:
             selection.select(indices("selected"), "replace")
             view.flags = None
+        side = message.get("side", "overlay" if message.get("show") else view.side)
+        if side in ("before", "after"):
+            hidden = "added" if side == "before" else "missing"
+            invisible = [i for i in selection.rows if selection.tags[i][0] == hidden]
+            if invisible:
+                selection.select(invisible, "subtract")
+                view.flags = None
         action = message.get("action")
         if message.get("show") or "side" in message or action or not view.handler:
-            view.show(message.get("side", "overlay"), message.get("opacity", .5),
+            view.show(side, message.get("opacity", view.opacity),
                       None if action == "focus" else action)
         if action == "focus" and selection.rows:
             points = np.concatenate([box for i in selection.rows for box in self.bounds[i]])
@@ -115,13 +128,13 @@ def active():
     return _session and _session.viewport
 
 
-def prepare(ticket, rows, local, remote):
+def prepare(ticket, rows, local, remote, decisions=None):
     global _session
     reset()
     if not rows or bpy.app.background:
         return False
     try:
-        _session = _Session(ticket, rows)
+        _session = _Session(ticket, rows, decisions)
         _session.capture(rows, local, remote)
         # If a browser crashes or the link drops, never leave the user's
         # viewport covered until the full review ticket expires.
@@ -169,4 +182,105 @@ class LUMORA_OT_close_scene_preview(bpy.types.Operator):
     def execute(self, context):
         if _session:
             _session.hide()
+        return {"FINISHED"}
+
+
+def redraw():
+    view = active()
+    area = view and bim_compare._area(view.pointer)
+    if area:
+        area.tag_redraw()
+
+
+def _picked():
+    view = active()
+    if not view or not view.handler or not _session.decisions:
+        return []
+    fields = _session.decisions.fields
+    return [_session.rows[i] for i in view.selection.rows if fields[_session.rows[i]]]
+
+
+def _hint():
+    keys = _picked()
+    if not keys:
+        return ""
+    decisions = _session.decisions
+    total = sum(len(decisions.fields[k]) for k in keys)
+    count = sum(len(decisions.choices.get(k, {})) for k in keys)
+    return f"Conflictos de la selección    {count}/{total}    ·    Clic derecho para elegir versión"
+
+
+def draw_conflicts(layout):
+    picked = _picked()
+    if not picked:
+        return
+    decisions = _session.decisions
+    box = layout.box()
+    selection = active().selection
+    title = _session.labels[selection.active] if len(selection.rows) == 1 else f"{len(picked)} de {len(selection.rows)}"
+    box.label(text=f"Conflictos · {title}", icon='MODIFIER')
+    labels = {"transform": "Transformación", "geometry": "Geometría", "material": "Material",
+              "add": "Agregar malla", "hide": "Ocultar pieza"}
+    options = []
+    for field, name in labels.items():
+        keys = [k for k in picked if field in decisions.fields[k]]
+        if keys:
+            options.append((field, name, [decisions.choices.get(k, {}).get(field, "pending") for k in keys]))
+    if len(options) > 1:
+        options.insert(0, ("all", "Todos los conflictos", [v for _, _, values in options for v in values]))
+    for field, name, values in options:
+        box.label(text=f"{name} · {len(values)}")
+        row = box.row(align=True)
+        for side, label in (("local", "Local"), ("incoming", "Recibida"), ("pending", "Pendiente")):
+            count = values.count(side)
+            text = f"{label} · {count}" if len(values) > 1 else label
+            op = row.operator("lumora.resolve_scene", text=text, depress=count == len(values))
+            op.ticket = _session.ticket
+            op.selection = active().selection.version
+            op.version = decisions.version
+            op.side, op.field = side, field
+    box.label(text="Confirma en Aplicar selección", icon='INFO')
+
+
+class LUMORA_OT_scene_choices(bpy.types.Operator):
+    bl_idname = "lumora.scene_choices"
+    bl_label = "Resolver conflictos de la selección"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        view = active()
+        return bool(view and context.region and context.region.type == 'WINDOW' and context.space_data
+                    and context.space_data.as_pointer() == view.pointer and _picked())
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_popup(self, width=310)
+
+    def draw(self, context):
+        draw_conflicts(self.layout)
+
+    def execute(self, context):
+        return {"FINISHED"}
+
+
+class LUMORA_OT_resolve_scene(bpy.types.Operator):
+    bl_idname = "lumora.resolve_scene"
+    bl_label = "Preparar decisión para la selección 3D"
+    bl_options = {"INTERNAL"}
+
+    ticket: bpy.props.StringProperty()
+    selection: bpy.props.StringProperty()
+    version: bpy.props.IntProperty()
+    side: bpy.props.StringProperty()
+    field: bpy.props.StringProperty()
+
+    def execute(self, context):
+        picked = _picked()
+        if not picked or self.ticket != _session.ticket or self.selection != active().selection.version:
+            return {"CANCELLED"}
+        try:
+            _session.decisions.decide(picked, self.field, self.side, self.version)
+        except LinkError:
+            return {"CANCELLED"}
+        redraw()
         return {"FINISHED"}

@@ -107,3 +107,35 @@ assert result["revision"]["version"] == 2 and result["revision"]["partial"]
 assert next(o for o in scene.objects if o.get("lumoraSceneId")==addid).location.x == 2
 reject("apply","BIM_DRAFT_CHANGED",ticket=plan["ticket"],revision=nextref,choices=choices,**incoming)
 print("PASS native selective merge, shared meshes, animation and modifiers, stale review and cleanup")
+
+# The panel also works in a non-graphical session. Decisions live only on
+# the review ticket, never on an object or a shared mesh datablock.
+from lumora_blender.scene_conflicts import Resolutions
+test = Resolutions([
+    dict(id=cid, conflicts=["transform","geometry","material"], fields=["transform","material"]),
+    dict(id=aid, conflicts=["transform"], fields=[]),
+    dict(id=tid, conflicts=["hide"], fields=["hide"]),
+    dict(id=addid, conflicts=["add"], fields=["add"]),
+])
+test.decide([cid,aid,tid,addid],"all","incoming",0)
+report = test.report()
+assert report["choices"] == {cid:{"transform":"incoming","material":"incoming"},
+                             tid:{"hide":"incoming"},addid:{"add":"incoming"}}
+test.decide([cid],"material","local",1)
+test.decide([tid],"hide","pending",2)
+assert report["choices"][cid]["material"] == "incoming"
+for kwargs in [([cid, "bad"],"all","pending",3),([cid],"other","local",3),([tid],"hide","bad",3)]:
+    try:
+        test.decide(*kwargs)
+        raise AssertionError("Invalid batch")
+    except LinkError:
+        assert test.version == 3
+edits = {cid:["transform"], addid:["add"]}
+try:
+    test.check(3,edits)
+    raise AssertionError("Accepted pending choice")
+except LinkError:
+    pass
+test.decide([cid,tid,addid],"all","local",3,True)
+test.check(4,edits)
+print("PASS protected conflicts, mixed choices, stale reports and preserving explicit overrides")

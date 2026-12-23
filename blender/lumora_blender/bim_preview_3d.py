@@ -183,6 +183,7 @@ class InteractivePreview(bim_compare.Viewport):
         self.opacity = .5
         self.selection = self.flags = None
         self.groups = groups
+        self.selection_hint = None
         self.clicks = []
         self.load(folder)
 
@@ -388,6 +389,13 @@ class InteractivePreview(bim_compare.Viewport):
         blf.position(0, (context.region.width-blf.dimensions(0, caption)[0])/2, context.region.height-57, 0)
         blf.color(0, .92, .95, 1., 1.)
         blf.draw(0, caption)
+        if self.selection_hint:
+            text = self.selection_hint()
+            if text:
+                x = max(6, (context.region.width - blf.dimensions(0, text)[0]) / 2)
+                blf.position(0, x, context.region.height - 80, 0)
+                blf.color(0, .5, .92, 1., 1.)
+                blf.draw(0, text)
 
     def close(self):
         if not self.handler:

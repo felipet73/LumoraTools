@@ -748,3 +748,30 @@ La vista usa geometría temporal y colores de revisión. En modelos densos
 algunas piezas se representan mediante cajas y el panel indica la cantidad.
 Si no hay una vista 3D disponible, puedes continuar con la lista. Elige los
 materiales definitivos en la escena original.
+
+### Resolver conflictos desde Blender (0.39.0)
+
+En **LumoraScene → Comparar cambios**, selecciona una pieza o varias con
+Mayús. Si hay conflictos editables, haz clic derecho en la vista previa en
+modo Objeto. Las mismas opciones aparecen en la pestaña **Lumora** del visor
+y en **Selección 3D** del panel web. Los tres controles comparten la revisión.
+
+- **Local** conserva la edición actual. **Recibida** toma el valor de la
+  versión indicada. **Pendiente** permite volver a decidir.
+- Elige por transformación, geometría o material. **Todos los conflictos**
+  cambia los campos en conflicto de la selección. Si se trata de una ausencia,
+  elegir **Recibida** oculta la pieza sin borrarla. Para una incorporación
+  recupera la malla. Las dependencias protegidas se excluyen.
+- **Resolver conflictos del filtro** abarca las coincidencias de todas las
+  páginas. En el filtro **Pendientes** solo completa campos aún sin decidir.
+  **Conservar pendientes locales** hace lo mismo para toda la comparación.
+- Revisa los contadores, marca por separado los cambios sin conflicto y pulsa
+  **Aplicar selección**. Si todo queda local puedes cerrar sin aplicar.
+  Las decisiones son temporales y se mantienen al ocultar la vista 3D. Se
+  descartan al cerrar la comparación o caducar la revisión (10 minutos).
+  Si cambia una decisión en Blender justo antes de aplicar, revisa la lista
+  sincronizada y vuelve a confirmar.
+
+El menú requiere el panel de LumoraNet actualizado y el complemento 0.39.0.
+Las decisiones se procesan localmente. Publica una nueva versión cuando
+quieras compartir el resultado en la biblioteca.

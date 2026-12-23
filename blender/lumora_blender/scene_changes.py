@@ -15,6 +15,7 @@ from . import bim, model_files, scene_preview
 from .bim_diff_worker import _appearance, _array, _digest
 from .link import LinkError
 from .scene_edit import _uid
+from .scene_conflicts import Resolutions
 
 _KEY = "lumoraSceneId"
 _review = None
@@ -327,6 +328,10 @@ def _remember(**data):
 def handle(message, status, revision, validate, ref_key):
     global _review
     op = message["operation"]
+    if op == "apply" and _review and _review.get("decisions"):
+        if _review["token"] != message.get("ticket"):
+            raise LinkError("BIM_DRAFT_CHANGED")
+        _review["decisions"].check(message.get("resolutionVersion"), message.get("choices"))
     scene_preview.reset()
     ref = revision(message.get("revision"))
     active = status["revision"]
@@ -358,10 +363,15 @@ def handle(message, status, revision, validate, ref_key):
         local = _index(scene)
         plan, stamp = _plan(local, remote, pending["values"])
         if op == "compare":
-            token = _remember(scope=scope, stamp=stamp, ref=ref, digest=digest,
+            # Older panels send only checkboxes. Opt in as a pair so that
+            # neither old clients nor old add-ons silently lose selections.
+            decisions = Resolutions(plan["rows"]) if message.get("resolveConflicts") is True else None
+            if decisions:
+                plan["resolution"] = decisions.report()
+            token = _remember(scope=scope, stamp=stamp, ref=ref, digest=digest, decisions=decisions,
                               values=pending["values"], missing=pending["missing"])
             preview = message.get("preview") is True and scene_preview.prepare(
-                token, plan["rows"], local[0], remote[0])
+                token, plan["rows"], local[0], remote[0], decisions)
             return {**plan, "preview": preview, "skipped": plan["skipped"] + pending["missing"], "ticket": token}
         if (pending.get("stamp") != stamp or pending.get("digest") != digest or pending.get("ref") != ref):
             raise LinkError("BIM_DRAFT_CHANGED")
@@ -375,4 +385,27 @@ def preview(message):
     if (not _review or _review["token"] != message.get("ticket") or
             _review["scope"][0] != message.get("document") or time.monotonic() > _review["expires"]):
         raise LinkError("BIM_DRAFT_CHANGED")
-    return scene_preview.inspect(message)
+    decisions = _review.get("decisions")
+    if "decision" in message:
+        change = message["decision"]
+        if not decisions or not isinstance(change, dict):
+            raise LinkError("SCENE_INVALID")
+        if change.get("version") != decisions.version:
+            return {"stale": True, "resolution": decisions.report()}
+        decisions.decide(change.get("ids"), change.get("field"), change.get("side"),
+                         change.get("version"), change.get("pendingOnly", False))
+        scene_preview.redraw()
+        return {"resolution": decisions.report()}
+    result = scene_preview.inspect(message)
+    if decisions and message.get("resolutionVersion") != decisions.version:
+        result["resolution"] = decisions.report()
+    return result
+
+
+def last_decisions(message, result):
+    # Flush a native pick made just before the panel hid the viewport.
+    if (_review and _review["token"] == message.get("ticket") and
+            _review["scope"][0] == message.get("document") and time.monotonic() <= _review["expires"]):
+        decisions = _review.get("decisions")
+        if decisions and decisions.version != message["resolutionVersion"]:
+            result["resolution"] = decisions.report()

@@ -169,7 +169,11 @@ def handle(message):
         return _status()
     if op == "preview" and message.get("hide") is True and message.get("confirmed") is True:
         from . import scene_preview
-        return scene_preview.hide(message.get("ticket"))
+        result = scene_preview.hide(message.get("ticket"))
+        if "resolutionVersion" in message:
+            from . import scene_changes
+            scene_changes.last_decisions(message, result)
+        return result
     bim_activity.check(message.get("document"))
     if message.get("confirmed") is not True:
         raise LinkError("BIM_DRAFT_CHANGED")

@@ -37,7 +37,8 @@ def check():
     target = send("publish")
     bpy.data.objects.remove(added, do_unlink=True)
     old.hide_viewport = False
-    cube.location.z = 0
+    cube.location.z = -1
+    old.location.z = -.2
     bpy.context.view_layer.update()
     prior = set(bpy.data.objects)
     _, area, region = bim_ai._viewport()
@@ -48,16 +49,17 @@ def check():
                 rv.view_location[:], rv.view_distance, rv.view_rotation[:])
     original = state()
     incoming = dict(revision={**rev, "version":2}, **target)
-    p = send("compare", preview=True, ticket=send("baseline",revision=rev,**base)["ticket"], **incoming)
+    p = send("compare", preview=True, resolveConflicts=True, ticket=send("baseline",revision=rev,**base)["ticket"], **incoming)
     assert p["preview"] and set(bpy.data.objects) == prior
     ids = {row["kind"]: i for i, row in enumerate(p["rows"])}
     assert set(ids) == {"added","missing","modified"}
     def view(**args):
         return send("preview",ticket=p["ticket"],**args)
-    first = view(show=True, side="overlay")
+    assert p["resolution"] == {"version": 0, "choices": {}}
+    first = view(show=True, side="overlay", resolutionVersion=0)
     redraw()
     preview = scene_preview.active()
-    assert preview.last_view and view(since=first["version"]) == {"unchanged":True}
+    assert preview.last_view and view(since=first["version"],resolutionVersion=0) == {"unchanged":True}
     def pick(x, z=0, extend=False):
         pt = location_3d_to_region_2d(region, rv, Vector((x,0,z)))
         preview.clicks.append((pt.x/region.width, pt.y/region.height, extend))
@@ -65,6 +67,27 @@ def check():
         return view()["selected"]
     assert pick(-5) == [ids["missing"]]
     assert pick(5,extend=True) == sorted([ids["missing"],ids["added"]])
+    cid, oid = (obj["lumoraSceneId"] for obj in (cube, old))
+    assert pick(0,2,extend=True) == [0,1,2]
+    def decide(field, side, version):
+        return bpy.ops.lumora.resolve_scene(ticket=p["ticket"], selection=preview.selection.version,
+                                            version=version, field=field, side=side)
+    with bpy.context.temp_override(area=area, region=region):
+        assert bpy.ops.lumora.scene_choices.poll()
+    assert "FINISHED" in decide("all","local",0)
+    choices = {cid: {"transform":"local"}, oid: {"hide":"local"}}
+    assert view()["resolution"] == {"version":1, "choices":choices}
+    assert "CANCELLED" in decide("all","incoming",0)
+    assert view(decision=dict(version=0,field="all",ids=[oid],side="incoming"))["stale"]
+    assert "FINISHED" in decide("transform","incoming",1)
+    assert view()["resolution"]["choices"][oid] == {"hide":"local"}
+    assert view(decision=dict(version=2,field="transform",ids=[cid],side="pending"))["resolution"]["choices"] == {oid:{"hide":"local"}}
+    assert view(decision=dict(version=3,field="all",ids=[cid,oid],side="incoming",
+                              pendingOnly=True))["resolution"]["version"] == 4
+    assert view()["resolution"]["choices"] == {oid:{"hide":"local"},cid:{"transform":"incoming"}}
+    assert not old.hide_viewport and cube.location.z == -1
+    assert view(side="before")["selected"] == sorted([ids["modified"],ids["missing"]])
+    view(side="overlay")
     assert pick(0,2) == [ids["modified"]]
     view(visible=[ids["added"]])
     redraw()
@@ -79,9 +102,10 @@ def check():
     redraw()
     send("preview",ticket="stale",hide=True)
     assert scene_preview.active() == preview
-    assert view(hide=True)["closed"]
+    closed = view(hide=True, resolutionVersion=2)
+    assert closed["closed"] and closed["resolution"]["version"] == 4
     assert state() == original
-    assert set(bpy.data.objects) == prior and cube.location.z == 0 and not old.hide_viewport
+    assert set(bpy.data.objects) == prior and cube.location.z == -1 and not old.hide_viewport
     view(show=True)
     redraw()
     try:
@@ -90,11 +114,17 @@ def check():
     except LinkError:
         pass
     assert scene_preview.active()
-    send("apply",ticket=p["ticket"],choices={cube["lumoraSceneId"]:["transform"]},**incoming)
+    for version, edits in [(3,{cid:["transform"]}), (4,{cid:["transform"],oid:["hide"]}), (4,{})]:
+        try:
+            send("apply",ticket=p["ticket"],resolutionVersion=version,choices=edits,**incoming)
+            raise AssertionError("Applied stale or unconfirmed choices")
+        except LinkError:
+            assert scene_preview.active() and not old.hide_viewport and cube.location.z == -1
+    send("apply",ticket=p["ticket"],resolutionVersion=4,choices={cid:["transform"]},**incoming)
     assert not scene_preview.active() and state()==original
     assert cube.location.z==2 and cube.modifiers["Editable"] and not old.hide_viewport
     assert set(bpy.data.objects)==prior
-    print("PASS exchange preview, GPU picking, multiple selection, filter, focus, disposal and selective apply")
+    print("PASS conflict decisions, stale guards, exchange preview, GPU picking, multiple selection, filter, focus, disposal and selective apply")
 
 
 if __name__ == "__main__":

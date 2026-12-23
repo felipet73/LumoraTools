@@ -543,6 +543,13 @@ def register_pick():
     config = bpy.context.window_manager.keyconfigs.addon
     if config:
         keymap = config.keymaps.new(name="3D View", space_type='VIEW_3D', region_type='WINDOW')
+        from .scene_preview import LUMORA_OT_scene_choices
+        # Object Mode handles the context menu before the generic 3D View.
+        # The operator polls for this exact review area and conflict selection.
+        objects = config.keymaps.new(name="Object Mode", space_type='EMPTY', region_type='WINDOW')
+        for context_map in (objects, keymap):
+            menu = context_map.keymap_items.new(LUMORA_OT_scene_choices.bl_idname, 'RIGHTMOUSE', 'PRESS', head=True)
+            _keymaps.append((context_map, menu))
         for extend, subtract in ((False, False), (True, False), (False, True)):
             item = keymap.keymap_items.new(LUMORA_OT_pick_restore_preview.bl_idname,
                                            'LEFTMOUSE', 'PRESS', shift=extend, ctrl=subtract, head=True)

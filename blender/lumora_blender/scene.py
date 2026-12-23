@@ -164,6 +164,64 @@ def ifc_bytes() -> bytes:
     return f.to_string().encode("utf-8")
 
 
+def _bim_extras(obj, tool):
+    """Use the same class and collection defaults as IFC, preferring actual Bonsai data."""
+    def text(*keys):
+        for key in keys:
+            value = obj.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+
+    category = text("ifc_class", "lumoraClass", "IfcClass", "IFCClass", "Class", "Clase")
+    level = text("ifc_storey", "lumoraLevel", "IfcBuildingStorey", "Level", "Nivel", "Storey", "level")
+    extras = {}
+    if tool is not None:
+        try:
+            entity = tool.Ifc.get_entity(obj)
+            if entity is not None:
+                category = entity.is_a()
+                if getattr(entity, "GlobalId", None):
+                    extras["GlobalId"] = entity.GlobalId
+                from ifcopenshell.util.element import get_container, get_psets
+                storey = get_container(entity, ifc_class="IfcBuildingStorey")
+                if storey and storey.Name:
+                    level = storey.Name
+                for group, entries in get_psets(entity).items():
+                    for key, value in entries.items():
+                        if key != "id" and ifc_builder._simple(value):
+                            extras[f"{group}.{key}"] = value
+        except (ImportError, RuntimeError, KeyError, AttributeError, TypeError, ValueError):
+            # A stale Bonsai link must not prevent exporting a regular Blender object.
+            pass
+    if not level and obj.users_collection:
+        collection = obj.users_collection[0]
+        if collection != bpy.context.scene.collection:
+            level = collection.name
+    extras["lumoraClass"] = category or ifc_builder.classify(obj.name)
+    extras["lumoraLevel"] = level or "Nivel 0"
+    return extras
+
+
+def _with_bim_metadata(raw):
+    # Enrich only the JSON chunk. No temporary ID properties on linked objects,
+    # no changes to the binary geometry, embedded textures, or animation tracks.
+    size = int.from_bytes(raw[12:16], "little")
+    doc = json.loads(raw[20:20 + size])
+    tool, _ = _bonsai_file()
+    for node in doc.get("nodes", []):
+        if "mesh" not in node or not node.get("name"):
+            continue
+        obj = bpy.context.scene.objects.get(node["name"])
+        if obj is None:
+            continue
+        node.setdefault("extras", {}).update(_bim_extras(obj, tool))
+    chunk = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    chunk += b" " * (-len(chunk) % 4)
+    total = len(raw) - size + len(chunk)
+    return b"".join((raw[:8], total.to_bytes(4, "little"), len(chunk).to_bytes(4, "little"),
+                     b"JSON", chunk, memoryview(raw)[20 + size:]))
+
+
 def _glb_bytes(selected: bool = False) -> bytes:
     """Binary glTF of the visible scene, or only of the selected objects (families)."""
     if selected and not bpy.context.selected_objects:
@@ -193,7 +251,8 @@ def _glb_bytes(selected: bool = False) -> bytes:
             else:
                 bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True, export_extras=True)
         with open(path, "rb") as fh:
-            return fh.read()
+            raw = fh.read()
+            return raw if selected else _with_bim_metadata(raw)
 
 
 def export(message: Dict[str, Any]) -> Dict[str, str]:

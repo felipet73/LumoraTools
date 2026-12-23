@@ -23,10 +23,19 @@ bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0))
 bpy.context.active_object.name = "Mesa"
 data = scene.ifc_bytes()
 assert b"IFCWALL(" in data and b"IFCFURNITURE(" in data and b"Codigo" in data
+bpy.context.active_object["Nivel"] = "Planta alta"
+bpy.context.active_object["ifc_class"] = "IfcFurnishingElement"
 glb = scene._glb_bytes()
+assert len(glb) == int.from_bytes(glb[8:12], "little") and len(glb) % 4 == 0
+assert "lumoraClass" not in cube
 doc = json.loads(glb[20:20 + int.from_bytes(glb[12:16], "little")])
 nodes = [node for node in doc["nodes"] if "mesh" in node]
 assert len(nodes) == 2 and any(n.get("extras", {}).get("Codigo") == 71 for n in nodes)
+by_name = {n["name"]: n["extras"] for n in nodes}
+assert by_name["Muro Norte"]["lumoraClass"] == "IfcWall"
+assert by_name["Muro Norte"]["lumoraLevel"] == cube.users_collection[0].name
+assert by_name["Mesa"]["lumoraClass"] == "IfcFurnishingElement"
+assert by_name["Mesa"]["lumoraLevel"] == "Planta alta"
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete()
 try:

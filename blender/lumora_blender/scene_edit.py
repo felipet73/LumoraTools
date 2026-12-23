@@ -101,6 +101,7 @@ def capture(message):
         "snapshot": token,
         "objects": [_describe(obj, _unit(context)) for obj in objects],
         "supportsCreation": True,
+        "supportsLoft": True,
     }
 
 
@@ -169,6 +170,19 @@ def _validate(changes, objects):
             raise LinkError("AI_INVALID_EDITS")
 
 
+def _valid_sections(rows):
+    if not isinstance(rows, list) or not 2 <= len(rows) <= 20:
+        return False
+    previous = -1
+    for row in rows:
+        if not (isinstance(row, list) and len(row) == 5 and _number(row[0], 0, 1)
+                and row[0] > previous and all(_number(n, 0.01, 1) for n in row[1:3])
+                and all(_number(n, -1, 1) for n in row[3:])):
+            return False
+        previous = row[0]
+    return rows[0][0] == 0 and previous == 1
+
+
 def _validate_assemblies(assemblies, objects):
     if not isinstance(assemblies, list) or len(assemblies) > 4:
         raise LinkError("AI_INVALID_EDITS")
@@ -188,11 +202,16 @@ def _validate_assemblies(assemblies, objects):
             raise LinkError("AI_INVALID_EDITS")
         for part in parts:
             fields = {"name", "shape", "position", "size", "rotation"}
-            if not isinstance(part, dict) or not fields <= part.keys() <= fields | {"material", "bevel"}:
+            if not isinstance(part, dict) or not fields <= part.keys() <= fields | {"material", "bevel", "sections"}:
                 raise LinkError("AI_INVALID_EDITS")
-            if not (_name(part["name"]) and part["shape"] in ("BOX", "CYLINDER", "CONE", "SPHERE", "TORUS")
+            if not (_name(part["name"]) and part["shape"] in ("BOX", "CYLINDER", "CONE", "SPHERE", "TORUS", "LOFT")
                     and _vector(part["position"], -100, 100) and _vector(part["size"], 0.001, 100)
                     and _vector(part["rotation"], -360, 360)):
+                raise LinkError("AI_INVALID_EDITS")
+            if part["shape"] == "LOFT":
+                if not _valid_sections(part.get("sections")):
+                    raise LinkError("AI_INVALID_EDITS")
+            elif "sections" in part:
                 raise LinkError("AI_INVALID_EDITS")
             if "material" in part and not _material_properties(part["material"]):
                 raise LinkError("AI_INVALID_EDITS")
@@ -299,8 +318,29 @@ def _torus(mesh, size):
     mesh.update()
 
 
-def _primitive(mesh, shape, size):
-    if shape == "TORUS":
+def _loft(mesh, size, rows):
+    # Normalize the entire envelope so even curved parts match the requested dimensions.
+    steps = 32
+    points = [(x + w * cos(i * tau / steps) / 2, y + d * sin(i * tau / steps) / 2, z)
+              for z, w, d, x, y in rows for i in range(steps)]
+    bounds = [(min(axis), max(axis)) for axis in zip(*points)]
+    vertices = [tuple(((v - low) / (high - low) - 0.5) * length
+                      for v, (low, high), length in zip(point, bounds, size)) for point in points]
+    faces = []
+    for start in range(0, len(vertices) - steps, steps):
+        for i in range(steps):
+            a, b = start + i, start + (i + 1) % steps
+            faces.append((a, b, b + steps, a + steps))
+    faces.append(tuple(reversed(range(steps))))
+    faces.append(tuple(range(len(vertices) - steps, len(vertices))))
+    mesh.from_pydata(vertices, [], faces)
+    mesh.update()
+
+
+def _primitive(mesh, shape, size, sections=None):
+    if shape == "LOFT":
+        _loft(mesh, size, sections)
+    elif shape == "TORUS":
         _torus(mesh, size)
     else:
         bm = bmesh.new()
@@ -321,7 +361,7 @@ def _primitive(mesh, shape, size):
             bm.free()
     for face in mesh.polygons:
         face.use_smooth = shape in ("SPHERE", "TORUS") or (
-            shape in ("CYLINDER", "CONE") and len(face.vertices) < 32
+            shape in ("CYLINDER", "CONE", "LOFT") and len(face.vertices) < 32
         )
 
 
@@ -347,11 +387,16 @@ def _insert_assemblies(context, assemblies, objects, unit, rollback):
         for part in group["parts"]:
             mesh = bpy.data.meshes.new(part["name"].strip())
             rollback.append(lambda mesh=mesh: bpy.data.meshes.remove(mesh))
-            _primitive(mesh, part["shape"], Vector(part["size"]) / unit)
+            _primitive(mesh, part["shape"], Vector(part["size"]) / unit, part.get("sections"))
             obj = _new_object(collection, part["name"], mesh, rollback)
             obj.parent = root
             obj.location = Vector(part["position"]) / unit
             obj.rotation_euler = tuple(radians(angle) for angle in part["rotation"])
+            if part["shape"] == "LOFT":
+                if not _valid_sections(part.get("sections")):
+                    raise LinkError("AI_INVALID_EDITS")
+            elif "sections" in part:
+                raise LinkError("AI_INVALID_EDITS")
             if "material" in part:
                 _material(obj, part["material"], rollback)
             if "bevel" in part:

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 17, 0),
+    "version": (0, 18, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_draft, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_draft, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -48,7 +48,7 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            {**bim_ai.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
+            {**bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
             dispatch=lambda fn: _queue.submit(fn, timeout=3600),

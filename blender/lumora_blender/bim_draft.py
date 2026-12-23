@@ -138,7 +138,7 @@ def handle(message):
         record = _read(path)
         summary = record["summary"] if record else None
         if operation == "status":
-            return {"saved": summary, "unsavedFile": not bpy.data.filepath, "model": model_key()}
+            return {"saved": summary, "unsavedFile": not bpy.data.filepath, "model": model_key(), "blendFiles": True}
         if message.get("revision") != (summary["revision"] if summary else None):
             raise LinkError("BIM_DRAFT_CONFLICT")
         if operation in ("save", "checkpoint"):

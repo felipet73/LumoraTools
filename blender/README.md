@@ -128,7 +128,7 @@ La vista se restaura antes de aplicar, guardar el .blend o exportar el modelo IF
 Lumora. Al descartar la revisión se eliminan los cambios pendientes en el panel.
 
 
-### Decisiones y borradores locales (0.16.0)
+### Decisiones y autoguardado en LumoraCloud (0.17.0)
 
 Cada propuesta empieza **Pendiente**. Comprueba los valores y marca los campos que
 quieres aplicar. Pulsa **Aprobar** o **Rechazar** en la ficha. Para aprobar debes
@@ -140,15 +140,23 @@ los elegidos en el panel o todos los resultados filtrados, incluso de otras pág
 **Volver a pendiente** reabre las decisiones del lote. Usa **Pendiente anterior** y
 **Siguiente pendiente** para recorrer las fichas que cumplen los filtros.
 
-1. Guarda el archivo `.blend` en su ubicación definitiva antes de guardar el avance.
-2. Usa **Guardar avance y salir**. Blender guarda un borrador local por usuario, contexto,
-   proyecto, archivo y escena en su directorio de configuración, bajo `lumora/bim-reviews`.
-   Incluye propuestas, decisiones, correcciones, casillas, filtros, lote y posición. Si tu
-   escena no tiene archivo, el borrador se asocia a una escena sin guardar del mismo nombre.
-3. Abre el mismo archivo y escena en el mismo equipo, entra en **Clasificar BIM con IA**
-   y pulsa **Continuar revisión**. La selección puede ser distinta. Se comprueban las mallas
-   y sus datos antes de reanudar, sin nuevas consultas a la IA. Si el modelo cambió,
-   vuelve a su versión original o elimina el borrador para empezar de nuevo.
-4. **Aplicar** escribe solo los campos marcados de los aprobados y cierra la revisión.
-   Si aún quedan pendientes, confirma el cierre o cancela y guarda el avance. Al aplicar
-   con éxito se elimina el borrador de esa revisión.
+1. Guarda el `.blend` **antes** de iniciar la revisión. En **Clasificar BIM con IA**,
+   el panel guarda automáticamente propuestas, decisiones, correcciones, casillas,
+   filtros, selección de lote y posición. Espera a **Guardado en LumoraCloud** antes
+   de cambiar de equipo. También puedes usar **Guardar avance y salir**.
+2. Pulsa **Aplicar** para escribir solo los campos marcados de los aprobados.
+   Si quedan pendientes, la revisión sigue abierta. Los ya aplicados salen de la
+   lista y se conservan los rechazos. Cada aplicación se puede deshacer en Blender.
+   **Guarda el .blend actualizado** para poder continuar tras cerrar Blender.
+3. Abre ese archivo con el mismo nombre y escena, incluso desde otra carpeta o equipo.
+   Usa la misma cuenta, contexto y proyecto y pulsa **Continuar revisión**.
+   Se comprueba que coincidan las mallas y sus datos antes de reanudar sin nuevas
+   consultas a la IA. Si se modificó el modelo, recupera la versión correspondiente.
+4. Al aplicar los últimos aprobados sin pendientes se elimina el borrador. Puedes
+   eliminarlo manualmente si decides finalizar con todos los demás rechazados.
+
+LumoraCloud guarda el avance privado por usuario, contexto, proyecto, nombre de
+archivo y escena. La sincronización no sube el archivo Blender ni sus vértices.
+Si falla, queda una copia local en la configuración de Blender, en
+`lumora/bim-reviews`. Usa **Reintentar guardado** al recuperar la conexión.
+Si cambia la versión en otro equipo, el panel avisa antes de sustituir la copia local.

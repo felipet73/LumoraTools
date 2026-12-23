@@ -30,6 +30,7 @@ class _Snapshot:
     sync: bool
     view: ReviewView
     order: dict | None
+    identity: dict
 
 
 @bpy.app.handlers.persistent
@@ -180,9 +181,9 @@ def _begin(scope, sync, data, order=None):
     token = uuid4().hex
     _capture = _Snapshot(
         token, scope, state, {_uid(o): r["id"] for o, r in zip(objects, rows)},
-        {r["id"]: (o.name, _uid(o), _uid(o.data)) for o, r in zip(objects, rows)}, sync, ReviewView(), order,
+        {r["id"]: (o.name, _uid(o), _uid(o.data)) for o, r in zip(objects, rows)}, sync, ReviewView(), order, bim_draft._identity(state),
     )
-    return {"snapshot": token, "objects": rows, "classes": sorted(ifc_builder.IFC_CLASSES),
+    return {"source": bim_draft.portable(_capture), "snapshot": token, "objects": rows, "classes": sorted(ifc_builder.IFC_CLASSES),
             "skipped": skipped, "syncSelection": sync, "reviewView": sync}
 
 
@@ -368,6 +369,23 @@ def _prepare(objects, changes):
     return pending
 
 
+def _refresh_after_apply(snapshot):
+    # The operator only changes these BIM overrides. Preserve the original object
+    # order, scoped selection and geometry. Re-read the evaluated model on Apply.
+    state = snapshot.state[:2]
+    objects, rows = [], []
+    for uid, data_uid, signature, original, _ in snapshot.state[2:]:
+        obj = _target(snapshot, original["id"])
+        override = bim.edits(obj)
+        row = {**original, "manualClass": "class" in override, "manualLevel": "level" in override,
+               "category": override.get("class", original["category"]),
+               "level": override.get("level", original["level"]), "properties": bim.properties(obj)}
+        state.append((uid, data_uid, signature, row, obj.get(bim._KEY)))
+        objects.append(obj)
+        rows.append(row)
+    return _begin(snapshot.scope, True, (objects, rows, state, {}), snapshot.order)
+
+
 class LUMORA_OT_apply_bim(bpy.types.Operator):
     bl_idname = "lumora.apply_bim"
     bl_label = "Aplicar clasificación BIM revisada"
@@ -420,8 +438,11 @@ def apply(message):
         if "FINISHED" not in bpy.ops.lumora.apply_bim():
             raise LinkError("AI_EDIT_FAILED")
         result = {"count": len(_pending)}
+        if _capture.sync and message.get("continueReview") is True:
+            result["capture"] = _refresh_after_apply(_capture)
+        else:
+            _capture = None
         _receipt = (token, changes, result)
-        _capture = None
         return result
     finally:
         _pending = None

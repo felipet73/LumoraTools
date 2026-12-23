@@ -29,6 +29,7 @@ class PackageTest(unittest.TestCase):
         self.assertIn("lumora_blender/__init__.py", names)
         self.assertIn("lumora_blender/blender_manifest.toml", names)
         self.assertIn("lumora_blender/web_pane.py", names)
+        self.assertIn("lumora_blender/bim.py", names)
         self.assertIn("lumora_blender/lumora_link/bridge.py", names)
         self.assertFalse(any("__pycache__" in n for n in names))
         with zipfile.ZipFile(self.paths["lumora_sketchup.rbz"]) as zf:

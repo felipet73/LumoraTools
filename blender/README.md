@@ -1,4 +1,4 @@
-# Lumora para Blender (con Bonsai)
+# Lumora para Blender
 
 Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y **GLB**.
 
@@ -42,9 +42,19 @@ Usa `python scripts/package.py --standard` para generar el ZIP de Blender que ab
 
 Para importar un IFC hace falta Bonsai y que no haya otro proyecto IFC abierto en la sesión.
 
+## Editar datos BIM antes de exportar
+
+1. Selecciona una malla en modo Objeto. Abre **N → Lumora → Datos BIM · IFC y GLB**.
+2. En **Asignar clase y nivel**, elige una clase IFC. Para cambiar de planta selecciona **Asignar nivel** y escribe el nombre o usa una sugerencia. **Sin cambios** conserva el campo de cada pieza. **Restablecer** recupera la clasificación original o automática.
+3. Con **Añadir propiedad**, guarda texto, enteros, decimales o valores de sí/no. Pulsa una propiedad para editarla. La X retira el valor de Lumora y recupera el original si ya existía en Blender.
+4. Para modificar varias mallas activa **Aplicar a las mallas seleccionadas** en el diálogo. Por defecto solo cambia la malla activa. El nivel es un dato de clasificación y conserva la posición de la geometría.
+5. Guarda el archivo Blender para conservar los cambios. Usa **Crear IFC** o **Crear GLB** en la pestaña Lumora para exportar la escena visible sin conexión. Revisa las propiedades antes de compartir el archivo.
+
+Las propiedades editadas se exportan como **Lumora_Propiedades**. Si usas Bonsai, los cambios de Lumora se aplican en la copia de exportación y conservan el proyecto IFC de origen. La edición de otros conjuntos de propiedades nativos de Bonsai se realiza en Bonsai.
+
 ## Cómo se arma el IFC
 
-Si hay un **proyecto IFC activo en Bonsai**, se exporta ese archivo tal cual. Si no, se construye uno con estas reglas:
+Las asignaciones de Lumora tienen prioridad. Con Bonsai se conservan los elementos representados y se añaden las mallas sueltas a la copia. Sin Bonsai o con una plantilla vacía se genera un IFC 4 a partir de las mallas visibles.
 
 | Escena de Blender | IFC |
 | --- | --- |

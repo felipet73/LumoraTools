@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "lumora_blender"
-version = "0.10.2"
+version = "0.11.0"
 name = "Lumora"
-tagline = "Vincula Blender con LumoraNet y crea IFC con Bonsai"
+tagline = "Edita datos BIM y exporta IFC y GLB para LumoraNet"
 maintainer = "Lumora"
 type = "add-on"
 tags = ["Import-Export", "Pipeline"]

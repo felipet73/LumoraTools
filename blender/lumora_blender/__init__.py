@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 10, 2),
+    "version": (0, 11, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import bim, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -265,6 +265,25 @@ class LUMORA_OT_export_ifc(bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
 
+class LUMORA_OT_export_glb(bpy.types.Operator, ExportHelper):
+    bl_idname = "lumora.export_glb"
+    bl_label = "Crear GLB"
+    bl_description = "Exporta la escena visible con clasificación y propiedades BIM"
+    filename_ext = ".glb"
+    filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
+
+    def execute(self, context):
+        try:
+            data = scene._glb_bytes()
+            with open(self.filepath, "wb") as fh:
+                fh.write(data)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.report({"ERROR"}, f"No se pudo guardar el GLB. {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"GLB guardado en {self.filepath}")
+        return {"FINISHED"}
+
+
 class LUMORA_PT_panel(bpy.types.Panel):
     bl_label = "Lumora"
     bl_idname = "LUMORA_PT_panel"
@@ -308,12 +327,9 @@ class LUMORA_PT_panel(bpy.types.Panel):
             icon="SCRIPT",
         )
         col.separator()
-        col.operator(LUMORA_OT_export_ifc.bl_idname, icon="EXPORT")
-        box = self.layout.box()
-        box.label(text="Clases IFC por nombre:")
-        box.label(text="muro, losa, columna, viga, puerta,")
-        box.label(text="ventana, cubierta, escalera…")
-        box.label(text="Colecciones = niveles.")
+        row = col.row(align=True)
+        row.operator(LUMORA_OT_export_ifc.bl_idname, icon="EXPORT")
+        row.operator(LUMORA_OT_export_glb.bl_idname, icon="EXPORT")
 
 
 classes = (
@@ -326,7 +342,11 @@ classes = (
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
     LUMORA_OT_export_ifc,
+    LUMORA_OT_export_glb,
     LUMORA_PT_panel,
+    bim.LUMORA_OT_classify,
+    bim.LUMORA_OT_property,
+    bim.LUMORA_PT_bim,
 )
 
 

@@ -10,8 +10,9 @@ import tempfile
 from typing import Any, Dict, List, Optional
 
 import bpy
+import mathutils
 
-from . import ifc_builder, ifc_step, model_files
+from . import bim, ifc_builder, ifc_step, model_files
 from .link import LinkError
 
 
@@ -41,7 +42,7 @@ def _document() -> str:
     return os.path.basename(bpy.data.filepath) or "Sin guardar.blend"
 
 
-def collect(context=None, *, skip_represented=False) -> Dict[str, Any]:
+def collect(context=None, *, skip_represented=False, changes=None) -> Dict[str, Any]:
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
@@ -59,6 +60,11 @@ def collect(context=None, *, skip_represented=False) -> Dict[str, Any]:
             except (AttributeError, RuntimeError, KeyError):
                 pass
         if skip_represented and entity is not None and getattr(entity, "Representation", None):
+            override = bim.edits(obj)
+            if override and changes is not None and entity.is_a("IfcElement"):
+                override["elevation"] = min((obj.matrix_world @ mathutils.Vector(v)).z
+                                            for v in obj.bound_box) * scale
+                changes[entity.GlobalId] = override
             continue
         evaluated = obj.evaluated_get(depsgraph)
         mesh = evaluated.to_mesh()
@@ -73,18 +79,8 @@ def collect(context=None, *, skip_represented=False) -> Dict[str, Any]:
             evaluated.to_mesh_clear()
         if not faces:
             continue
-        collection = obj.users_collection[0] if obj.users_collection else None
-        storey = None if collection is None or collection == scene.collection else collection.name
-        explicit = obj.get("ifc_class")
-        if entity is not None:
-            explicit = entity.is_a()
-        props = {}
-        for key in obj.keys():
-            if key.startswith("_") or key in ("ifc_class", "cycles"):
-                continue
-            value = obj[key]
-            if isinstance(value, (str, int, float, bool)):
-                props[key] = value
+        explicit, storey = bim.metadata(obj, entity)
+        props = bim.properties(obj)
         material = obj.active_material.name if obj.active_material else None
         objects.append(
             {
@@ -110,8 +106,15 @@ def info(_message: Dict[str, Any]) -> Dict[str, Any]:
     meshes = [o for o in scene.objects if o.type == "MESH"]
     _, bonsai = _bonsai_file()
     version = _ifcopenshell_version()
+    active = bpy.context.active_object
+    preview = None
+    if active is not None and active.type == "MESH" and active.select_get():
+        category, level = bim.current(active)
+        preview = {"name": active.name, "category": category, "level": level,
+                   "properties": bim.edits(active).get("props", {})}
     return {
         "host": "Blender",
+        "bimElement": preview,
         "version": bpy.app.version_string,
         "document": _document(),
         "units": f"{scene.unit_settings.system.lower()} · escala {scene.unit_settings.scale_length:g}",
@@ -142,10 +145,11 @@ def ifc_bytes() -> bytes:
                                  for r in e.Representation.Representations)
         for e in bonsai.by_type("IfcElement")
     ):
-        extra = collect(skip_represented=True)["objects"]
-        if extra:
+        changes = {}
+        extra = collect(skip_represented=True, changes=changes)["objects"]
+        if extra or changes:
             try:
-                bonsai = ifc_builder.merge_bonsai(bonsai, extra)
+                bonsai = ifc_builder.merge_bonsai(bonsai, extra, changes)
             except RuntimeError as exc:
                 raise LinkError("IFC_INVALID_GEOMETRY") from exc
         return bonsai.to_string().encode("utf-8")
@@ -166,26 +170,15 @@ def ifc_bytes() -> bytes:
 
 def _bim_extras(obj, tool):
     """Use the same class and collection defaults as IFC, preferring actual Bonsai data."""
-    def text(*keys):
-        for key in keys:
-            value = obj.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-
-    category = text("ifc_class", "lumoraClass", "IfcClass", "IFCClass", "Class", "Clase")
-    level = text("ifc_storey", "lumoraLevel", "IfcBuildingStorey", "Level", "Nivel", "Storey", "level")
+    entity = None
     extras = {}
     if tool is not None:
         try:
             entity = tool.Ifc.get_entity(obj)
             if entity is not None:
-                category = entity.is_a()
                 if getattr(entity, "GlobalId", None):
                     extras["GlobalId"] = entity.GlobalId
-                from ifcopenshell.util.element import get_container, get_psets
-                storey = get_container(entity, ifc_class="IfcBuildingStorey")
-                if storey and storey.Name:
-                    level = storey.Name
+                from ifcopenshell.util.element import get_psets
                 for group, entries in get_psets(entity).items():
                     for key, value in entries.items():
                         if key != "id" and ifc_builder._simple(value):
@@ -193,12 +186,9 @@ def _bim_extras(obj, tool):
         except (ImportError, RuntimeError, KeyError, AttributeError, TypeError, ValueError):
             # A stale Bonsai link must not prevent exporting a regular Blender object.
             pass
-    if not level and obj.users_collection:
-        collection = obj.users_collection[0]
-        if collection != bpy.context.scene.collection:
-            level = collection.name
-    extras["lumoraClass"] = category or ifc_builder.classify(obj.name)
-    extras["lumoraLevel"] = level or "Nivel 0"
+    extras["lumoraClass"], extras["lumoraLevel"] = bim.metadata(obj, entity)
+    for key, value in bim.edits(obj).get("props", {}).items():
+        extras["Lumora_Propiedades." + key] = value
     return extras
 
 
@@ -214,7 +204,11 @@ def _with_bim_metadata(raw):
         obj = bpy.context.scene.objects.get(node["name"])
         if obj is None:
             continue
-        node.setdefault("extras", {}).update(_bim_extras(obj, tool))
+        extras = node.setdefault("extras", {})
+        extras.pop("_lumora_bim", None)
+        for key in bim.edits(obj).get("props", {}):
+            extras.pop(key, None)
+        extras.update(_bim_extras(obj, tool))
     chunk = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     chunk += b" " * (-len(chunk) % 4)
     total = len(raw) - size + len(chunk)

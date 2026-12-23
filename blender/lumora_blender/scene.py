@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import importlib
+import json
 import os
 import tempfile
 from typing import Any, Dict, List, Optional
@@ -158,7 +159,22 @@ def _glb_bytes(selected: bool = False) -> bytes:
         override = {"window": window} if window else {}
         with bpy.context.temp_override(**override):
             if selected:
-                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=True)
+                # Applying modifiers in the exporter discards shape keys.
+                selection = list(bpy.context.selected_objects)
+                added = set()
+                try:
+                    for root in selection:
+                        if root.get("lumora_generated") and root.type in ("ARMATURE", "EMPTY"):
+                            for child in root.children_recursive:
+                                if child.visible_get() and not child.select_get():
+                                    child.select_set(True)
+                                    added.add(child)
+                    morphs = any(getattr(obj.data, "shape_keys", None) for obj in selection + list(added))
+                    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
+                                              export_apply=not morphs, export_morph=True, export_skins=True)
+                finally:
+                    for child in added:
+                        child.select_set(False)
             else:
                 bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True)
         with open(path, "rb") as fh:
@@ -238,6 +254,17 @@ def import_family(message: Dict[str, Any]) -> Dict[str, Any]:
     raw = model_files.decode(message.get("base64"))
     if not raw.startswith(b"glTF"):
         raise LinkError("INVALID_FILE")
+    # Animated GLBs are transferred intact. Never resolve companion paths on the host.
+    try:
+        size = int.from_bytes(raw[12:16], "little")
+        if raw[16:20] != b"JSON" or size > len(raw) - 20:
+            raise ValueError
+        doc = json.loads(raw[20:20 + size])
+        for kind in ("buffers", "images"):
+            if any("uri" in item for item in doc.get(kind, [])):
+                raise ValueError
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise LinkError("INVALID_FILE") from exc
     name = message.get("name")
     name = name.strip()[:100] if isinstance(name, str) else ""
     name = name or "Familia de Lumora"
@@ -263,14 +290,31 @@ def import_family(message: Dict[str, Any]) -> Dict[str, Any]:
                 collection = bpy.data.collections.new("Familias Lumora")
                 scene.collection.children.link(collection)
             roots = set(added)
+            anchor = None
+            if any(o.type == "ARMATURE" or getattr(o.data, "shape_keys", None) for o in added):
+                # Offset the entire hierarchy without changing animation channels.
+                from mathutils import Vector
+                context.view_layer.update()
+                bounds = [o.matrix_world @ Vector(corner) for o in added if o.type == "MESH"
+                          for corner in o.bound_box]
+                center = Vector([(min(v[i] for v in bounds) + max(v[i] for v in bounds)) / 2
+                                 for i in range(3)])
+                center.z = min(v.z for v in bounds)
+                anchor = bpy.data.objects.new(name, None)
+                collection.objects.link(anchor)
+                anchor.location = scene.cursor.location - center
+                anchor["lumora_generated"] = True
             for obj in added:
                 collection.objects.link(obj)
                 for other in list(obj.users_collection):
                     if other != collection:
                         other.objects.unlink(obj)
                 if obj.parent not in roots:
-                    obj.location += scene.cursor.location
-                    obj.name = name
+                    if anchor:
+                        obj.parent = anchor
+                    else:
+                        obj.location += scene.cursor.location
+                        obj.name = name
                 if obj.type == "MESH" and isinstance(message.get("ifcClass"), str):
                     obj["ifc_class"] = message["ifcClass"][:80]
             return {"message": f"{name} se añadió en el cursor 3D.", "objects": len(added)}

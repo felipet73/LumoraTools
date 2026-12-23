@@ -10,6 +10,7 @@ import bmesh
 from mathutils import Euler, Quaternion, Vector
 
 from .link import LinkError
+from . import portrait
 from .character import PARENTS, build_rig, face_point
 
 
@@ -104,6 +105,7 @@ def capture(message):
         "supportsCreation": True,
         "supportsLoft": True,
         "supportsCharacter": True,
+        "supportsPortrait": True,
     }
 
 
@@ -189,6 +191,7 @@ def _validate_assemblies(assemblies, objects):
     if not isinstance(assemblies, list) or len(assemblies) > 4:
         raise LinkError("AI_INVALID_EDITS")
     total = 0
+    has_portrait = False
     for group in assemblies:
         fields = {"name", "offset", "parts"}
         if not isinstance(group, dict) or not fields <= group.keys() <= fields | {"anchorId", "rig"}:
@@ -208,7 +211,7 @@ def _validate_assemblies(assemblies, objects):
             raise LinkError("AI_INVALID_EDITS")
         for part in parts:
             fields = {"name", "shape", "position", "size", "rotation"}
-            if not isinstance(part, dict) or not fields <= part.keys() <= fields | {"material", "bevel", "sections", "bone", "face"}:
+            if not isinstance(part, dict) or not fields <= part.keys() <= fields | {"material", "bevel", "sections", "bone", "face", "portrait"}:
                 raise LinkError("AI_INVALID_EDITS")
             if rig:
                 if not isinstance(part.get("bone"), str) or part["bone"] not in PARENTS:
@@ -216,6 +219,11 @@ def _validate_assemblies(assemblies, objects):
                 roles.add(part["bone"])
             elif "bone" in part:
                 raise LinkError("AI_INVALID_EDITS")
+            if "portrait" in part:
+                if has_portrait or part["shape"] != "SPHERE" or (rig and part["bone"] != "head"):
+                    raise LinkError("AI_INVALID_EDITS")
+                portrait.validate(part["portrait"])
+                has_portrait = True
             if "face" in part:
                 features = part["face"]
                 if not (part["shape"] == "LOFT" and isinstance(features, list) and len(features) == 4
@@ -414,6 +422,7 @@ def _insert_assemblies(context, assemblies, objects, unit, rollback):
             armature = bpy.data.armatures.new(group["name"])
             rollback.append(lambda data=armature: bpy.data.armatures.remove(data))
         root = _new_object(collection, group["name"], armature, rollback)
+        root["lumora_generated"] = True
         root.location = origin + Vector(group["offset"]) / unit
         root.empty_display_size = 0.1 / unit
         roots.append(root)
@@ -421,14 +430,21 @@ def _insert_assemblies(context, assemblies, objects, unit, rollback):
         for part in group["parts"]:
             mesh = bpy.data.meshes.new(part["name"].strip())
             rollback.append(lambda mesh=mesh: bpy.data.meshes.remove(mesh))
-            _primitive(mesh, part["shape"], Vector(part["size"]) / unit, part.get("sections"), part.get("face"))
+            size = Vector(part["size"]) / unit
+            if "portrait" in part:
+                portrait.make_mesh(mesh, part["portrait"], size)
+            else:
+                _primitive(mesh, part["shape"], size, part.get("sections"), part.get("face"))
             obj = _new_object(collection, part["name"], mesh, rollback)
             obj.parent = root
             obj.location = Vector(part["position"]) / unit
             obj.rotation_euler = tuple(radians(angle) for angle in part["rotation"])
             if armature:
                 bindings.append((part["bone"], obj))
-            if "material" in part:
+            if "portrait" in part:
+                _material(obj, {"color": "#ffffff", "metallic": 0, "roughness": .62}, rollback)
+                portrait.finish(obj, part["portrait"], size, rollback)
+            elif "material" in part:
                 _material(obj, part["material"], rollback)
             if "bevel" in part:
                 _apply_change(obj, {"action": "BEVEL", "meters": part["bevel"], "segments": 3}, unit, rollback)

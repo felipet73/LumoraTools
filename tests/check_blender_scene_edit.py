@@ -186,3 +186,56 @@ assert (left - world_vertex("hand.L")).length > 0.1
 assert (right - world_vertex("hand.R")).length < 0.00001
 assert len(scene_edit.capture({})["objects"]) == 16
 print("PASS Armature, facial relief, posing and opposite hand isolation")
+
+# A synthetic closed mesh exercises the storage path without committing a photo.
+import base64
+import json
+from math import cos, sin, tau
+from lumora_blender import catalog, scene
+
+for obj in list(bpy.context.selected_objects):
+    obj.select_set(False)
+selection = scene_edit.capture({"allowEmpty": True})
+assert selection["supportsPortrait"]
+n = 647
+portrait = {
+    "vertices": [[.4 * cos(i*tau/n), .4 * sin(i*tau/n), 0] for i in range(n)]
+                + [[0, 0, .5], [0, 0, -.5]],
+    "uv": [[.5, .5]] * 649,
+    "faces": [[i, (i+1) % n, n] for i in range(n)] + [[(i+1) % n, i, n+1] for i in range(n)],
+    "rgb": base64.b64encode(bytes([180, 120, 90]) * 512**2).decode("ascii"),
+}
+face_part = {**parts[2], "name": "Portrait", "shape": "SPHERE", "portrait": portrait}
+del face_part["sections"], face_part["face"]
+def with_face(value):
+    return rig_payload([*parts[:2], {**face_part, "portrait": value}, *parts[3:]])
+reject(with_face({**portrait, "rgb": "invalid"}), "AI_INVALID_EDITS")
+reject(with_face({**portrait, "faces": [[0,1,649]] * 1294}), "AI_INVALID_EDITS")
+scene_edit.apply(with_face(portrait))
+head = bpy.data.objects["Portrait"]
+assert head.active_material.node_tree.nodes.get("Image Texture").image.packed_file
+entry = next(x for x in catalog.materials({}) if x["name"] == head.active_material.name)
+sample = catalog.material({"materialId": entry["id"], "id": "transport-id"})
+assert base64.b64decode(sample["png"]).startswith(b"\x89PNG")
+keys = head.data.shape_keys.key_blocks
+assert len(keys) == 7
+keys["Smile"].keyframe_insert("value", frame=1)
+keys["Smile"].value = 1
+keys["Smile"].keyframe_insert("value", frame=12)
+for obj in list(bpy.context.selected_objects):
+    obj.select_set(obj.type == "ARMATURE")
+glb = scene._glb_bytes(True)
+info = json.loads(glb[20:20 + int.from_bytes(glb[12:16], "little")])
+assert info["skins"] and info["images"] and info["animations"]
+assert any(len(m["primitives"][0].get("targets", [])) == 6 for m in info["meshes"])
+assert len(bpy.context.selected_objects) == 1
+print("PASS Material, portrait, expression animation and GLB from rig root")
+
+before = set(bpy.data.objects)
+scene.import_family({"base64": base64.b64encode(glb).decode(), "name": "Reimported"})
+added = set(bpy.data.objects) - before
+face = next(o for o in added if o.type == "MESH" and o.data.shape_keys)
+assert len(face.data.shape_keys.key_blocks) == 7 and face.data.shape_keys.animation_data
+assert any(o.type == "ARMATURE" for o in added)
+assert any(o.get("lumora_generated") for o in added)
+print("PASS Reimport animated portrait family")

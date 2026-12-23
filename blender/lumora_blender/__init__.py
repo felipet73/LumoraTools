@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 9, 0),
+    "version": (0, 10, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -48,7 +48,7 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            {**scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
+            {**catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
             dispatch=lambda fn: _queue.submit(fn, timeout=3600),
@@ -288,6 +288,16 @@ class LUMORA_PT_panel(bpy.types.Panel):
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
+        active = context.active_object
+        if active:
+            for part in [active, *active.children]:
+                keys = getattr(part.data, "shape_keys", None)
+                if keys and "Blink.L" in keys.key_blocks:
+                    box = self.layout.box()
+                    box.label(text="Expresiones · I para animar")
+                    for key in keys.key_blocks[1:]:
+                        box.prop(key, "value", text=key.name, slider=True)
+                    break
         if _server is not None:
             col.label(text=f"Vínculo activo · puerto {_server.port}", icon="LINKED")
             col.operator(LUMORA_OT_copy_code.bl_idname, icon="COPYDOWN")

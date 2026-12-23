@@ -1,5 +1,6 @@
 """blender -b --factory-startup --python-exit-code 1 --python tests/check_blender_bim_blend.py"""
 import base64
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -38,7 +39,16 @@ with tempfile.TemporaryDirectory() as root, patch.object(bpy.utils, "user_resour
     reject("AI_SELECTION_CHANGED", **{**message, "snapshot": "stale"})
     with patch.object(bim_blend.model_files, "MAX_BYTES", 10):
         reject("FILE_TOO_LARGE", **message)
-    copy = bim_blend.handle(message)
+    copy = bim_blend.handle({**message, "withPreview": True})
+    png = base64.b64decode(copy["preview"], validate=True)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(copy["preview"]) <= 160000
+    assert all(0 < size <= 256 for size in struct.unpack(">II", png[16:24]))
+    image_path = Path(root) / "preview.png"
+    image_path.write_bytes(png)
+    image = bpy.data.images.load(str(image_path))
+    assert max(image.pixels[:]) > 0
+    bpy.data.images.remove(image)
+    assert "preview" not in bim_blend.handle(message)
     assert path.read_bytes() == original and bpy.data.filepath == str(path)
     assert base64.b64decode(copy["base64"]).startswith(b"BLENDER")
     assert copy["name"] == path.name and copy["scene"] == bpy.context.scene.name

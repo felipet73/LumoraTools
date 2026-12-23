@@ -9,7 +9,7 @@ import tempfile
 
 import bpy
 
-from . import bim_ai, bim_draft, bim_relink, bim_resources, model_files
+from . import bim_ai, bim_draft, bim_relink, bim_resources, bim_thumbnail, model_files
 from .link import LinkError
 
 
@@ -34,7 +34,7 @@ def _name(value):
     return value
 
 
-def _encoded(path, name, scene, resources=None):
+def _encoded(path, name, scene, resources=None, preview=None):
     if path.stat().st_size > model_files.MAX_BYTES:
         raise LinkError("FILE_TOO_LARGE")
     raw = path.read_bytes()
@@ -42,6 +42,8 @@ def _encoded(path, name, scene, resources=None):
         raise LinkError("INVALID_FILE")
     result = {"name": name, "scene": scene, "size": len(raw),
               "digest": hashlib.sha256(raw).hexdigest(), "base64": base64.b64encode(raw).decode("ascii")}
+    if preview:
+        result["preview"] = preview
     if resources is not None:
         result["resources"] = resources
     return result
@@ -49,11 +51,12 @@ def _encoded(path, name, scene, resources=None):
 
 class _PackingJob:
     """Only plain values cross to the link thread. Never call bpy there."""
-    def __init__(self, tmp, name, scene, edited):
+    def __init__(self, tmp, name, scene, edited, preview):
         self.tmp = tmp
         self.name = name
         self.scene = scene
         self.edited = edited
+        self.preview = preview
         self.binary = bpy.app.binary_path
 
     def run(self):
@@ -71,7 +74,7 @@ class _PackingJob:
                 )
                 resources = json.loads(manifest.read_text(encoding="utf-8"))
                 resources["edited"] = self.edited
-                return _encoded(target, self.name, self.scene, resources)
+                return _encoded(target, self.name, self.scene, resources, self.preview)
             except (OSError, ValueError, subprocess.SubprocessError):
                 raise LinkError("BLEND_PACK_FAILED") from None
 
@@ -98,14 +101,15 @@ def _copy(message):
                                              check_existing=False, relative_remap=pack)
         if "FINISHED" not in result or not path.is_file():
             raise LinkError("BLEND_COPY_FAILED")
+        preview = bim_thumbnail.capture(path) if message.get("withPreview") is True else None
         if pack:
             if path.stat().st_size > model_files.MAX_BYTES:
                 raise LinkError("FILE_TOO_LARGE")
-            job = _PackingJob(tmp, name, scene, edited)
+            job = _PackingJob(tmp, name, scene, edited, preview)
             tmp = None  # the worker now owns the temporary directory
             return job
         resources = bim_resources.report() if "packResources" in message else None
-        return _encoded(path, name, scene, resources)
+        return _encoded(path, name, scene, resources, preview)
     finally:
         if tmp is not None:
             tmp.cleanup()

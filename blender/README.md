@@ -128,7 +128,7 @@ La vista se restaura antes de aplicar, guardar el .blend o exportar el modelo IF
 Lumora. Al descartar la revisión se eliminan los cambios pendientes en el panel.
 
 
-### Decisiones y autoguardado en LumoraCloud (0.21.0)
+### Decisiones y autoguardado en LumoraCloud (0.22.0)
 
 Cada propuesta empieza **Pendiente**. Comprueba los valores y marca los campos que
 quieres aplicar. Pulsa **Aprobar** o **Rechazar** en la ficha. Para aprobar debes
@@ -184,7 +184,7 @@ Si cambia la versión en otro equipo, el panel avisa antes de sustituir la copia
    para esta sesión. Si dejas esa casilla desmarcada, vuelve a guardar el archivo
    actualizado tras aplicar cambios. Una copia anterior incompatible se conserva
    en Documentos, pero se desvincula de la revisión.
-4. En otro equipo, abre Blender con el complemento 0.21.0 y selecciona la misma
+4. En otro equipo, abre Blender con el complemento 0.22.0 y selecciona la misma
    cuenta, contexto y proyecto. En **Clasificar BIM con IA** elige **Abrir .blend
    desde LumoraCloud**. Selecciona el archivo y la escena. En **Buscar faltantes
    al abrir** puedes dejar **Solo comprobar** (predeterminado), elegir
@@ -228,5 +228,30 @@ nativo puede dejar fuera vídeos, secuencias de imágenes, cachés y archivos de
 que dependen las bibliotecas enlazadas. Transfiérelos por separado. Las rutas
 gestionadas por otros complementos pueden quedar fuera de la comprobación.
 
-Al terminar o eliminar la revisión se retira de la lista. Las copias en Documentos
-permanecen disponibles y se pueden administrar desde Archivos.
+### Historial de versiones del .blend en LumoraCloud
+
+Cada **Guardar .blend y avance**, **Guardar vínculos en LumoraCloud** o copia
+automática al aplicar aprobados conserva el archivo, sus referencias y el avance
+de ese momento. Los autoguardados de la revisión actualizan el borrador activo.
+Para volver a un punto concreto, guarda una copia en ese momento.
+
+1. Si estás revisando, pulsa **Guardar avance y salir**. En **Clasificar BIM con IA**
+   pulsa **Abrir .blend desde LumoraCloud** y elige archivo y escena.
+2. Pulsa **Historial de versiones**. Si el borrador terminó, se abre el historial
+   directamente. Selecciona una fila para consultar su miniatura, fecha, tamaño,
+   recursos y recuentos de revisión sin cerrar tu escena. La vista previa usa
+   la miniatura de Blender o una vista simplificada de las mallas.
+3. Guarda los cambios locales antes de pulsar **Restaurar esta versión**.
+   Elige dónde buscar archivos faltantes, si corresponde. Se descarga una copia
+   nueva y se comprueban el archivo y las mallas antes de actualizar LumoraCloud.
+   Se recuperan las propuestas, decisiones, campos, filtros y posición guardados.
+   Restaurar crea una versión que reutiliza el archivo original de Documentos.
+   Si cambió el avance asociado a la copia actual, se conserva antes de restaurar.
+   Si el borrador no tiene archivo compatible, guarda su .blend antes de restaurar.
+
+Al finalizar la revisión o eliminar el borrador se conservan las versiones.
+Cada versión requiere que su archivo siga disponible en Documentos. Las copias
+anteriores a 0.22.0 solo se incorporan si aún están vinculadas al avance cuando
+vuelves a guardarlo. Pueden carecer de miniatura. Los archivos que permanecieron
+externos dependen de su ubicación o de la búsqueda de faltantes. Para que las
+texturas viajen con cada versión activa **Empaquetar texturas y recursos externos**.

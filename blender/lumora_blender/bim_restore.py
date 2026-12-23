@@ -13,6 +13,8 @@ import bpy
 from . import bim_ai, bim_compare, bim_draft, bim_preview, bim_preview_3d, bim_restore_parts, model_files
 from .bim_diff_worker import Capture, _persistent_id, _properties
 from .link import LinkError
+from .bim_preview_area import Gesture
+from .bim_preview_groups import SelectionGroups
 from .scene_edit import _uid
 
 
@@ -112,6 +114,7 @@ class Session:
                 or file.get("name") != Path(bpy.data.filepath).name):
             raise LinkError("BLEND_ELEMENTS_MODEL")
         self.file = file
+        self.workspace = msg.get("workspace")
         self.token = uuid4().hex
         self.temp = tempfile.TemporaryDirectory(prefix="lumora-elements-")
         self.root = Path(self.temp.name)
@@ -273,7 +276,8 @@ class Session:
         try:
             if self.interactive:
                 if not self.preview:
-                    self.preview = bim_preview_3d.InteractivePreview(self.root / key)
+                    groups = SelectionGroups(self.workspace, self.context[-1], self.rows)
+                    self.preview = bim_preview_3d.InteractivePreview(self.root / key, groups)
                 self.preview.show(msg["side"], msg.get("opacity", .5))
             else:
                 if msg["side"] == "overlay":
@@ -452,13 +456,52 @@ class LUMORA_OT_pick_restore_preview(bpy.types.Operator):
                     and context.space_data.as_pointer() == preview.pointer)
 
     def invoke(self, context, event):
-        # Read the pixel on the next draw with the correct GPU context, even
-        # if Blender has several windows or the viewport has just resized.
+        preview = _current.preview
         region = context.region
-        _current.preview.clicks.append((event.mouse_region_x / max(1, region.width),
-                                        event.mouse_region_y / max(1, region.height), event.shift))
-        context.area.tag_redraw()
-        return {"FINISHED"}
+        self.size = (max(1, region.width), max(1, region.height))
+        self.start = (event.mouse_region_x, event.mouse_region_y)
+        self.mode = 'subtract' if event.ctrl else 'add' if event.shift else 'replace'
+        self.preview = preview
+        if preview.selection.tool == 'click':
+            self._click()
+            context.area.tag_redraw()
+            return {"FINISHED"}
+        self.gesture = Gesture(preview.selection.tool, self.mode, self.size, self.start)
+        preview.drag = self.gesture
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def _click(self):
+        x, y = self.start
+        w, h = self.size
+        self.preview.clicks.append((x/w, y/h, 'subtract' if self.mode == 'subtract' else self.mode == 'add'))
+
+    def cancel(self, context):
+        if self.preview.drag is self.gesture:
+            self.preview.drag = None
+        if context.area:
+            context.area.tag_redraw()
+
+    def modal(self, context, event):
+        region = context.region
+        if (event.type in {'ESC', 'RIGHTMOUSE', 'WINDOW_DEACTIVATE'}
+                or self.preview.drag is not self.gesture or not self.poll(context)
+                or (region.width, region.height) != self.size):
+            self.cancel(context)
+            return {"CANCELLED"}
+        if event.type == 'MOUSEMOVE' or (event.type == 'LEFTMOUSE' and event.value == 'RELEASE'):
+            self.gesture.move((event.mouse_region_x, event.mouse_region_y))
+            context.area.tag_redraw()
+            if event.type == 'LEFTMOUSE':
+                self.preview.drag = None
+                # Clicks without a drag still allow individual adjustments.
+                if all(abs(x-self.start[0]) < 3 and abs(y-self.start[1]) < 3
+                       for x, y in self.gesture.points):
+                    self._click()
+                else:
+                    self.preview.clicks.append(self.gesture)
+                return {"FINISHED"}
+        return {"RUNNING_MODAL"}
 
 
 _keymaps = []
@@ -468,9 +511,9 @@ def register_pick():
     config = bpy.context.window_manager.keyconfigs.addon
     if config:
         keymap = config.keymaps.new(name="3D View", space_type='VIEW_3D', region_type='WINDOW')
-        for extend in (False, True):
+        for extend, subtract in ((False, False), (True, False), (False, True)):
             item = keymap.keymap_items.new(LUMORA_OT_pick_restore_preview.bl_idname,
-                                           'LEFTMOUSE', 'PRESS', shift=extend, head=True)
+                                           'LEFTMOUSE', 'PRESS', shift=extend, ctrl=subtract, head=True)
             _keymaps.append((keymap, item))
 
 
@@ -531,7 +574,7 @@ def handle(msg):
             reset()
             _current = session
             return {"token": _current.token, "supportsParts": True, "interactivePreview": True,
-                    "previewEditing": True, "batchPreview": True}
+                    "previewEditing": True, "batchPreview": True, "areaPreview": True}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}

@@ -9,6 +9,7 @@ import numpy as np
 from . import bim_ai, bim_compare
 from .link import LinkError
 from .bim_preview_selection import PreviewSelection
+from .bim_preview_area import Gesture
 
 
 def _geometry_shader(gpu):
@@ -166,7 +167,7 @@ def _batches(folder, side, report, shader, white, statuses):
 
 
 class InteractivePreview(bim_compare.Viewport):
-    def __init__(self, folder):
+    def __init__(self, folder, groups=None):
         import gpu
         from gpu_extras.batch import batch_for_shader
 
@@ -179,6 +180,7 @@ class InteractivePreview(bim_compare.Viewport):
         self.side = 'after'
         self.opacity = .5
         self.selection = self.flags = None
+        self.groups = groups
         self.clicks = []
         self.load(folder)
 
@@ -201,7 +203,8 @@ class InteractivePreview(bim_compare.Viewport):
         self.low = np.min([b[0] for b in bounds], axis=0)
         self.high = np.max([b[1] for b in bounds], axis=0)
         self.layers, self.names = layers, names
-        self.selection = PreviewSelection(names, details, self.selection)
+        self.selection = PreviewSelection(names, details, self.selection, self.groups)
+        self.drag = None
         self.last_view = self.flags = None
         self.clicks.clear()
 
@@ -210,6 +213,7 @@ class InteractivePreview(bim_compare.Viewport):
         previous, version = selection.matches, selection.version
         selection.update(message)
         if version != selection.version:
+            self.drag = None
             if previous is not selection.matches:
                 # Visibility has to be applied before depth testing so the
                 # revealed geometry is both visible and pickable.
@@ -247,7 +251,10 @@ class InteractivePreview(bim_compare.Viewport):
                 row = self.targets[i].pick(x, y)
                 if row in self.selection.matches and row not in hits:
                     hits.append(row)
-        self.selection.pick(hits, extend)
+        if extend == "subtract":
+            self.selection.select(hits[:1], "subtract")
+        else:
+            self.selection.pick(hits, extend)
         self.flags = None
 
     def show(self, side, opacity=.5, action=None):
@@ -322,7 +329,14 @@ class InteractivePreview(bim_compare.Viewport):
             gpu.state.blend_set('ALPHA')
             amount = {"before": 0., "after": 1., "overlay": self.opacity}[self.side]
             for click in self.clicks:
-                self._pick(amount, *click)
+                if isinstance(click, Gesture):
+                    layers = [t for t, alpha in zip(self.targets, (1-amount, amount)) if alpha > 0]
+                    ids = click.hits(self.size, layers)
+                    if ids is not None:
+                        self.selection.select(ids, click.mode)
+                        self.flags = None
+                else:
+                    self._pick(amount, *click)
             self.clicks.clear()
             self.mix.bind()
             self.mix.uniform_sampler("oldView", self.targets[0].color)
@@ -333,6 +347,8 @@ class InteractivePreview(bim_compare.Viewport):
             self.mix.uniform_int("differences", int(self.selection.colors))
             self.mix.uniform_float("amount", amount)
             self.quad.draw(self.mix)
+            if self.drag:
+                self.drag.draw(gpu)
         except (RuntimeError, ValueError, MemoryError, ReferenceError):
             # Remove the draw callback after this frame if a GPU cannot
             # allocate both color/depth buffers. Leave Cycles available.
@@ -350,6 +366,8 @@ class InteractivePreview(bim_compare.Viewport):
         caption = {"before":"Antes", "after":"Después",
                    "overlay":f"Antes {1-self.opacity:.0%}    /    Después {self.opacity:.0%}"}[self.side]
         caption = "LUMORA    /    " + caption
+        if self.selection.tool != 'click':
+            caption += '    /    ' + ('Rectángulo' if self.selection.tool == 'box' else 'Lazo')
         if len(self.selection.rows) > 1:
             caption += f"    /    {len(self.selection.rows)} seleccionadas"
         elif self.selection.active is not None:
@@ -363,6 +381,8 @@ class InteractivePreview(bim_compare.Viewport):
     def close(self):
         if not self.handler:
             return
+        self.drag = None
+        self.clicks.clear()
         super().close()
         self.targets.clear()
         self.layers.clear()

@@ -10,6 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 from lumora_blender import bim_ai
 from lumora_blender.bim_preview_mesh import MeshWriter
 from lumora_blender.bim_preview_3d import InteractivePreview
+from lumora_blender.bim_preview_area import Gesture, _inside
+from lumora_blender.bim_preview_groups import SelectionGroups
+from lumora_blender.bim_preview_selection import PreviewSelection
+from lumora_blender.link import LinkError
 
 
 def check(folder):
@@ -51,6 +55,32 @@ def check(folder):
             bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
             return preview.inspect({})["row"]
 
+        def area(shape, mode, points):
+            drag = Gesture(shape, mode, (region.width, region.height), points[0])
+            for point in points[1:]:
+                drag.move(point)
+            preview.drag = drag
+            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
+            preview.drag = None
+            preview.clicks.append(drag)
+            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
+            return preview.inspect({})["rows"]
+
+        all_box = [(region.width, region.height), (-10, -10)]
+        loop = [(0, 0), (region.width, 0), (region.width, region.height), (0, region.height)]
+        assert area("box", "replace", all_box) == [0, 65538]
+        preview.show("overlay", 1.)
+        assert area("lasso", "subtract", loop) == [0]
+        assert area("lasso", "replace", loop) == [65538]
+        preview.show("overlay", 0.)
+        assert area("box", "add", all_box) == [0, 65538]
+        preview.inspect({"filter": "recovered"})
+        assert area("box", "replace", all_box) == []
+        preview.show("overlay", .5)
+        assert area("lasso", "replace", loop) == [65538]
+        preview.inspect({"reset": True})
+        assert area("box", "replace", [(1, 1), (4, 4)]) == []
+        assert preview.inspect({"tool": "lasso"})["tool"] == "lasso"
         preview.inspect({"colors": True})
         preview.show("before")
         assert click(0) == 0
@@ -86,6 +116,7 @@ def check(folder):
         preview.inspect({"selection":"all"})
         preview.load(folder)
         assert preview.inspect({})["rows"] == [0, 65538]
+        assert preview.selection.tool == "lasso"
         assert state() == frame and preview.selection.colors
         preview.clicks.append((.02, .02, False))
         bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
@@ -107,8 +138,63 @@ def check(folder):
     print("PASS 3D preview buffers, navigation, shared view and cleanup", flush=True)
 
 
+def check_groups():
+    # Same model in another revision, reordered rows, renamed persistent object,
+    # a recycled name with a new UID, and a duplicate source identifier.
+    from uuid import uuid4
+    space = uuid4().hex
+    rows = [dict(type="MESH", uid=uid, name=name) for uid, name in
+            [("wall", "Wall"), (None, "Glass"), ("a", "Door"), ("b", "Stairs")]]
+    def load(workspace, objects):
+        groups = SelectionGroups(workspace, "scene", objects)
+        return PreviewSelection(range(len(objects)), [], groups=groups)
+    def command(state, action, name="Planta baja"):
+        state.update({"group": {"action": action, "name": name, "version": state.version}})
+    original = load(space, rows)
+    try:
+        original.update({"selection": "all"})
+        command(original, "save")
+        assert load(space + "-other", rows).report()["groups"] == []
+        assert SelectionGroups(space, "other", rows).groups == {}
+        other = load(space, [rows[1], dict(rows[0], name="Brick"), dict(rows[2], uid="c"), rows[3], rows[3]])
+        assert other.report()["groups"] == [dict(name="Planta baja", total=4, present=2, visible=2)]
+        command(other, "load")
+        assert other.rows == {0, 1}
+        other.update({"row": 1})
+        other.update({"isolate": True})
+        assert other.report()["groups"][0]["visible"] == 1
+        command(other, "load")
+        assert other.rows == {1}
+        other.update({"reset": True})
+        other.update({"row": 2})
+        command(other, "add")
+        assert other.rows == {0, 1, 2}
+        for name in [" ", "planta BAJA", "x"*65]:
+            try:
+                command(other, "save", name)
+                assert False
+            except LinkError:
+                pass
+        command(other, "replace")
+        assert load(space, rows).report()["groups"][0]["total"] == 3
+        try:
+            command(original, "delete")
+            assert False
+        except LinkError:
+            pass
+        command(other, "delete")
+        assert load(space, rows).report()["groups"] == []
+    finally:
+        original.groups.path.unlink(missing_ok=True)
+    print("PASS named Blender selections: persist, reorder, scope, ambiguous IDs, isolate and conflicts")
+
+
 if __name__ == "__main__":
     assert not bpy.app.background and not bpy.data.filepath and "--factory-startup" in sys.argv
+    check_groups()
+    polygon = [(0, 0), (10, 0), (10, 4), (4, 4), (4, 10), (0, 10)]
+    mask = _inside(polygon, 0, 0, 10, 10)
+    assert mask.sum() == 64 and not mask[5, 5] and mask[9, 2] and mask[1, 9]
     with tempfile.TemporaryDirectory() as temp:
         check(Path(temp))
     bpy.ops.wm.quit_blender()

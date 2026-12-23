@@ -445,3 +445,40 @@ de un archivo externo sin empaquetar que conserve la misma ruta.
 
 Los controles de grupo necesitan la versión 0.28.0 del complemento y el panel
 actualizado. En 0.27.0 permanece disponible la selección individual.
+
+### Rectángulo, lazo y grupos de selección (0.29.0)
+
+En **Restaurar elementos seleccionados**, usa **Seleccionar en 3D** para explorar
+las piezas compatibles. Si ya elegiste un lote, abre **Revisar selección →
+Previsualizar en Blender** para limitar el trabajo a esa propuesta.
+
+- Elige **Rectángulo** o **Lazo** y arrastra con el botón izquierdo en la vista
+  3D. Al soltar, quedan seleccionadas las piezas con alguna superficie visible
+  dentro del trazo. El lazo se cierra automáticamente. Usa **Mayús** al empezar
+  para sumar, **Ctrl** para restar y **Esc** o clic derecho para cancelar.
+  **Clic** vuelve a la selección individual.
+- Se respetan el aislamiento, el filtro y la profundidad. En **Superponer** se
+  consideran ambas capas si se ven. Para seleccionar una sola usa **Antes**
+  o **Después**. Las piezas completamente tapadas no entran en el trazo.
+- Abre **Grupos de selección**, escribe un nombre y pulsa **Guardar grupo**.
+  **Seleccionar grupo** sustituye la selección activa. **Añadir a selección**
+  la combina con otro grupo. El contador muestra las coincidencias visibles
+  sobre el total. Para recuperar piezas filtradas pulsa **Mostrar todo** y
+  selecciona de nuevo el grupo. Si quedan fuera de la propuesta, vuelve a
+  **Seleccionar en 3D** con la búsqueda vacía.
+- **Actualizar grupo** sustituye sus miembros por la selección actual y
+  **Eliminar grupo** borra la lista guardada. Ambos piden confirmación.
+  Estas acciones conservan las opciones de restauración que ya has elegido.
+- Elige los componentes en **Restaurar por lote**, pulsa **Actualizar vista 3D**
+  y revisa el total antes de **Confirmar restauración**. El grupo solo guarda
+  la selección. Para restaurar exclusivamente el grupo, parte de una propuesta
+  vacía con **Seleccionar en 3D**.
+
+Los grupos persisten en la configuración local de Blender para la cuenta,
+el contexto, el proyecto, el nombre de archivo y la escena. No se incluyen
+en el archivo .blend ni se sincronizan con LumoraCloud. Entre versiones se
+usa el identificador persistente y el tipo de cada pieza. Si falta el
+identificador en ambas versiones se compara el nombre exacto y el tipo.
+Las identidades ambiguas se excluyen. Conviene revisar las coincidencias
+si se han reutilizado nombres. Se requiere el panel actualizado y el
+complemento 0.29.0 para las nuevas herramientas.

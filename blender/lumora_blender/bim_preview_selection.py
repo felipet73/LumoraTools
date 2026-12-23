@@ -11,7 +11,9 @@ FILTERS = ("all", "modified", "recovered", "unchanged", "geometry", "position",
 class PreviewSelection:
     """Only visible rows can be edited. The isolation set is a snapshot."""
 
-    def __init__(self, names, details, previous=None):
+    def __init__(self, names, details, previous=None, groups=None):
+        self.groups = groups
+        self.tool = previous.tool if previous else "click"
         self.all = frozenset(names)
         self.tags = {d["id"]: (d["status"], *d["changes"]) for d in details}
         self.colors = previous.colors if previous else False
@@ -36,6 +38,16 @@ class PreviewSelection:
             self.active = min(self.rows, default=None)
         self.version = uuid4().hex
 
+    def select(self, hits, mode):
+        visible = self.matches.intersection(hits)
+        if mode == "add":
+            self.rows.update(visible)
+        elif mode == "subtract":
+            self.rows.difference_update(visible)
+        else:
+            self.rows = set(visible)
+        self._changed()
+
     def pick(self, hits, extend):
         # In overlay mode a second click reaches the other visible layer.
         if not hits and extend:
@@ -45,14 +57,22 @@ class PreviewSelection:
         self.update({"toggle" if extend else "row": row})
 
     def update(self, message):
-        commands = [key for key in ("row", "toggle", "selection", "isolate", "filter", "reset")
+        commands = [key for key in ("row", "toggle", "selection", "isolate", "filter", "reset", "tool", "group")
                     if key in message]
         colors = message.get("colors", self.colors)
         if len(commands) > 1 or type(colors) is not bool:
             raise LinkError("BLEND_ELEMENTS_CHANGED")
         if not commands and colors == self.colors:
             return
-        if "row" in message or "toggle" in message:
+        if "tool" in message:
+            if message["tool"] not in ("click", "box", "lasso"):
+                raise LinkError("BLEND_ELEMENTS_CHANGED")
+            self.tool = message["tool"]
+        elif "group" in message:
+            if not self.groups:
+                raise LinkError("BLEND_GROUP_IO")
+            self.groups.edit(message["group"], self)
+        elif "row" in message or "toggle" in message:
             key = commands[0]
             row = message[key]
             if row is None and key == "row":
@@ -93,7 +113,8 @@ class PreviewSelection:
         # Don't stream thousands of IDs on every idle local poll.
         if since == self.version:
             return {"unchanged": True}
-        return {"row": self.active, "colors": self.colors, "rows": sorted(self.rows),
+        return {"tool": self.tool, "groups": self.groups.describe(self) if self.groups else None,
+                "row": self.active, "colors": self.colors, "rows": sorted(self.rows),
                 "filter": self.filter, "isolate": self.isolated is not None,
                 "matches": None if self.matches is self.all else sorted(self.matches),
                 "version": self.version}

@@ -29,7 +29,7 @@ def _digest(value):
     return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def _properties(obj):
+def _properties(obj, identity_only=False):
     props = {k: _value(v) for k, v in obj.items() if k not in {"_RNA_UI", "_lumora_bim"}}
     try:
         edits = json.loads(obj.get("_lumora_bim", "{}"))
@@ -41,6 +41,8 @@ def _properties(obj):
                 props.update({"BIM." + k: v for k, v in edits["props"].items()})
     except (ValueError, TypeError):
         props["_lumora_bim"] = _value(obj.get("_lumora_bim"))
+    if identity_only:
+        return props
     props["Blender.collections"] = sorted(c.name for c in obj.users_collection)
     props["Blender.parent"] = obj.parent.name if obj.parent else None
     props["Blender.hide_render"] = obj.hide_render

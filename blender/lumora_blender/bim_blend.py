@@ -9,7 +9,7 @@ import tempfile
 
 import bpy
 
-from . import bim_ai, bim_compare, bim_draft, bim_preview, bim_relink, bim_resources, bim_restore, bim_thumbnail, model_files
+from . import bim_activity, bim_ai, bim_compare, bim_draft, bim_preview, bim_relink, bim_resources, bim_restore, bim_thumbnail, model_files
 from .link import LinkError
 
 
@@ -124,6 +124,8 @@ def _check_open():
 
 def _open(message):
     global _recovery
+    if "activityDocument" in message:
+        bim_activity.check(message["activityDocument"])
     if message.get("confirmed") is not True or _check_open() != message.get("current"):
         raise LinkError("BLEND_DIRTY")
     name = _name(message.get("name"))
@@ -158,12 +160,17 @@ def _open(message):
     if bim_draft.model_key() != message["model"]:
         raise LinkError("BIM_DRAFT_CHANGED")
     _recovery = bim_relink.Recovery()
-    return {"model": bim_draft.model_key(), "resources": bim_resources.report(), "linkToken": _recovery.token}
+    return {"model": bim_draft.model_key(), "resources": bim_resources.report(), "linkToken": _recovery.token,
+            "document": bim_activity.status()["document"]}
 
 
 def handle(message):
     operation = message.get("operation")
     try:
+        if operation == "activityStatus":
+            return bim_activity.status()
+        if operation == "activityFocus":
+            return bim_activity.focus(message)
         if operation == "copy":
             return _copy(message)
         if operation == "check":

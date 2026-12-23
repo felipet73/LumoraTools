@@ -545,3 +545,30 @@ Las piezas ya seleccionadas en una vista local siguen seleccionadas.
 Lumora registra los cambios de la copia como actividades de conocimiento
 para los participantes afectados. La consulta genera una actividad personal.
 Abrir la lista o sincronizar grupos privados no genera actividades.
+
+### Abrir una selección desde su actividad (0.32.0)
+
+1. Abre la actividad del grupo en LumoraNet con el proyecto activo. En
+   **Resumen** revisa el nombre, la versión actual y el número de piezas.
+   Pulsa **Abrir en Blender**. También puedes hacerlo en la vista previa
+   de la actividad del proyecto.
+2. En el equipo que quieras usar, abre Blender con el panel Lumora vinculado
+   a la misma cuenta, contexto y proyecto. La solicitud dura cinco minutos
+   y puedes cancelarla. Un nuevo envío sustituye al anterior.
+3. En modo Objeto, elige **Seleccionar y enfocar** para usar la escena
+   abierta o **Abrir y enfocar** para cargar tu copia de LumoraCloud.
+   Guarda antes los cambios pendientes si vas a cambiar de archivo.
+   Si falta la copia, abre el archivo autorizado con el mismo nombre y
+   la misma escena y pulsa **Reintentar**. Cierra cualquier comparación
+   o restauración antes de confirmar.
+
+El permiso **Usar** es independiente de **Modificar** y **Eliminar**.
+La actividad no comparte el archivo privado de quien creó el grupo.
+Lumora comprueba los permisos vigentes y la versión antes de entregar la
+selección a un solo equipo. Si el grupo cambió, vuelve a enviar la solicitud.
+
+Blender selecciona y encuadra solo las coincidencias visibles y seleccionables.
+Usa el tipo y el identificador persistente de cada objeto o, cuando no existe,
+su tipo y nombre. El panel cuenta las ausentes, ambiguas, ocultas o bloqueadas.
+Si ninguna coincide, conserva la selección de la escena. Esta acción no
+restaura geometría ni aplica los cambios de la revisión.

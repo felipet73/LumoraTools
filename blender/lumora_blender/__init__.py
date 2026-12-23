@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 35, 0),
+    "version": (0, 36, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, interior, interior_plan, model_files, scene, scene_edit, studio, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -66,6 +66,7 @@ def stop_link():
     bim_ai.reset()
     bim_compare.reset()
     bim_restore.reset()
+    lumora_scene.discard_snapshot()
     _close_pane()
     if _server is not None:
         _server.stop()

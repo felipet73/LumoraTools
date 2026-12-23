@@ -659,21 +659,35 @@ Selecciona la armadura o una pieza y pulsa **Crear estudio para selección**.
 **Retrato** y **Neón** añaden un fondo curvo, tres luces y una cámara activa
 en una colección editable de la escena actual. Puedes deshacer la operación.
 
-### Intercambiar escenas con LumoraScene
+### Intercambiar escenas con LumoraScene e historial de originales (0.36.0)
 
 1. En el panel **Lumora** de Blender pulsa **LumoraScene**. Escribe un nombre
    y pulsa **Guardar nueva escena**. En el editor web también puedes empezar
    abriendo tu JSON y guardando la escena en la pestaña **Blender**.
 2. Usa la misma cuenta, perfil y proyecto. Pulsa **Actualizar** en la otra
-   aplicación, selecciona la escena y ábrela. Blender crea otra escena dentro
-   del archivo abierto. En el editor web puedes deshacer la sustitución.
+   aplicación y **Abrir GLB** para recibir la geometría visible, las cámaras,
+   las luces y las animaciones compatibles con glTF. Blender crea otra escena
+   en el archivo abierto. En el editor web puedes deshacer la sustitución.
 3. Edita y pulsa **Subir versión**. Guarda el archivo de Blender para recordar
    el vínculo. Si alguien actualizó la escena desde otro equipo, puedes abrir
    la versión nueva o conservar tu trabajo con **Guardar copia**.
 
-Los GLB (máximo 200 MB) se guardan en Documentos personales. La biblioteca
-muestra la última versión de cada escena del perfil y proyecto activos.
-Comprueba la visibilidad y los datos personalizados antes de guardar.
-Conserva el .blend y el JSON para editar modificadores, recorridos, scripts y
-otras funciones propias de cada programa. El intercambio usa las funciones
-compatibles con glTF 2.0, incluidas cámaras, luces puntuales y animaciones.
+Cada guardado crea un GLB y un original privado en Documentos de LumoraCloud
+(hasta 200 MB por archivo). Blender guarda una copia del **documento completo**,
+con todas sus escenas, objetos ocultos, propiedades, modificadores y animaciones.
+Guarda las imágenes editadas antes de subirlo. Revisa los avisos de recursos
+externos que no pudieron empaquetarse. LumoraScene guarda el JSON del proyecto
+con la línea de tiempo, los recorridos y los scripts.
+
+En **Historial** elige la versión. **Abrir original .blend** cambia el documento
+activo por una copia local nueva, con la ejecución automática de scripts desactivada.
+Guarda tus cambios primero. **Abrir JSON** en LumoraScene sustituye el proyecto web.
+Cada versión conserva el último original guardado desde cada aplicación y muestra
+su número. Por ejemplo, si subes un .blend en v1 y un JSON en v2, abrir el .blend
+recupera v1. Los cambios de v2 se pueden importar mediante su GLB. Los dos
+originales se mantienen separados y las versiones antiguas que solo tenían GLB
+siguen disponibles en ese formato. Para continuar desde una versión histórica
+usa **Guardar copia**.
+
+Actualiza el panel de herramientas, la API y LumoraScene. Aplica en orden las
+migraciones 1790016000000 y 1790016100000 de Lumora antes de usar la API nueva.

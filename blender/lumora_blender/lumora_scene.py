@@ -4,14 +4,15 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import bpy
 
-from . import bim, bim_activity, model_files
+from . import bim, bim_activity, bim_draft, model_files
 from .link import LinkError
 
 _REF = "_lumora_scene_revision"
+_pending = None
 
 
 def _revision(value):
@@ -31,7 +32,7 @@ def _status():
         ref = _revision(json.loads(scene.get(_REF, "")))
     except (TypeError, ValueError, LinkError):
         ref = None
-    return {**bim_activity.status(), "name": scene.name, "revision": ref}
+    return {**bim_activity.status(), "name": scene.name, "revision": ref, "nativeSources": True}
 
 
 def _validate(raw):
@@ -102,6 +103,59 @@ def _import(message):
         raise LinkError("SCENE_INVALID") from None
 
 
+def discard_snapshot():
+    global _pending
+    if _pending:
+        _pending[2].tmp.cleanup()
+        _pending = None
+
+
+def _snapshot(document):
+    """Capture both files on the main thread, with no opportunity for edits between them."""
+    global _pending
+    from . import bim_blend, bim_resources
+    discard_snapshot()
+    if bim_resources.edited_images()["count"]:
+        raise LinkError("BLEND_UNSAVED_IMAGES")
+    glb = _export()
+    job = bim_blend._save_copy(True, True, False, unsaved_name="LumoraScene.blend")
+    # Use two bounded HTTP responses. A single-use ticket owns the frozen
+    # .blend until the panel collects it or the temporary copy expires.
+    ticket = uuid4().hex
+    _pending = (ticket, document, job)
+
+    def expire():
+        if _pending and _pending[0] == ticket:
+            discard_snapshot()
+
+    bpy.app.timers.register(expire, first_interval=300, persistent=True)
+    return {**glb, "ticket": ticket}
+
+
+def _take_snapshot(message):
+    global _pending
+    if not _pending or _pending[:2] != (message.get("ticket"), message.get("document")):
+        raise LinkError("BIM_DRAFT_CHANGED")
+    job = _pending[2]
+    _pending = None
+    return job  # bim_blend.finish runs the isolated packer off the UI thread.
+
+
+def _open_blend(message):
+    from . import bim_blend
+    ref = _revision(message.get("revision"))
+    name = bim_blend._name(message.get("name"))
+    scene = message.get("scene")
+    if not isinstance(scene, str) or not scene:
+        raise LinkError("SCENE_INVALID")
+    # Reuse the review library's integrity checks, dirty-file protection,
+    # isolated download folder and script-disabled loader.
+    result = bim_blend.handle({**message, "operation": "open", "activityDocument": message["document"],
+                               "model": bim_draft._digest([name, scene])})
+    bpy.context.scene[_REF] = json.dumps(ref)
+    return {**_status(), "resources": result["resources"]}
+
+
 def handle(message):
     op = message.get("operation")
     if op == "status":
@@ -109,6 +163,15 @@ def handle(message):
     bim_activity.check(message.get("document"))
     if message.get("confirmed") is not True:
         raise LinkError("BIM_DRAFT_CHANGED")
+    if op == "snapshot":
+        return _snapshot(message["document"])
+    if op == "blend":
+        return _take_snapshot(message)
+    if op == "checkBlend":
+        from . import bim_blend
+        return bim_blend.handle({"operation": "check"})
+    if op == "openBlend":
+        return _open_blend(message)
     if op == "open":
         return _import(message)
     if op == "publish":

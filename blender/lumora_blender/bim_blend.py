@@ -104,8 +104,8 @@ def package_group(message):
     return _save_copy(True, True, False)
 
 
-def _save_copy(pack, audit, with_preview):
-    name = _name(Path(bpy.data.filepath).name)
+def _save_copy(pack, audit, with_preview, *, unsaved_name=None):
+    name = _name(Path(bpy.data.filepath).name if bpy.data.filepath else unsaved_name)
     scene = bpy.context.scene.name
     tmp = tempfile.TemporaryDirectory(prefix="lumora-review-")
     try:

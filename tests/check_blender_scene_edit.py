@@ -123,3 +123,26 @@ assert result == {"objects": 1, "changes": 1, "assemblies": 1, "parts": 3}
 assert tuple(bpy.data.objects["Elementos de prueba"].location) == (2, 4, 2)
 assert all(len(bpy.data.objects[p["name"]].data.polygons) for p in components)
 print("PASS Creación desde cursor vacío, operación mixta anclada, dimensiones y reintento idempotente")
+
+for obj in list(bpy.context.selected_objects):
+    obj.select_set(False)
+selection = scene_edit.capture({"allowEmpty": True})
+assert selection["supportsLoft"]
+torso = {**legs[0], "name": "Torso", "shape": "LOFT", "size": [0.5, 0.3, 0.7],
+         "sections": [[0, 0.8, 0.9, 0, 0], [0.45, 0.7, 0.8, 0, 0.1],
+                      [0.85, 1, 1, 0, 0.2], [1, 0.4, 0.5, 0, 0.2]]}
+def character(part):
+    return {"snapshot": selection["snapshot"], "operations": [], "assemblies": [
+        {"name": "Personaje", "offset": [0, 0, 0], "parts": [part, {**components[1], "name": "Cabeza"}]}]}
+for sections in (None, [], torso["sections"][::-1], [[0, 0, 1, 0, 0], [1, 1, 1, 0, 0]]):
+    reject(character({**torso, "sections": sections}), "AI_INVALID_EDITS")
+assert scene_edit.apply(character(torso))["parts"] == 2
+body = bpy.data.objects["Torso"]
+assert all(abs(a - b * 2) < 1e-5 for a, b in zip(body.dimensions, torso["size"]))
+assert len(body.data.polygons) == 98
+import bmesh
+bm = bmesh.new()
+bm.from_mesh(body.data)
+assert all(edge.is_manifold for edge in bm.edges) and bm.calc_volume(signed=True) > 0
+bm.free()
+print("PASS Personaje con torso curvo cerrado, normales y dimensiones correctas")

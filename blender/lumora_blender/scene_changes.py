@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from . import bim, model_files
+from . import bim, model_files, scene_preview
 from .bim_diff_worker import _appearance, _array, _digest
 from .link import LinkError
 from .scene_edit import _uid
@@ -316,6 +316,7 @@ def _remember(**data):
 
     def expire():
         global _review
+        scene_preview.close(token)
         if _review and _review["token"] == token:
             _review = None
 
@@ -326,6 +327,7 @@ def _remember(**data):
 def handle(message, status, revision, validate, ref_key):
     global _review
     op = message["operation"]
+    scene_preview.reset()
     ref = revision(message.get("revision"))
     active = status["revision"]
     if not active or active["sceneId"] != ref["sceneId"]:
@@ -358,7 +360,9 @@ def handle(message, status, revision, validate, ref_key):
         if op == "compare":
             token = _remember(scope=scope, stamp=stamp, ref=ref, digest=digest,
                               values=pending["values"], missing=pending["missing"])
-            return {**plan, "skipped": plan["skipped"] + pending["missing"], "ticket": token}
+            preview = message.get("preview") is True and scene_preview.prepare(
+                token, plan["rows"], local[0], remote[0])
+            return {**plan, "preview": preview, "skipped": plan["skipped"] + pending["missing"], "ticket": token}
         if (pending.get("stamp") != stamp or pending.get("digest") != digest or pending.get("ref") != ref):
             raise LinkError("BIM_DRAFT_CHANGED")
         _apply(scene, local[0], remote[0], plan, message.get("choices"))
@@ -366,3 +370,9 @@ def handle(message, status, revision, validate, ref_key):
         scene[ref_key] = json.dumps({**newest, "partial": True})
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Actualizar elementos de LumoraScene")
+
+def preview(message):
+    if (not _review or _review["token"] != message.get("ticket") or
+            _review["scope"][0] != message.get("document") or time.monotonic() > _review["expires"]):
+        raise LinkError("BIM_DRAFT_CHANGED")
+    return scene_preview.inspect(message)

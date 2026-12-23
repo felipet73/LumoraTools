@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 37, 0),
+    "version": (0, 38, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, studio, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -66,6 +66,7 @@ def stop_link():
     bim_ai.reset()
     bim_compare.reset()
     bim_restore.reset()
+    scene_preview.reset()
     lumora_scene.discard_snapshot()
     _close_pane()
     if _server is not None:
@@ -81,6 +82,7 @@ def _close_pane():
         bim_ai.restore_view()
         bim_compare.reset()
         bim_restore.reset()
+        scene_preview.reset()
         _pane.close()
         _pane = None
 
@@ -332,6 +334,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
                     for key in keys.key_blocks[1:]:
                         box.prop(key, "value", text=key.name, slider=True)
                     break
+        if scene_preview.active():
+            col.operator(scene_preview.LUMORA_OT_close_scene_preview.bl_idname, icon='X')
         if bim_restore.LUMORA_OT_hide_restore_preview.poll(context):
             col.operator(bim_restore.LUMORA_OT_hide_restore_preview.bl_idname, icon='X')
         if bim_compare.active():
@@ -364,6 +368,7 @@ classes = (
     bim_restore.LUMORA_OT_restore_elements,
     bim_restore.LUMORA_OT_hide_restore_preview,
     bim_restore.LUMORA_OT_pick_restore_preview,
+    scene_preview.LUMORA_OT_close_scene_preview,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
@@ -387,6 +392,7 @@ def register():
         handlers.append(bim_ai.restore_view)
         handlers.append(bim_compare.reset)
         handlers.append(bim_restore.reset)
+        handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
     bim_restore.register_pick()
@@ -402,6 +408,8 @@ def unregister():
     if bim_draft.new_file in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(bim_draft.new_file)
     for handlers in _review_handlers():
+        if scene_preview.reset in handlers:
+            handlers.remove(scene_preview.reset)
         if bim_restore.reset in handlers:
             handlers.remove(bim_restore.reset)
         if bim_compare.reset in handlers:

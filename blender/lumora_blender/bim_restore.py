@@ -470,6 +470,11 @@ def _restore(session, indices, matches):
     return loaded
 
 
+def _interactive_view():
+    from . import scene_preview
+    return (_current and _current.preview) or scene_preview.active()
+
+
 class LUMORA_OT_pick_restore_preview(bpy.types.Operator):
     bl_idname = "lumora.pick_restore_preview"
     bl_label = "Seleccionar pieza de la vista previa"
@@ -477,13 +482,13 @@ class LUMORA_OT_pick_restore_preview(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        preview = _current and _current.preview
+        preview = _interactive_view()
         return bool(isinstance(preview, bim_preview_3d.InteractivePreview) and preview.handler
                     and context.region and context.region.type == 'WINDOW' and context.space_data
                     and context.space_data.as_pointer() == preview.pointer)
 
     def invoke(self, context, event):
-        preview = _current.preview
+        preview = _interactive_view()
         region = context.region
         self.size = (max(1, region.width), max(1, region.height))
         self.start = (event.mouse_region_x, event.mouse_region_y)

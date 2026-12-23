@@ -723,3 +723,28 @@ con esqueleto o claves de forma, transformaciones animadas y materiales con vari
 canales de asignación. Usa los originales para editar el rig, las pistas y los
 recorridos. La comparación requiere la API y ambos clientes actualizados y usa
 el historial existente de LumoraCloud.
+
+### Vista previa 3D de cambios (0.38.0)
+
+En **LumoraScene → Comparar cambios** aparece una vista temporal en el área
+3D de Blender. El verde identifica las mallas agregadas, el ámbar las
+modificadas y el rojo las ausentes en la versión entrante. Una ausencia también
+puede deberse a que la pieza estaba oculta al exportar. La vista muestra las
+piezas con diferencias que tienen identificador de intercambio.
+
+- Gira y acerca con los controles habituales de Blender. Alterna entre **Local**,
+  **Recibida** y **Superponer**. Ajusta **Mezcla** para ver ambas geometrías.
+- Haz clic en una pieza, usa Mayús para sumar o quitar piezas y Ctrl para
+  quitarlas. El contorno turquesa señala la selección. El nombre de cada fila
+  permite centrar la vista en su pieza. Los filtros también actúan en el visor.
+- Pulsa **Marcar cambios seguros de la selección 3D** y revisa las casillas.
+  Los conflictos y la opción **Ocultar** requieren una elección manual.
+  Solo **Aplicar selección** modifica el documento.
+- **Ocultar vista 3D** recupera el encuadre original y conserva la revisión.
+  **Cerrar comparación** descarta la selección pendiente. También puedes cerrar
+  la vista desde la pestaña Lumora de Blender.
+
+La vista usa geometría temporal y colores de revisión. En modelos densos
+algunas piezas se representan mediante cajas y el panel indica la cantidad.
+Si no hay una vista 3D disponible, puedes continuar con la lista. Elige los
+materiales definitivos en la escena original.

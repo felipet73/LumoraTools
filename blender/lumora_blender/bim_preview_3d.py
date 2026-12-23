@@ -95,6 +95,8 @@ def _mix_shader(gpu):
             float light = 0.65 + 0.35 * dot(c.rgb, vec3(0.299,0.587,0.114));
             if (differences != 0) {
                 vec3 tone = status == 2 ? vec3(0.22,1.,0.60)
+                    : status == 3 ? vec3(1.,0.21,0.27)
+                    : status == 4 ? vec3(1.,0.68,0.08)
                     : status == 1 ? (prior ? vec3(1.,0.34,0.42) : vec3(1.,0.71,0.16))
                     : vec3(0.56,0.63,0.72);
                 c.rgb = mix(c.rgb, tone * light, 0.86);
@@ -191,8 +193,11 @@ class InteractivePreview(bim_compare.Viewport):
         white = gpu.types.GPUTexture((1, 1), format='RGBA8', data=gpu.types.Buffer('FLOAT', 4, [1.0]*4))
         layers, names = [], {}
         result = folder / "result.json"
-        details = json.loads(result.read_text(encoding="utf-8"))["details"] if result.exists() else []
-        statuses = {d["id"]: {"modified": 1, "recovered": 2}.get(d["status"], 0) for d in details}
+        info = json.loads(result.read_text(encoding="utf-8")) if result.exists() else {}
+        details = info.get("details", [])
+        palette = ({"modified": 4, "added": 2, "missing": 3} if info.get("exchange")
+                   else {"modified": 1, "recovered": 2})
+        statuses = {d["id"]: palette.get(d["status"], 0) for d in details}
         bounds = []
         for name in ('before', 'after'):
             report = json.loads((folder / (name + ".json")).read_text(encoding='utf-8'))

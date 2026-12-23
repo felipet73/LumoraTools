@@ -118,23 +118,24 @@ class MeshWriter:
                        uv[loops] if uv is not None else 0., self.surface(mat))
         return True
 
-    def save(self, objects, indices=None):
-        graph = bpy.context.evaluated_depsgraph_get()
+    def save(self, objects, indices=None, *, evaluate=True):
+        graph = bpy.context.evaluated_depsgraph_get() if evaluate else None
         with (self.folder / (self.side + ".bin")).open("wb") as stream:
             for offset, obj in enumerate(objects):
                 self.row = indices[offset] if indices is not None else offset
                 if not obj:
                     continue
                 self.names[self.row] = obj.name
-                evaluated = obj.evaluated_get(graph)
+                evaluated = obj.evaluated_get(graph) if evaluate else obj
                 matrix = np.asarray(evaluated.matrix_world, dtype=np.float64)
                 if obj.type in {"MESH", "CURVE", "SURFACE", "META", "FONT"}:
-                    mesh = evaluated.to_mesh()
+                    mesh = evaluated.to_mesh() if evaluate else obj.data
                     try:
                         if mesh and self.mesh(stream, mesh, matrix, evaluated.material_slots):
                             continue
                     finally:
-                        evaluated.to_mesh_clear()
+                        if evaluate:
+                            evaluated.to_mesh_clear()
                 self.proxies += 1
                 corners = np.asarray(evaluated.bound_box) @ matrix[:3, :3].T + matrix[:3, 3]
                 if np.all(np.asarray(evaluated.bound_box) == -1):

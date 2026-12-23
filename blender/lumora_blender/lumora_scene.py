@@ -37,7 +37,7 @@ def _status():
         ref = _revision(json.loads(scene.get(_REF, "")))
     except (TypeError, ValueError, LinkError):
         ref = None
-    return {**bim_activity.status(), "name": scene.name, "revision": ref, "nativeSources": True, "compare": True}
+    return {**bim_activity.status(), "name": scene.name, "revision": ref, "nativeSources": True, "compare": True, "preview3d": True}
 
 
 def _validate(raw):
@@ -167,9 +167,15 @@ def handle(message):
     op = message.get("operation")
     if op == "status":
         return _status()
+    if op == "preview" and message.get("hide") is True and message.get("confirmed") is True:
+        from . import scene_preview
+        return scene_preview.hide(message.get("ticket"))
     bim_activity.check(message.get("document"))
     if message.get("confirmed") is not True:
         raise LinkError("BIM_DRAFT_CHANGED")
+    if op == "preview":
+        from . import scene_changes
+        return scene_changes.preview(message)
     if op in {"baseline", "compare", "apply"}:
         from . import scene_changes
         result = scene_changes.handle(message, _status(), _revision, _validate, _REF)

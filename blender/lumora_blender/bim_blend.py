@@ -88,10 +88,24 @@ def _copy(message):
     snapshot = bim_ai._review(message)
     if not bpy.data.filepath or message.get("model") != bim_draft.model_key():
         raise LinkError("BLEND_NAME")
+    bim_ai.validate_snapshot(snapshot, "BIM_DRAFT_CHANGED")
+    return _save_copy(message.get("packResources") is True, "packResources" in message,
+                      message.get("withPreview") is True)
+
+
+def package_group(message):
+    # Only package the current document after confirming a live restore session.
+    # Never pack paths supplied by the browser or taken from the staged file.
+    if message.get("confirmed") is not True or message.get("model") != bim_draft.model_key():
+        raise LinkError("BIM_DRAFT_CHANGED")
+    if bim_resources.edited_images()["count"]:
+        raise LinkError("BLEND_UNSAVED_IMAGES")
+    return _save_copy(True, True, False)
+
+
+def _save_copy(pack, audit, with_preview):
     name = _name(Path(bpy.data.filepath).name)
     scene = bpy.context.scene.name
-    bim_ai.validate_snapshot(snapshot, "BIM_DRAFT_CHANGED")
-    pack = message.get("packResources") is True
     tmp = tempfile.TemporaryDirectory(prefix="lumora-review-")
     try:
         path = Path(tmp.name) / "source.blend"
@@ -101,14 +115,14 @@ def _copy(message):
                                              check_existing=False, relative_remap=pack)
         if "FINISHED" not in result or not path.is_file():
             raise LinkError("BLEND_COPY_FAILED")
-        preview = bim_thumbnail.capture(path) if message.get("withPreview") is True else None
+        preview = bim_thumbnail.capture(path) if with_preview else None
         if pack:
             if path.stat().st_size > model_files.MAX_BYTES:
                 raise LinkError("FILE_TOO_LARGE")
             job = _PackingJob(tmp, name, scene, edited, preview)
             tmp = None  # the worker now owns the temporary directory
             return job
-        resources = bim_resources.report() if "packResources" in message else None
+        resources = bim_resources.report() if audit else None
         return _encoded(path, name, scene, resources, preview)
     finally:
         if tmp is not None:

@@ -119,6 +119,7 @@ class Session:
         self.temp = tempfile.TemporaryDirectory(prefix="lumora-elements-")
         self.root = Path(self.temp.name)
         self.rows = self.groups = None
+        self.saving_copy = False
         self.staged = False
         self.preview = None
         self.interactive = None
@@ -247,11 +248,27 @@ class Session:
             self.discard_candidate()
             return {}
         key, indices, state = self.plan
-        if msg["operation"] in ("inspect", "projectGroup"):
+        if msg["operation"] in ("inspect", "projectGroup", "packGroup"):
             if not self.preview and msg["operation"] == "inspect":
                 return {"visible": False, "row": None, "colors": False}
             if not isinstance(self.preview, bim_preview_3d.InteractivePreview):
                 raise LinkError(_CHANGED)
+            if msg["operation"] == "packGroup":
+                from .bim_blend import package_group
+                if msg.get("version") != self.preview.selection.version:
+                    raise LinkError("BLEND_GROUP_STALE")
+                # Save the working viewport, not the hidden preview filters.
+                area = bim_compare._area(self.preview.pointer)
+                if not area:
+                    raise LinkError(_CHANGED)
+                active = bim_compare.Viewport(area)
+                self.saving_copy = True
+                try:
+                    self.preview.restore_settings()
+                    return package_group(msg)
+                finally:
+                    self.saving_copy = False
+                    active.restore_settings()
             if msg["operation"] == "projectGroup":
                 return self.preview.inspect(msg)
             return {"visible": True, **self.preview.inspect(msg)}
@@ -562,6 +579,9 @@ class LUMORA_OT_restore_elements(bpy.types.Operator):
 @bpy.app.handlers.persistent
 def reset(*_):
     global _current
+    if _current and _current.saving_copy:
+        # The synchronous save-as-copy also invokes save_pre. Keep the live plan.
+        return
     if _current:
         _current.hide()
     _current = None
@@ -577,7 +597,8 @@ def handle(msg):
             _current = session
             return {"token": _current.token, "supportsParts": True, "interactivePreview": True,
                     "previewEditing": True, "batchPreview": True, "areaPreview": True,
-                    "cloudGroups": bool(session.workspace), "projectGroups": bool(session.workspace)}
+                    "cloudGroups": bool(session.workspace), "projectGroups": bool(session.workspace),
+                    "packGroup": True}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}
@@ -604,7 +625,7 @@ def handle(msg):
             return result
         if op == "review":
             return _current.review(msg)
-        if op in ("preview", "show", "hide", "navigate", "inspect", "projectGroup", "revise", "promote", "discard"):
+        if op in ("preview", "show", "hide", "navigate", "inspect", "projectGroup", "packGroup", "revise", "promote", "discard"):
             return _current.display(msg)
         if op == "apply":
             return _current.apply(msg)

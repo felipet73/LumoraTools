@@ -94,6 +94,9 @@ class Viewport:
         if self.handler:
             bpy.types.SpaceView3D.draw_handler_remove(self.handler, "WINDOW")
             self.handler = None
+        self.restore_settings()
+
+    def restore_settings(self):
         # A workspace switch can make the original screen inactive. Restore
         # that space even if another editor now occupies the area.
         try:

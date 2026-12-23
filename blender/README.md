@@ -572,3 +572,32 @@ Usa el tipo y el identificador persistente de cada objeto o, cuando no existe,
 su tipo y nombre. El panel cuenta las ausentes, ambiguas, ocultas o bloqueadas.
 Si ninguna coincide, conserva la selección de la escena. Esta acción no
 restaura geometría ni aplica los cambios de la revisión.
+
+### Compartir el .blend con texturas (0.33.0)
+
+En **Grupos del proyecto → Compartir grupo**, activa **Compartir .blend con
+texturas**. También puedes adjuntar, sustituir o retirar el archivo de una
+copia existente desde **Permisos**.
+
+- **Versión de LumoraCloud** reutiliza la versión de la vista previa si fue
+  empaquetada y su informe confirma que está completa.
+- **Empaquetar modelo abierto** crea una copia del documento actual en tus
+  Documentos personales. Puede ser distinta a la versión en vista previa.
+  Guarda los cambios de las imágenes y corrige los recursos faltantes o
+  externos antes de compartir. El límite del paquete es de 200 MB.
+
+Marca **Descargar .blend** para cada destinatario. Esta opción también activa
+**Usar**. Dar acceso a la selección por sí solo deja el archivo privado.
+El permiso permite descargar el modelo entero, incluidas otras escenas,
+objetos ocultos y recursos empaquetados. Comprueba su contenido antes de
+confirmar. La referencia se mantiene fija aunque guardes versiones nuevas.
+
+En la actividad, pulsa **Abrir en Blender** y en el panel vinculado elige
+**Descargar y enfocar**. Se abre una copia local con la ejecución automática
+de scripts desactivada. También puedes usar un modelo propio. Si la descarga
+se interrumpió tras la entrega, envía otra solicitud desde la actividad.
+
+Retirar el permiso impide nuevas descargas. Las copias ya descargadas siguen
+en los equipos de los destinatarios. Para retirar el archivo del grupo,
+desactiva **Compartir .blend con texturas** y guarda los permisos. La copia
+de Documentos sigue siendo tuya.

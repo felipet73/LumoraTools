@@ -62,3 +62,64 @@ assert cube.material_slots[0].material.name.startswith("Lumora")
 assert other.location.length == 0 and not other.modifiers
 assert not other.material_slots or not other.material_slots[0].material.name.startswith("Lumora")
 print("PASS Blender real: 6 operaciones, unidades, selección cambiada, material aislado y reintento idempotente")
+
+# Create a table at the cursor without selecting any existing object.
+cube.select_set(False)
+bpy.context.scene.cursor.location = (4, 6, 0)
+selection = scene_edit.capture({"allowEmpty": True})
+assert selection["supportsCreation"] and selection["objects"] == []
+top = {
+    "name": "Tablero", "shape": "BOX", "size": [1.6, 0.8, 0.05],
+    "position": [0, 0, 0.75], "rotation": [0, 0, 0], "bevel": 0.01,
+    "material": {"color": "#814C25", "metallic": 0, "roughness": 0.5},
+}
+legs = [
+    {"name": f"Pata {i}", "shape": "CYLINDER", "size": [0.08, 0.08, 0.725],
+     "position": [x, y, 0.3625], "rotation": [0, 0, 0]}
+    for i, (x, y) in enumerate([(-0.7, -0.3), (-0.7, 0.3), (0.7, -0.3), (0.7, 0.3)], start=1)
+]
+table = {"name": "Mesa Lumora", "offset": [0, 0, 0], "parts": [top, *legs]}
+payload = {"snapshot": selection["snapshot"], "operations": [], "assemblies": [table]}
+
+before = set(bpy.data.objects)
+bpy.context.scene.cursor.location.x = 5
+reject(payload, "AI_SELECTION_CHANGED")
+bpy.context.scene.cursor.location.x = 4
+bad_table = {**table, "parts": [top, {**legs[0], "shape": "CUSTOM_SCRIPT"}]}
+reject({**payload, "assemblies": [bad_table]}, "AI_INVALID_EDITS")
+assert set(bpy.data.objects) == before
+
+summary = scene_edit.apply(payload)
+assert summary == {"objects": 0, "changes": 0, "assemblies": 1, "parts": 5}, summary
+root = bpy.data.objects["Mesa Lumora"]
+assert tuple(root.location) == (4, 6, 0)
+assert len(root.children) == 5
+assert (root.children[0].parent == root and root.type == "EMPTY")
+assert set(bpy.context.selected_objects) == {root, *root.children}
+assert bpy.context.view_layer.objects.active == root
+tablero = bpy.data.objects["Tablero"]
+assert abs(tablero.dimensions.x - 3.2) < 1e-5 and tablero.modifiers[0].type == "BEVEL"
+assert tablero.active_material.name.startswith("Lumora")
+assert abs(bpy.data.objects["Pata 1"].matrix_world.translation.z - 0.725) < 1e-5
+assert scene_edit.apply(payload) == summary
+assert set(bpy.data.objects) - before == {root, *root.children}
+
+# An attached insertion uses the selected object's origin after edits in the same plan.
+for obj in list(bpy.context.selected_objects):
+    obj.select_set(False)
+cube.select_set(True)
+selection = scene_edit.capture({"allowEmpty": True})
+target = selection["objects"][0]["id"]
+components = [
+    {"name": shape.title(), "shape": shape, "size": [0.2, 0.2, 0.2],
+     "position": [i * 0.25, 0, 0.1], "rotation": [0, 0, 0]}
+    for i, shape in enumerate(("CONE", "SPHERE", "TORUS"))
+]
+result = scene_edit.apply({
+    "snapshot": selection["snapshot"], "operations": [{"targetId": target, "action": "MOVE", "meters": [0, 0, 1]}],
+    "assemblies": [{"name": "Elementos de prueba", "offset": [1, 0, 0], "anchorId": target, "parts": components}],
+})
+assert result == {"objects": 1, "changes": 1, "assemblies": 1, "parts": 3}
+assert tuple(bpy.data.objects["Elementos de prueba"].location) == (2, 4, 2)
+assert all(len(bpy.data.objects[p["name"]].data.polygons) for p in components)
+print("PASS Creación desde cursor vacío, operación mixta anclada, dimensiones y reintento idempotente")

@@ -247,11 +247,13 @@ class Session:
             self.discard_candidate()
             return {}
         key, indices, state = self.plan
-        if msg["operation"] == "inspect":
-            if not self.preview:
+        if msg["operation"] in ("inspect", "projectGroup"):
+            if not self.preview and msg["operation"] == "inspect":
                 return {"visible": False, "row": None, "colors": False}
             if not isinstance(self.preview, bim_preview_3d.InteractivePreview):
                 raise LinkError(_CHANGED)
+            if msg["operation"] == "projectGroup":
+                return self.preview.inspect(msg)
             return {"visible": True, **self.preview.inspect(msg)}
         if msg["operation"] in ("revise", "promote"):
             return self.revise(msg)
@@ -575,7 +577,7 @@ def handle(msg):
             _current = session
             return {"token": _current.token, "supportsParts": True, "interactivePreview": True,
                     "previewEditing": True, "batchPreview": True, "areaPreview": True,
-                    "cloudGroups": bool(session.workspace)}
+                    "cloudGroups": bool(session.workspace), "projectGroups": bool(session.workspace)}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}
@@ -602,7 +604,7 @@ def handle(msg):
             return result
         if op == "review":
             return _current.review(msg)
-        if op in ("preview", "show", "hide", "navigate", "inspect", "revise", "promote", "discard"):
+        if op in ("preview", "show", "hide", "navigate", "inspect", "projectGroup", "revise", "promote", "discard"):
             return _current.display(msg)
         if op == "apply":
             return _current.apply(msg)

@@ -91,6 +91,36 @@ class SelectionGroups:
                  "present": len(ids & selection.all), "visible": len(ids & selection.matches)}
                 for name, ids in self.resolved.items()]
 
+    def _selection_keys(self, selection):
+        if not selection.rows or any(self.indices[self.keys[i]] != i for i in selection.rows):
+            raise LinkError("BLEND_GROUP_STALE")
+        return [self.keys[i] for i in sorted(selection.rows)]
+
+    def project(self, message, selection):
+        """Exchange one snapshot only. Never merge project access into private sync."""
+        if not self.available or message.get("version") != selection.version:
+            raise LinkError("BLEND_GROUP_STALE")
+        action = message.get("action")
+        if action == "share":
+            name = message.get("name")
+            if not isinstance(name, str) or name not in self.groups:
+                raise LinkError("BLEND_GROUP_STALE")
+            return {"members": self.groups[name].copy()}
+        if action == "update":
+            return {"members": self._selection_keys(selection)}
+        keys = message.get("members")
+        try:
+            if action not in ("use", "add") or not isinstance(keys, list) or len(keys) > 400000:
+                raise ValueError
+            self._validate({"project": keys})
+        except ValueError:
+            raise LinkError("BLEND_GROUP_STALE") from None
+        ids = {self.indices.get(key) for key in keys} & selection.all
+        visible = ids & selection.matches
+        if visible:
+            selection.select(visible, "add" if action == "add" else "replace")
+        return {"visible": len(visible), "present": len(ids), "total": len(keys)}
+
     def edit(self, request, selection):
         if (not self.available or not isinstance(request, dict)
                 or request.get("version") != selection.version):
@@ -115,9 +145,7 @@ class SelectionGroups:
         if action == "delete":
             del groups[name]
         else:
-            if not selection.rows or any(self.indices[self.keys[i]] != i for i in selection.rows):
-                raise LinkError("BLEND_GROUP_STALE")
-            groups[name] = [self.keys[i] for i in sorted(selection.rows)]
+            groups[name] = self._selection_keys(selection)
         self._store(groups, self.cloud)
 
     def _store(self, groups, cloud):

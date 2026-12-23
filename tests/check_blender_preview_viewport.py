@@ -158,6 +158,28 @@ def check_groups():
         assert SelectionGroups(space, "other", rows).groups == {}
         other = load(space, [rows[1], dict(rows[0], name="Brick"), dict(rows[2], uid="c"), rows[3], rows[3]])
         assert other.report()["groups"] == [dict(name="Planta baja", total=4, present=2, visible=2)]
+        # A project copy resolves across users without ever writing the recipient's private file.
+        peer = load(space + "-other", [rows[1], dict(rows[0], name="Brick"), rows[3], rows[3]])
+        saved = original.groups.project(dict(action="share", version=original.version, name="Planta baja"), original)
+        def project(action, **data):
+            return peer.groups.project(dict(action=action, version=peer.version, **data), peer)
+        version = peer.version
+        assert project("use", **saved) == dict(visible=2, present=2, total=4)
+        assert peer.rows == {0, 1} and not peer.groups.groups and not peer.groups.path.exists()
+        assert project("update")["members"] == saved["members"][1::-1]
+        peer.update({"row": 0})
+        peer.update({"isolate": True})
+        assert project("add", **saved)["visible"] == 1
+        assert project("use", members=saved["members"][2:])["visible"] == 0 and peer.rows == {0}
+        for invalid in [dict(action="update", version=version),
+                        dict(action="use", version=peer.version, members=["x"]),
+                        dict(action="use", version=peer.version, members=["a"*64]*2)]:
+            try:
+                peer.groups.project(invalid, peer)
+                assert False
+            except LinkError:
+                pass
+        assert peer.rows == {0} and not peer.groups.groups
         command(other, "load")
         assert other.rows == {0, 1}
         other.update({"row": 1})

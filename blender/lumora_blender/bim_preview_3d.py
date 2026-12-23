@@ -211,7 +211,13 @@ class InteractivePreview(bim_compare.Viewport):
     def inspect(self, message):
         selection = self.selection
         previous, version = selection.matches, selection.version
-        selection.update(message)
+        result = None
+        if message.get("operation") == "projectGroup":
+            if not selection.groups:
+                raise LinkError("BLEND_GROUP_IO")
+            result = selection.groups.project(message, selection)
+        else:
+            selection.update(message)
         if version != selection.version:
             self.drag = None
             if previous is not selection.matches:
@@ -222,7 +228,7 @@ class InteractivePreview(bim_compare.Viewport):
             area = bim_compare._area(self.pointer)
             if area:
                 area.tag_redraw()
-        return selection.report(message.get("since"))
+        return result if result is not None else selection.report(message.get("since"))
 
     def _row_flags(self, gpu):
         # R8 per row: hidden, visible, selected. Changing a selection only

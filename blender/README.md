@@ -514,3 +514,34 @@ La vista, los trazos y las opciones de restauración permanecen en el equipo.
 Los grupos son independientes del historial. Restaurar una versión anterior
 del .blend no revierte los grupos. Cambiar el nombre del archivo o de la
 escena identifica un modelo diferente.
+
+### Compartir grupos con el proyecto (0.31.0)
+
+1. Activa el proyecto en Lumora y abre **Restaurar elementos seleccionados →
+   Seleccionar en 3D**. En **Grupos de selección** guarda o elige un grupo
+   privado. En **Grupos del proyecto** comprueba su nombre y pulsa **Compartir grupo**.
+2. Marca los permisos para cada miembro y confirma **Compartir copia**.
+   El grupo privado y la copia del proyecto se actualizan por separado.
+   Se comparten el nombre y los identificadores de las piezas. El archivo
+   .blend, las texturas y las revisiones privadas conservan sus propios accesos.
+3. Cada miembro abre su revisión autorizada del mismo modelo (mismo nombre de
+   archivo y escena). En **Grupos del proyecto** puede **Actualizar lista** y
+   elegir una copia. Las acciones disponibles dependen de sus permisos.
+
+| Permiso | Alcance |
+| --- | --- |
+| Usar | Seleccionar las piezas visibles o sumarlas a la selección actual. |
+| Modificar | Sustituir el contenido completo de la copia por la selección actual, previa confirmación. |
+| Eliminar | Borrar la copia para todos los miembros, previa confirmación. |
+
+Los permisos son independientes. Para modificar o eliminar también se
+requiere permiso de contribución en el proyecto. Solo quien comparte
+administra los **Permisos**. Puede desmarcar todos y confirmar **Retirar
+acceso**. El límite es de 50 miembros por copia. La consulta requiere
+conexión. Si otro miembro modifica la copia, actualiza la lista y revisa la
+nueva versión antes de confirmar. Retirar permisos impide nuevos accesos.
+Las piezas ya seleccionadas en una vista local siguen seleccionadas.
+
+Lumora registra los cambios de la copia como actividades de conocimiento
+para los participantes afectados. La consulta genera una actividad personal.
+Abrir la lista o sincronizar grupos privados no genera actividades.

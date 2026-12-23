@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 14, 0),
+    "version": (0, 15, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -75,6 +75,7 @@ def stop_link():
 def _close_pane():
     global _pane
     if _pane is not None:
+        bim_ai.restore_view()
         _pane.close()
         _pane = None
 
@@ -342,6 +343,7 @@ classes = (
     LUMORA_OT_open_ai,
     scene_edit.LUMORA_OT_apply_ai_edits,
     bim_ai.LUMORA_OT_apply_bim,
+    bim_ai.LUMORA_OT_restore_bim_view,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
@@ -354,7 +356,13 @@ classes = (
 )
 
 
+def _review_handlers():
+    return (bpy.app.handlers.save_pre, bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre)
+
+
 def register():
+    for handlers in _review_handlers():
+        handlers.append(bim_ai.restore_view)
     for cls in classes:
         bpy.utils.register_class(cls)
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
@@ -362,5 +370,8 @@ def register():
 
 def unregister():
     stop_link()
+    for handlers in _review_handlers():
+        if bim_ai.restore_view in handlers:
+            handlers.remove(bim_ai.restore_view)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

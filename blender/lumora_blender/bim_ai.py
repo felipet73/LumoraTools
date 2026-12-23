@@ -9,6 +9,7 @@ from uuid import uuid4
 import bpy
 
 from . import bim, ifc_builder
+from .bim_view import COLORS, ReviewView
 from .link import LinkError
 from .scene_edit import _uid
 
@@ -27,10 +28,32 @@ class _Snapshot:
     by_uid: dict
     targets: dict
     sync: bool
+    view: ReviewView
+
+
+@bpy.app.handlers.persistent
+def restore_view(*_):
+    if _capture:
+        _capture.view.restore()
+
+
+class LUMORA_OT_restore_bim_view(bpy.types.Operator):
+    bl_idname = "lumora.restore_bim_view"
+    bl_label = "Restaurar vista de revisión"
+    bl_description = "Recuperar la visibilidad y los colores anteriores a la revisión BIM"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(_capture and _capture.view.status()["changed"])
+
+    def execute(self, context):
+        restore_view()
+        return {"FINISHED"}
 
 
 def reset():
     global _capture, _receipt
+    restore_view()
     _capture = _receipt = None
 
 
@@ -129,15 +152,16 @@ def _read(scope, batched=True, pinned=None):
 
 def _capture_scope(scope, batched, message):
     global _capture
+    restore_view()
     objects, rows, state, skipped = _read(scope, batched)
     token = uuid4().hex
     sync = message.get("syncSelection") is True
     _capture = _Snapshot(
         token, scope, state, {_uid(o): r["id"] for o, r in zip(objects, rows)},
-        {r["id"]: (o.name, _uid(o), _uid(o.data)) for o, r in zip(objects, rows)}, sync,
+        {r["id"]: (o.name, _uid(o), _uid(o.data)) for o, r in zip(objects, rows)}, sync, ReviewView(),
     )
     return {"snapshot": token, "objects": rows, "classes": sorted(ifc_builder.IFC_CLASSES),
-            "skipped": skipped, "syncSelection": sync}
+            "skipped": skipped, "syncSelection": sync, "reviewView": sync}
 
 
 def capture(message):
@@ -166,7 +190,17 @@ def selection(message):
            if _uid(o) in snapshot.by_uid]
     active = bpy.context.view_layer.objects.active
     key = snapshot.by_uid.get(_uid(active)) if active else None
-    return {"activeId": key if key in ids else None, "ids": ids}
+    result = {"activeId": key if key in ids else None, "ids": ids}
+    if "inspect" in message:
+        keys = message["inspect"]
+        if not isinstance(keys, list) or len(keys) > 40:
+            raise LinkError("AI_INVALID_EDITS")
+        snapshot.view.check_layer()
+        _, area, _ = _viewport()
+        result["view"] = {**snapshot.view.status(), "hidden": [
+            k for k in keys if not _target(snapshot, k).visible_get(viewport=area.spaces.active)
+        ]}
+    return result
 
 
 def _viewport():
@@ -190,16 +224,60 @@ def _viewport():
     return max(candidates, key=lambda c: c[:2])[2:]
 
 
-def focus(message):
-    snapshot = _review(message)
-    key = message.get("objectId")
+def _target(snapshot, key):
     if not isinstance(key, str) or key not in snapshot.targets:
         raise LinkError("AI_INVALID_EDITS")
     name, uid, data_uid = snapshot.targets[key]
-    context = bpy.context
-    obj = context.scene.objects.get(name)
+    obj = bpy.context.scene.objects.get(name)
     if not obj or _uid(obj) != uid or obj.type != "MESH" or _uid(obj.data) != data_uid:
         raise LinkError("AI_SELECTION_CHANGED")
+    return obj
+
+
+def review_view(message):
+    operation = message.get("operation")
+    if operation == "restore":
+        # Closing an old tab must not restore a newer review's viewport.
+        if _capture and message.get("snapshot") == _capture.token:
+            restore_view()
+        return {"changed": False, "colored": False, "blocked": 0}
+    snapshot = _review(message)
+    view = snapshot.view
+    _, area, _ = _viewport()
+    space = area.spaces.active
+    blocked = 0
+    if operation == "colors":
+        issues = message.get("issues")
+        if not isinstance(issues, dict) or any(not isinstance(v, str) or v not in COLORS for v in issues.values()):
+            raise LinkError("AI_INVALID_EDITS")
+        pairs = [(_target(snapshot, k), v) for k, v in issues.items()]
+        if any(o.library or o.override_library or not getattr(o, "is_editable", True) for o, _ in pairs):
+            raise LinkError("AI_READ_ONLY_SELECTION")
+    elif operation in ("hide", "show", "isolate"):
+        ids = message.get("ids")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= len(snapshot.targets):
+            raise LinkError("AI_INVALID_EDITS")
+        targets = {_target(snapshot, k) for k in ids}
+        if len(targets) != len(ids):
+            raise LinkError("AI_INVALID_EDITS")
+    else:
+        raise LinkError("AI_INVALID_EDITS")
+    try:
+        if operation == "colors":
+            view.highlight(pairs, space)
+        else:
+            blocked = view.visibility_action(operation, targets, space)
+        area.tag_redraw()
+    except (RuntimeError, ReferenceError):
+        view.restore()
+        raise LinkError("BIM_VIEW_FAILED") from None
+    return {**view.status(), "blocked": blocked}
+
+
+def focus(message):
+    snapshot = _review(message)
+    obj = _target(snapshot, message.get("objectId"))
+    context = bpy.context
     window, area, region = _viewport()
     with context.temp_override(window=window, area=area, region=region):
         # Respect hidden/locked collections and local view. Never unhide
@@ -302,6 +380,7 @@ def apply(message):
         return _receipt[2]
     if not _capture or _capture.token != token:
         raise LinkError("AI_SELECTION_CHANGED")
+    restore_view()
     try:
         pinned = _capture.by_uid if _capture.sync and _capture.scope == "selected" else None
         objects, rows, state, _ = _read(_capture.scope, pinned=pinned)
@@ -323,5 +402,6 @@ def apply(message):
 
 HANDLERS = {
     "captureBim": capture, "captureBimModel": capture_model, "applyBim": apply,
+    "bimReviewView": review_view,
     "bimSelection": selection, "focusBim": focus,
 }

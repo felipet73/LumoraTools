@@ -110,3 +110,19 @@ de selección. Si la malla está oculta o fuera de la vista local, hazla visible
 En **Editar por lotes**, elige la selección de Blender o los resultados de la revisión, que pueden
 abarcar varias páginas. Las correcciones quedan pendientes en el panel. Solo **Aplicar** escribe
 los campos marcados en los objetos originales, aunque cambies la selección o el filtro.
+
+### Visibilidad temporal y alertas de revisión (0.15.0)
+
+Combina los filtros de clase IFC, nivel y confianza con la búsqueda. Puedes aislar, ocultar o
+mostrar una ficha, los resultados de todas las páginas, las mallas elegidas para el lote o la
+selección de Blender. **Aislar** oculta las demás mallas visibles de la capa activa. **Mostrar**
+respeta las colecciones desactivadas y las restricciones de la vista local.
+
+**Resaltar en Blender** usa el color de objeto en vista sólida. Rojo indica un conflicto o
+un dato inválido, ámbar indica confianza baja y violeta identifica niveles unificados por cota.
+No se reemplazan materiales. **Restaurar vista** recupera los colores, el sombreado y la
+visibilidad anteriores. También puedes hacerlo desde **N → Lumora → Datos BIM → Restaurar
+vista de revisión** si pierdes la conexión con el panel.
+
+La vista se restaura antes de aplicar, guardar el .blend o exportar el modelo IFC o GLB desde
+Lumora. Al descartar la revisión se eliminan los cambios pendientes en el panel.

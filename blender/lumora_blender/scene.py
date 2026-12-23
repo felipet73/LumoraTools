@@ -137,6 +137,8 @@ def takeoff(message: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def ifc_bytes() -> bytes:
     """IFC of the active Bonsai project, or a new IFC 4 built from the scene."""
+    from .bim_ai import restore_view
+    restore_view()
     _, bonsai = _bonsai_file()
     # A newly created Bonsai project often contains only site/building/storey.
     # Export the evaluated Blender meshes instead of passing that empty file to APS.
@@ -218,6 +220,9 @@ def _with_bim_metadata(raw):
 
 def _glb_bytes(selected: bool = False) -> bytes:
     """Binary glTF of the visible scene, or only of the selected objects (families)."""
+    if not selected:
+        from .bim_ai import restore_view
+        restore_view()
     if selected and not bpy.context.selected_objects:
         raise LinkError("NOTHING_SELECTED")
     with tempfile.TemporaryDirectory() as tmp:

@@ -118,7 +118,7 @@ class MeshWriter:
                        uv[loops] if uv is not None else 0., self.surface(mat))
         return True
 
-    def save(self, objects, indices=None, *, evaluate=True):
+    def save(self, objects, indices=None, *, evaluate=True, local_rows=0):
         graph = bpy.context.evaluated_depsgraph_get() if evaluate else None
         with (self.folder / (self.side + ".bin")).open("wb") as stream:
             for offset, obj in enumerate(objects):
@@ -127,7 +127,9 @@ class MeshWriter:
                     continue
                 self.names[self.row] = obj.name
                 evaluated = obj.evaluated_get(graph) if evaluate else obj
-                matrix = np.asarray(evaluated.matrix_world, dtype=np.float64)
+                # Exchange rows can mix geometry and placement independently.
+                matrix = (np.eye(4) if self.row < local_rows else
+                          np.asarray(evaluated.matrix_world, dtype=np.float64))
                 if obj.type in {"MESH", "CURVE", "SURFACE", "META", "FONT"}:
                     mesh = evaluated.to_mesh() if evaluate else obj.data
                     try:

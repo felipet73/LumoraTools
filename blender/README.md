@@ -775,3 +775,19 @@ y en **Selección 3D** del panel web. Los tres controles comparten la revisión.
 El menú requiere el panel de LumoraNet actualizado y el complemento 0.39.0.
 Las decisiones se procesan localmente. Publica una nueva versión cuando
 quieras compartir el resultado en la biblioteca.
+
+### Resultado combinado en 3D · 0.40.0
+
+En **Comparar cambios**, abre **Resultado**. Se activa automáticamente si
+hay conflictos editables. Elige por pieza o por lote la posición, la malla
+y el material que quieres conservar. Al cambiar una decisión o marcar
+un cambio seguro, el visor se actualiza conservando el encuadre. Activa
+**Mostrar entorno** para ver también las mallas locales sin cambios.
+
+Los campos pendientes conservan el valor local. Las piezas nuevas aparecen
+al aceptar su incorporación y las ausentes se ocultan al aceptar ese cambio.
+Puedes comparar con las vistas originales en cualquier momento. Solo
+**Aplicar selección** modifica el modelo. La vista usa una iluminación de
+estudio y muestras de las texturas disponibles. Los nodos complejos, los
+modificadores sobre mallas sustituidas y las piezas que exceden el presupuesto
+gráfico pueden verse simplificados.

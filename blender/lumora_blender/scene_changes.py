@@ -372,7 +372,8 @@ def handle(message, status, revision, validate, ref_key):
                               values=pending["values"], missing=pending["missing"])
             preview = message.get("preview") is True and scene_preview.prepare(
                 token, plan["rows"], local[0], remote[0], decisions)
-            return {**plan, "preview": preview, "skipped": plan["skipped"] + pending["missing"], "ticket": token}
+            return {**plan, "preview": preview, "combined": preview and decisions is not None,
+                    "skipped": plan["skipped"] + pending["missing"], "ticket": token}
         if (pending.get("stamp") != stamp or pending.get("digest") != digest or pending.get("ref") != ref):
             raise LinkError("BIM_DRAFT_CHANGED")
         _apply(scene, local[0], remote[0], plan, message.get("choices"))

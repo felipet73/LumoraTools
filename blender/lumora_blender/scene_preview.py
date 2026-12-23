@@ -5,21 +5,13 @@ import tempfile
 import time
 
 import bpy
-import numpy as np
 
 from . import bim_compare
 from .bim_preview_3d import InteractivePreview
-from .bim_preview_mesh import MeshWriter
+from .scene_result import SceneResult
 from .link import LinkError
 
 _session = None
-
-
-class _Layer(MeshWriter):
-    def surface(self, mat):
-        # Only silhouettes, normals and change colors are needed. In particular,
-        # never read the original external textures to build these layers.
-        return ("solid", (.58, .62, .7, .7))
 
 
 class _Session:
@@ -31,8 +23,7 @@ class _Session:
         self.labels = [row["name"] for row in rows]
         self.viewport = None
         self.last_contact = time.monotonic()
-        self.proxies = 0
-        self.bounds = {}
+        self.result = SceneResult(rows, decisions)
 
     def capture(self, rows, local, remote):
         folder = Path(self.directory.name)
@@ -40,18 +31,24 @@ class _Session:
         for i, row in enumerate(rows):
             details.append({"id": i, "status": row["kind"], "changes": row["fields"]})
         (folder / "result.json").write_text(json.dumps({"details": details, "exchange": True}), encoding="utf-8")
-        for side, objects in (("before", local), ("after", remote)):
-            writer = _Layer(folder, side)
-            items = [objects.get(key) for key in self.rows]
-            # Incoming meshes still belong to the temporary import scene. They
-            # have no evaluated counterpart in the working dependency graph.
-            self.proxies += writer.save(items, evaluate=side == "before")
-            for i, obj in enumerate(items):
-                if not obj:
-                    continue
-                box = np.asarray(obj.bound_box) @ np.asarray(obj.matrix_world)[:3, :3].T
-                box += np.asarray(obj.matrix_world.translation)
-                self.bounds.setdefault(i, []).append(box)
+        self.result.capture(folder, local, remote)
+
+    def refresh(self):
+        view = self.viewport
+        if self.result.refresh() and view:
+            view.lookup.pop("result", None)
+            if view.side == "result":
+                view.last_view = None
+                view.clicks.clear()
+                self.prune()
+
+    def prune(self):
+        view = self.viewport
+        selection = view.selection
+        removed = [i for i in selection.rows if self.result.result[i, 4, 3] < 0]
+        if removed:
+            selection.select(removed, "subtract")
+            view.flags = None
 
     def hide(self):
         view, self.viewport = self.viewport, None
@@ -60,13 +57,16 @@ class _Session:
 
     def inspect(self, message):
         self.last_contact = time.monotonic()
+        if "checked" in message or "context" in message:
+            self.result.configure(message)
+            self.refresh()
         if self.viewport and (not self.viewport.handler or not bim_compare._area(self.viewport.pointer)):
             self.hide()
             return {"closed": True}
         if not self.viewport:
             if not message.get("show"):
                 return {"closed": True}
-            self.viewport = InteractivePreview(Path(self.directory.name))
+            self.viewport = InteractivePreview(Path(self.directory.name), exchange=self.result)
             self.viewport.selection.colors = True
             # Use comparison names, not the staging import's .001 suffixes.
             self.viewport.names.update((i, self.labels[i]) for i in self.viewport.names)
@@ -92,7 +92,9 @@ class _Session:
             selection.select(indices("selected"), "replace")
             view.flags = None
         side = message.get("side", "overlay" if message.get("show") else view.side)
-        if side in ("before", "after"):
+        if side == "result":
+            self.prune()
+        elif side in ("before", "after"):
             hidden = "added" if side == "before" else "missing"
             invisible = [i for i in selection.rows if selection.tags[i][0] == hidden]
             if invisible:
@@ -103,14 +105,16 @@ class _Session:
             view.show(side, message.get("opacity", view.opacity),
                       None if action == "focus" else action)
         if action == "focus" and selection.rows:
-            points = np.concatenate([box for i in selection.rows for box in self.bounds[i]])
-            view.frame(bim_compare._area(view.pointer), points.min(axis=0), points.max(axis=0), "POST_PIXEL")
-        if "selected" in message or "visible" in message:
+            bounds = self.result.extent(selection.rows, side, reserve=True)
+            if bounds:
+                view.frame(bim_compare._area(view.pointer), *bounds, "POST_PIXEL")
+        if any(k in message for k in ("selected", "visible", "context", "checked")):
             bim_compare._area(view.pointer).tag_redraw()
         if message.get("since") == selection.version:
             return {"unchanged": True}
         return {"version": selection.version, "selected": sorted(selection.rows),
-                "active": selection.active, "proxies": self.proxies}
+                "active": selection.active, "proxies": self.result.proxies,
+                "approximate": self.result.approximate}
 
 
 @bpy.app.handlers.persistent
@@ -186,6 +190,8 @@ class LUMORA_OT_close_scene_preview(bpy.types.Operator):
 
 
 def redraw():
+    if _session:
+        _session.refresh()
     view = active()
     area = view and bim_compare._area(view.pointer)
     if area:

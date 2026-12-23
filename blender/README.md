@@ -288,3 +288,39 @@ las texturas** al guardar cada copia. En imágenes externas se compara el víncu
 Cada versión dispone de un presupuesto de dibujo de 1,5 millones de triángulos.
 Los objetos que lo exceden y los que carecen de superficies se representan con
 cajas. El panel indica cuántos hay. El análisis se hace sobre la geometría real.
+
+### Recuperar piezas de una versión anterior (0.24.0)
+
+Con el modelo de destino abierto en **Modo Objeto**, entra en **Clasificar BIM
+con IA → Abrir .blend desde LumoraCloud → Historial de versiones**. El nombre
+del .blend y el de la escena deben coincidir. Puedes conservar ediciones locales
+sin guardar. Si estás en una revisión BIM, guarda el avance y sal primero.
+
+1. Selecciona la versión de origen y pulsa **Restaurar elementos seleccionados**.
+   También puedes marcar **Recuperar de V…** en los resultados de la comparación
+   y pulsar **Restaurar de V…**. La versión base aporta los objetos. La versión
+   de destino siempre es la escena abierta en Blender.
+2. Marca las piezas en la lista o pulsa **Usar selección de Blender** para
+   sustituir las marcas por la selección del visor. Puedes buscar por objeto,
+   material o textura y marcar todos los resultados. Filtrar conserva las marcas.
+3. Pulsa **Revisar selección**. Comprueba qué objetos se reemplazarán, incluidos
+   sus cambios locales, y cuáles se volverán a añadir. Un identificador único
+   permite reconocer una pieza renombrada. Si falta, comprueba la coincidencia
+   por nombre. Los casos ambiguos, las bibliotecas vinculadas y los objetos
+   compartidos entre escenas quedan protegidos.
+4. Pulsa **Confirmar restauración**. Se recuperan objetos completos, con sus
+   datos BIM y personalizados, mallas, materiales y texturas empaquetadas.
+   Las imágenes externas conservan sus rutas y pueden requerir revinculación.
+   Los padres y armaduras que siguen presentes se reutilizan. Si faltan,
+   inclúyelos en la selección. Las piezas recuperadas vuelven a una colección
+   de origen disponible o a la colección principal de la escena.
+5. Con el deshacer global activado puedes revertir el lote con **Ctrl+Z**.
+   Guarda el resultado cuando lo hayas verificado. La operación no sobrescribe
+   el archivo en disco ni altera el historial o el avance en LumoraCloud.
+   Si cambió la geometría revisada, vuelve a analizarla antes de aplicar
+   sugerencias BIM anteriores.
+
+El panel verifica la autorización de la copia antes de descargarla y antes de
+aplicar. La selección se procesa localmente. Si la copia cambia, el acceso deja
+de estar disponible o una pieza revisada cambia de identidad, vuelve a cargar
+la lista y revisa la selección.

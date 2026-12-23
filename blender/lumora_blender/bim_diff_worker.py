@@ -179,6 +179,9 @@ class Capture:
                 for layer in mesh.uv_layers:
                     uv.update(layer.name.encode())
                     uv.update(_array(layer.data, "uv", 2))
+                if self.stream is None:
+                    return _digest((matrix.round(6).tolist(), geometry.hexdigest(), slots,
+                                    assignment.hexdigest(), refs, uv.hexdigest(), _properties(obj)))
                 world = vertices @ matrix[:, :3].T + matrix[:, 3]
                 low, high = world.min(axis=0), world.max(axis=0)
                 if 0 < len(indices) <= self.budget:
@@ -187,6 +190,8 @@ class Capture:
         finally:
             if mesh is not None:
                 evaluated.to_mesh_clear()
+        if self.stream is None:
+            return _digest((matrix.round(6).tolist(), slots, refs, _properties(obj)))
         if not np.isfinite([low, high]).all():
             raise ValueError("Invalid bounds")
         proxy = triangles is None

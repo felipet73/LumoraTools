@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 23, 0),
+    "version": (0, 24, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -65,6 +65,7 @@ def stop_link():
     global _server
     bim_ai.reset()
     bim_compare.reset()
+    bim_restore.reset()
     _close_pane()
     if _server is not None:
         _server.stop()
@@ -78,6 +79,7 @@ def _close_pane():
     if _pane is not None:
         bim_ai.restore_view()
         bim_compare.reset()
+        bim_restore.reset()
         _pane.close()
         _pane = None
 
@@ -349,6 +351,7 @@ classes = (
     bim_ai.LUMORA_OT_apply_bim,
     bim_ai.LUMORA_OT_restore_bim_view,
     bim_compare.LUMORA_OT_close_comparison,
+    bim_restore.LUMORA_OT_restore_elements,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
@@ -371,6 +374,7 @@ def register():
     for handlers in _review_handlers():
         handlers.append(bim_ai.restore_view)
         handlers.append(bim_compare.reset)
+        handlers.append(bim_restore.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
@@ -384,6 +388,8 @@ def unregister():
     if bim_draft.new_file in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(bim_draft.new_file)
     for handlers in _review_handlers():
+        if bim_restore.reset in handlers:
+            handlers.remove(bim_restore.reset)
         if bim_compare.reset in handlers:
             handlers.remove(bim_compare.reset)
         if bim_ai.restore_view in handlers:

@@ -1,4 +1,5 @@
 """Restore only missing data files on the verified copy opened by Lumora."""
+import base64
 from collections import Counter
 import hashlib
 import os
@@ -59,12 +60,23 @@ def _groups():
                 yield {element.filename for element in strip.elements}
 
 
-def _check_image(path):
+def _check_image(path, thumbnail=None):
     try:
         image = bpy.data.images.load(str(path), check_existing=False)
         try:
-            if not all(image.size):
+            width, height = image.size
+            if not width or not height:
                 raise LinkError("INVALID_FILE")
+            if thumbnail:
+                # Blender can decode HDR, EXR and other formats missing in a WebView.
+                ratio = min(1, 384 / max(width, height))
+                if ratio < 1:
+                    image.scale(max(1, round(width * ratio)), max(1, round(height * ratio)))
+                image.filepath_raw = str(thumbnail)
+                image.file_format = "PNG"
+                image.save()
+                return {"width": width, "height": height,
+                        "png": base64.b64encode(thumbnail.read_bytes()).decode("ascii")}
         finally:
             bpy.data.images.remove(image)
     except RuntimeError:
@@ -100,8 +112,8 @@ class Recovery:
             return {"transfer": self.transfer, "names": sorted(self.missing)}
         if not self.transfer or self.transfer != message.get("transfer"):
             raise LinkError("BIM_DRAFT_CHANGED")
-        if operation == "stage":
-            return self._stage(message)
+        if operation in ("preview", "stage"):
+            return self._receive(message, operation == "preview")
         try:
             if operation == "relink":
                 return self._apply()
@@ -111,13 +123,22 @@ class Recovery:
         finally:
             self.cancel()
 
-    def _stage(self, message):
+    def _receive(self, message, preview):
         name = message.get("name")
         if not _safe(name) or name not in self.missing or name in self.staged:
             raise LinkError("INVALID_FILE")
         raw = model_files.decode(message.get("base64"))
         if len(raw) != message.get("size") or hashlib.sha256(raw).hexdigest() != message.get("digest"):
             raise LinkError("BLEND_INTEGRITY")
+        if preview:
+            extension = Path(name).suffix.lower()
+            if extension[1:] not in _IMAGES:
+                raise LinkError("INVALID_FILE")
+            # The preview cannot be found by find_missing_files or committed as a link.
+            with tempfile.TemporaryDirectory(prefix="lumora-preview-") as folder:
+                original = Path(folder) / ("original" + extension)
+                original.write_bytes(raw)
+                return _check_image(original, Path(folder) / "preview.png")
         if self.temp is None:
             self.temp = tempfile.TemporaryDirectory(prefix=".lumora-", dir=Path(self.identity[1]).parent)
         path = Path(self.temp.name) / name

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 from pathlib import Path
+import struct
 import sys
 import tempfile
 from unittest.mock import patch
@@ -69,6 +70,19 @@ with tempfile.TemporaryDirectory() as folder:
         reject("INVALID_FILE", "stage", transfer=transfer, **data(invalid, raw))
     reject("BLEND_INTEGRITY", "stage", transfer=transfer, **{**data("Árbol1.png", raw), "digest": "0"*64})
     reject("INVALID_FILE", "stage", transfer=transfer, **data("Árbol1.png", b"not an image"))
+    call("cancelRelink", transfer=transfer)
+    transfer = call("locate")["transfer"]
+    images = set(bpy.data.images.keys())
+    reject("INVALID_FILE", "preview", transfer=transfer, **data("../Árbol1.png", raw))
+    reject("INVALID_FILE", "preview", transfer=transfer, **data("Árbol1.png", b"invalid"))
+    preview = call("preview", transfer=transfer, **data("Árbol1.png", raw))
+    assert (preview["width"], preview["height"]) == (32, 32)
+    assert base64.b64decode(preview["png"]).startswith(b"\x89PNG")
+    assert set(bpy.data.images.keys()) == images
+    assert bpy.data.images["Árbol1"].filepath == "//Árbol1.png"
+    assert not list(saved.parent.glob(".lumora-*"))
+    assert call("relink", transfer=transfer)["linked"] == 0
+    transfer = call("locate")["transfer"]
     call("stage", transfer=transfer, **data("Árbol1.png", raw))
     call("cancelRelink", transfer=transfer)
     assert not list(saved.parent.glob(".lumora-*"))
@@ -105,6 +119,11 @@ with tempfile.TemporaryDirectory() as folder:
     tiles.filepath = "//tiles.<UDIM>.png"
     tiles.tiles.new(1002)
     tiles.use_fake_user = True
+    hdr = bpy.data.images.new("Light", width=768,height=256,float_buffer=True)
+    hdr.filepath_raw="//light.exr"
+    hdr.file_format="OPEN_EXR"
+    hdr.save()
+    hdr.use_fake_user=True
     wav_path = saved.parent / "sound.wav"
     with wave.open(str(wav_path), "wb") as audio:
         audio.setparams((1, 2, 8000, 0, "NONE", ""))
@@ -114,6 +133,8 @@ with tempfile.TemporaryDirectory() as folder:
     wav = wav_path.read_bytes()
     bpy.ops.wm.save_as_mainfile(filepath=str(saved))
     wav_path.unlink()
+    hdr_bytes = (saved.parent / "light.exr").read_bytes()
+    (saved.parent / "light.exr").unlink()
     for number in (1001, 1002):
         (saved.parent / f"tiles.{number}.png").unlink()
     copy = data(saved.name, saved.read_bytes())
@@ -123,6 +144,9 @@ with tempfile.TemporaryDirectory() as folder:
                                        scene=bpy.context.scene.name))
     token = opened["linkToken"]
     transfer = call("locate")["transfer"]
+    preview = call("preview", transfer=transfer, **data("light.exr", hdr_bytes))
+    assert (preview["width"],preview["height"]) == (768,256)
+    assert struct.unpack(">II",base64.b64decode(preview["png"])[16:24]) == (384,128)
     call("stage", transfer=transfer, **data("tiles.1001.png", raw))
     result = call("relink", transfer=transfer)
     assert result["linked"] == 0

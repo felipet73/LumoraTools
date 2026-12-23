@@ -166,7 +166,7 @@ def handle(message):
             return {"current": _check_open()}
         if operation == "open":
             return _open(message)
-        if operation in ("locate", "stage", "relink", "cancelRelink"):
+        if operation in ("locate", "preview", "stage", "relink", "cancelRelink"):
             if not _recovery:
                 raise LinkError("BIM_DRAFT_CHANGED")
             return _recovery.handle(message)

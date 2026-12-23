@@ -79,3 +79,17 @@ El módulo `ifc_builder.py` no depende de Blender y tiene pruebas automáticas (
 - Las acciones se ejecutan en el hilo principal de Blender.
 - Blender nunca recibe credenciales de Lumora: el panel sube los archivos con la sesión del usuario.
 - El panel integrado guarda su sesión en el perfil local de WebView2 en `%LOCALAPPDATA%\Lumora\Blender\WebView2`. El complemento entrega la URL al WebView por una tubería privada, incluida la parte del vínculo que va en el fragmento.
+
+### Clasificar con IA
+
+En modo Objeto, abre **N → Lumora → Datos BIM · IFC y GLB → Clasificar con IA**.
+Con el panel vinculado y la IA de Lumora configurada, elige la selección o las mallas visibles
+(hasta 40 editables por consulta). Puedes indicar, por ejemplo, «Planta baja a 0 m y planta alta a 3,20 m».
+Se envían el nombre, la clase y el nivel actuales, el nombre del material activo y medidas de la malla
+evaluada en coordenadas mundiales. Los vértices y las propiedades personalizadas quedan fuera de la consulta.
+
+Revisa cada propuesta, ajusta los valores y marca los campos que quieras guardar.
+El área representa la superficie de todos los triángulos, no el área en planta.
+**Aplicar** guarda los cambios en los datos BIM de Lumora para IFC y GLB, sin requerir Bonsai.
+Si cambias la selección analizada, la geometría o sus datos, genera una nueva propuesta.
+Puedes deshacer la aplicación en Blender con **Ctrl+Z**.

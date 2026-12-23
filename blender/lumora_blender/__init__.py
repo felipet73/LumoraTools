@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 11, 0),
+    "version": (0, 12, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import bim, bim_ai, catalog, interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -48,7 +48,7 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            {**catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
+            {**bim_ai.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
             dispatch=lambda fn: _queue.submit(fn, timeout=3600),
@@ -63,6 +63,7 @@ def start_link() -> LinkServer:
 
 def stop_link():
     global _server
+    bim_ai.reset()
     _close_pane()
     if _server is not None:
         _server.stop()
@@ -184,13 +185,15 @@ class LUMORA_OT_open_interior(bpy.types.Operator):
 
 class LUMORA_OT_open_ai(bpy.types.Operator):
     bl_idname = "lumora.open_ai"
+    classify: BoolProperty(default=False, options={"SKIP_SAVE"})
     bl_label = "Crear y modificar con IA"
     bl_description = "Propone objetos nuevos o cambios sobre la selección y permite revisarlos antes de aplicar"
 
     def execute(self, context):
         try:
             base, fragment = start_link().panel_url().split("#", 1)
-            location = _open_web(context, base + "?view=ai#" + fragment, "Lumora · IA", False)
+            view = "bim-ai" if self.classify else "ai"
+            location = _open_web(context, base + "?view=" + view + "#" + fragment, "Lumora · IA", False)
         except Exception as exc:
             self.report({"ERROR"}, f"No se pudo abrir la edición con IA: {getattr(exc, 'code', exc)}")
             return {"CANCELLED"}
@@ -338,6 +341,7 @@ classes = (
     LUMORA_OT_open_interior,
     LUMORA_OT_open_ai,
     scene_edit.LUMORA_OT_apply_ai_edits,
+    bim_ai.LUMORA_OT_apply_bim,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,

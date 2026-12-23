@@ -240,6 +240,7 @@ class LUMORA_PT_bim(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        layout.operator("lumora.open_ai", text="Clasificar con IA", icon="MODIFIER").classify = True
         if not LUMORA_OT_classify.poll(context):
             layout.label(text="Selecciona una malla en modo Objeto.", icon="INFO")
             return

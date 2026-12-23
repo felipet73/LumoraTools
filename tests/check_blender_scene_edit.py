@@ -146,3 +146,43 @@ bm.from_mesh(body.data)
 assert all(edge.is_manifold for edge in bm.edges) and bm.calc_volume(signed=True) > 0
 bm.free()
 print("PASS Personaje con torso curvo cerrado, normales y dimensiones correctas")
+
+# Pose the left arm and verify that only its own chain follows the bone.
+for obj in list(bpy.context.selected_objects):
+    obj.select_set(False)
+selection = scene_edit.capture({"allowEmpty": True})
+assert selection["supportsCharacter"]
+parts = []
+def segment(role, x, z, height):
+    parts.append({"name": "Test " + role, "bone": role, "shape": "SPHERE",
+                  "size": [0.16, 0.21, height], "position": [x, 0, z], "rotation": [0, 0, 0]})
+segment("hips", 0, 0.9, 0.2)
+segment("spine", 0, 1.2, 0.4)
+segment("head", 0, 1.55, 0.3)
+parts[-1].update(shape="LOFT", face=[0.14, 0.2, 0.72, 0.2],
+                 sections=[[0, 0.25, 0.3, 0, 0], [0.5, 1, 1, 0, 0], [1, 0.1, 0.1, 0, 0]])
+for side, sign in ((".L", 1), (".R", -1)):
+    for role, z, height in [("upper_arm", 1.25, 0.3), ("forearm", 0.95, 0.3), ("hand", 0.72, 0.16),
+                            ("thigh", 0.65, 0.4), ("shin", 0.27, 0.36), ("foot", 0.05, 0.1)]:
+        segment(role + side, sign * (0.25 if z > 0.7 else 0.1), z, height)
+def rig_payload(pieces):
+    return {"snapshot": selection["snapshot"], "operations": [], "assemblies": [
+        {"name": "Avatar", "offset": [1, 0, 0], "rig": True, "parts": pieces}]}
+reject(rig_payload(parts[:-1]), "AI_INVALID_EDITS")
+reject(rig_payload([{**parts[0], "face": []}, *parts[1:]]), "AI_INVALID_EDITS")
+assert scene_edit.apply(rig_payload(parts))["parts"] == 15
+rig = bpy.context.active_object
+assert rig.type == 'ARMATURE' and len(rig.pose.bones) == 15 and rig.mode == "OBJECT"
+assert len(bpy.data.objects["Test head"].data.vertices) > 10000
+def world_vertex(role):
+    obj = bpy.data.objects["Test " + role].evaluated_get(bpy.context.evaluated_depsgraph_get())
+    return obj.matrix_world @ obj.data.vertices[0].co
+left, right = world_vertex("hand.L"), world_vertex("hand.R")
+arm = rig.pose.bones["upper_arm.L"]
+arm.rotation_mode = 'XYZ'
+arm.rotation_euler.x = 1.1
+bpy.context.view_layer.update()
+assert (left - world_vertex("hand.L")).length > 0.1
+assert (right - world_vertex("hand.R")).length < 0.00001
+assert len(scene_edit.capture({})["objects"]) == 16
+print("PASS Armature, facial relief, posing and opposite hand isolation")

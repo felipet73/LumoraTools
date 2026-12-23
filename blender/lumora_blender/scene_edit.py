@@ -10,9 +10,10 @@ import bmesh
 from mathutils import Euler, Quaternion, Vector
 
 from .link import LinkError
+from .character import PARENTS, build_rig, face_point
 
 
-MAX_OBJECTS = 24
+MAX_OBJECTS = 41
 MAX_CHANGES = 72
 MAX_PARTS = 40
 _log = logging.getLogger(__name__)
@@ -102,6 +103,7 @@ def capture(message):
         "objects": [_describe(obj, _unit(context)) for obj in objects],
         "supportsCreation": True,
         "supportsLoft": True,
+        "supportsCharacter": True,
     }
 
 
@@ -189,21 +191,37 @@ def _validate_assemblies(assemblies, objects):
     total = 0
     for group in assemblies:
         fields = {"name", "offset", "parts"}
-        if not isinstance(group, dict) or not fields <= group.keys() <= fields | {"anchorId"}:
+        if not isinstance(group, dict) or not fields <= group.keys() <= fields | {"anchorId", "rig"}:
             raise LinkError("AI_INVALID_EDITS")
         if "anchorId" in group and (not isinstance(group["anchorId"], str) or group["anchorId"] not in objects):
             raise LinkError("AI_INVALID_EDITS")
         parts = group["parts"]
         if not (_name(group["name"]) and _vector(group["offset"], -1000, 1000)
-                and isinstance(parts, list) and 1 <= len(parts) <= 24):
+                and isinstance(parts, list) and 1 <= len(parts) <= MAX_PARTS):
             raise LinkError("AI_INVALID_EDITS")
+        rig = group.get("rig", False)
+        if type(rig) is not bool or (rig and len(assemblies) != 1):
+            raise LinkError("AI_INVALID_EDITS")
+        roles = set()
         total += len(parts)
         if total > MAX_PARTS:
             raise LinkError("AI_INVALID_EDITS")
         for part in parts:
             fields = {"name", "shape", "position", "size", "rotation"}
-            if not isinstance(part, dict) or not fields <= part.keys() <= fields | {"material", "bevel", "sections"}:
+            if not isinstance(part, dict) or not fields <= part.keys() <= fields | {"material", "bevel", "sections", "bone", "face"}:
                 raise LinkError("AI_INVALID_EDITS")
+            if rig:
+                if not isinstance(part.get("bone"), str) or part["bone"] not in PARENTS:
+                    raise LinkError("AI_INVALID_EDITS")
+                roles.add(part["bone"])
+            elif "bone" in part:
+                raise LinkError("AI_INVALID_EDITS")
+            if "face" in part:
+                features = part["face"]
+                if not (part["shape"] == "LOFT" and isinstance(features, list) and len(features) == 4
+                        and all(_number(v, low, high) for v, (low, high) in zip(features,
+                            ((0.03, 0.22), (0.12, 0.3), (0.45, 1), (0.14, 0.26))))):
+                    raise LinkError("AI_INVALID_EDITS")
             if not (_name(part["name"]) and part["shape"] in ("BOX", "CYLINDER", "CONE", "SPHERE", "TORUS", "LOFT")
                     and _vector(part["position"], -100, 100) and _vector(part["size"], 0.001, 100)
                     and _vector(part["rotation"], -360, 360)):
@@ -218,6 +236,9 @@ def _validate_assemblies(assemblies, objects):
             if "bevel" in part and (part["shape"] != "BOX"
                     or not _number(part["bevel"], 0.001, min(1, min(part["size"]) / 2))):
                 raise LinkError("AI_INVALID_EDITS")
+
+        if rig and roles != set(PARENTS):
+            raise LinkError("AI_INVALID_EDITS")
 
 
 def _set(obj, field, new_value, rollback):
@@ -318,11 +339,19 @@ def _torus(mesh, size):
     mesh.update()
 
 
-def _loft(mesh, size, rows):
+def _loft(mesh, size, rows, features):
     # Normalize the entire envelope so even curved parts match the requested dimensions.
-    steps = 32
+    steps = 96 if features else 32
+    if features:
+        rings = []
+        for a, b in zip(rows, rows[1:]):
+            count = max(1, round((b[0] - a[0]) * 112))
+            rings.extend([[v + (w - v) * i / count for v, w in zip(a, b)] for i in range(count)])
+        rows = rings + [rows[-1]]
     points = [(x + w * cos(i * tau / steps) / 2, y + d * sin(i * tau / steps) / 2, z)
               for z, w, d, x, y in rows for i in range(steps)]
+    if features:
+        points = [face_point(*point, features) for point in points]
     bounds = [(min(axis), max(axis)) for axis in zip(*points)]
     vertices = [tuple(((v - low) / (high - low) - 0.5) * length
                       for v, (low, high), length in zip(point, bounds, size)) for point in points]
@@ -337,9 +366,9 @@ def _loft(mesh, size, rows):
     mesh.update()
 
 
-def _primitive(mesh, shape, size, sections=None):
+def _primitive(mesh, shape, size, sections=None, features=None):
     if shape == "LOFT":
-        _loft(mesh, size, sections)
+        _loft(mesh, size, sections, features)
     elif shape == "TORUS":
         _torus(mesh, size)
     else:
@@ -379,7 +408,12 @@ def _insert_assemblies(context, assemblies, objects, unit, rollback):
     for group in assemblies:
         anchor = objects.get(group.get("anchorId"))
         origin = anchor.matrix_world.translation if anchor else context.scene.cursor.location
-        root = _new_object(collection, group["name"], None, rollback)
+        armature = None
+        bindings = []
+        if group.get("rig"):
+            armature = bpy.data.armatures.new(group["name"])
+            rollback.append(lambda data=armature: bpy.data.armatures.remove(data))
+        root = _new_object(collection, group["name"], armature, rollback)
         root.location = origin + Vector(group["offset"]) / unit
         root.empty_display_size = 0.1 / unit
         roots.append(root)
@@ -387,21 +421,21 @@ def _insert_assemblies(context, assemblies, objects, unit, rollback):
         for part in group["parts"]:
             mesh = bpy.data.meshes.new(part["name"].strip())
             rollback.append(lambda mesh=mesh: bpy.data.meshes.remove(mesh))
-            _primitive(mesh, part["shape"], Vector(part["size"]) / unit, part.get("sections"))
+            _primitive(mesh, part["shape"], Vector(part["size"]) / unit, part.get("sections"), part.get("face"))
             obj = _new_object(collection, part["name"], mesh, rollback)
             obj.parent = root
             obj.location = Vector(part["position"]) / unit
             obj.rotation_euler = tuple(radians(angle) for angle in part["rotation"])
-            if part["shape"] == "LOFT":
-                if not _valid_sections(part.get("sections")):
-                    raise LinkError("AI_INVALID_EDITS")
-            elif "sections" in part:
-                raise LinkError("AI_INVALID_EDITS")
+            if armature:
+                bindings.append((part["bone"], obj))
             if "material" in part:
                 _material(obj, part["material"], rollback)
             if "bevel" in part:
                 _apply_change(obj, {"action": "BEVEL", "meters": part["bevel"], "segments": 3}, unit, rollback)
             inserted.append(obj)
+        if armature:
+            context.view_layer.update()
+            build_rig(context, root, bindings)
     context.view_layer.update()
     previous = list(context.selected_objects)
     active = context.view_layer.objects.active

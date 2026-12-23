@@ -325,7 +325,7 @@ aplicar. La selección se procesa localmente. Si la copia cambia, el acceso deja
 de estar disponible o una pieza revisada cambia de identidad, vuelve a cargar
 la lista y revisa la selección.
 
-### Elegir qué recuperar y previsualizar en Blender (0.26.0)
+### Elegir qué recuperar y previsualizar en Blender (0.27.0)
 
 Dentro de **Restaurar elementos seleccionados**, cada pieza existente tiene sus
 propios botones. **Completo** recupera el objeto original, incluidos el nombre,
@@ -371,3 +371,44 @@ por lado. Se indican las piezas que requieren cajas por el límite o su tipo.
 **Render Cycles** genera dos imágenes fijas con luz de estudio para revisar
 acabados complejos. **Volver a 3D** permite seguir explorando. Con el
 complemento 0.25.0 solo está disponible la vista fija.
+
+### Seleccionar y editar desde la vista previa 3D
+
+En **Restaurar elementos seleccionados**, puedes comenzar de dos formas.
+
+- **Seleccionar en 3D** explora los resultados compatibles del buscador cuando
+  la lista está desmarcada. La vista muestra todas esas piezas, pero ninguna
+  se incluye en la restauración hasta que elijas una opción. Si ya marcaste
+  piezas, usa **Limpiar selección** para entrar en este modo.
+- Si quieres trabajar con un grupo pequeño, marca las piezas, pulsa **Revisar
+  selección** y después **Previsualizar en Blender**. Se conservan las opciones
+  elegidas previamente para el grupo.
+
+Haz clic izquierdo en una pieza del visor o usa **Seleccionar** en su tarjeta.
+El contorno celeste identifica la pieza activa y el panel muestra su nombre y
+los campos que cambian en la propuesta visible. Haz clic en el fondo para
+quitar el foco. En **Superponer**, si dos piezas de versiones distintas coinciden,
+se elige primero la versión más visible. Otro clic alterna entre las dos.
+Una versión con opacidad cero queda fuera de la selección.
+
+Activa **Resaltar diferencias** para identificar en rojo el estado previo de las
+piezas modificadas y en ámbar el propuesto. El verde indica una pieza recuperada
+y el gris indica que no se detectaron diferencias. El visor puede combinar los
+colores en **Superponer**. **Ver materiales** recupera el sombreado habitual.
+Los colores son temporales y la selección del archivo abierto se conserva.
+
+1. Selecciona **Completo**, combina componentes o usa **Omitir**. Puedes preparar
+   varias piezas antes de actualizar. Una pieza eliminada se recupera completa.
+2. Pulsa **Actualizar vista 3D**. La propuesta anterior permanece en pantalla
+   mientras Blender calcula la siguiente. Se conservan el ángulo, el zoom y la
+   mezcla. Las piezas omitidas se pueden volver a incluir desde la lista.
+3. Comprueba el resultado y el número de piezas antes de **Confirmar restauración**.
+   Si quedan ajustes pendientes, la confirmación está desactivada. **Cancelar**
+   sale sin cambiar el modelo. Cada actualización y la confirmación vuelven a
+   validar la versión de LumoraCloud. Las selecciones se procesan en el equipo.
+
+Esta edición requiere la vista 3D y el complemento 0.27.0. El render de Cycles
+sigue siendo una imagen fija. El detector compara mallas evaluadas, transformaciones,
+nombre, propiedades, materiales, UV, vínculos e imágenes empaquetadas. No detecta
+cambios exclusivos de la animación en otros fotogramas ni el contenido anterior
+de un archivo externo sin empaquetar que conserve la misma ruta.

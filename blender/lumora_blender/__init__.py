@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 26, 0),
+    "version": (0, 27, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -355,6 +355,7 @@ classes = (
     bim_compare.LUMORA_OT_close_comparison,
     bim_restore.LUMORA_OT_restore_elements,
     bim_restore.LUMORA_OT_hide_restore_preview,
+    bim_restore.LUMORA_OT_pick_restore_preview,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
@@ -380,10 +381,12 @@ def register():
         handlers.append(bim_restore.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    bim_restore.register_pick()
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
 
 
 def unregister():
+    bim_restore.unregister_pick()
     stop_link()
     bim_blend.reset_recovery()
     if bim_blend.reset_recovery in bpy.app.handlers.load_pre:

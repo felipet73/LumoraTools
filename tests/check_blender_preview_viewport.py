@@ -13,9 +13,9 @@ from lumora_blender.bim_preview_3d import InteractivePreview
 
 def check(folder):
     cube = bpy.data.objects["Cube"]
-    MeshWriter(folder, "before").save([cube])
+    MeshWriter(folder, "before").save([cube], [0])
     cube.location.x = 2
-    MeshWriter(folder, "after").save([cube])
+    MeshWriter(folder, "after").save([cube], [65538])
     cube.location.x = 0
     space = bim_ai._viewport()[1].spaces.active
     rv = space.region_3d
@@ -34,6 +34,35 @@ def check(folder):
         assert preview.last_view and len(preview.targets) == 2
         assert not space.show_object_viewport_mesh
         frame = state()
+        # Pick through the actual framebuffer, including the zero row and
+        # an ID spanning all three encoded bytes.
+        from bpy_extras.view3d_utils import location_3d_to_region_2d
+        from mathutils import Vector
+        region = bim_ai._viewport()[2]
+
+        def click(x):
+            point = location_3d_to_region_2d(region, rv, Vector((x, 0, 0)))
+            preview.click = (point.x / region.width, point.y / region.height)
+            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
+            return preview.inspect({})["row"]
+
+        preview.inspect({"colors": True})
+        preview.show("before")
+        assert click(0) == 0
+        preview.show("after")
+        assert click(2) == 65538
+        preview.show("overlay", .5)
+        assert click(1) == 0
+        assert click(1) == 65538
+        preview.show("overlay", 0.)
+        assert click(1) == 0
+        preview.show("overlay", 1.)
+        assert click(1) == 65538
+        preview.load(folder)
+        assert state() == frame and preview.colors
+        preview.click = (.02, .02)
+        bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
+        assert preview.selected is None
         preview.show("overlay", .75, "left")
         preview.show("overlay", .75, "in")
         moved = state()

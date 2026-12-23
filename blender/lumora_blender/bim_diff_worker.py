@@ -113,7 +113,7 @@ def _node_parameters(tree, params, prefix=""):
         _node_parameters(group, params, key)
 
 
-def _appearance(obj, materials, images):
+def _appearance(obj, materials, images, *, content_only=False):
     slots, textures, parameters = [], [], {}
     for slot in obj.material_slots:
         mat = slot.material
@@ -127,7 +127,7 @@ def _appearance(obj, materials, images):
                       ("diffuse_color", "roughness", "metallic", "use_backface_culling")}
             params.update({"Custom · " + k: _value(v) for k, v in mat.items() if k != "_RNA_UI"})
             _node_parameters(tree, params)
-            materials[mat] = (_digest((mat.name, params, tree)), refs, params)
+            materials[mat] = (_digest((None if content_only else mat.name, params, tree)), refs, params)
         signature, refs, params = materials[mat]
         slots.append(signature)
         textures.extend(refs)
@@ -155,13 +155,26 @@ class Capture:
         self.materials = {}
         self.images = {}
 
-    def object(self, obj, graph, scale):
+    def object(self, obj, graph, scale, *, components=False):
         evaluated = obj.evaluated_get(graph)
         matrix = np.asarray(evaluated.matrix_world, dtype=np.float64)[:3] * scale
-        slots, refs, parameters = _appearance(obj, self.materials, self.images)
+        slots, refs, parameters = _appearance(obj, self.materials, self.images, content_only=components)
         geometry = sha256()
         assignment = sha256()
         uv = sha256()
+        def signatures():
+            # Appending a private copy renames materials and node trees. Compare
+            # their contents, not Blender's temporary .001 suffixes.
+            return {
+                "geometry": geometry.hexdigest(),
+                "position": matrix[:, 3].round(6).tolist(),
+                "transform": matrix[:, :3].round(6).tolist(),
+                "materials": (slots, assignment.hexdigest()),
+                "textures": (_digest([(node, image[1:]) for _, node, image in refs]), uv.hexdigest()),
+                "properties": _properties(obj),
+                "name": obj.name,
+            }
+
         low = high = matrix[:, 3]
         triangles = None
         mesh = None
@@ -179,9 +192,11 @@ class Capture:
                 for layer in mesh.uv_layers:
                     uv.update(layer.name.encode())
                     uv.update(_array(layer.data, "uv", 2))
-                if self.stream is None:
+                if self.stream is None and not components:
                     return _digest((matrix.round(6).tolist(), geometry.hexdigest(), slots,
                                     assignment.hexdigest(), refs, uv.hexdigest(), _properties(obj)))
+                if components:
+                    return signatures()
                 world = vertices @ matrix[:, :3].T + matrix[:, 3]
                 low, high = world.min(axis=0), world.max(axis=0)
                 if 0 < len(indices) <= self.budget:
@@ -190,6 +205,8 @@ class Capture:
         finally:
             if mesh is not None:
                 evaluated.to_mesh_clear()
+        if components:
+            return signatures()
         if self.stream is None:
             return _digest((matrix.round(6).tolist(), slots, refs, _properties(obj)))
         if not np.isfinite([low, high]).all():

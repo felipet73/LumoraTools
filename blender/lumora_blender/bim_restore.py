@@ -3,6 +3,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from uuid import uuid4
@@ -120,6 +121,8 @@ class Session:
         self.interactive = None
         self.parts = {}
         self.plan = None
+        self.candidate = None
+        self.exploring = False
         self.receipt = None
 
     def stage(self, msg):
@@ -134,7 +137,13 @@ class Session:
         self.staged = True
         return IndexJob(self.temp)
 
+    def discard_candidate(self):
+        if self.candidate:
+            shutil.rmtree(self.root / self.candidate[0][0], ignore_errors=True)
+            self.candidate = None
+
     def hide(self):
+        self.discard_candidate()
         if self.preview:
             self.preview.close()
             self.preview = None
@@ -176,15 +185,72 @@ class Session:
         self.parts = bim_restore_parts.choices(msg, indices, matches)
         key = uuid4().hex
         self.plan = (key, indices, _state(indices, matches))
+        self.scope, self.initial = indices, self.plan[2]
+        self.exploring = msg.get("explore") is True
         return {"key": key, "partial": len(self.parts), "replace": sum(bool(matches[i][0]) for i in indices),
                 "recover": sum(not matches[i][0] for i in indices)}
+
+    def revise(self, msg):
+        # The current viewport remains live while the worker prepares a
+        # different proposal. Only promote a complete, revalidated result.
+        if not isinstance(self.preview, bim_preview_3d.InteractivePreview):
+            raise LinkError(_CHANGED)
+        matches = _matches(self.rows)
+        if _state(self.scope, matches) != self.initial:
+            raise LinkError(_CHANGED)
+        if msg["operation"] == "revise":
+            indices = msg.get("ids")
+            allowed = set(self.scope)
+            if (not isinstance(indices, list) or not indices or "parts" not in msg
+                    or any(type(i) is not int or i not in allowed for i in indices)
+                    or len(set(indices)) != len(indices)):
+                raise LinkError(_CHANGED)
+            parts = bim_restore_parts.choices(msg, indices, matches)
+            self.discard_candidate()
+            state = {entry[0]: entry for entry in self.initial}
+            plan = (uuid4().hex, indices, [state[i] for i in indices])
+            self.candidate = (plan, parts)
+            return bim_preview.PreviewJob(self, matches, True, revision=self.candidate)
+        if not self.candidate or msg.get("candidate") != self.candidate[0][0]:
+            raise LinkError(_CHANGED)
+        plan, parts = self.candidate
+        key, indices, _ = plan
+        folder = self.root / key
+        try:
+            report = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+            if [r["id"] for r in report["details"]] != indices:
+                raise LinkError(_CHANGED)
+            self.preview.load(folder)
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError, MemoryError):
+            raise LinkError("BLEND_PREVIEW_FAILED") from None
+        previous = self.root / self.plan[0]
+        self.plan, self.parts = self.candidate
+        self.candidate = None
+        self.exploring = False
+        shutil.rmtree(previous, ignore_errors=True)
+        area = bim_compare._area(self.preview.pointer)
+        if area:
+            area.tag_redraw()
+        replace = sum(bool(matches[i][0]) for i in indices)
+        return {"key": key, "partial": len(parts), "replace": replace, "recover": len(indices)-replace}
 
     def display(self, msg):
         if not self.plan or self.receipt or msg.get("key") != self.plan[0]:
             raise LinkError(_CHANGED)
         if msg["operation"] == "hide":
             return self.hide()
+        if msg["operation"] == "discard":
+            self.discard_candidate()
+            return {}
         key, indices, state = self.plan
+        if msg["operation"] == "inspect":
+            if not self.preview:
+                return {"visible": False, "row": None, "colors": False}
+            if not isinstance(self.preview, bim_preview_3d.InteractivePreview):
+                raise LinkError(_CHANGED)
+            return {"visible": True, **self.preview.inspect(msg)}
+        if msg["operation"] in ("revise", "promote"):
+            return self.revise(msg)
         if msg["operation"] == "navigate":
             # Navigation reads only the immutable staged meshes. Rechecking all
             # live geometry on every slider event would stall the UI thread.
@@ -222,6 +288,8 @@ class Session:
 
     def apply(self, msg):
         global _pending
+        if self.exploring or self.candidate:
+            raise LinkError(_CHANGED)
         self.hide()
         if not self.plan or msg.get("key") != self.plan[0] or msg.get("confirmed") is not True:
             raise LinkError(_CHANGED)
@@ -371,6 +439,46 @@ def _restore(session, indices, matches):
     return loaded
 
 
+class LUMORA_OT_pick_restore_preview(bpy.types.Operator):
+    bl_idname = "lumora.pick_restore_preview"
+    bl_label = "Seleccionar pieza de la vista previa"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        preview = _current and _current.preview
+        return bool(isinstance(preview, bim_preview_3d.InteractivePreview) and preview.handler
+                    and context.region and context.region.type == 'WINDOW' and context.space_data
+                    and context.space_data.as_pointer() == preview.pointer)
+
+    def invoke(self, context, event):
+        # Read the pixel on the next draw with the correct GPU context, even
+        # if Blender has several windows or the viewport has just resized.
+        region = context.region
+        _current.preview.click = (event.mouse_region_x / max(1, region.width),
+                                  event.mouse_region_y / max(1, region.height))
+        context.area.tag_redraw()
+        return {"FINISHED"}
+
+
+_keymaps = []
+
+
+def register_pick():
+    config = bpy.context.window_manager.keyconfigs.addon
+    if config:
+        keymap = config.keymaps.new(name="3D View", space_type='VIEW_3D', region_type='WINDOW')
+        item = keymap.keymap_items.new(LUMORA_OT_pick_restore_preview.bl_idname,
+                                       'LEFTMOUSE', 'PRESS', head=True)
+        _keymaps.append((keymap, item))
+
+
+def unregister_pick():
+    for keymap, item in _keymaps:
+        keymap.keymap_items.remove(item)
+    _keymaps.clear()
+
+
 class LUMORA_OT_hide_restore_preview(bpy.types.Operator):
     bl_idname = "lumora.hide_restore_preview"
     bl_label = "Ocultar vista previa"
@@ -421,7 +529,7 @@ def handle(msg):
             session = Session(msg)
             reset()
             _current = session
-            return {"token": _current.token, "supportsParts": True, "interactivePreview": True}
+            return {"token": _current.token, "supportsParts": True, "interactivePreview": True, "previewEditing": True}
         if not _current or _current.token != msg.get("token"):
             if op == "close":
                 return {}
@@ -437,7 +545,7 @@ def handle(msg):
             return _current.catalog()
         if op == "review":
             return _current.review(msg)
-        if op in ("preview", "show", "hide", "navigate"):
+        if op in ("preview", "show", "hide", "navigate", "inspect", "revise", "promote", "discard"):
             return _current.display(msg)
         if op == "apply":
             return _current.apply(msg)

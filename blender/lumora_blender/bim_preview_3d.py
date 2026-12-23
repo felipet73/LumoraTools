@@ -20,11 +20,15 @@ def _geometry_shader(gpu):
                                           ('VEC2', 'texCoord'), ('VEC4', 'tint'))):
         info.vertex_in(index, kind, attr)
         interface.smooth(kind, "v_" + attr)
+    info.vertex_in(4, 'VEC2', 'identity')
+    interface.flat('VEC2', 'v_identity')
     info.vertex_out(interface)
+    info.fragment_out(1, 'VEC4', 'piece')
     info.fragment_out(0, 'VEC4', 'fragColor')
     info.vertex_source("""
         void main() {
             gl_Position = projectionView * vec4(point, 1.0);
+            v_identity = identity;
             v_point = point;
             v_surfaceNormal = surfaceNormal;
             v_texCoord = texCoord;
@@ -32,6 +36,9 @@ def _geometry_shader(gpu):
         }""")
     info.fragment_source("""
         void main() {
+            uint code = uint(v_identity.x);
+            piece = vec4(float(code & 255u), float((code >> 8u) & 255u),
+                         float(code >> 16u), v_identity.y) / 255.0;
             vec3 normal = normalize(v_surfaceNormal);
             vec3 viewDir = normalize(eye - v_point);
             if (dot(normal, viewDir) < 0.0) normal = -normal;
@@ -55,6 +62,10 @@ def _mix_shader(gpu):
     info.push_constant('FLOAT', 'amount')
     info.sampler(0, 'FLOAT_2D', 'oldView')
     info.sampler(1, 'FLOAT_2D', 'newView')
+    info.sampler(2, 'FLOAT_2D', 'oldIds')
+    info.sampler(3, 'FLOAT_2D', 'newIds')
+    info.push_constant('INT', 'focusId')
+    info.push_constant('INT', 'differences')
     info.vertex_in(0, 'VEC2', 'corner')
     interface = gpu.types.GPUStageInterfaceInfo("lumora_preview_mix")
     interface.smooth('VEC2', 'uv')
@@ -66,14 +77,57 @@ def _mix_shader(gpu):
             uv = corner * 0.5 + 0.5;
         }""")
     info.fragment_source("""
+        int code(vec4 id) {
+            return int(dot(round(id.rgb * 255.0), vec3(1., 256., 65536.)));
+        }
+        vec4 shade(vec4 c, sampler2D ids, bool prior) {
+            ivec2 size = textureSize(ids, 0);
+            ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size-1);
+            vec4 id = texelFetch(ids, p, 0);
+            if (c.a == 0.0 || code(id) == 0) return c;
+            int status = int(round(id.a * 255.0));
+            float light = 0.65 + 0.35 * dot(c.rgb, vec3(0.299,0.587,0.114));
+            if (differences != 0) {
+                vec3 tone = status == 2 ? vec3(0.22,1.,0.60)
+                    : status == 1 ? (prior ? vec3(1.,0.34,0.42) : vec3(1.,0.71,0.16))
+                    : vec3(0.56,0.63,0.72);
+                c.rgb = mix(c.rgb, tone * light, 0.86);
+            }
+            if (code(id) == focusId) {
+                c.rgb = mix(c.rgb, vec3(0.07,0.86,1.), 0.27);
+                ivec2 dx = ivec2(2,0), dy = ivec2(0,2);
+                if (code(texelFetch(ids, max(p-dx, ivec2(0)), 0)) != focusId ||
+                    code(texelFetch(ids, min(p+dx, size-1), 0)) != focusId ||
+                    code(texelFetch(ids, max(p-dy, ivec2(0)), 0)) != focusId ||
+                    code(texelFetch(ids, min(p+dy, size-1), 0)) != focusId)
+                    c.rgb = vec3(0.10,0.91,1.);
+            }
+            return c;
+        }
         void main() {
-            vec4 c = mix(texture(oldView, uv), texture(newView, uv), amount);
+            vec4 c = mix(shade(texture(oldView, uv),oldIds,true),
+                         shade(texture(newView, uv),newIds,false), amount);
             fragColor = vec4(c.rgb / max(0.0001, c.a), c.a);
         }""")
     return gpu.shader.create_from_info(info)
 
 
-def _batches(folder, side, report, shader, white):
+class _Target:
+    """Depth, material and exact row ID use the same visible fragment."""
+    def __init__(self, gpu, size):
+        self.color = gpu.types.GPUTexture(size, format="RGBA8")
+        self.ids = gpu.types.GPUTexture(size, format="RGBA8")
+        self.depth = gpu.types.GPUTexture(size, format="DEPTH_COMPONENT32F")
+        self.buffer = gpu.types.GPUFrameBuffer(depth_slot=self.depth, color_slots=(self.color, self.ids))
+
+    def pick(self, x, y):
+        with self.buffer.bind():
+            sample = self.buffer.read_color(x, y, 1, 1, 4, 1, 'UBYTE')
+            sample.dimensions = 4
+            return sample[0] + 256*sample[1] + 65536*sample[2] - 1
+
+
+def _batches(folder, side, report, shader, white, statuses):
     import gpu
     from gpu_extras.batch import batch_for_shader
 
@@ -87,9 +141,16 @@ def _batches(folder, side, report, shader, white):
             pixels = np.load(folder / (side + "-" + str(int(key)) + ".npy"), allow_pickle=False)
             data = gpu.types.Buffer('FLOAT', pixels.size, pixels.astype(np.float32).ravel())
             texture = gpu.types.GPUTexture((pixels.shape[1], pixels.shape[0]), format='RGBA8', data=data)
-        chunk = np.concatenate([mesh[start:start+n] for start, n in spans])
+        chunk = np.concatenate([mesh[start:start+n] for start, n, _ in spans])
+        identity = np.empty((len(chunk), 2), np.float32)
+        offset = 0
+        for _, n, row in spans:
+            if not 0 <= row < 0xffffff:
+                raise ValueError("Invalid preview row")
+            identity[offset:offset+n] = (row + 1, statuses.get(row, 0))
+            offset += n
         batch = batch_for_shader(shader, "TRIS", {
-            "point": chunk[:, :3], "surfaceNormal": chunk[:, 3:6],
+            "identity": identity, "point": chunk[:, :3], "surfaceNormal": chunk[:, 3:6],
             "texCoord": chunk[:, 6:8], "tint": chunk[:, 8:],
         })
         result.append((batch, texture))
@@ -105,20 +166,62 @@ class InteractivePreview(bim_compare.Viewport):
         self.shader = _geometry_shader(gpu)
         self.mix = _mix_shader(gpu)
         self.quad = batch_for_shader(self.mix, 'TRI_STRIP', {'corner': [(-1,-1),(1,-1),(-1,1),(1,1)]})
-        white = gpu.types.GPUTexture((1, 1), format='RGBA8', data=gpu.types.Buffer('FLOAT', 4, [1.0]*4))
-        self.layers = []
-        bounds = []
-        for name in ('before', 'after'):
-            report = json.loads((folder / (name + ".json")).read_text(encoding='utf-8'))
-            self.layers.append(_batches(folder, name, report, self.shader, white))
-            if report["batches"]:
-                bounds.append((report["low"], report["high"]))
-        self.low = np.min([b[0] for b in bounds], axis=0)
-        self.high = np.max([b[1] for b in bounds], axis=0)
         self.size = self.last_view = None
         self.targets = []
         self.side = 'after'
         self.opacity = .5
+        self.selected = self.click = None
+        self.colors = False
+        self.load(folder)
+
+    def load(self, folder):
+        """Build new GPU batches first so a failed edit keeps the prior view usable."""
+        import gpu
+
+        white = gpu.types.GPUTexture((1, 1), format='RGBA8', data=gpu.types.Buffer('FLOAT', 4, [1.0]*4))
+        layers, names = [], {}
+        result = folder / "result.json"
+        details = json.loads(result.read_text(encoding="utf-8"))["details"] if result.exists() else []
+        statuses = {d["id"]: {"modified": 1, "recovered": 2}.get(d["status"], 0) for d in details}
+        bounds = []
+        for name in ('before', 'after'):
+            report = json.loads((folder / (name + ".json")).read_text(encoding='utf-8'))
+            names.update({int(k): v for k, v in report["names"].items()})
+            layers.append(_batches(folder, name, report, self.shader, white, statuses))
+            if report["batches"]:
+                bounds.append((report["low"], report["high"]))
+        self.low = np.min([b[0] for b in bounds], axis=0)
+        self.high = np.max([b[1] for b in bounds], axis=0)
+        self.layers, self.names = layers, names
+        self.last_view = self.click = None
+        if self.selected not in names:
+            self.selected = None
+
+    def inspect(self, message):
+        row, colors = message.get("row", self.selected), message.get("colors", self.colors)
+        if (row is not None and (type(row) is not int or row not in self.names)) or type(colors) is not bool:
+            raise LinkError("BLEND_ELEMENTS_CHANGED")
+        if self.selected != row or self.colors != colors:
+            self.selected, self.colors = row, colors
+            area = bim_compare._area(self.pointer)
+            if area:
+                area.tag_redraw()
+        return {"row": row, "colors": colors}
+
+    def _pick(self, amount):
+        u, v = self.click
+        self.click = None
+        x, y = (min(n-1, max(0, int(f*n))) for f, n in zip((u, v), self.size))
+        # Prefer the most visible side. A second click cycles overlapping
+        # pieces. A zero-opacity layer must never capture a click.
+        hits = []
+        for i in ((1, 0) if amount >= .5 else (0, 1)):
+            if (amount if i else 1-amount) > 0:
+                row = self.targets[i].pick(x, y)
+                if row in self.names and row not in hits:
+                    hits.append(row)
+        self.selected = (hits[1] if len(hits) > 1 and hits[0] == self.selected
+                         else hits[0] if hits else None)
 
     def show(self, side, opacity=.5, action=None):
         if (side not in ('before', 'after', 'overlay') or type(opacity) not in (float, int)
@@ -151,7 +254,7 @@ class InteractivePreview(bim_compare.Viewport):
         if self.size != size:
             self.targets.clear()
             for _ in self.layers:
-                self.targets.append(gpu.types.GPUOffScreen(*size))
+                self.targets.append(_Target(gpu, size))
             self.size = size
             self.last_view = None
         matrix = rv.perspective_matrix
@@ -160,7 +263,7 @@ class InteractivePreview(bim_compare.Viewport):
             return
         eye = rv.view_matrix.inverted().translation
         for target, layer in zip(self.targets, self.layers):
-            with target.bind():
+            with target.buffer.bind():
                 gpu.state.viewport_set(0, 0, *size)
                 gpu.state.depth_mask_set(True)
                 gpu.state.depth_test_set('LESS_EQUAL')
@@ -189,10 +292,16 @@ class InteractivePreview(bim_compare.Viewport):
             gpu.state.depth_test_set('NONE')
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set('ALPHA')
-            self.mix.bind()
-            self.mix.uniform_sampler("oldView", self.targets[0].texture_color)
-            self.mix.uniform_sampler("newView", self.targets[1].texture_color)
             amount = {"before": 0., "after": 1., "overlay": self.opacity}[self.side]
+            if self.click is not None:
+                self._pick(amount)
+            self.mix.bind()
+            self.mix.uniform_sampler("oldView", self.targets[0].color)
+            self.mix.uniform_sampler("newView", self.targets[1].color)
+            self.mix.uniform_sampler("oldIds", self.targets[0].ids)
+            self.mix.uniform_sampler("newIds", self.targets[1].ids)
+            self.mix.uniform_int("focusId", 0 if self.selected is None else self.selected + 1)
+            self.mix.uniform_int("differences", int(self.colors))
             self.mix.uniform_float("amount", amount)
             self.quad.draw(self.mix)
         except (RuntimeError, ValueError, MemoryError, ReferenceError):
@@ -212,6 +321,8 @@ class InteractivePreview(bim_compare.Viewport):
         caption = {"before":"Antes", "after":"Después",
                    "overlay":f"Antes {1-self.opacity:.0%}    /    Después {self.opacity:.0%}"}[self.side]
         caption = "LUMORA    /    " + caption
+        if self.selected is not None:
+            caption += "    /    " + self.names[self.selected][:45]
         blf.position(0, (context.region.width-blf.dimensions(0, caption)[0])/2, context.region.height-57, 0)
         blf.color(0, .92, .95, 1., 1.)
         blf.draw(0, caption)

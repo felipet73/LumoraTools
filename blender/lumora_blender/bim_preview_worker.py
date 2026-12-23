@@ -105,6 +105,12 @@ def studio(folder, side, objects, points):
     pixels.tofile(folder / (side + ".rgba"))
 
 
+def _components(objects):
+    graph = bpy.context.evaluated_depsgraph_get()
+    capture = diff.Capture(None)
+    return [capture.object(obj, graph, 1., components=True) if obj else None for obj in objects]
+
+
 def run(folder):
     job = json.loads((folder / "request.json").read_text(encoding="utf-8"))
     manifest = json.loads((folder.parent / "index.json").read_text(encoding="utf-8"))
@@ -119,7 +125,8 @@ def run(folder):
     interactive = job.get("interactive", False)
     if interactive:
         writer = importlib.import_module(package.name + ".bim_preview_mesh").MeshWriter
-        count = writer(folder, "before").save(old)
+        count = writer(folder, "before").save(old, indices)
+        original = _components(old)
     else:
         points = bounds(old)
     before = [diff._properties(o) if o else {} for o in old]
@@ -143,7 +150,12 @@ def run(folder):
             image.filepath = bpy.path.abspath(image.filepath, start=job["base"])
     result = set(loaded.values())
     if interactive:
-        count += writer(folder, "after").save(loaded.values())
+        new = [loaded[i] for i in indices]
+        count += writer(folder, "after").save(new, indices)
+        for fields, previous, current in zip(details, original, _components(new)):
+            changes = [k for k in current if previous and previous[k] != current[k]]
+            fields["changes"] = changes
+            fields["status"] = "recovered" if previous is None else ("modified" if changes else "unchanged")
         return {"details": details, "proxies": count}
     points += bounds(result)
     studio(folder, "after", result, points)

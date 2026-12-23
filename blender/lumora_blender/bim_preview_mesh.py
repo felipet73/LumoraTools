@@ -17,6 +17,7 @@ class MeshWriter:
         self.textures = {}
         self.surfaces = {}
         self.batches = {}
+        self.names = {}
         self.proxies = 0
         self.low = np.full(3, np.inf)
         self.high = -self.low
@@ -87,7 +88,7 @@ class MeshWriter:
         data[:, 3:6] = normals
         data[:, 6:8] = uv
         data[:, 8:] = tint
-        self.batches.setdefault(texture, []).append((stream.tell() // 48, count))
+        self.batches.setdefault(texture, []).append((stream.tell() // 48, count, self.row))
         data.tofile(stream)
 
     def mesh(self, stream, mesh, matrix, slots):
@@ -117,12 +118,14 @@ class MeshWriter:
                        uv[loops] if uv is not None else 0., self.surface(mat))
         return True
 
-    def save(self, objects):
+    def save(self, objects, indices=None):
         graph = bpy.context.evaluated_depsgraph_get()
         with (self.folder / (self.side + ".bin")).open("wb") as stream:
-            for obj in objects:
+            for offset, obj in enumerate(objects):
+                self.row = indices[offset] if indices is not None else offset
                 if not obj:
                     continue
+                self.names[self.row] = obj.name
                 evaluated = obj.evaluated_get(graph)
                 matrix = np.asarray(evaluated.matrix_world, dtype=np.float64)
                 if obj.type in {"MESH", "CURVE", "SURFACE", "META", "FONT"}:
@@ -140,7 +143,7 @@ class MeshWriter:
                 faces = np.cross(points[:, 1]-points[:, 0], points[:, 2]-points[:, 0])
                 faces /= np.maximum(np.linalg.norm(faces, axis=1, keepdims=True), 1e-10)
                 self.write(stream, points.reshape(-1, 3), faces.repeat(3, axis=0), 0., self.surface(None))
-        report = {"batches": self.batches, "proxies": self.proxies, "approximate": self.approximate}
+        report = {"names": self.names, "batches": self.batches, "proxies": self.proxies, "approximate": self.approximate}
         if self.batches:
             report.update(low=self.low.tolist(), high=self.high.tolist())
         (self.folder / (self.side + ".json")).write_text(json.dumps(report, allow_nan=False), encoding="utf-8")

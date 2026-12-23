@@ -75,7 +75,14 @@ def check(folder):
     except Exception:
         print((job.folder / "render.log").read_text()[-1800:])
         raise
+    assert token["previewEditing"]
     assert interactive["proxies"] == 0
+    changes = {row["id"]: row["changes"] for row in interactive["details"]}
+    for index, mask in parts.items():
+        assert set(mask) <= set(changes[int(index)]), (mask, changes)
+    assert all(row["status"] == "modified" for row in interactive["details"])
+    check_error("BLEND_ELEMENTS_CHANGED", {**token, "operation":"promote", "key":plan["key"]})
+    check_error("BLEND_ELEMENTS_CHANGED", {**token, "operation":"revise", "key":"old"})
     for side in ("before", "after"):
         assert (job.folder / (side+".bin")).stat().st_size == 5*36*48
         assert json.loads((job.folder / (side+".json")).read_text())["batches"]

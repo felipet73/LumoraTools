@@ -10,15 +10,17 @@ from .link import LinkError
 
 
 class PreviewJob:
-    def __init__(self, session, matches, interactive=False):
+    def __init__(self, session, matches, interactive=False, *, revision=None):
         self.binary = bpy.app.binary_path
         self.temp = session.temp
-        key, indices, _ = session.plan
+        plan, parts = revision or (session.plan, session.parts)
+        key, indices, _ = plan
+        self.revision_key = key if revision else None
         self.folder = session.root / key
         self.folder.mkdir(exist_ok=True)
         scene = bpy.context.scene
         request = {"interactive": interactive, "scene": scene.name, "indices": indices, "base": str(Path(bpy.data.filepath).parent),
-                   "parts": {i: sorted(parts) for i, parts in session.parts.items()},
+                   "parts": {i: sorted(mask) for i, mask in parts.items()},
                    "targets": [matches[i][0].name if matches[i][0] else None for i in indices]}
         (self.folder / "request.json").write_text(json.dumps(request), encoding="utf-8")
         # Includes unsaved Blender edits without calling save or changing the
@@ -38,6 +40,8 @@ class PreviewJob:
             result = json.loads((self.folder / "result.json").read_text(encoding="utf-8"))
             if "error" in result:
                 raise LinkError(result["error"])
+            if self.revision_key:
+                result["candidate"] = self.revision_key
             return result
         except (OSError, ValueError, subprocess.SubprocessError):
             raise LinkError("BLEND_PREVIEW_FAILED") from None

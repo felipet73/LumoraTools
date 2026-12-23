@@ -1,4 +1,5 @@
 """Read local geometry and commit only reviewed BIM fields in one undo step."""
+from dataclasses import dataclass
 import hashlib
 import json
 import math
@@ -15,6 +16,17 @@ _LEGACY_LIMIT = 40
 _capture = None
 _pending = None
 _receipt = None
+
+
+@dataclass
+class _Snapshot:
+    token: str
+    scope: str
+    state: list
+    # Keep identifiers, not RNA references that can go stale after undo/delete.
+    by_uid: dict
+    targets: dict
+    sync: bool
 
 
 def reset():
@@ -58,13 +70,17 @@ def _geometry(obj, graph, unit):
         evaluated.to_mesh_clear()
 
 
-def _read(scope, batched=True):
+def _read(scope, batched=True, pinned=None):
     from .scene import _bonsai_file
     context = bpy.context
     if context.mode != "OBJECT":
         raise LinkError("AI_OBJECT_MODE")
     context.view_layer.update()
-    if scope == "model":
+    if pinned is not None:
+        # Navigating the review changes Blender's selection. Revalidate the
+        # originally captured objects, including anything now deselected.
+        source = (o for o in context.scene.objects if _uid(o) in pinned)
+    elif scope == "model":
         source = context.scene.objects  # Includes meshes hidden in the viewport.
     elif scope == "visible":
         source = context.visible_objects
@@ -111,23 +127,98 @@ def _read(scope, batched=True):
     return objects, rows, state, skipped
 
 
-def _capture_scope(scope, batched):
+def _capture_scope(scope, batched, message):
     global _capture
-    _, rows, state, skipped = _read(scope, batched)
+    objects, rows, state, skipped = _read(scope, batched)
     token = uuid4().hex
-    _capture = (token, scope, state)
+    sync = message.get("syncSelection") is True
+    _capture = _Snapshot(
+        token, scope, state, {_uid(o): r["id"] for o, r in zip(objects, rows)},
+        {r["id"]: (o.name, _uid(o), _uid(o.data)) for o, r in zip(objects, rows)}, sync,
+    )
     return {"snapshot": token, "objects": rows, "classes": sorted(ifc_builder.IFC_CLASSES),
-            "skipped": skipped}
+            "skipped": skipped, "syncSelection": sync}
 
 
 def capture(message):
     scope = "visible" if message.get("visible") is True else "selected"
-    return _capture_scope(scope, message.get("batched") is True)
+    return _capture_scope(scope, message.get("batched") is True, message)
 
 
 def capture_model(message):
     # Separate action so an older add-on cannot silently fall back to the selection.
-    return _capture_scope("model", True)
+    return _capture_scope("model", True, message)
+
+
+def _review(message):
+    if (not _capture or not _capture.sync or message.get("snapshot") != _capture.token
+            or _uid(bpy.context.scene) != _capture.state[0]):
+        raise LinkError("AI_SELECTION_CHANGED")
+    if bpy.context.mode != "OBJECT":
+        raise LinkError("AI_OBJECT_MODE")
+    return _capture
+
+
+def selection(message):
+    snapshot = _review(message)
+    # Polling runs on the main thread. Do not evaluate geometry or re-read BIM.
+    ids = [snapshot.by_uid[_uid(o)] for o in bpy.context.selected_objects
+           if _uid(o) in snapshot.by_uid]
+    active = bpy.context.view_layer.objects.active
+    key = snapshot.by_uid.get(_uid(active)) if active else None
+    return {"activeId": key if key in ids else None, "ids": ids}
+
+
+def _viewport():
+    from . import _pane
+    context = bpy.context
+    # Prefer the 3D area hosting WebView2. For an external browser use the
+    # largest 3D area belonging to this scene and view layer.
+    candidates = []
+    for window in context.window_manager.windows:
+        if window.scene != context.scene or window.view_layer != context.view_layer:
+            continue
+        for area in window.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            region = next((r for r in area.regions if r.type == "WINDOW"), None)
+            if region:
+                preferred = _pane is not None and area.as_pointer() == _pane.area
+                candidates.append((preferred, region.width * region.height, window, area, region))
+    if not candidates:
+        raise LinkError("BIM_NO_VIEWPORT")
+    return max(candidates, key=lambda c: c[:2])[2:]
+
+
+def focus(message):
+    snapshot = _review(message)
+    key = message.get("objectId")
+    if not isinstance(key, str) or key not in snapshot.targets:
+        raise LinkError("AI_INVALID_EDITS")
+    name, uid, data_uid = snapshot.targets[key]
+    context = bpy.context
+    obj = context.scene.objects.get(name)
+    if not obj or _uid(obj) != uid or obj.type != "MESH" or _uid(obj.data) != data_uid:
+        raise LinkError("AI_SELECTION_CHANGED")
+    window, area, region = _viewport()
+    with context.temp_override(window=window, area=area, region=region):
+        # Respect hidden/locked collections and local view. Never unhide
+        # objects or move a locked render camera as a side effect of review.
+        if obj.hide_select or not obj.visible_get(viewport=context.space_data) or obj not in context.selectable_objects:
+            raise LinkError("BIM_NOT_SELECTABLE")
+        if not bpy.ops.view3d.view_selected.poll():
+            raise LinkError("BIM_NO_VIEWPORT")
+        if context.region_data.view_perspective == "CAMERA":
+            context.region_data.view_perspective = "PERSP"
+        for other in context.selected_objects:
+            if other != obj:
+                other.select_set(False)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        if "FINISHED" not in bpy.ops.view3d.view_selected(use_all_regions=False):
+            raise LinkError("BIM_NO_VIEWPORT")
+        area.tag_redraw()
+    return selection(message)
 
 
 def _text(value, limit):
@@ -209,13 +300,14 @@ def apply(message):
     token, changes = message.get("snapshot"), message.get("changes")
     if _receipt and (token, changes) == _receipt[:2]:
         return _receipt[2]
-    if not _capture or _capture[0] != token:
+    if not _capture or _capture.token != token:
         raise LinkError("AI_SELECTION_CHANGED")
     try:
-        objects, rows, state, _ = _read(_capture[1])
+        pinned = _capture.by_uid if _capture.sync and _capture.scope == "selected" else None
+        objects, rows, state, _ = _read(_capture.scope, pinned=pinned)
     except LinkError:
         raise LinkError("AI_SELECTION_CHANGED") from None
-    if state != _capture[2]:
+    if state != _capture.state:
         raise LinkError("AI_SELECTION_CHANGED")
     _pending = _prepare({r["id"]: o for r, o in zip(rows, objects)}, changes)
     try:
@@ -229,4 +321,7 @@ def apply(message):
         _pending = None
 
 
-HANDLERS = {"captureBim": capture, "captureBimModel": capture_model, "applyBim": apply}
+HANDLERS = {
+    "captureBim": capture, "captureBimModel": capture_model, "applyBim": apply,
+    "bimSelection": selection, "focusBim": focus,
+}

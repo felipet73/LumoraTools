@@ -96,5 +96,17 @@ Al terminar, revisa el conjunto completo. Filtra las propuestas, ajusta los valo
 que quieras guardar. Descartar la revisión deja el modelo intacto.
 El área representa la superficie de todos los triángulos, no el área en planta.
 **Aplicar** guarda los cambios en los datos BIM de Lumora para IFC y GLB, sin requerir Bonsai.
-Si cambias la selección analizada, la geometría o sus datos, genera una nueva propuesta.
+Puedes cambiar la selección mientras revisas. Si borras o modificas una malla analizada, su
+geometría o sus datos, genera una nueva propuesta.
 Puedes deshacer la aplicación en Blender con **Ctrl+Z**.
+
+### Selección y edición de lotes en la revisión
+
+Desde la versión 0.14.0, pulsa el nombre de una malla en la revisión para seleccionarla y
+encuadrarla en la vista 3D. Si seleccionas en Blender, el panel busca la ficha del objeto activo,
+incluso en otra página. Usa el modo Objeto. El complemento respeta la visibilidad y los bloqueos
+de selección. Si la malla está oculta o fuera de la vista local, hazla visible antes de enfocarla.
+
+En **Editar por lotes**, elige la selección de Blender o los resultados de la revisión, que pueden
+abarcar varias páginas. Las correcciones quedan pendientes en el panel. Solo **Aplicar** escribe
+los campos marcados en los objetos originales, aunque cambies la selección o el filtro.

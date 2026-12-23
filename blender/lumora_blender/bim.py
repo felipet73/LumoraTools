@@ -223,11 +223,14 @@ class LUMORA_OT_property(_Edit, bpy.types.Operator):
 def current(obj):
     from .scene import _bonsai_file
     tool, _ = _bonsai_file()
+    return metadata(obj, linked_entity(obj, tool))
+
+
+def linked_entity(obj, tool):
     try:
-        entity = tool.Ifc.get_entity(obj) if tool else None
+        return tool.Ifc.get_entity(obj) if tool else None
     except (AttributeError, RuntimeError, KeyError):
-        entity = None
-    return metadata(obj, entity)
+        return None
 
 
 class LUMORA_PT_bim(bpy.types.Panel):

@@ -11,7 +11,7 @@ from . import bim, ifc_builder
 from .link import LinkError
 from .scene_edit import _uid
 
-_LIMIT = 40
+_LEGACY_LIMIT = 40
 _capture = None
 _pending = None
 _receipt = None
@@ -58,45 +58,76 @@ def _geometry(obj, graph, unit):
         evaluated.to_mesh_clear()
 
 
-def _read(visible):
+def _read(scope, batched=True):
+    from .scene import _bonsai_file
     context = bpy.context
     if context.mode != "OBJECT":
         raise LinkError("AI_OBJECT_MODE")
     context.view_layer.update()
-    source = context.visible_objects if visible else context.selected_objects
-    objects = sorted((obj for obj in source if obj.type == "MESH"), key=_uid)
-    if not objects:
+    if scope == "model":
+        source = context.scene.objects  # Includes meshes hidden in the viewport.
+    elif scope == "visible":
+        source = context.visible_objects
+    else:
+        source = context.selected_objects
+    meshes = sorted((obj for obj in source if obj.type == "MESH"), key=_uid)
+    if not meshes:
         raise LinkError("AI_NO_SELECTION")
-    if len(objects) > _LIMIT:
+    if not batched and len(meshes) > _LEGACY_LIMIT:
         raise LinkError("BIM_SELECTION_LIMIT")
-    if any(obj.library or obj.override_library or not getattr(obj, "is_editable", True) for obj in objects):
-        raise LinkError("AI_READ_ONLY_SELECTION")
     graph = context.evaluated_depsgraph_get()
+    tool, _ = _bonsai_file()
     unit = context.scene.unit_settings.scale_length or 1.
     state = [_uid(context.scene), unit]
-    rows = []
-    for index, obj in enumerate(objects):
-        geometry, signature = _geometry(obj, graph, unit)
-        category, level = bim.current(obj)
+    objects, rows = [], []
+    skipped = {"readOnly": 0, "noFaces": 0}
+    for obj in meshes:
+        if obj.library or obj.override_library or not getattr(obj, "is_editable", True):
+            if scope != "model":
+                raise LinkError("AI_READ_ONLY_SELECTION")
+            skipped["readOnly"] += 1
+            continue
+        try:
+            geometry, signature = _geometry(obj, graph, unit)
+        except LinkError as exc:
+            if scope != "model" or exc.code != "BIM_NO_FACES":
+                raise
+            skipped["noFaces"] += 1
+            continue
+        entity = bim.linked_entity(obj, tool)
+        category, level = bim.metadata(obj, entity)
         override = bim.edits(obj)
+        objects.append(obj)
         row = {
             "manualClass": "class" in override, "manualLevel": "level" in override,
-            "id": str(index + 1), "name": obj.name, "category": category, "level": level,
+            "id": str(len(objects)), "name": obj.name, "category": category, "level": level,
             "material": obj.active_material.name if obj.active_material else "",
             "properties": bim.properties(obj), **geometry,
         }
         rows.append(row)
         state.append((_uid(obj), _uid(obj.data), signature, row, obj.get(bim._KEY)))
-    return objects, rows, state
+    if not objects:
+        raise LinkError("BIM_NO_EDITABLE_MESHES")
+    return objects, rows, state, skipped
+
+
+def _capture_scope(scope, batched):
+    global _capture
+    _, rows, state, skipped = _read(scope, batched)
+    token = uuid4().hex
+    _capture = (token, scope, state)
+    return {"snapshot": token, "objects": rows, "classes": sorted(ifc_builder.IFC_CLASSES),
+            "skipped": skipped}
 
 
 def capture(message):
-    global _capture
-    visible = message.get("visible") is True
-    _, rows, state = _read(visible)
-    token = uuid4().hex
-    _capture = (token, visible, state)
-    return {"snapshot": token, "objects": rows, "classes": sorted(ifc_builder.IFC_CLASSES)}
+    scope = "visible" if message.get("visible") is True else "selected"
+    return _capture_scope(scope, message.get("batched") is True)
+
+
+def capture_model(message):
+    # Separate action so an older add-on cannot silently fall back to the selection.
+    return _capture_scope("model", True)
 
 
 def _text(value, limit):
@@ -181,7 +212,7 @@ def apply(message):
     if not _capture or _capture[0] != token:
         raise LinkError("AI_SELECTION_CHANGED")
     try:
-        objects, rows, state = _read(_capture[1])
+        objects, rows, state, _ = _read(_capture[1])
     except LinkError:
         raise LinkError("AI_SELECTION_CHANGED") from None
     if state != _capture[2]:
@@ -198,4 +229,4 @@ def apply(message):
         _pending = None
 
 
-HANDLERS = {"captureBim": capture, "applyBim": apply}
+HANDLERS = {"captureBim": capture, "captureBimModel": capture_model, "applyBim": apply}

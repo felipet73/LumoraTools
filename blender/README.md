@@ -83,12 +83,17 @@ El módulo `ifc_builder.py` no depende de Blender y tiene pruebas automáticas (
 ### Clasificar con IA
 
 En modo Objeto, abre **N → Lumora → Datos BIM · IFC y GLB → Clasificar con IA**.
-Con el panel vinculado y la IA de Lumora configurada, elige la selección o las mallas visibles
-(hasta 40 editables por consulta). Puedes indicar, por ejemplo, «Planta baja a 0 m y planta alta a 3,20 m».
+Con el panel vinculado y la IA configurada, elige la selección, las mallas visibles o **Todo el modelo**.
+Esta última opción incluye las mallas ocultas de la escena activa y avisa de las que se omiten por ser de
+solo lectura o no tener caras. Prepara los lotes y revisa el total antes de empezar. Cada lote de hasta
+40 mallas realiza una consulta de IA. Puedes indicar, por ejemplo, «Planta baja a 0 m y planta alta a 3,20 m».
 Se envían el nombre, la clase y el nivel actuales, el nombre del material activo y medidas de la malla
 evaluada en coordenadas mundiales. Los vértices y las propiedades personalizadas quedan fuera de la consulta.
 
-Revisa cada propuesta, ajusta los valores y marca los campos que quieras guardar.
+El panel compara las cotas del modelo y comparte referencias de niveles y nombres y tipos de propiedades
+entre lotes. Si una consulta falla, reanuda desde el lote pendiente en la misma pestaña.
+Al terminar, revisa el conjunto completo. Filtra las propuestas, ajusta los valores y marca los campos
+que quieras guardar. Descartar la revisión deja el modelo intacto.
 El área representa la superficie de todos los triángulos, no el área en planta.
 **Aplicar** guarda los cambios en los datos BIM de Lumora para IFC y GLB, sin requerir Bonsai.
 Si cambias la selección analizada, la geometría o sus datos, genera una nueva propuesta.

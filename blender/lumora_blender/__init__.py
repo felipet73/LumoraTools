@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 19, 0),
+    "version": (0, 20, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -362,6 +362,7 @@ def _review_handlers():
 
 def register():
     bpy.app.handlers.load_pre.append(bim_draft.new_file)
+    bpy.app.handlers.load_pre.append(bim_blend.reset_recovery)
     for handlers in _review_handlers():
         handlers.append(bim_ai.restore_view)
     for cls in classes:
@@ -371,6 +372,9 @@ def register():
 
 def unregister():
     stop_link()
+    bim_blend.reset_recovery()
+    if bim_blend.reset_recovery in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(bim_blend.reset_recovery)
     if bim_draft.new_file in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(bim_draft.new_file)
     for handlers in _review_handlers():

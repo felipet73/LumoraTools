@@ -24,7 +24,18 @@ def edited_images():
                    if image.is_dirty and image.type not in {"RENDER_RESULT", "COMPOSITING"}})
 
 
-def _paths():
+def tile_paths(image):
+    path = os.path.normpath(bpy.path.abspath(image.filepath, library=image.library))
+    if "<UDIM>" not in path and "<UVTILE>" not in path:
+        return
+    packed = {p.tile_number for p in image.packed_files if hasattr(p, "tile_number")}
+    for tile in image.tiles:
+        if tile.number not in packed:
+            v, u = divmod(tile.number - 1001, 10)
+            yield path.replace("<UDIM>", str(tile.number)).replace("<UVTILE>", f"u{u+1}_v{v+1}")
+
+
+def external_paths():
     paths = {os.path.normpath(path) for path in bpy.utils.blend_paths(absolute=True, packed=False)
              if path and path != "<builtin>"}
     # Blender returns a placeholder, rather than the individual UDIM files.
@@ -35,17 +46,13 @@ def _paths():
         # A single packed tile can hide the entire image from blend_paths.
         if "<UDIM>" in path or "<UVTILE>" in path:
             paths.discard(path)
-            packed = {p.tile_number for p in image.packed_files if hasattr(p, "tile_number")}
-            for tile in image.tiles:
-                if tile.number not in packed:
-                    v, u = divmod(tile.number - 1001, 10)
-                    paths.add(path.replace("<UDIM>", str(tile.number)).replace("<UVTILE>", f"u{u+1}_v{v+1}"))
+            paths.update(tile_paths(image))
     return paths
 
 
 def report(requested=False):
     missing, external = set(), set()
-    for path in _paths():
+    for path in external_paths():
         if os.access(path, os.R_OK):
             external.add(path)
         else:
@@ -67,7 +74,7 @@ def _pack(source, target, manifest):
         except RuntimeError:
             # Missing files raise even when other resources packed successfully.
             # Audit what remains rather than parsing localized log messages.
-            if not _paths():
+            if not external_paths():
                 raise
     result = bpy.ops.wm.save_as_mainfile(filepath=target, copy=True, compress=False,
                                         check_existing=False, relative_remap=False)

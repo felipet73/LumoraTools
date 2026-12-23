@@ -128,7 +128,7 @@ La vista se restaura antes de aplicar, guardar el .blend o exportar el modelo IF
 Lumora. Al descartar la revisión se eliminan los cambios pendientes en el panel.
 
 
-### Decisiones y autoguardado en LumoraCloud (0.19.0)
+### Decisiones y autoguardado en LumoraCloud (0.20.0)
 
 Cada propuesta empieza **Pendiente**. Comprueba los valores y marca los campos que
 quieres aplicar. Pulsa **Aprobar** o **Rechazar** en la ficha. Para aprobar debes
@@ -184,16 +184,33 @@ Si cambia la versión en otro equipo, el panel avisa antes de sustituir la copia
    para esta sesión. Si dejas esa casilla desmarcada, vuelve a guardar el archivo
    actualizado tras aplicar cambios. Una copia anterior incompatible se conserva
    en Documentos, pero se desvincula de la revisión.
-4. En otro equipo, abre Blender con el complemento 0.19.0 y selecciona la misma
+4. En otro equipo, abre Blender con el complemento 0.20.0 y selecciona la misma
    cuenta, contexto y proyecto. En **Clasificar BIM con IA** elige **Abrir .blend
-   desde LumoraCloud**, selecciona el archivo y la escena y pulsa **Abrir y
-   continuar revisión**. Guarda antes cualquier cambio del archivo que esté abierto.
+   desde LumoraCloud**. Selecciona el archivo y la escena. En **Buscar faltantes
+   al abrir** puedes dejar **Solo comprobar** (predeterminado), elegir
+   **LumoraCloud personal** o elegir **Carpeta local** y seleccionar una carpeta
+   con sus subcarpetas. Guarda los cambios del archivo actual antes de pulsar
+   **Abrir y continuar revisión**.
 5. El complemento verifica el archivo y abre una copia local en una carpeta nueva
    de `DATAFILES/lumora/cloud-models`, con la interfaz actual y la ejecución automática
    de scripts desactivada. Después comprueba que el modelo corresponda al avance.
-   El panel comprueba de nuevo las referencias en este equipo. Usa **Archivo →
-   Datos externos → Buscar archivos perdidos** para volver a vincular los recursos.
-   Puedes usar **Guardar como** para elegir otra carpeta y conservar el nombre.
+   La búsqueda se basa en los recursos que faltan en este equipo, incluidos los
+   de copias anteriores a la versión 0.20.0.
+6. El complemento copia las coincidencias únicas en una carpeta Lumora junto al
+   archivo descargado y actualiza los vínculos en Blender. La carpeta elegida y
+   los archivos locales no se envían a LumoraCloud al buscar. Guarda con **Ctrl+S**
+   para conservar los vínculos en disco. Para actualizar también la copia en la
+   nube, activa el empaquetado y pulsa **Guardar .blend y avance**.
+7. Si quedan referencias pendientes, elige otra fuente y pulsa **Buscar y vincular**.
+   La búsqueda compara el nombre con extensión sin distinguir mayúsculas. Si hay
+   duplicados, elige una carpeta con una sola versión. Comprueba visualmente que
+   el contenido sea el esperado. Un nombre coincidente puede corresponder a otra
+   imagen. Los mosaicos UDIM requieren el conjunto completo.
+
+Se admiten imágenes, mapas HDR, fuentes, audio, vídeo y otros recursos de datos
+compatibles de hasta 200 MiB por archivo. Los scripts y las bibliotecas externas
+`.blend` no se vinculan automáticamente. Para revisar manualmente las referencias
+restantes usa **Archivo → Datos externos → Buscar archivos perdidos**.
 
 El informe muestra hasta diez nombres por grupo, sin directorios. El empaquetado
 nativo puede dejar fuera vídeos, secuencias de imágenes, cachés y archivos de los

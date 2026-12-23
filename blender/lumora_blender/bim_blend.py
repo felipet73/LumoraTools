@@ -9,8 +9,19 @@ import tempfile
 
 import bpy
 
-from . import bim_ai, bim_draft, bim_resources, model_files
+from . import bim_ai, bim_draft, bim_relink, bim_resources, model_files
 from .link import LinkError
+
+
+_recovery = None
+
+
+@bpy.app.handlers.persistent
+def reset_recovery(*_):
+    global _recovery
+    if _recovery:
+        _recovery.cancel()
+        _recovery = None
 
 
 def _name(value):
@@ -108,6 +119,7 @@ def _check_open():
 
 
 def _open(message):
+    global _recovery
     if message.get("confirmed") is not True or _check_open() != message.get("current"):
         raise LinkError("BLEND_DIRTY")
     name = _name(message.get("name"))
@@ -141,7 +153,8 @@ def _open(message):
         bpy.context.window.scene = bpy.data.scenes[scene]
     if bim_draft.model_key() != message["model"]:
         raise LinkError("BIM_DRAFT_CHANGED")
-    return {"model": bim_draft.model_key(), "resources": bim_resources.report()}
+    _recovery = bim_relink.Recovery()
+    return {"model": bim_draft.model_key(), "resources": bim_resources.report(), "linkToken": _recovery.token}
 
 
 def handle(message):
@@ -153,10 +166,16 @@ def handle(message):
             return {"current": _check_open()}
         if operation == "open":
             return _open(message)
+        if operation in ("locate", "stage", "relink", "cancelRelink"):
+            if not _recovery:
+                raise LinkError("BIM_DRAFT_CHANGED")
+            return _recovery.handle(message)
         raise LinkError("UNKNOWN_ACTION")
     except OSError:
         raise LinkError("BIM_DRAFT_IO") from None
     except RuntimeError:
+        if operation not in ("copy", "open"):
+            raise LinkError("BLEND_RELINK_FAILED") from None
         raise LinkError("BLEND_COPY_FAILED" if operation == "copy" else "BLEND_OPEN_FAILED") from None
 
 

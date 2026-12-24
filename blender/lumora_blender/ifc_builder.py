@@ -33,7 +33,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcMember", ("perfil", "correa", "member")),
 ]
 IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy"}
-IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcPump", "IfcValve"})
+IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcPump", "IfcValve", "IfcTank"})
 
 
 def classify(name: str, explicit: Optional[str] = None) -> str:
@@ -262,6 +262,9 @@ def merge_bonsai(source, objects, changes=None):
             product = api.root.reassign_class(f, product=product, ifc_class=kind)
         if change.get("level"):
             api.spatial.assign_container(f, relating_structure=storeys[change["level"]], products=[product])
+        if change.get("technical"):
+            from . import ifc_technical
+            ifc_technical.write(f, product, change["technical"])
         if change.get("props"):
             name = "Lumora_Propiedades"
             existing = elements.get_pset(product, name, should_inherit=False)
@@ -355,6 +358,9 @@ def append_meshes(f, items, body, storeys):
         if o["volume"] is not None:
             quantities["GrossVolume"] = float(o["volume"])
         api.pset.edit_qto(f, qto=qto, properties=quantities)
+        if o.get("technical"):
+            from . import ifc_technical
+            ifc_technical.write(f, element, o["technical"])
         extra = {k[:255]: v for k, v in (o.get("properties") or {}).items() if _simple(v)}
         if extra:
             custom = api.pset.add_pset(f, product=element, name="Lumora_Propiedades")

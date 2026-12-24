@@ -95,6 +95,22 @@ assert len(rows) == 8 and all(r["sourceCount"] == 2 and r["surgeMin"] > -0.69662
 assert valve["CAD.Hydraulic.PeakCavityL"] > 0 and valve["CAD.Hydraulic.CavityCollapses"] > 0
 assert "vapor_L,colapsos_acum" in bpy.data.texts[valve["CAD.Hydraulic.TransientCSV"]].as_string()
 assert abs(branch["CAD.Hydraulic.FlowLps"] + inlet["CAD.Hydraulic.FlowLps"] - 0.6) < 0.0001
+# Design is a preview. Placing, replaying and removing affect only this network.
+ctx.view_layer.objects.active = branch
+assert bpy.ops.lumora.guard_size(air=False, relief=False, lower=-0.2, upper=8) == {"FINISHED"}
+row = next(r for r in cad_live.refresh(batch)["hydraulics"]["rows"] if r.get("protection"))
+assert not row["protection"]["placed"] and row["protection"]["devices"][0]["kind"] == "TANK"
+assert bpy.ops.lumora.guard_place(accept=True) == {"FINISHED"}
+parts = [
+    p for p in revit_link.send(dict(selected=False))["elements"] if p["properties"].get("LM.Guard.Device")
+]
+assert len(parts) == 2
+assert any(p["section"].get("branchOf") for p in parts)
+assert any(p["section"].get("protection", {}).get("kind") == "TANK" for p in parts)
+assert bpy.ops.lumora.guard_remove() == {"FINISHED"}
+assert not any("LM.Guard.Device" in o or "CAD.Hydraulic.TransientCSV" in o for o in ctx.scene.objects)
+ctx.view_layer.objects.active = valve
+assert bpy.ops.lumora.cad_network_surge(duration=0.3) == {"FINISHED"}
 tee["CAD.MEP.K"] = 0.4
 cad_live.refresh(batch)
 assert "CAD.Hydraulic.PeakCavityL" not in valve

@@ -132,6 +132,25 @@ class BuildIfcTest(unittest.TestCase):
         shape = ifcopenshell.geom.create_shape(settings, beam)
         self.assertAlmostEqual(min(shape.geometry.verts[2::3]), 3.)
 
+    def test_technical_manufacturer_psets_and_control_both_writers(self):
+        import ifcopenshell.validate
+        source=scene()
+        props=[dict(group="Pset_ManufacturerTypeInformation",name="Manufacturer",value="Proveedor",type="TEXT"),
+               dict(group="Pset_ManufacturerOccurrence",name="SerialNumber",value="00017",type="TEXT"),
+               dict(group="Pset_ManufacturerOccurrence",name="AcquisitionDate",value="2026-01-20",type="TEXT")]
+        sheet=dict(discipline="Estructuras",results={},spec=dict(code="E01",title="Columna",standard="PRIVADA",unit="u",
+            sections=[dict(key="SCOPE",content="a"*400,properties=props)],quality=[dict(id="a",test="Recepción")]))
+        source["objects"][2]["technical"]=sheet
+        for f in (ib.build_ifc(source),ifcopenshell.file.from_string(step.export(source).decode("ascii"))):
+            log=ifcopenshell.validate.json_logger()
+            ifcopenshell.validate.validate(f,log)
+            self.assertEqual(log.statements,[])
+            p=eu.get_psets(f.by_type("IfcColumn")[0])
+            self.assertEqual(p["Pset_ManufacturerTypeInformation"]["Manufacturer"],"Proveedor")
+            self.assertEqual(p["Pset_ManufacturerOccurrence"]["SerialNumber"],"00017")
+            self.assertEqual(p["Lumora_ControlCalidad"]["1. Estado"],"Pendiente")
+            self.assertEqual(p["Lumora_Especificacion"]["1. SCOPE"],"a"*400)
+
     def test_dependency_free_ifc_preserves_world_geometry_and_properties(self):
         import ifcopenshell.geom
         import ifcopenshell.validate

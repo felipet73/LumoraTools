@@ -15,10 +15,10 @@ def guid():
     return "'" + "".join(_ALPHABET[(value >> shift) & 63] for shift in range(126, -1, -6)) + "'"
 
 
-def label(value):
+def label(value, limit=255):
     """Encode STEP strings, including literal quotes and Unicode."""
     parts = []
-    for char in value[:255]:
+    for char in value[:limit]:
         if char == "'":
             parts.append("''")
         elif ord(char) > 0xFFFF:
@@ -64,7 +64,15 @@ class Step:
             elif isinstance(value, float) and math.isfinite(value):
                 typed = f"IFCREAL({real(value)})"
             else:
-                typed = f"IFCLABEL({label(str(value))})"
+                kind = "IFCLABEL"
+                if name in ("Pset_ManufacturerOccurrence","Pset_ManufacturerTypeInformation"):
+                    if key=="AcquisitionDate":
+                        kind="IFCDATE"
+                    elif key in ("SerialNumber","BarCode","BatchReference","GlobalTradeItemNumber","ArticleNumber"):
+                        kind="IFCIDENTIFIER"
+                elif len(str(value))>255:
+                    kind="IFCTEXT"
+                typed = f"{kind}({label(str(value),None)})"
             properties.append(self.add("IfcPropertySingleValue", label(key), "$", typed, "$"))
         if properties:
             pset = self.add("IfcPropertySet", guid(), "$", label(name), "$", aggregate(properties))
@@ -168,6 +176,10 @@ def export(scene):
             step.pset(element, "Lumora_Propiedades", {
                 key: value for key, value in item.get("properties", {}).items() if _simple(value)
             })
+            if item.get("technical"):
+                from . import ifc_technical
+                for group, values in ifc_technical.groups(item["technical"]).items():
+                    step.pset(element,group,values)
             measures = [step.add("IfcQuantityArea", "'GrossSurfaceArea'", "$", "$", real(item["area"]), "$")]
             if item["volume"] is not None:
                 measures.append(step.add("IfcQuantityVolume", "'GrossVolume'", "$", "$", real(item["volume"]), "$"))

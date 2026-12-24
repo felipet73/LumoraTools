@@ -107,3 +107,9 @@ El informe de cadRefresh incluye surgeMin y surgeMax en bar, surgeLowAt y surgeH
 En bombas y válvulas, los extremos de `section.profile` dan el radio de cada toma. `section.reverse` es opcional y vale falso por defecto. Si es verdadero la aspiración de la bomba está en `end`. El resumen de clasificación CAD puede incluir `minPortSpanM`, separación mínima tridimensional en metros del grupo de bloques de dos tomas. Las coordenadas se mantienen fuera de la solicitud de IA.
 
 En `cadRefresh`, `sourceCount` cuenta las cargas fijas, `atmosphere` y `vaporPressure` están en kPa absolutos y `vaporBar` en bar manométricos. `vaporPeakL` y `vaporEndL` son litros de vapor por pieza. `vaporStart`, `vaporPeakAt` y `lastCollapseAt` están en segundos y se omiten si el evento no ocurrió. `collapses` cuenta cierres locales y `voidFraction` es el máximo cociente de volumen de cavidad a volumen de celda. El CSV añade `vapor_L` y `colapsos_acum` por tramo sin mover las primeras nueve columnas.
+
+#### Ficha técnica y protecciones · 0.58
+
+`technicalRead` recibe `active` y devuelve clases, identificador de sesión del objeto, fabricante detectado, ficha y resultados hidráulicos. `technicalApply` recibe `target` y `sheet` con `discipline, category, spec, parts, notes, results`. La ficha sigue BudgetSpecification, con resultados WorkQualityResult por id de control. Un destino vacío crea una pieza. El enlace exige que la malla seleccionada y su clase coincidan para editar. Las solicitudes usan el mismo token local de Blender.
+
+`cadRefresh` añade `protection` a la fila del tramo de control. En `revitPull` el campo `section.protection.kind` es TANK, RELIEF o AIR. Volumen en litros, presiones manométricas en bar, DN de salida de aire en mm. El diámetro del conector está en `section.width` en metros. `section.branchOf` referencia el identificador de la tubería principal de la transferencia.

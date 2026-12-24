@@ -50,6 +50,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
     scale = scene.unit_settings.scale_length or 1.0
     depsgraph = context.evaluated_depsgraph_get()
     tool, _ = _bonsai_file()
+    from . import technical
     objects: List[Dict[str, Any]] = []
     surfaces = {}
     images = {}
@@ -66,6 +67,8 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             if changes is None or not entity.is_a("IfcElement"):
                 continue
             override = dict(bim.edits(obj))
+            if sheet := technical.stored(obj):
+                override["technical"] = sheet
             tint = appearance.unstyled_body(obj, entity, surfaces)
             if tint:
                 override["surface"] = tint
@@ -108,6 +111,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
                 "material": material,
                 "ifc_class": explicit if isinstance(explicit, str) else None,
                 "properties": props,
+                "technical": technical.stored(obj),
             }
         )
     return {
@@ -238,6 +242,11 @@ def _with_bim_metadata(raw, *, selected=False):
         if obj is None:
             continue
         extras = node.setdefault("extras", {})
+        from . import ifc_technical, technical
+        extras.pop(ifc_technical.KEY, None)
+        if sheet := technical.stored(obj):
+            for name, values in ifc_technical.groups(sheet).items():
+                extras.update({f"{name}.{key}": val for key, val in values.items()})
         extras.pop("_lumora_bim", None)
         extras.pop("_lumora_revit_id", None)
         for key in tuple(extras):

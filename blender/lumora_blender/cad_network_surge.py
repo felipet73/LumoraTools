@@ -137,6 +137,7 @@ def simulate(
     *,
     atmosphere=101.325,
     vapor_pressure=2.339,
+    protections=(),
 ):
     """events maps member IDs to (start s, ramp s). A pipe event closes its demand."""
     if not (10 <= wave <= 3000 and 0.0001 <= duration <= 120 and 1 <= samples <= 10000):
@@ -148,6 +149,10 @@ def simulate(
         raise ValueError("event")
     if not (0 < vapor_pressure < atmosphere <= 200):
         raise ValueError("absolute")
+    from . import cad_surge_devices
+
+    if protections:
+        members = cad_surge_devices.locate(members, protections)
     state = {}
     solve(members, links, state=state)
     if not state:
@@ -241,6 +246,9 @@ def simulate(
     by_edge = defaultdict(list)
     for node, i in owners.items():
         by_edge[i].append(node)
+    guards = cad_surge_devices.attach(
+        protections, state, resistance, taken, demand, atmosphere, vapor_pressure, step
+    )
     heads = dict(initial)
     rates = list(flows)
 
@@ -311,6 +319,9 @@ def simulate(
                 free[a] - resistance[a] * q,
                 free[b] + resistance[b] * q,
             )
+        for node, device in guards.items():
+            pa = (free[node] - z[node]) * 1e5 / BAR
+            trial[node] = z[node] + BAR / 1e5 * device.step(pa, resistance[node] * 1e5 / BAR)
         for node, h in trial.items():
             heads[node] = max(vapor[node], h)
             next_pockets[node] = (heads[node] - h) * step / resistance[node] if resistance[node] else 0.0
@@ -405,6 +416,7 @@ def simulate(
         if not isfinite(row["low"]):
             raise ValueError("ports")
     return dict(
+        protections=[g.summary() for g in guards.values()],
         rows=envelope,
         trace=trace,
         step=step,

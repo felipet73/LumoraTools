@@ -322,3 +322,65 @@ class SupplyAndCavitationTests(unittest.TestCase):
         p["points"].insert(1, (5, 0, 20))
         with self.assertRaisesRegex(ValueError, "initialVapor"):
             network.simulate({"a": p}, [], {"a": (0, 0)}, 1000, 0.07)
+
+
+guards = import_module("water_addon.cad_surge_devices")
+
+
+class SurgeEquipmentTest(unittest.TestCase):
+    def device(self, kind, **extra):
+        return guards.Device(dict(kind=kind, dn=40, cd=0.65, **extra), 2e5, 101.325, 2.339, 0.001)
+
+    def test_tank_balance_and_reversal(self):
+        t = self.device("TANK", liters=100, precharge=1, exponent=1.2)
+        initial = t.gas
+        self.assertAlmostEqual(initial, 0.1 * (201325 / 301325) ** (1 / 1.2))
+        high = t.step(5e5, 1e8)
+        self.assertTrue(2e5 < high < 5e5)
+        self.assertAlmostEqual(initial - t.gas, (5e5 - high) / 1e8 * 0.001, 10)
+        low = t.step(0, 1e8)
+        self.assertGreater(low, 0)
+        self.assertTrue(0 < t.gas < t.vessel)
+        with self.assertRaises(ValueError):
+            self.device("TANK", liters=100, precharge=3, exponent=1.2)
+
+    def test_relief_progressive_opening_and_discharge(self):
+        t = self.device("RELIEF", setting=3, full=4)
+        self.assertEqual(t.step(3e5, 1e8), 3e5)
+        high = t.step(5e5, 1e8)
+        q = (5e5 - high) / 1e8
+        self.assertAlmostEqual(q, t.summary()["dischargeL"], 8)
+        self.assertAlmostEqual(q, t.coef * min(1, (high - 3e5) / 1e5) * math.sqrt(2 * high / 998.2), 8)
+        self.assertGreater(high, 3e5)
+
+    def test_air_choking_and_mass(self):
+        self.assertAlmostEqual(guards.air_flux(101325, 40000), guards.air_flux(101325, 10000))
+        t = self.device("AIR", outDn=20)
+        self.assertGreater(t.step(-5e4, 1e8), -5e4)
+        self.assertGreater(t.mass, 0)
+        t.step(1e5, 1e8)
+        self.assertAlmostEqual(t.mass, t.stats["airInKg"] - t.stats["airOutKg"])
+        self.assertGreater(t.stats["airOutKg"], 0)
+
+    def test_proposal_uses_same_grid_and_reports_unmet_limits(self):
+        parts = dict(pipe=run((0, 0, 0), (100, 0, 0), start=["SOURCE", 3], end=["FLOW", 1]))
+        scenario = dict(
+            events={"pipe": (0, 0.02)}, wave=1000, duration=0.35, atmosphere=101.325, vapor_pressure=2.339
+        )
+        plan, a, b = guards.design(parts, [], scenario, "pipe", dict(TANK=0.95), -0.2, 4)
+        self.assertEqual(a["step"], b["step"])
+        self.assertLess(plan["after"]["high"], plan["before"]["high"])
+        self.assertEqual(plan["after"]["high"] > 4, "maximum" in plan["flags"])
+        with self.assertRaises(ValueError):
+            guards.design(parts, [], scenario, "pipe", dict(AIR=0.6), 1, 4)
+
+    def test_moderate_closure_satisfies_both_limits(self):
+        parts = dict(pipe=run((0, 0, 0), (100, 0, 0), start=["SOURCE", 3], end=["FLOW", 1]))
+        scenario = dict(
+            events={"pipe": (0, 0.05)}, wave=1000, duration=0.35, atmosphere=101.325, vapor_pressure=2.339
+        )
+        plan, _, _ = guards.design(parts, [], scenario, "pipe", dict(TANK=0.95), -0.2, 4)
+        self.assertFalse(plan["flags"])
+        self.assertGreater(plan["before"]["high"], 8)
+        self.assertLess(plan["after"]["high"], 4)
+        self.assertEqual(plan["after"]["cavitating"], 0)

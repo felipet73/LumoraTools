@@ -266,6 +266,13 @@ def build(message):
                 for key, v in values.items():
                     prop = f"CAD.{source}.{key}".encode()[:63].decode(errors="ignore")
                     obj[prop] = _label(v) if isinstance(v, str) else v if type(v) is bool else _number(v)
+            if item.get("manufacturerFields"):
+                from .ifc_technical import FIELDS
+                tags = item["manufacturerFields"]
+                if not isinstance(tags, dict):
+                    raise LinkError("CAD_INVALID")
+                for key in set.union(*FIELDS.values()).intersection(tags):
+                    obj["CAD.IFC." + key] = _label(tags[key])
             if category not in materials:
                 mat = materials[category] = bpy.data.materials.new("CAD · " + category[3:])
                 mat.diffuse_color = (*COLORS.get(category, (.27, .53, .51)), 1)

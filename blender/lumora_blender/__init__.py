@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 57, 0),
+    "version": (0, 58, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import technical, bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -52,7 +52,7 @@ def start_link() -> LinkServer:
                 "revitPush": revit_link.receive, "revitPull": revit_link.send,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
-                **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS,
+                **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
                 **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS,
             },
             web_url=_web_url(),
@@ -411,6 +411,10 @@ classes = (
     cad_water.LUMORA_OT_cad_stack,
     cad_water.LUMORA_OT_cad_surge,
     cad_water.LUMORA_OT_cad_network_surge,
+    technical.LUMORA_OT_technical_apply,
+    cad_protection.LUMORA_OT_guard_size,
+    cad_protection.LUMORA_OT_guard_place,
+    cad_protection.LUMORA_OT_guard_remove,
     bim_sheets.LUMORA_OT_sheet,
     bim_sheets.LUMORA_OT_sheet_svg,
     bim_sheets.LUMORA_OT_sheet_remove,

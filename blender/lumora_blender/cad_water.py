@@ -45,6 +45,15 @@ VAPOR_FIELDS = {
     "voidFraction": "MaxVoidFraction",
 }
 MESSAGES = {
+    "protectInput": "Revisa presiones, márgenes, coeficientes y selección de equipos",
+    "protectHost": "Elige tuberías rectas no verticales de la misma red",
+    "protectSpace": "Separa las tomas de los extremos, derivaciones y accesorios al menos 15 cm",
+    "precharge": "El tanque requiere presión inicial positiva superior a su precarga",
+    "setting": "El tarado debe superar la presión inicial y ser menor que la presión máxima",
+    "airLimit": "Para dimensionar la ventosa, fija una mínima negativa superior al umbral de vapor",
+    "protectStale": "Cambió la red o el escenario. Repite el transitorio y el dimensionamiento",
+    "protectMissing": "Revisa los equipos generados o retira el conjunto y vuelve a dimensionar",
+    "protectFirst": "Ejecuta primero Transitorio · red completa sobre una bomba, válvula o demanda",
     "absolute": "La presión absoluta de vapor debe ser positiva e inferior a la atmosférica",
     "initialVapor": "El estado inicial ya alcanza la presión de vapor. Revisa cotas y alimentaciones",
     "pump": "Define una curva válida en una bomba de presión de dos puertos",
@@ -190,6 +199,10 @@ def evaluate(items, links, refs, scale, capture=None):
                     row["issues"].append("surgeAlert")
             else:
                 _set(obj, TRANSIENT, None)
+        if row is not None and item.get("hydraulicStamp"):
+            from . import cad_protection
+
+            cad_protection.report(obj, row, item["hydraulicStamp"])
         for key in list(obj.keys()):
             if key.startswith(PREFIX) and key[len(PREFIX) :] not in attrs:
                 _set(obj, key, None)
@@ -427,6 +440,10 @@ def draw(box, obj):
         box.operator("lumora.cad_set_k")
     box.operator("lumora.cad_validate", icon="CHECKMARK")
     box.operator("lumora.cad_network_surge", icon="GRAPH")
+    if _pipe(obj) and CONFIG in obj and json.loads(obj[CONFIG])["mode"] == "PRESSURE":
+        from . import cad_protection
+
+        cad_protection.draw(box, obj)
     status = obj.get(PREFIX + "Status")
     if status:
         for msg in status.split(" · "):
@@ -762,7 +779,7 @@ class LUMORA_OT_cad_network_surge(bpy.types.Operator):
         ui.label(text="Resultados preliminares · CSV en Textos")
 
     def execute(self, context):
-        from .cad_live import BATCH, SOURCE, sync, _json, _set
+        from .cad_live import BATCH, SOURCE, sync
         from .cad_network_surge import simulate
 
         active = context.active_object
@@ -801,6 +818,9 @@ class LUMORA_OT_cad_network_surge(bpy.types.Operator):
                 else (self.valve_delay, self.valve_ramp)
             )
         try:
+            from . import cad_protection
+
+            devices = cad_protection.installed(objects, members)
             result = simulate(
                 members,
                 links,
@@ -809,60 +829,79 @@ class LUMORA_OT_cad_network_surge(bpy.types.Operator):
                 self.duration,
                 atmosphere=self.atmosphere,
                 vapor_pressure=self.vapor,
+                protections=devices,
             )
         except (ValueError, ArithmeticError) as exc:
             self.report({"WARNING"}, MESSAGES.get(str(exc), "Revisa la red de presión y la maniobra"))
             return {"CANCELLED"}
-        text = bpy.data.texts.new("Red " + active.name[:32] + ".csv")
-
-        def line(row):
-            t, uid, i, *values = row
-            return f"{t:.9g},{uid},{i}," + ",".join(f"{v:.9g}" for v in values) + "\n"
-
-        text.write(
-            "t_s,id,tramo,a_bar,b_bar,min_bar,max_bar,qa_Ls,qb_Ls,vapor_L,colapsos_acum\n"
-            + "".join(line(r) for r in result["trace"])
+        count, text = store_result(
+            objects,
+            stamp,
+            events,
+            active.name,
+            result,
+            self.wave,
+            self.duration,
+            self.limit,
+            self.atmosphere,
+            self.vapor,
         )
-        count = 0
-        ramps = {ramp for _, ramp in events.values()}
-        for uid, entry in result["rows"].items():
-            warnings = []
-            if entry["vaporPeakL"] > 0:
-                warnings.append("Separación de columna por cavitación")
-                if entry["collapses"]:
-                    warnings.append("Colapso de cavidad")
-                if entry["voidFraction"] > 0.1:
-                    warnings.append("Cavidad grande frente a la celda, revisa la discretización")
-            elif entry["low"] <= result["vaporBar"] + 1e-7:
-                warnings.append("Presión de vapor en puerto compartido")
-            elif entry["low"] < 0:
-                warnings.append("Depresión por encima del umbral de vapor")
-            if entry["high"] > self.limit:
-                warnings.append("Sobrepresión")
-            if any((0 < ramp < result["step"] * 3) for ramp in ramps):
-                warnings.append("Maniobra corta · comprueba el paso de tiempo")
-            count += bool(warnings)
-            data = dict(
-                network=stamp,
-                event="NETWORK",
-                csv=text.name,
-                action=events.get(uid),
-                wave=self.wave,
-                duration=self.duration,
-                limit=self.limit,
-                warnings=warnings,
-                dt=result["step"],
-                stride=result["stride"],
-                atmosphere=self.atmosphere,
-                vaporPressure=self.vapor,
-                sourceCount=result["sourceCount"],
-                vaporBar=result["vaporBar"],
-                **entry,
-            )
-            _set(objects[uid], TRANSIENT, _json(data))
         sync(context.scene, batch)
         self.report(
             {"WARNING"} if count else {"INFO"},
             f"{len(members)} piezas · {count} con alertas · {result['steps']} pasos · {text.name}",
         )
         return {"FINISHED"}
+
+
+def store_result(objects, stamp, events, name, result, wave, duration, limit, atmosphere, vapor):
+    from .cad_live import _json, _set
+
+    text = bpy.data.texts.new("Red " + name[:32] + ".csv")
+
+    def line(row):
+        t, uid, i, *values = row
+        return f"{t:.9g},{uid},{i}," + ",".join(f"{v:.9g}" for v in values) + "\n"
+
+    text.write(
+        "t_s,id,tramo,a_bar,b_bar,min_bar,max_bar,qa_Ls,qb_Ls,vapor_L,colapsos_acum\n"
+        + "".join(line(r) for r in result["trace"])
+    )
+    count = 0
+    ramps = {ramp for _, ramp in events.values()}
+    for uid, entry in result["rows"].items():
+        warnings = []
+        if entry["vaporPeakL"] > 0:
+            warnings.append("Separación de columna por cavitación")
+            if entry["collapses"]:
+                warnings.append("Colapso de cavidad")
+            if entry["voidFraction"] > 0.1:
+                warnings.append("Cavidad grande frente a la celda, revisa la discretización")
+        elif entry["low"] <= result["vaporBar"] + 1e-7:
+            warnings.append("Presión de vapor en puerto compartido")
+        elif entry["low"] < 0:
+            warnings.append("Depresión por encima del umbral de vapor")
+        if entry["high"] > limit:
+            warnings.append("Sobrepresión")
+        if any((0 < ramp < result["step"] * 3) for ramp in ramps):
+            warnings.append("Maniobra corta · comprueba el paso de tiempo")
+        count += bool(warnings)
+        data = dict(
+            network=stamp,
+            event="NETWORK",
+            csv=text.name,
+            action=events.get(uid),
+            wave=wave,
+            duration=duration,
+            limit=limit,
+            warnings=warnings,
+            dt=result["step"],
+            stride=result["stride"],
+            atmosphere=atmosphere,
+            vaporPressure=vapor,
+            sourceCount=result["sourceCount"],
+            vaporBar=result["vaporBar"],
+            **entry,
+        )
+        _set(objects[uid], TRANSIENT, _json(data))
+    return count, text

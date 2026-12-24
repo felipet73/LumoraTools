@@ -177,6 +177,19 @@ def send(message):
             and not k.startswith("_")
             and (not isinstance(v, float) or math.isfinite(v))
         }
+        from . import technical, ifc_technical
+
+        if sheet := technical.stored(obj):
+            # Keep the transfer limit. Send a brief identification, never inspection evidence.
+            info = ifc_technical.groups(sheet)
+            short = {
+                "LM.Spec.Code": sheet["spec"]["code"],
+                "LM.Spec.Title": sheet["spec"]["title"],
+                "LM.Spec.Discipline": sheet["discipline"],
+            }
+            for group in ifc_technical.FIELDS:
+                short.update({"LM.IFC." + k: v for k, v in info.get(group, {}).items()})
+            props = {**props, **short}
         elements.append(
             dict(
                 id=identity,
@@ -204,10 +217,15 @@ def _section(obj, category, vertices):
     Do not replace an elbow, offset, taper, distorted or incomplete ring by
     the line between its ports. A missing descriptor retains the mesh.
     """
-    if category not in ("IfcPipeSegment", "IfcDuctSegment", "IfcPump", "IfcValve"):
+    if category not in ("IfcPipeSegment", "IfcDuctSegment", "IfcPump", "IfcValve", "IfcTank"):
         return None
-    equipment = category in ("IfcPump", "IfcValve")
-    if equipment and obj.get("CAD.MEP.Inline", obj.get("CAD.MEP.Part")) not in ("PUMP", "VALVE"):
+    guard = obj.get("LM.Guard.Device") if obj.get("LM.Guard.Part") == "BODY" else None
+    equipment = category in ("IfcPump", "IfcValve", "IfcTank")
+    if (
+        equipment
+        and not guard
+        and obj.get("CAD.MEP.Inline", obj.get("CAD.MEP.Part")) not in ("PUMP", "VALVE")
+    ):
         return None
     if len(vertices) > 2048 or len(vertices) < 8:
         return None
@@ -242,6 +260,15 @@ def _section(obj, category, vertices):
             height=0,
             profile=profile,
             reverse=reverse,
+            protection=dict(
+                kind=guard,
+                liters=obj.get("LM.Guard.CapacityL", 0),
+                precharge=obj.get("LM.Guard.PrechargeBar", 0),
+                setting=obj.get("LM.Guard.SettingBar", 0),
+                outDn=obj.get("LM.Guard.ExhaustDNmm", 0),
+            )
+            if guard
+            else None,
         )
     # Plane normals of cap triangles also work for ordinary Blender cylinders
     # whose vertices are interleaved instead of ordered by ring.
@@ -290,7 +317,13 @@ def _section(obj, category, vertices):
                 for p in offsets
             ):
                 continue
-        return dict(start=list(a), end=list(b), width=width, height=height)
+        return dict(
+            start=list(a),
+            end=list(b),
+            width=width,
+            height=height,
+            branchOf=obj.get("LM.Guard.Host") if obj.get("LM.Guard.Part") == "BRANCH" else None,
+        )
     return None
 
 

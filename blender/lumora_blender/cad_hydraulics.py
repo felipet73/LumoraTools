@@ -85,6 +85,10 @@ def _graph(members, links, gravity, state=None):
             )
             taps[i].append(p)
             bores[key] = d
+        for site in item.get("surgeSites", ()):
+            if any(dist(site, p) < 0.15 for _, p in contacts[uid]):
+                raise ValueError("protectSpace")
+            taps[0].append(site)
         nodes = []
         for i, (a, b) in enumerate(zip(path, path[1:])):
             for p in [a, *sorted(taps[i], key=lambda p: dist(a, p)), b]:
@@ -96,6 +100,10 @@ def _graph(members, links, gravity, state=None):
             point((uid, i), p)
             if i:
                 edges.append(((uid, i - 1), (uid, i), uid, d, dist(nodes[i - 1], p), 0.0))
+        if state is not None:
+            for site in item.get("surgeSites", ()):
+                fraction = dist(path[0], site) / dist(*path)
+                state.setdefault("sites", {})[uid, round(fraction, 9)] = (uid, nodes.index(site))
         for key, p in contacts[uid]:
             join((uid, min(range(len(nodes)), key=lambda i: dist(nodes[i], p))), key)
         for end, i in (("start", 0), ("end", len(nodes) - 1)):

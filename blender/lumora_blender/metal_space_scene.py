@@ -5,6 +5,7 @@ import json
 import bpy
 from mathutils import Matrix, Vector
 from .metal_scene import Kit, X, Y, Z, axes, material
+from . import metal_lateral_scene as lateral
 from .metal_finish import fastener, perforated, bead
 
 
@@ -119,7 +120,7 @@ def build(scene, r):
     nodes = [p - target for p in nodes]
     steel = material("Placa · óxido rojo", (0.38, 0.077, 0.02), 0.53, 0.35, 0.00016, 680)
     pending = material("Pendiente de revisión", (0.84, 0.31, 0.035), 0.48, 0.36)
-    tab_view = None
+    tab_view = moment_view = None
     joints = {g["name"]: g for g in r["joints"]}
     columns = {m["name"]: m for m in r["members"] if m["kind"] == "COLUMN"}
     top = {m["j"] for m in columns.values()} - {m["i"] for m in columns.values()}
@@ -135,7 +136,11 @@ def build(scene, r):
         if m["kind"] == "BEAM":
             g = joints[m["name"]]
             if "error" not in g:
-                if g.get("kind") == "WEB":
+                if g.get("kind") == "MOMENT":
+                    view = lateral.moment(kit, m, g, a, b, steel)
+                    if moment_view is None:
+                        moment_view = view
+                elif g.get("kind") == "WEB":
                     view = tab(kit, m, g, a, b, steel)
                     if tab_view is None:
                         tab_view = view
@@ -215,10 +220,11 @@ def build(scene, r):
             for y in ys:
                 grip = thick + base["hef"] / 1000
                 fastener(kit, p + X * x + Y * y - Z * grip / 2, Z, d, grip)
+    brace_view = lateral.braces(kit, r["model"], nodes, pending)
     # Separate wire shape keys retain the same topology at all load steps.
     kit.collection("Análisis · deformada nodal")
     wire = bpy.data.meshes.new("Ejes desplazados")
-    wire.from_pydata(nodes, [(m["i"], m["j"]) for m in r["members"]], [])
+    wire.from_pydata(nodes, [(m["i"], m["j"]) for m in [*r["members"], *r["model"]["braces"]]], [])
     obj = bpy.data.objects.new("Deformada · solo visor", wire)
     kit.group.objects.link(obj)
     obj.hide_render = True
@@ -280,6 +286,23 @@ def build(scene, r):
             v = -v
         size = max(col["section"][0], beam["section"][0]) / 1000
         kit.camera("02 · CVSR", p + (v * 2.5 - Z.cross(v) * 3 + Z * 1.6) * size, p + v * size, 48)
+    if moment_view:
+        p, u, d = moment_view
+        eye = p + u * 0.96 + Z.cross(u) * 0.83 + Z * 0.56
+        kit.camera("05 · Momento al alma", eye, p + u * 0.075, 49)
+        lamp = bpy.data.lights.new("Diafragma", "AREA")
+        lamp.size = 0.85
+        lamp.energy = 18
+        obj = bpy.data.objects.new("Diafragma · luz", lamp)
+        scene.collection.objects.link(obj)
+        obj.location = eye
+        obj.rotation_euler = (p - eye).to_track_quat("-Z", "Y").to_euler()
+    if brace_view:
+        p, u, length = brace_view
+        n = Z.cross(u)
+        if n.dot(p) < 0:
+            n = -n
+        kit.camera("06 · Cruces", p + length * (1.36 * n + 0.12 * u + 0.08 * Z), p, 42)
     if tab_view:
         p, u, n, d = tab_view
         eye = p + (1.65 * n + 1.9 * u + 0.45 * Z) * d

@@ -12,7 +12,7 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/2", encode(r)),
+        revision=identity("space/3", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],
@@ -35,6 +35,9 @@ def summary(r):
         twistLimit=o["twistLimit"],
         arm=o["arm"],
         joints=r["joints"],
+        braces=model["braces"],
+        braceKg=sum(d["kg"] for d in model["braces"]),
+        passes=len(model["braceHistory"]),
         panels=r["panels"],
         bases=r["bases"],
     )
@@ -120,7 +123,7 @@ def document(r):
             "Inercia bruta, sin diafragma rígido. Revisar estabilidad, imperfecciones, segundo orden local, restricciones de giro y de alabeo.",
             "NEC-SE-CG 1 a 7. Sismo en ambos sentidos y 100/30 con excentricidades de ±5 % de la dimensión transversal de cada nivel.",
             "Justificar el sistema resistente, R, arriostramientos, regularidad, masas, espectro, análisis modal y acción vertical según proyecto.",
-            "CVSR a ambas alas de columna según NEC-SE-AC 9.4. Los recortes son candidatos. Al alma solo se proponen placas simples de gravedad.",
+            "CVSR a ambas alas de columna según NEC-SE-AC 9.4. Los recortes son candidatos. La unión a momento al alma requiere calificación propia.",
             "Verificar equivalencia a perfiles rolados, tenacidad, SRPC de demanda crítica, accesos, zona protegida, tolerancias e inspección.",
             "Las placas de continuidad y refuerzo requieren verificación local J10 y de sus soldaduras. Confirmar el arriostramiento de alas.",
             "Base rígida sobre resortes unilaterales. Sin fricción ni confinamiento. Comprobar rigidez real, grout, flexión de barras y soldadura de pie.",
@@ -396,7 +399,10 @@ def document(r):
             )
             for j, (key, value) in enumerate(g["checks"].items()):
                 p.text(12 + 135 * (j % 2), y + 35 + 7 * (j // 2), key + f"    {value:.2%}", 9, INK)
-    rigid = [g for g in s["joints"] if g.get("kind") != "WEB"]
+    from .metal_lateral_report import lateral_report
+
+    lateral_report(r, s, page, text, table)
+    rigid = [g for g in s["joints"] if "kind" not in g]
     for start in range(0, len(rigid), 3):
         p = page("Conexiones sísmicas   /   CVSR · NEC-SE-AC 9.4")
         text(

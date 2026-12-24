@@ -20,21 +20,35 @@ bpy.ops.object.delete()
 scene.lumora_struct_view = "STEEL"
 scene.lumora_space.expanded = True
 op = bpy.ops.lumora.space_steel
-assert op(action="EXAMPLE") == {"FINISHED"}
+braced = os.environ.get("FRAME_BRACED") == "1"
+assert op(action="BRACED" if braced else "EXAMPLE") == {"FINISHED"}
 scene.lumora_space.arm = 3.0
 assert op(action="CALCULATE") == {"FINISHED"}
 s = ui.inspect(scene)
 assert s["bars"] == 8 and len(s["panels"]) == 4 and len(s["bases"]) == 4
-assert s["pending"] == 1 and "Eje Y" in s["reviews"][0]
-assert len(s["torsion"]) == 10 and max(t["bimoment"] for t in s["torsion"]) > 0
-assert sum(j.get("kind") == "WEB" and "error" not in j for j in s["joints"]) == 2
-assert len([b for b in s["bases"] if b.get("peak", 2) <= 1]) == 4
+if braced:
+    assert len(s["braces"]) == 8 and {d["axis"] for d in s["braces"]} == {"X", "Y"}
+    assert all(d["peak"] <= 1 for d in s["braces"])
+    assert sum(g.get("kind") == "MOMENT" and "error" not in g for g in s["joints"]) == 2, s["joints"]
+    assert any("Calificar" in note for note in s["reviews"])
+else:
+    assert s["pending"] == 1 and "Eje Y" in s["reviews"][0]
+    assert len(s["torsion"]) == 10 and max(t["bimoment"] for t in s["torsion"]) > 0
+    assert sum(j.get("kind") == "WEB" and "error" not in j for j in s["joints"]) == 2
+    assert len([b for b in s["bases"] if b.get("peak", 2) <= 1]) == 4
 print(s["revision"], s["nodes"], s["cases"], s["pending"], s["bases"][0], flush=True)
 assert op(action="PREVIEW") == {"FINISHED"}
 view = ctx.scene
 assert view != scene
-assert len([ob for ob in view.objects if "Demanda_capacidad" in ob]) == 4
-assert bpy.ops.lumora.metal(view=4) == {"FINISHED"} and view.camera.get("lumora_bridge_camera") == 4
+if braced:
+    assert len([ob for ob in view.objects if "Solape_mm" in ob]) == 8
+    assert len([ob for ob in view.objects if "Eje_PEAC" in ob]) == 16
+    assert len(view.lumora_space.overlay.data.edges) == 16
+    for i in (5, 6):
+        assert bpy.ops.lumora.metal(view=i) == {"FINISHED"} and view.camera.get("lumora_bridge_camera") == i
+else:
+    assert len([ob for ob in view.objects if "Demanda_capacidad" in ob]) == 4
+    assert bpy.ops.lumora.metal(view=4) == {"FINISHED"} and view.camera.get("lumora_bridge_camera") == 4
 bpy.ops.lumora.metal(view=1)
 assert len([ob for ob in view.objects if "radius_mm" in ob]) == 4
 wire = view.lumora_space.overlay
@@ -61,6 +75,14 @@ info = frame_link.inspect(dict(product="ETABS"))
 assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
+if braced:
+    ctx.scene.lumora_space.braceAxes = "X"
+    assert frame_link.inspect(message)["spaceStale"]
+    ctx.scene.lumora_space.braceAxes = "XY"
+    ctx.scene.lumora_space.jointK = 10
+    assert frame_link.inspect(message)["spaceStale"]
+    ctx.scene.lumora_space.jointK = 40
+    assert frame_link.inspect(message)["space"]["revision"] == s["revision"]
 ctx.scene.lumora_space.arm = 5
 assert frame_link.inspect(message)["spaceStale"]
 ctx.scene.lumora_space.arm = 3

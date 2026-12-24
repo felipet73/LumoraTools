@@ -5,7 +5,14 @@ from math import hypot
 
 import numpy as np
 
-from . import frame_solver as solver, metal_member as member, metal_warp, metal_web
+from . import (
+    frame_solver as solver,
+    metal_member as member,
+    metal_warp,
+    metal_web,
+    metal_brace,
+    metal_moment,
+)
 from .metal_frame import DEFAULTS, validate
 from .structural_loads import checked, seismic
 
@@ -25,6 +32,12 @@ OPTIONS = dict(
     columnWarp="FREE",
     twistLimit=1.0,
     arm=0.0,
+    braceAxes="NONE",
+    braceK=1.0,
+    braceMax=457.0,
+    braceDrift=2.0,
+    momentWeb=False,
+    jointK=40.0,
 )
 
 
@@ -76,6 +89,7 @@ def assemble(bars, nodes, o):
     entries = []
     supports = metal_web.supports(bars)
     checked(o["twistLimit"], "giro en grados", 0.01, 15)
+    checked(o["jointK"], "rigidez de giro", 1, 500)
     checked(o["arm"], "brazo en mm", -1000, 1000)
     for r in bars:
         i, j = (nodes.index(tuple(r[k])) for k in ("a", "b"))
@@ -87,7 +101,8 @@ def assemble(bars, nodes, o):
             local = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
         T = np.kron(np.eye(4), local)
         p = member.properties(r["section"])
-        releases = metal_web.hinges(r, supports, o)
+        moment = metal_moment.ends(r, supports, o)
+        releases = (False, False) if any(moment) else metal_web.hinges(r, supports, o)
         mode = r.get("warp") or o["columnWarp" if col else "beamWarp"]
         if mode not in metal_warp.MODES:
             raise ValueError("Condición de alabeo desconocida")
@@ -113,7 +128,10 @@ def assemble(bars, nodes, o):
         if np.any(distributed):
             f[3] = metal_warp.load_arm(warp, L) * distributed
             f[9] = L * distributed - f[3]
-        k, f, recover = metal_web.condense(k, f, releases)
+        if any(moment):
+            k, f, recover = metal_moment.springs(k, f, moment, o["jointK"])
+        else:
+            k, f, recover = metal_web.condense(k, f, releases)
         K[np.ix_(ids, ids)] += T.T @ k @ T
         F[ids] += T.T @ f
         chord = T[1:3] - T[7:9]
@@ -122,6 +140,7 @@ def assemble(bars, nodes, o):
                 i=i,
                 j=j,
                 bar=r,
+                moment=moment,
                 releases=releases,
                 recover=recover,
                 warp=warp,
@@ -157,8 +176,14 @@ def lateral(nodes, weights, F, o):
             )
         )
     site = o.get("site")
-    if site and (site["irregular"] or site["systemx"] != "STEEL" or site["systemy"] != "STEEL"):
-        raise ValueError("Usa acero sin arriostramiento en X/Y y una estructura regular, o ingresa EX/EY")
+    if site:
+        if site["irregular"]:
+            raise ValueError("Se requiere estructura regular o fuerzas EX/EY manuales")
+        for letter in "XY":
+            expected = "BRACED" if letter in o["braceAxes"] else "STEEL"
+            if site["system" + letter.lower()] != expected:
+                title = "arriostrado" if expected == "BRACED" else "sin arriostrar"
+                raise ValueError(f"Elige acero {title} en {letter} o ingresa EX/EY")
     eq = seismic(floors, site) if site else None
     eccentric = np.zeros((len(F), 2))
     for level, indices in enumerate(ids):
@@ -182,7 +207,7 @@ def lateral(nodes, weights, F, o):
     return eq, eccentric
 
 
-def cases(F, eccentric):
+def cases(F, eccentric, reverse=False):
     active = [name for name, row in zip(solver.CASES, F.T) if np.any(row)]
     base = solver.combinations(active)
     for label, row in base.items():
@@ -203,7 +228,11 @@ def cases(F, eccentric):
             signs = [(-1, 1) if w[5 + k] and np.any(eccentric[:, k]) else (0,) for k in range(2)]
             for pair in product(*signs):
                 tag = "".join(f" e{'xy'[k]}{'+' if a > 0 else '-'}" for k, a in enumerate(pair) if a)
-                yield label + suffix + tag, w, F @ w + eccentric @ (w[5:7] * pair)
+                load = F @ w + eccentric @ (w[5:7] * pair)
+                yield label + suffix + tag, w, load
+                # Compression-only geometric stiffness is not sign-symmetric.
+                if reverse and label in ("EX", "EY"):
+                    yield label + "−" + tag, -w, -load
 
 
 def solve(bars, o):
@@ -211,7 +240,13 @@ def solve(bars, o):
     for key in ("windY", "quakeY"):
         checked(o[key], key, 0, 10000)
     nodes, fixed = topology(bars)
+    bays = metal_brace.layout(bars, nodes, o)
+    return metal_brace.size(bays, nodes, o, lambda diagonals: solve_once(bars, o, nodes, fixed, diagonals))
+
+
+def solve_once(bars, o, nodes, fixed, diagonals):
     K, F, entries, masses = assemble(bars, nodes, o)
+    struts = metal_brace.assemble(diagonals, nodes, K, F, masses)
     eq, eccentric = lateral(nodes, masses, F, o)
     if eq:
         floors = {n[2] for n in nodes}
@@ -224,7 +259,7 @@ def solve(bars, o):
     results = []
     for e in entries:
         e.update(actions=[], service=0.0, drift=0.0, driftCase="", compression=0.0)
-    for label, coef, load in cases(F, eccentric):
+    for label, coef, load in cases(F, eccentric, bool(diagonals)):
         u = np.zeros(len(K))
         tangent = K
         for iteration in range(24):
@@ -244,6 +279,8 @@ def solve(bars, o):
                 s = e["k"] @ e["u"] - e["f"] @ coef
                 e["s"] = s
                 update[np.ix_(ids, ids)] -= max(0, (s[0] - s[6]) / 2) * e["geo"]
+            for ids, force, geo in struts:
+                update[np.ix_(ids, ids)] -= max(0, -float(force @ u[ids])) * geo
             if iteration and np.max(abs(u - old)) < 1e-8 * (1 + np.max(abs(u))):
                 break
             tangent = update
@@ -409,14 +446,17 @@ def calculate(bars, o):
             m.update(peak=limit["peak"], critical="CVSR · " + limit["critical"], case=limit["case"])
     # Flag directions where releasing secondary beams removed every moment beam at a level.
     # Cantilevers can still carry shear numerically, which alone cannot justify the chosen R.
-    reviews = []
+    reviews = metal_brace.reviews(model, o)
+    reviews.extend(metal_brace.clearance(model, members))
+    reviews.extend(metal_moment.design(members, entries, joints, panels, o))
     for axis, letter in enumerate("XY"):
         if not (model["eq"] or o[("quake", "quakeY")[axis]] or o[("wind", "windY")[axis]]):
             continue
         line = [e for e in entries if not e["col"] and e["bar"]["web"] == axis]
         released = {e["bar"]["a"][2] for e in line if any(e["releases"])}
         rigid = {e["bar"]["a"][2] for e in line if not any(e["releases"])}
-        for level in sorted(released - rigid):
+        braced = {d["level"] for d in model["braces"] if d["axis"] == letter and d["peak"] <= 1}
+        for level in sorted(released - rigid - braced):
             reviews.append(
                 f"Eje {letter} · Z {level / 1000:g} m sin vigas rígidas tras articular. Justificar sistema lateral y R."
             )
@@ -448,5 +488,5 @@ def calculate(bars, o):
         bases=bases,
         pending=pending + len(reviews),
         reviews=reviews,
-        kg=sum(m["kg"] for m in members),
+        kg=sum(m["kg"] for m in members) + sum(d["kg"] for d in model["braces"]),
     )

@@ -18,7 +18,7 @@ def solve(data, version):
     return frame_solver.solve(m, data["site"], data["beam"], data["column"], data["rigid"])
 
 
-def geometry(model, targets, increment):
+def geometry(model, targets, increment, width_only=False):
     """Hold column centre lines and beam tops. Follow previously flush support faces."""
     data = deepcopy(model["input"])
     new = {p["name"]: p for p in data["parts"]}
@@ -28,7 +28,7 @@ def geometry(model, targets, increment):
         if p["kind"] not in (geo.COLUMN, geo.BEAM):
             continue
         for j in range(3):
-            if j == old[name]["axis"]:
+            if j == old[name]["axis"] or (width_only and p["kind"] == geo.BEAM and j == 2):
                 continue
             delta = increment / 1000
             p["lo"][j] = round(p["lo"][j] - delta / (1 if j == 2 else 2), 5)
@@ -83,7 +83,7 @@ def column_options(c, p, strengthen):
             ):
                 continue
             cross = int(options["cross"] or nx > 3 or ny > 1 or max(w, h) > 450)
-            for step in (100, 90, 80, 75, 70, 60, 50):
+            for step in (100, 90, 85, 80, 75, 70, 60, 50):
                 if step > min(
                     6 * dia, min(w, h) / 4, options["pitch"], options["start_pitch"], options["end_pitch"]
                 ):
@@ -171,9 +171,11 @@ def choose(p, options, contacts, cages):
     raise ValueError("Sin trazado viable para " + p["name"])
 
 
-def trial(model, cages, targets, increment, strengthen, beam_extra, updated=None):
+def trial(model, cages, targets, increment, strengthen, beam_extra, updated=None, width_only=False):
     if updated is None:
-        updated = solve(geometry(model, targets, increment), model["format"]) if increment else model
+        updated = (
+            solve(geometry(model, targets, increment, width_only), model["format"]) if increment else model
+        )
     if [(b["id"], b["name"]) for b in updated["bars"]] != [(b["id"], b["name"]) for b in model["bars"]]:
         raise ValueError("Cambio de nudos o conectividad")
     if [(n["support"], n.get("footing")) for n in updated["nodes"]] != [
@@ -193,7 +195,14 @@ def trial(model, cages, targets, increment, strengthen, beam_extra, updated=None
                 new[name] = choose(p, column_options(c, p, strengthen), beams, new)
             elif kind == geo.BEAM:
                 cols = [q for q in parts if q["kind"] == geo.COLUMN and checks.contact(p, q)]
-                if name in targets:
+                if width_only and name in targets:
+                    # A support moving inside a continuous beam can move the first
+                    # hoop outside its allowed distance on either face of the joint.
+                    opts = c["options"]
+                    if any(q["name"] in targets for q in cols):
+                        opts = dict(opts, pitch=min(50, opts["pitch"]), start_n=1, end_n=1)
+                    new[name] = steel.layout(p, opts)
+                elif name in targets:
                     new[name] = choose(p, beam_options(c, p, cols, beam_extra), cols, new)
                 elif increment and any(q["name"] in targets for q in cols):
                     # Preserve the neighbour's layout unless its end faces moved.
@@ -209,7 +218,44 @@ def trial(model, cages, targets, increment, strengthen, beam_extra, updated=None
                 new[name] = steel.layout(p, dict(c["options"], tighten=1))
     if sum(count(c) for c in new.values()) > 30000:
         raise ValueError("Más de 30 000 barras")
-    return updated, new, checks.audit(updated, new)
+    report = checks.audit(updated, new)
+    # A stronger column can increase its own capacity shear. Try the largest
+    # available spacing compatible with the recalculated demand, then audit
+    # the complete frame again (including crossties and splice zones).
+    shear = {}
+    for row in report["rows"]:
+        host = row["host"]
+        if host in targets and "V columna" in row["item"] and row.get("usage", 0) > 1:
+            shear[host] = max(shear.get(host, 1), row["usage"])
+    if shear:
+        tighter = dict(new)
+        for p in parts:
+            name = p["name"]
+            if name not in shear:
+                continue
+            o = new[name]["options"]
+            limit = max(o["pitch"], o["start_pitch"], o["end_pitch"]) / shear[name]
+            for pitch in (100, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50):
+                if pitch > limit:
+                    continue
+                try:
+                    tighter[name] = steel.layout(
+                        p,
+                        dict(
+                            o,
+                            pitch=min(pitch, o["pitch"]),
+                            start_pitch=min(pitch, o["start_pitch"]),
+                            end_pitch=min(pitch, o["end_pitch"]),
+                        ),
+                    )
+                    break
+                except ValueError:
+                    continue
+        if tighter != new and sum(count(c) for c in tighter.values()) <= 30000:
+            alternative = checks.audit(updated, tighter)
+            if improves(report, alternative):
+                new, report = tighter, alternative
+    return updated, new, report
 
 
 def failures(report):
@@ -222,89 +268,295 @@ def coverage(report):
     )
 
 
-def improves(before, report):
-    """A missing check or a lost interaction root cannot count as a design improvement."""
-    start = before["summary"]
-    result = report["summary"]
-    if (
-        result["unstable"]
-        or result["biaxialEnds"] < start["biaxialEnds"]
-        or result["jointCases"] < start["jointCases"]
-    ):
-        return False
-    if result["biaxialOutside"] > start["biaxialOutside"] and not start["unstable"]:
-        return False
-    if result["capacityPending"] > start["capacityPending"] or result["pending"] > start["pending"]:
-        return False
+def excess(report):
+    return sum(max(0, row.get("usage", 1) - 1) for row in report["rows"] if row["state"] == "FUERA")
+
+
+def rejection(before, report):
+    """Require monotone progress without trading a check for a missing result."""
+    start, result = before["summary"], report["summary"]
+    if result["unstable"]:
+        return "P-Delta fuera del método simplificado"
+    if result["biaxialEnds"] < start["biaxialEnds"] or result["jointCases"] < start["jointCases"]:
+        return "se perderían extremos o casos de nudo"
     if any(e["ratio"] is None for e in report["biaxial"]):
-        return False
-    if coverage(before) - coverage(report):
-        return False
-    if failures(report) - failures(before) or result["outside"] >= start["outside"]:
-        return False
-    return (result["maxBiaxial"] or 0) <= max(1.0, start["maxBiaxial"] or 0) + 1e-6
+        return "sin solución de interacción o estabilidad local"
+    if result["capacityPending"] > start["capacityPending"] or result["pending"] > start["pending"]:
+        return "aumentarían los controles sin verificar"
+    lost = coverage(before) - coverage(report)
+    added = failures(report) - failures(before)
+    if lost or added:
+        host, item = next(iter(lost or added))
+        return ("se perdería " if lost else "fallaría ") + item + " en " + host
+    if result["biaxialOutside"] > start["biaxialOutside"] or (
+        (result["maxBiaxial"] or 0) > max(1, start["maxBiaxial"] or 0) + 1e-6
+    ):
+        return "empeoraría la flexocompresión biaxial"
+    if result["outside"] < start["outside"]:
+        return ""
+    if result["outside"] == start["outside"] and excess(report) < excess(before) - 1e-4:
+        return ""
+    return "sin reducción de incumplimientos ni de la suma de excesos"
 
 
-def size(model, cages, step=50, max_growth=300, selection=None):
-    if not model.get("result", {}).get("seismic"):
-        raise ValueError("Calcula el pórtico con sismo en ambos ejes antes de redimensionar")
-    if any(p["name"] not in cages for p in model["parts"] if p["kind"] in (geo.BEAM, geo.COLUMN)):
-        raise ValueError("Completa primero el armado de vigas y columnas del pórtico")
-    if not 10 <= step <= 100 or not 0 <= max_growth <= 500:
+def improves(before, report):
+    return not rejection(before, report)
+
+
+def problems(model, report):
+    """One storey check can implicate several physical columns."""
+    issues = {}
+    for row in report["rows"]:
+        if row["state"] != "FUERA" and row["item"] != "Sin armado":
+            continue
+        names = {row["host"]}
+        if "storeyZ" in row:
+            names = {
+                b["name"]
+                for b in model["bars"]
+                if b["axis"] == 2 and b["start"][2] < row["storeyZ"] <= b["end"][2]
+            } or names
+        for name in names:
+            issues.setdefault(name, []).append({k: row[k] for k in ("item", "detail", "source")})
+    return issues
+
+
+def guidance(item):
+    for keywords, text in (
+        (("P-Delta", "deriva"), "Revisar rigidez lateral, apoyos y cargas del piso."),
+        (("biaxial", "M columna"), "Revisar sección, acero longitudinal y demanda por capacidad."),
+        (("jerarquía",), "Aumentar resistencia de columnas o revisar las vigas concurrentes."),
+        (
+            ("cortante", "V columna", "V viga"),
+            "Verificar sección efectiva, confinamiento y paso de estribos.",
+        ),
+        (
+            ("anclaje", "traslape", "empalme", "ldh", "ubicación"),
+            "Revisar longitud disponible, diámetros y zonas de empalme.",
+        ),
+        (("Sin armado",), "Modelar el armado del anfitrión."),
+    ):
+        if any(k.lower() in item.lower() for k in keywords):
+            return text
+    return "Revisar manualmente el detalle y el límite indicado."
+
+
+def groups(targets, issues, report, allowed, neighbours):
+    yield targets, False
+    # Work in the axes of the deficient joints, not on all beams in a storey.
+    if neighbours:
+        beams = set()
+        hierarchy = set()
+        critical = {
+            (e["host"], "Y" if abs(e["designX"]) > abs(e["designY"]) else "X")
+            for e in report["biaxial"]
+            if e["ratio"] is not None and e["ratio"] > 1
+        }
+        for j in report["joints"]:
+            host = j["host"]
+            if host in targets and (
+                (host, j["axis"]) in critical
+                or any(
+                    " " + j["axis"] in r["item"] and ("jerarquía" in r["item"] or "M columna" in r["item"])
+                    for r in issues[host]
+                )
+            ):
+                beams.update(j["beams"])
+                if any("jerarquía" in r["item"] for r in issues[host]):
+                    hierarchy.add(host)
+        if beams & allowed:
+            if hierarchy:
+                yield (beams & allowed) | hierarchy, True
+            yield beams & allowed, True
+    families = {}
+    for n in sorted(targets):
+        kinds = tuple(sorted({r["item"].split(" · ")[-1].split()[0] for r in issues[n]}))
+        families.setdefault(kinds, set()).add(n)
+    for subset in families.values():
+        if subset != targets:
+            yield subset, False
+        # When a group fails, try each member on its own. Do not perform
+        # an unbounded combinatorial search on large repetitive floors.
+        if 1 < len(subset) <= 4:
+            for name in sorted(subset):
+                yield {name}, False
+
+
+def alternatives(subsets, cages, fixed, spent, step, max_growth):
+    """Steel first, then progressively larger shapes within the original budget."""
+    seen = set()
+    for subset, width_only in subsets:
+        flexible = {
+            n for n in subset if n not in fixed and cages[n]["kind"] in ("Viga", "Nervio", "Columna")
+        }
+        for growth in range(step if width_only else 0, max_growth + 1, step):
+            names = {n for n in flexible if spent[n] + growth <= max_growth} if growth else subset
+            if not names or (width_only and names != subset):
+                break
+            key = frozenset(names), width_only, growth
+            if key in seen:
+                continue
+            seen.add(key)
+            label = "Sección" if growth else "Acero"
+            if width_only:
+                combined = any(cages[n]["kind"] == "Columna" for n in names)
+                label = "Columna y ancho de viga" if combined else "Ancho de viga"
+            if growth:
+                label += f" +{growth} mm"
+            yield names, width_only, growth, label
+
+
+def solve_candidate(current, names, growth, width_only, fixed):
+    if not growth:
+        return current
+    data = geometry(current, names, growth, width_only)
+    for a, b in zip(current["input"]["parts"], data["parts"]):
+        if a != b and a["name"] in fixed:
+            raise ValueError(f"{a['name']} · {fixed[a['name']]}")
+    return solve(data, current["format"])
+
+
+def search(
+    model,
+    cages,
+    step=50,
+    max_growth=300,
+    selection=None,
+    rounds=8,
+    neighbours=True,
+    locked=None,
+    fixed=None,
+    interactive=False,
+):
+    """Yield progress between trials. Each accepted state becomes the next starting point."""
+    if not 10 <= step <= 100 or not 0 <= max_growth <= 500 or not 1 <= rounds <= 20:
         raise ValueError("Intervalo de redimensionamiento no válido")
     if max_growth // step > 10:
         raise ValueError("Usa hasta diez incrementos por búsqueda")
-    before = checks.audit(model, cages)
-    if before["summary"]["unstable"]:
-        raise ValueError(
-            "P-Delta fuera del método simplificado. Revisa la rigidez y los cortantes antes de dimensionar."
-        )
-    bad = failures(before)
-    targets = {name for name, item in bad}
-    if any(t["drift"] and t["drift"] > 0.02 for t in before["stability"]):
-        targets.update(c["name"] for c in cages.values() if c["kind"] == "Columna")
-    if selection is not None:
-        targets.intersection_update(selection)
-    if not targets:
-        raise ValueError("Sin controles fuera de límite en los anfitriones elegidos")
-    best = None
+    if selection is not None and not selection:
+        raise ValueError("Selecciona al menos un anfitrión")
+    locked = locked or {}
+    fixed = {**(fixed or {}), **locked}
+    allowed = (set(cages) if selection is None else set(cages) & selection) - locked.keys()
+    current, steel_now = model, cages
+    report = checks.audit(model, cages)
+    before = report["summary"]
+    stop = ""
+    if not model.get("result", {}).get("seismic"):
+        stop = "Calcula el pórtico con sismo en ambos ejes antes de redimensionar."
+    elif any(p["name"] not in cages for p in model["parts"] if p["kind"] in (geo.BEAM, geo.COLUMN)):
+        stop = "Completa primero el armado de vigas y columnas del pórtico."
+    elif before["unstable"]:
+        stop = "P-Delta fuera del método simplificado. Revisa rigidez y cortantes."
+    if stop and not interactive:
+        raise ValueError(stop)
+    history = []
     attempts = 0
-    error = ""
-    for growth in range(0, max_growth + 1, step):
-        try:
-            # The elastic solver uses gross sections with specified cracking
-            # factors. Reuse a single solve across steel variants of each shape.
-            updated = solve(geometry(model, targets, growth), model["format"]) if growth else model
-        except (ValueError, np.linalg.LinAlgError) as exc:
-            error = str(exc)
-            continue
-        for gain, extra in ((1.0, 0), (1.5, 1), (2.8, 2)):
-            attempts += 1
-            try:
-                updated, new, report = trial(model, cages, targets, growth, gain, extra, updated)
-            except ValueError as exc:
-                error = str(exc)
-                continue
-            result = report["summary"]
-            if not improves(before, report):
-                continue
-            rank = (result["outside"], result["maxBiaxial"] or 0, growth)
-            if best is None or rank < best[0]:
-                best = rank, updated, new, report
-            if not result["outside"]:
-                break
-        if best and not best[0][0]:
+    spent = Counter()
+    reasons = {}
+    while not stop and report["summary"]["outside"]:
+        issues = problems(current, report)
+        targets = set(issues) & allowed
+        if not targets:
+            stop = "Sin piezas corregibles dentro del alcance."
             break
-    if not best:
-        raise ValueError("Sin mejora admisible con estos límites. Revisa el detalle. " + error)
-    _, updated, new, report = best
+        if len(history) >= rounds:
+            stop = "Se alcanzó el máximo de iteraciones."
+            break
+        reasons = {}
+        best = None
+        subsets = groups(targets, issues, report, allowed, neighbours)
+        for names, width_only, growth, label in alternatives(
+            subsets, steel_now, fixed, spent, step, max_growth
+        ):
+            shapes = None
+            for gain, extra in [(1, 0)] if width_only else [(1, 0), (1.5, 1), (2.8, 2)]:
+                attempts += 1
+                yield len(history) + 1, attempts, label
+                try:
+                    if shapes is None:
+                        shapes = solve_candidate(current, names, growth, width_only, fixed)
+                    updated, new, result = trial(
+                        current, steel_now, names, growth, gain, extra, shapes, width_only
+                    )
+                    why = rejection(report, result)
+                except (ValueError, np.linalg.LinAlgError) as exc:
+                    why = str(exc) or "geometría inviable"
+                if why:
+                    for n in names & targets or targets:
+                        if n not in reasons or not why.startswith("sin reducción"):
+                            reasons[n] = f"{label} · {why}"
+                    if shapes is None:
+                        break
+                    continue
+                s = result["summary"]
+                score = s["outside"], s["maxBiaxial"] or 0, excess(result), growth
+                if best is None or score < best[0]:
+                    best = score, updated, new, result, names, growth, label
+                if not s["outside"]:
+                    break
+            if best:
+                break
+        if not best:
+            stop = "Sin mejora admisible con los límites y alternativas probados."
+            break
+        _, current, new, report, names, growth, label = best
+        spent.update({n: growth for n in names})
+        stats = report["summary"]
+        history.append(
+            dict(
+                action=label,
+                hosts=sorted(n for n in new if new[n] != steel_now[n]),
+                outside=stats["outside"],
+                pending=stats["pending"],
+                maxBiaxial=stats["maxBiaxial"],
+            )
+        )
+        steel_now = new
+        reasons = {}
+    remaining = problems(current, report)
+    if not stop:
+        stop = "Sin controles fuera de límite en el alcance calculado."
+    unresolved = []
+    for n, rows in sorted(remaining.items()):
+        if n not in cages:
+            reason = "Sin armado para evaluar."
+        elif selection is not None and n not in selection:
+            reason = "Fuera de la selección."
+        elif n in locked:
+            reason = locked[n]
+        else:
+            reason = "Alternativa descartada · " + reasons[n] if n in reasons else stop
+            if n in fixed:
+                reason += " · " + fixed[n]
+            elif not max_growth:
+                reason += " · Solo acero."
+            elif spent[n] + step > max_growth:
+                reason += f" · Sin margen para otro paso de {step} mm."
+        unresolved.append(dict(host=n, reason=reason, checks=rows))
     return (
-        updated,
-        new,
+        current,
+        steel_now,
         dict(
-            before=before["summary"],
+            before=before,
             after=report["summary"],
             attempts=attempts,
-            changed=sorted(k for k in new if new[k] != cages[k]),
+            history=history,
+            stop=stop,
+            unresolved=unresolved,
+            limits=dict(step=step, growth=max_growth, rounds=rounds, neighbours=neighbours),
+            changed=sorted(n for n in steel_now if steel_now[n] != cages[n]),
         ),
     )
+
+
+def finish(iterator):
+    while True:
+        try:
+            next(iterator)
+        except StopIteration as done:
+            return done.value
+
+
+def size(*args, **kwargs):
+    return finish(search(*args, **kwargs))

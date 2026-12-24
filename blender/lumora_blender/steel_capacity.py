@@ -286,7 +286,7 @@ def check_joints(parts, beams, cols, strengths, faces, axes, combos, reports):
     for n, connections in beams.items():
         if not cols[n]:
             for b, _ in connections:
-                if b["name"] in cages:
+                if b["name"] in strengths:
                     reports[b["name"]].pending(
                         f"N{n + 1} · nudo", JOINT, "Sin columna. Revisar la transferencia entre vigas."
                     )
@@ -354,6 +354,7 @@ def check_joints(parts, beams, cols, strengths, faces, axes, combos, reports):
                     "ACI 18.7.3",
                     mc >= 1.2 * mb,
                     f"Suma Mnc {mc:.2f} / Mnb {mb:.2f} kN m = {mc / mb:.3f}, mín. 1.20 ({key}).",
+                    usage=1.2 * mb / mc if mc > 0 else None,
                 )
                 # Conservative bound on horizontal equilibrium |sum(Tpr) - Vcol|:
                 # also report subtraction, but never rely on a favourable shear sign.
@@ -372,6 +373,7 @@ def check_joints(parts, beams, cols, strengths, faces, axes, combos, reports):
                     JOINT,
                     demand <= resistance,
                     f"Aj {area:.0f} mm², {count} caras, factor {gamma:.2f}. Vj {equilibrium:.2f}. Cota {tension:.2f} + {vcol:.2f} ({vc_key}) = {demand:.2f} / {resistance:.2f} kN.",
+                    usage=demand / resistance if resistance > 0 else None,
                 )
                 required = sum(
                     max(
@@ -479,6 +481,7 @@ def check_columns(model, cages, axes, factors, combos, site, reports, sections):
                     MOMENT,
                     ratio <= 1,
                     f"Fo {fo:.3f}, wf {ampl:.3f}, SCP {scp:.2f}. M {design:.2f} / {s['table'][case][2]:.2f} kN m ({case}, Pu {s['loads'][case]:.1f} kN).",
+                    usage=ratio,
                 )
             shear = max(abs(s["f"][v, 5 + k]) for s in ends)
             foot = bases[tuple(b["start"][:2])]
@@ -497,6 +500,7 @@ def check_columns(model, cages, axes, factors, combos, site, reports, sections):
                 COLUMN,
                 design <= limit,
                 f"Hc {ends[0]['length']:.3f} m. Vu {vu:.2f}, NEC {nec:.2f}, ACI {aci:.2f}. Exige {design:.2f} / resiste {limit:.2f} kN.",
+                usage=design / limit if limit > 0 else None,
             )
 
 
@@ -547,6 +551,7 @@ def biaxial_checks(model, cages, sections, combos, reports):
                     steel_biaxial.REF,
                     critical["ratio"] <= 1,
                     f"{critical['case']} · Pu {critical['Pu']:.1f} kN. Mx {critical['designX']:.2f}, My {critical['designY']:.2f} kN m. Uso {critical['ratio']:.4f} / 1. Factores locales X {critical['deltaX']:.3f}, Y {critical['deltaY']:.3f}.",
+                    usage=critical["ratio"],
                 )
             results.append(record)
     return results

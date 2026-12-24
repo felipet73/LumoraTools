@@ -217,6 +217,7 @@ def invalidate(scene, graph):
         for u in graph.updates
     ):
         CACHE.pop("valid", None)
+        CACHE.pop("steel_source", None)
 
 
 def save(ctx, model):
@@ -359,6 +360,9 @@ def overlay_geometry(m, scale, view="NONE", gain=1):
 def draw_overlay():
     ctx = bpy.context
     opts = ctx.scene.lumora_frame
+    from . import resize_panel
+
+    resize_panel.draw_overlay(ctx)
     if not opts.overlay or ctx.mode != "OBJECT":
         return
     if not CACHE.get("valid") or CACHE.get("raw") != ctx.scene.get(KEY):

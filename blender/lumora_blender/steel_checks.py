@@ -49,8 +49,10 @@ class Review:
     def add(self, item, source, state, detail):
         self.rows.append(dict(host=self.name, item=item, source=source, state=state, detail=detail))
 
-    def check(self, item, ref, ok, detail):
+    def check(self, item, ref, ok, detail, usage=None):
         self.add(item, ref, "OK" if ok else "FUERA", detail)
+        if not ok and usage is not None:
+            self.rows[-1]["usage"] = float(usage)
 
     def pending(self, item, ref, detail):
         self.add(item, ref, "REVISAR", detail)
@@ -58,7 +60,11 @@ class Review:
     def bound(self, item, ref, value, limit, unit="mm", minimum=False):
         ok = value >= limit - 1e-6 if minimum else value <= limit + 1e-6
         self.check(
-            item, ref, ok, f"{value:.2f} {unit}  /  {'mín.' if minimum else 'máx.'} {limit:.2f} {unit}"
+            item,
+            ref,
+            ok,
+            f"{value:.2f} {unit}  /  {'mín.' if minimum else 'máx.'} {limit:.2f} {unit}",
+            (limit / value if value > 0 else None) if minimum else (value / limit if limit > 0 else None),
         )
 
 
@@ -612,6 +618,8 @@ def audit(model, cages):
             )
             if level["drift"] is not None:
                 r.bound(title + " · deriva", "NEC-DS 6.3.9", level["drift"] * 100, 2, "%")
+        for row in r.rows:
+            row["storeyZ"] = z
         capacity.extend(r.rows)
     for row in capacity:
         row["category"] = "capacity"
@@ -638,7 +646,7 @@ def audit(model, cages):
         pending=sum(i["state"] == "REVISAR" for i in rows),
         total=len(rows),
     )
-    return dict(
+    report = dict(
         schema="lumora-acero/1",
         basis=BASIS,
         limits=LIMITS,
@@ -648,3 +656,15 @@ def audit(model, cages):
         biaxial=biaxial,
         stability=stability,
     )
+    trace = model.get("resize")
+    if trace and trace["source"] == fingerprint(model, cages) and trace["after"] == summary:
+        report["resize"] = trace
+    return report
+
+
+def fingerprint(model, cages):
+    from . import frame_exchange
+    from .frame_geometry import identity
+
+    options = {k: v["options"] for k, v in cages.items()}
+    return identity(frame_exchange.revision(model), frame_exchange.encode(options))

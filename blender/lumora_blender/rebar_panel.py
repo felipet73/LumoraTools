@@ -77,6 +77,16 @@ class SteelOptions(bpy.types.PropertyGroup):
     expand_resize: bpy.props.BoolProperty()
     increment: IntProperty(name="Incremento", min=10, max=100, default=50)
     growth: IntProperty(name="Aumento máximo", min=0, max=500, default=150)
+    rounds: IntProperty(name="Máx. iteraciones", min=1, max=20, default=8)
+    neighbours: bpy.props.BoolProperty(
+        name="Probar ancho de vigas del nudo",
+        default=True,
+        description="Incluye vigas del eje crítico dentro de la selección y del aumento máximo",
+    )
+    show_history: bpy.props.BoolProperty()
+    highlight: bpy.props.BoolProperty(name="Resaltar piezas pendientes", default=True)
+    issue_index: IntProperty(name="Pieza pendiente", min=1, default=1, options={"SKIP_SAVE"})
+    check_index: IntProperty(name="Control", min=1, default=1, options={"SKIP_SAVE"})
     selected_only: bpy.props.BoolProperty(
         name="Solo fallos de la selección",
         description="También ajusta caras de vigas contiguas al ensanchar columnas",

@@ -508,6 +508,44 @@ def review_pdf(model, report, meta):
         "A",
     )
     interaction_sheets(pages, meta, keys, report["biaxial"])
+    if "resize" in report:
+        trace = report["resize"]
+        limits = trace["limits"]
+        steps = [dict(action="Inicial", hosts=[], **trace["before"]), *trace["history"]]
+        table(
+            pages,
+            meta,
+            "Acero    /    Redimensionamiento iterativo",
+            ["PASO", "ACCIÓN", "PIEZAS", "FUERA", "REVISAR", "USO BIAXIAL MÁX."],
+            [24, 90, 30, 34, 34, 65],
+            [
+                [
+                    i,
+                    v["action"],
+                    len(v["hosts"]),
+                    v["outside"],
+                    v["pending"],
+                    f"{v['maxBiaxial']:.2%}" if v["maxBiaxial"] is not None else "-",
+                ]
+                for i, v in enumerate(steps)
+            ],
+            f"{trace['attempts']} alternativas. Paso {limits['step']} mm, máximo acumulado {limits['growth']} mm por pieza. {trace['stop']}",
+            "A",
+        )
+        rows = []
+        for entry in trace["unresolved"]:
+            for i, line in enumerate(textwrap.wrap(entry["reason"], 95)):
+                rows.append([keys[entry["host"]] if not i else "", entry["host"] if not i else "", line])
+        table(
+            pages,
+            meta,
+            "Acero    /    Piezas por resolver",
+            ["MARCA", "ANFITRIÓN", "MOTIVO"],
+            [25, 68, 184],
+            rows,
+            "Revisar los valores fuera de límite por marca. Los problemas de piso incluyen las columnas de ese nivel.",
+            "A",
+        )
     by_host = {}
     for row in report["rows"]:
         group = by_host.setdefault(row["host"], dict(OK=0, FUERA=0, REVISAR=0))

@@ -1,4 +1,4 @@
-# Armado y expediente estructural en Blender 0.64
+# Armado y expediente estructural en Blender 0.65
 
 Este flujo prepara un borrador para revisión técnica. El profesional responsable verifica las hipótesis y la normativa aplicable al predio, completa los detalles, firma y tramita la documentación ante el GAD. El ejemplo incluye requisitos ilustrativos sin validez oficial.
 
@@ -66,11 +66,23 @@ En **Pórtico**, selecciona inercias efectivas, diafragma y acciones del proyect
 
 ### Redimensionar con revisión previa
 
-1. Completa los armados de vigas y columnas. Calcula el pórtico con sismo en ambos ejes. Guarda una copia del modelo antes de intervenir.
-2. Despliega **Acero → Redimensionar**. Para limitar la búsqueda, selecciona anfitriones o sus armaduras y marca **Solo fallos de la selección**. Indica incremento y aumento máximo en milímetros. Un máximo de cero conserva las secciones.
-3. Usa **Calcular propuesta**. Se ensayan hasta diez incrementos, además de la geometría inicial, y tres variantes de acero por tamaño. Se mantienen los ejes de las columnas y la cara superior de las vigas. Las vigas a ras se adaptan a los nuevos apoyos, incluso si quedan fuera de la selección. La búsqueda considera barras longitudinales, estribos, amarres, recubrimiento, anclajes y longitud de los traslapes físicos de columna. Con arranques o empalmes se mantiene el diámetro vertical. Para losas y zapatas solo se ajusta el paso según la demanda introducida.
-4. Revisa cada cambio, los extremos excedidos y los pendientes. La búsqueda recalcula el pórtico para cada geometría y verifica el conjunto para cada armado. Descarta cambios de conectividad o apoyos, pérdidas de cobertura en capacidad, nuevos controles fuera de límite y aumentos del número de pendientes. Prioriza reducir el total de fallos y después la utilización biaxial. Puede encontrar una mejora parcial o ninguna alternativa admisible.
-5. **Descartar** deja el modelo intacto. **Aplicar y recalcular** modifica las mallas y curvas, comprueba otra vez los datos y resultados y descarta la comparación externa anterior. Se admiten secciones de mallas locales sin vínculo activo con Bonsai, modificadores ni animación. Repite el contraste externo y verifica el detalle con el profesional responsable. Cambiar cargas, armado o geometría invalida la propuesta. La vista previa se borra al deshacer o al abrir otro archivo.
+1. Calcula el pórtico con sismo en ambos ejes. Completa los armados de vigas y columnas. Guarda una copia del modelo antes de intervenir.
+2. Abre **Acero → Redimensionar**. Para limitar la búsqueda, selecciona anfitriones o sus armaduras y marca **Solo fallos de la selección**. Las vigas contiguas a ras siguen las caras de las columnas incluso fuera de la selección. **Probar ancho de vigas del nudo** permite ensanchar también vigas del eje crítico dentro de la selección.
+3. Indica el paso de 10 a 100 mm y el aumento máximo acumulado por pieza, hasta 500 mm y hasta diez pasos. Con cero se mantiene la geometría. El límite de iteraciones aceptadas es de 1 a 20, con 8 por defecto.
+4. **Calcular propuesta** trabaja sobre una copia. La barra de estado indica la iteración y alternativa. **Esc** cancela entre intentos. En **Iteraciones aceptadas** revisa cómo cambió el número de controles fuera de límite. Compara las medidas y el despiece de cada pieza en **Cambio**.
+5. **Resaltar piezas pendientes** dibuja en rojo los anfitriones con límites excedidos o sin armado. El selector **Pieza** marca en ámbar el actual. **Seleccionar y enfocar** acerca la vista. Recorre **Control** para consultar valores, referencia normativa y acciones sugeridas. Una falla de piso identifica todas las columnas que lo cruzan. Las piezas ocultas siguen en la lista. Los materiales se conservan.
+6. **Descartar** cancela la propuesta. **Aplicar mejora parcial** requiere aceptar expresamente una propuesta con fallos pendientes. **Aplicar y recalcular** se muestra al resolver los límites calculados. Ambas acciones regeneran las mallas y curvas y comprueban otra vez los datos y resultados. Si difieren, se revierte la operación. La comparación externa anterior queda invalidada al aplicar. Repite el contraste externo y revisa los detalles con el profesional responsable.
+7. Guarda el archivo de Blender después de aplicar. **Revisar último cálculo** recupera las iteraciones y los motivos al abrirlo. Tanto el PDF de acero como `verificacion-acero.json` incorporan el historial vigente en las dos modalidades de expediente. Si cambian las cargas, geometría o armado, vuelve a calcular. Las propuestas sin aplicar se descartan al deshacer o cambiar de archivo.
+
+#### Alcance de la búsqueda
+
+Cada cambio aceptado sirve de punto de partida para el siguiente intento. Se conserva el eje de las columnas y la cara superior de las vigas. Cada geometría requiere un nuevo análisis. Las variantes de acero con la misma geometría reutilizan ese análisis elástico y vuelven a verificar todo el armado. La búsqueda considera barras longitudinales, estribos, amarres, recubrimiento, anclajes y traslapes físicos de columna. Cuando aumenta la demanda de cortante se ensaya un paso de estribos menor. Con arranques o empalmes se conserva el diámetro vertical. En losas y zapatas solo se ajusta el paso según la demanda indicada.
+
+Se prueban grupos con fallas similares y piezas individuales en grupos de hasta cuatro. Se rechazan cambios de conectividad o apoyo, pérdidas de cobertura de capacidad, nuevos incumplimientos, más pendientes o un aumento del máximo biaxial por encima del límite o del valor ya excedido. Se acepta una reducción del número de fallos. Con igual número se exige reducir en más de 0,0001 la suma de excesos relativos sobre la unidad de los controles con razón cuantificada. Conviene contrastar cada valor final con el inicial, pues un indicador agregado puede mejorar aunque otro empeore.
+
+La búsqueda termina al resolver los límites evaluados, agotar las iteraciones o quedarse sin alternativas admisibles. El método es heurístico. Una alternativa descartada explica un bloqueo concreto dentro del catálogo probado. Aún pueden existir soluciones que requieran otros diámetros, disposiciones o un cambio del sistema estructural. El método simplificado se detiene si la estabilidad queda fuera de su dominio. Los vínculos IFC, modificadores y animaciones impiden deformar las mallas afectadas. Los elementos compartidos entre escenas requieren intervención manual.
+
+**Fuera de límite** cuenta controles y **Piezas por resolver** cuenta anfitriones. **Por revisar** identifica verificaciones pendientes de datos o criterio profesional. Cero incumplimientos calculados no acredita cumplimiento integral de NEC ni ACI.
 
 ### Losas y cimentaciones
 

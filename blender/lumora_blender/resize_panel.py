@@ -5,23 +5,23 @@ import json
 import bpy
 import numpy as np
 
-from . import bim, frame_exchange, frame_panel, steel_checks, steel_resize
-from .frame_geometry import identity
+from . import bim, frame_panel, steel_checks, steel_resize
+from .steel_checks import fingerprint
 
 
 # Only one outstanding preview. Keep Blender objects and computed matrices
 # out of both the .blend and the preview, including across undo/file changes.
 PLAN = {}
+LAST = {}
+BATCHES = {}
+ERRORS = (ValueError, KeyError, RuntimeError, TypeError, np.linalg.LinAlgError)
 
 
 @bpy.app.handlers.persistent
 def clear(*_):
     PLAN.clear()
-
-
-def fingerprint(model, cages):
-    options = {k: v["options"] for k, v in cages.items()}
-    return identity(frame_exchange.revision(model), frame_exchange.encode(options))
+    LAST.clear()
+    BATCHES.clear()
 
 
 def describe(c):
@@ -52,7 +52,19 @@ def prepare(ctx, model, cages):
 
     opts = ctx.scene.lumora_steel
     selection = {h.name for obj in ctx.selected_objects if (h := host(obj))} if opts.selected_only else None
-    updated, new, stats = steel_resize.size(model, cages, opts.increment, opts.growth, selection)
+    locked, fixed = restrictions(ctx.scene, cages)
+    updated, new, stats = yield from steel_resize.search(
+        model,
+        cages,
+        opts.increment,
+        opts.growth,
+        selection,
+        opts.rounds,
+        opts.neighbours,
+        locked,
+        fixed,
+        interactive=True,
+    )
     names = stats["changed"]
     return dict(
         scene=ctx.scene.as_pointer(),
@@ -80,9 +92,35 @@ def reshape(obj, basis, scale, part):
     obj.data.update()
 
 
+def restrictions(scene, names):
+    from . import rebar_panel
+    from .scene import _bonsai_file
+
+    locked = {}
+    fixed = {}
+    tool, _ = _bonsai_file()
+    for name in names:
+        obj = scene.objects[name]
+        if any(
+            x.library or x.override_library or len(x.users_scene) != 1 or not x.users_collection
+            for x in [obj, *rebar_panel.children(obj)]
+        ):
+            locked[name] = fixed[name] = "Pieza o acero vinculado o compartido entre escenas."
+        elif (
+            obj.data.library
+            or obj.data.shape_keys
+            or obj.modifiers
+            or obj.animation_data
+            or obj.data.animation_data
+        ):
+            fixed[name] = "Sección fija por malla vinculada, animación o modificadores."
+        elif obj.get("ifc_definition_id") or bim.linked_entity(obj, tool):
+            fixed[name] = "Sección fija por vínculo IFC."
+    return locked, fixed
+
+
 def apply(ctx, model, cages, plan):
     from . import rebar_panel as steel_ui
-    from .scene import _bonsai_file
 
     scene = ctx.scene
     if plan.get("scene") != scene.as_pointer() or plan["source"] != fingerprint(model, cages):
@@ -94,27 +132,14 @@ def apply(ctx, model, cages, plan):
         raise ValueError("Hay cambios geométricos fuera de la propuesta")
     originals = {}
     old = []
-    tool, _ = _bonsai_file()
+    if not plan["changed"]:
+        raise ValueError("No hay cambios que aplicar")
+    locked, fixed = restrictions(scene, plan["changed"])
     for name in plan["changed"]:
+        if name in locked or name in shapes and name in fixed:
+            raise ValueError(f"{name} · {fixed[name]}")
         obj = scene.objects[name]
         items = steel_ui.children(obj)
-        if any(
-            x.library or x.override_library or len(x.users_scene) != 1 or not x.users_collection
-            for x in [obj, *items]
-        ):
-            raise ValueError("Usa piezas locales de una sola escena · " + name)
-        if name in shapes and (
-            obj.data.library
-            or obj.data.shape_keys
-            or obj.modifiers
-            or obj.animation_data
-            or obj.data.animation_data
-            or obj.get("ifc_definition_id")
-            or bim.linked_entity(obj, tool)
-        ):
-            raise ValueError(
-                "La sección requiere una malla local editable sin vínculo IFC ni modificadores · " + name
-            )
         old.extend(items)
         originals[obj] = (obj.data, obj[steel_ui.KEY])
     raw = scene[frame_panel.KEY]
@@ -147,6 +172,9 @@ def apply(ctx, model, cages, plan):
             for key, value in summary.items()
         ):
             raise ValueError("El recálculo no coincide con la propuesta")
+        trace = {k: plan[k] for k in ("before", "history", "stop", "limits", "attempts", "unresolved")}
+        trace["after"] = summary
+        solved["resize"] = dict(trace, source=fingerprint(solved, rebuilt))
         frame_panel.save(ctx, solved)
     except Exception:
         steel_ui.remove(made)
@@ -170,41 +198,244 @@ def apply(ctx, model, cages, plan):
             bpy.data.meshes.remove(mesh)
     ctx.view_layer.update()
 
+    return solved["resize"]
+
+
+def active(ctx):
+    state = PLAN or LAST
+    if state.get("scene") == ctx.scene.as_pointer():
+        return state
+
+
+def review(ctx, record, preview=False):
+    clear()
+    target = PLAN if preview else LAST
+    target.update(record, scene=ctx.scene.as_pointer())
+    opts = ctx.scene.lumora_steel
+    opts.change_index = opts.issue_index = opts.check_index = 1
+    redraw(ctx)
+
+
+def redraw(ctx):
+    if ctx.screen:
+        for area in ctx.screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+
+
+def current_review(ctx, record):
+    from .rebar_panel import collect
+
+    try:
+        model = frame_panel.state(ctx)
+        if not model:
+            return False
+        if "steel_source" not in frame_panel.CACHE:
+            frame_panel.CACHE["steel_source"] = fingerprint(model, collect(ctx.scene, model))
+        return frame_panel.CACHE["steel_source"] == record["source"]
+    except ERRORS:
+        return False
+
+
+def draw_overlay(ctx):
+    # Draw translucent boxes on the physical hosts. Never recolor materials or
+    # change visibility, object display mode, selection or saved viewport styles.
+    record = active(ctx)
+    if not record or not record["unresolved"] or ctx.mode != "OBJECT":
+        return
+    opts = ctx.scene.lumora_steel
+    if not opts.highlight or not current_review(ctx, record):
+        return
+    from mathutils import Vector
+    from gpu_extras.batch import batch_for_shader
+    import gpu
+
+    rows = record["unresolved"]
+    current = rows[min(len(rows), opts.issue_index) - 1]["host"]
+    visible = tuple(
+        r["host"]
+        for r in rows
+        if (obj := ctx.view_layer.objects.get(r["host"])) and obj.visible_get(viewport=ctx.space_data)
+    )
+    key = (visible, current, ctx.window.as_pointer())
+    if BATCHES.get("key") != key:
+        shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        batches = []
+        for selected, rgb in ((False, (1, 0.035, 0.025)), (True, (1, 0.6, 0.025))):
+            faces, edges = [], []
+            for name in visible:
+                if (name == current) != selected:
+                    continue
+                obj = ctx.view_layer.objects[name]
+                corners = [obj.matrix_world @ Vector(p) for p in obj.bound_box]
+                for a, b, c, d in (
+                    (0, 1, 2, 3),
+                    (4, 7, 6, 5),
+                    (0, 4, 5, 1),
+                    (1, 5, 6, 2),
+                    (2, 6, 7, 3),
+                    (3, 7, 4, 0),
+                ):
+                    faces.extend(corners[i] for i in (a, b, c, a, c, d))
+                for i in range(4):
+                    j = (i + 1) % 4
+                    edges.extend(corners[k] for k in (i, j, i + 4, j + 4, i, i + 4))
+            if faces:
+                for kind, coords, alpha in (("TRIS", faces, 0.24), ("LINES", edges, 1)):
+                    batches.append((batch_for_shader(shader, kind, {"pos": coords}), (*rgb, alpha)))
+        BATCHES.update(key=key, shader=shader, batches=batches)
+    depth, mask, blend = gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get()
+    try:
+        gpu.state.depth_test_set("NONE")
+        gpu.state.depth_mask_set(False)
+        gpu.state.blend_set("ALPHA")
+        shader = BATCHES["shader"]
+        shader.bind()
+        for batch, color in BATCHES["batches"]:
+            shader.uniform_float("color", color)
+            batch.draw(shader)
+    finally:
+        gpu.state.blend_set(blend)
+        gpu.state.depth_test_set(depth)
+        gpu.state.depth_mask_set(mask)
+
+
+def focus(ctx, record):
+    opts = ctx.scene.lumora_steel
+    rows = record["unresolved"]
+    name = rows[min(opts.issue_index, len(rows)) - 1]["host"]
+    obj = ctx.view_layer.objects.get(name)
+    if not obj or not obj.visible_get() or obj.hide_select:
+        raise ValueError(f"{name} está oculto o bloqueado para selección.")
+    for previous in ctx.selected_objects:
+        previous.select_set(False)
+    obj.select_set(True)
+    ctx.view_layer.objects.active = obj
+    if ctx.area and ctx.area.type == "VIEW_3D":
+        region = next(r for r in ctx.area.regions if r.type == "WINDOW")
+        with ctx.temp_override(region=region):
+            bpy.ops.view3d.view_selected(use_all_regions=False)
+
 
 class LUMORA_OT_steel_resize(bpy.types.Operator):
     bl_idname = "lumora.steel_resize"
     bl_label = "Redimensionar pórtico"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
-        items=[(v, v, "") for v in ("PREVIEW", "APPLY", "CANCEL")], options={"SKIP_SAVE"}
+        items=[(v, v, "") for v in ("PREVIEW", "APPLY", "CANCEL", "REVIEW", "FOCUS")], options={"SKIP_SAVE"}
     )
+
+    def start(self, ctx):
+        from .rebar_panel import collect
+
+        clear()
+        model = frame_panel.solved(ctx)
+        return prepare(ctx, model, collect(ctx.scene, model))
+
+    def invoke(self, ctx, event):
+        if self.action != "PREVIEW" or bpy.app.background:
+            return self.execute(ctx)
+        try:
+            self.search = self.start(ctx)
+        except ERRORS as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        self.timer = ctx.window_manager.event_timer_add(0.04, window=ctx.window)
+        ctx.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def cancel(self, ctx):
+        ctx.window_manager.event_timer_remove(self.timer)
+        ctx.workspace.status_text_set(None)
+        self.search.close()
+        redraw(ctx)
+
+    def modal(self, ctx, event):
+        if event.type == "ESC":
+            self.cancel(ctx)
+            return {"CANCELLED"}
+        if event.type == "TIMER":
+            try:
+                iteration, attempt, label = next(self.search)
+                ctx.workspace.status_text_set(
+                    f"Iteración {iteration} · Alternativa {attempt} · {label} · Esc para cancelar"
+                )
+            except StopIteration as done:
+                self.cancel(ctx)
+                review(ctx, done.value, True)
+                return {"FINISHED"}
+            except ERRORS as exc:
+                self.cancel(ctx)
+                self.report({"WARNING"}, str(exc))
+                return {"CANCELLED"}
+        return {"RUNNING_MODAL"}
 
     def execute(self, ctx):
         from .rebar_panel import collect
 
         if self.action == "CANCEL":
             clear()
+            redraw(ctx)
             return {"FINISHED"}
         try:
+            if self.action == "PREVIEW":
+                review(ctx, steel_resize.finish(self.start(ctx)), True)
+                return {"FINISHED"}
             model = frame_panel.solved(ctx)
             cages = collect(ctx.scene, model)
-            if self.action == "PREVIEW":
-                clear()
-                PLAN.update(prepare(ctx, model, cages))
-                ctx.scene.lumora_steel.change_index = 1
-                self.report({"INFO"}, "Revisa los cambios y controles pendientes en Acero")
+            if self.action == "REVIEW":
+                trace = steel_checks.audit(model, cages).get("resize")
+                if not trace:
+                    raise ValueError("Sin historial vigente. Calcula otra propuesta.")
+                review(ctx, trace)
+            elif self.action == "FOCUS":
+                state = active(ctx)
+                if not state or state["source"] != fingerprint(model, cages) or not state["unresolved"]:
+                    raise ValueError("Repite el cálculo para localizar la pieza.")
+                focus(ctx, state)
             else:
-                apply(ctx, model, cages, PLAN)
-                self.report({"INFO"}, f"Pórtico recalculado · {PLAN['after']['outside']} fuera de límite")
-                clear()
+                trace = apply(ctx, model, cages, PLAN)
+                review(ctx, trace)
+                self.report({"INFO"}, f"Pórtico recalculado · {trace['after']['outside']} fuera de límite")
             return {"FINISHED"}
-        except (ValueError, KeyError, RuntimeError, TypeError, np.linalg.LinAlgError) as exc:
-            clear()
+        except ERRORS as exc:
+            if self.action != "FOCUS":
+                clear()
             self.report({"WARNING"}, str(exc))
             return {"CANCELLED"}
 
 
+def draw_pending(box, opts, rows):
+    from .structural_panel import _line
+
+    if not rows:
+        return
+    panel = box.box()
+    header = panel.row()
+    header.alert = True
+    header.label(text=f"Piezas por resolver · {len(rows)}", icon="ERROR")
+    panel.prop(opts, "highlight")
+    if opts.highlight:
+        _line(panel, "Rojo · pendientes    Ámbar · actual")
+    panel.prop(opts, "issue_index", text=f"Pieza de {len(rows)}")
+    current = rows[min(opts.issue_index, len(rows)) - 1]
+    _line(panel, current["host"])
+    panel.operator(
+        "lumora.steel_resize", text="Seleccionar y enfocar", icon="ZOOM_SELECTED"
+    ).action = "FOCUS"
+    _line(panel, current["reason"], "INFO")
+    checks = current["checks"]
+    if len(checks) > 1:
+        panel.prop(opts, "check_index", text=f"Control de {len(checks)}")
+    item = checks[min(opts.check_index, len(checks)) - 1]
+    _line(panel, item["item"] + " · " + item["source"])
+    _line(panel, item["detail"])
+    _line(panel, steel_resize.guidance(item["item"]))
+
+
 def draw(ui, ctx):
+    from .structural_panel import _line
+
     opts = ctx.scene.lumora_steel
     box = ui.box()
     box.prop(
@@ -216,16 +447,32 @@ def draw(ui, ctx):
     )
     if not opts.expand_resize:
         return
-    if PLAN.get("scene") != ctx.scene.as_pointer():
+    state = active(ctx)
+    if state and not current_review(ctx, state):
+        _line(box, "El modelo o el armado cambió. Vuelve a calcular.", "ERROR")
+        box.operator("lumora.steel_resize", text="Cerrar revisión").action = "CANCEL"
+        return
+    if not state:
+        try:
+            model = frame_panel.state(ctx)
+        except ERRORS:
+            model = None
         box.label(text="Pórtico calculado · milímetros")
         box.prop(opts, "selected_only")
         box.prop(opts, "increment")
         box.prop(opts, "growth")
-        box.label(text="0 para ajustar solo el acero")
+        _line(box, "Aumento acumulado por pieza. Usa 0 para ajustar solo el acero.")
+        box.prop(opts, "rounds")
+        box.prop(opts, "neighbours")
         box.operator("lumora.steel_resize", text="Calcular propuesta", icon="VIEWZOOM").action = "PREVIEW"
+        if model and model.get("resize"):
+            box.operator(
+                "lumora.steel_resize", text="Revisar último cálculo", icon="TIME"
+            ).action = "REVIEW"
         return
-    first, last = PLAN["before"], PLAN["after"]
-    box.label(text=f"{PLAN['attempts']} alternativas · {len(PLAN['changed'])} piezas")
+    first, last = state["before"], state["after"]
+    box.label(text="Vista previa" if PLAN else "Resultado aplicado")
+    box.label(text=f"{len(state['history'])} mejoras · {state['attempts']} alternativas")
     for label, key in [
         ("Fuera de límite", "outside"),
         ("Extremos fuera", "biaxialOutside"),
@@ -234,16 +481,30 @@ def draw(ui, ctx):
         box.label(text=f"{label}   {first[key]} → {last[key]}")
     if first["maxBiaxial"] is not None and last["maxBiaxial"] is not None:
         box.label(text=f"Uso máx.   {first['maxBiaxial']:.1%} → {last['maxBiaxial']:.1%}")
-    box.prop(opts, "change_index", text=f"Cambio de {len(PLAN['changed'])}")
-    name = PLAN["changed"][min(opts.change_index, len(PLAN["changed"])) - 1]
-    box.label(text=name + " · mm")
-    for label, lines in zip(("Actual", "Propuesta"), PLAN["details"][name]):
-        panel = box.box()
-        panel.label(text=label)
-        for line in lines:
-            panel.label(text=line)
-    if last["outside"]:
-        box.label(text="Aún hay límites excedidos", icon="ERROR")
-    box.label(text="Preliminar · revisar con especialista")
-    box.operator("lumora.steel_resize", text="Aplicar y recalcular", icon="CHECKMARK").action = "APPLY"
-    box.operator("lumora.steel_resize", text="Descartar").action = "CANCEL"
+    if state["history"]:
+        box.prop(
+            opts,
+            "show_history",
+            text="Iteraciones aceptadas",
+            icon="TRIA_DOWN" if opts.show_history else "TRIA_RIGHT",
+            emboss=False,
+        )
+        if opts.show_history:
+            for i, change in enumerate(state["history"], 1):
+                _line(box, f"{i} · {change['action']} · {change['outside']} fuera")
+    _line(box, state["stop"])
+    draw_pending(box, opts, state["unresolved"])
+    _line(box, "Preliminar · revisar con especialista")
+    if PLAN and PLAN["changed"]:
+        names = PLAN["changed"]
+        box.prop(opts, "change_index", text=f"Cambio de {len(names)}")
+        name = names[min(opts.change_index, len(names)) - 1]
+        _line(box, name + " · mm")
+        for label, lines in zip(("Actual", "Propuesta"), PLAN["details"][name]):
+            panel = box.box()
+            panel.label(text=label)
+            for line in lines:
+                panel.label(text=line)
+        label = "Aplicar mejora parcial" if last["outside"] else "Aplicar y recalcular"
+        box.operator("lumora.steel_resize", text=label, icon="CHECKMARK").action = "APPLY"
+    box.operator("lumora.steel_resize", text="Descartar" if PLAN else "Cerrar revisión").action = "CANCEL"

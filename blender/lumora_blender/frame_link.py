@@ -53,7 +53,17 @@ def inspect(message):
         info["frame"].update(
             detailRevision=identity("steel", frame_exchange.encode(cages)), hosts=len(cages)
         )
-        info["frame"]["steelReview"] = steel_checks.audit(model, cages)["summary"]
+        report = steel_checks.audit(model, cages)
+        info["frame"]["steelReview"] = report["summary"]
+        if "resize" in report:
+            trace = report["resize"]
+            info["frame"]["resize"] = dict(
+                iterations=len(trace["history"]),
+                attempts=trace["attempts"],
+                initialOutside=trace["before"]["outside"],
+                remainingHosts=len(trace["unresolved"]),
+                stop=trace["stop"],
+            )
     except (ValueError, TypeError, KeyError):
         info["frame"]["steelError"] = True
     return info

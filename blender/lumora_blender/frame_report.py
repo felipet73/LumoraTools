@@ -1,0 +1,122 @@
+"""Standalone review sheet with selectable 3D projection, storeys and signed actions."""
+
+import json
+
+
+def render(model):
+    # The data island must remain inert for arbitrary object names and imported labels.
+    payload = json.dumps(model, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace(
+        "<", "\\u003c"
+    )
+    return PAGE.replace("FRAME_PAYLOAD", payload)
+
+
+PAGE = """<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lumora · Pórtico espacial</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f4;color:#153147;font:14px/1.5 system-ui,sans-serif}
+main{max-width:1220px;margin:auto;padding:22px}header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+b{color:#0c706a;letter-spacing:.1em;font-size:12px}h1,h2,p{margin:0 0 8px}h1{font-size:29px;letter-spacing:-.05em}h2{font-size:18px}
+small{color:#496577}section,article{padding:18px;background:white;border:1px solid #d8e4e9;border-radius:14px;margin:12px 0;min-width:0}
+#metrics,nav,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#metrics>div{background:#fff;border:1px solid #d8e4e9;padding:11px 16px;border-radius:12px;flex:1 0 125px}
+strong{font-size:20px;display:block}.layout{display:grid;grid-template-columns:1.25fr 1fr;gap:12px}
+article{color:white;background:#102c40;border:none}article small{color:#bbd6df}
+.row{justify-content:space-between}select,button{padding:8px 12px;color:inherit;background:transparent;font:inherit;font-weight:600;border:1px solid #92acb9;border-radius:8px;max-width:100%;cursor:pointer}
+option{color:#163248;background:white}#diagram{width:100%;display:block;margin:8px 0}line{cursor:pointer}line:hover,line:focus{stroke:#fbb76d}
+#legend{font-size:12px;color:#b2d5dd}aside{padding:10px 14px;border-left:3px solid #d77b26;background:#fff4df;margin:8px 0;overflow-wrap:anywhere}
+.scroll{overflow:auto;max-height:420px}table{font-size:13px;width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{padding:7px 9px;border-bottom:1px solid #e2eaec}th{background:#ebf4f6;position:sticky;top:0}td:first-child,th:first-child{text-align:left}
+tr[data-bar]{cursor:pointer}tr[data-bar]:hover,tr.on{background:#def5f0}
+#member{margin:8px 0;width:100%;font-size:16px}#info{color:#12645e;padding:9px 0}
+summary{cursor:pointer;font-weight:650;padding:8px 0}
+@media(max-width:860px){main{padding:10px}.layout{display:block}section,article{padding:12px}}
+@media print{main{padding:0}.scroll{overflow:visible;max-height:none}button{display:none}body{font-size:11px}
+td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{break-inside:avoid}.layout{display:grid}section{break-inside:auto}}
+</style>
+<main>
+<header><div><b>LUMORA &nbsp; / &nbsp; BLENDER</b><h1>Modelo analítico estructural</h1></div><button onclick="window.print()">Imprimir memoria</button></header>
+<p>Estudio preliminar de primer orden · Verificar hipótesis y resultados antes de diseñar. Sin autorización para construcción.</p>
+<div id="metrics"></div>
+<div class="layout">
+<article>
+<div class="row"><h2>Ejes y conexiones</h2><select id="floor" aria-label="Plano"><option value="all">Vista espacial</option></select></div>
+<svg id="diagram" viewBox="0 0 560 360" role="group" aria-label="Seleccionar barra"></svg>
+<div id="legend">● Nudo &nbsp; <span style="color:#ffae66">■</span> Apoyo o barra activa &nbsp; · &nbsp; Áreas tributarias en planta</div>
+<small>Selecciona una barra para revisar sus esfuerzos.</small>
+</article>
+<section>
+<b>SECCIÓN Y ENVOLVENTES</b><select id="member" aria-label="Barra"></select>
+<div id="info"></div><div id="values" class="scroll"></div>
+<small>Valores firmados en ejes locales. N positivo a tracción. V en kN, momentos y torsión en kN·m. Entre paréntesis figura la combinación.</small>
+</section></div>
+<section><nav><h2>Resultados por caso</h2><select id="case" aria-label="Caso"></select></nav>
+<p id="ends"></p><div id="actions" class="scroll"></div>
+<h3>Reacciones en apoyos</h3><div id="reactions" class="scroll"></div></section>
+<section id="levels"><h2>Pisos y respuesta estática</h2><p id="site"></p><div id="stories" class="scroll"></div></section>
+<section><h2>Barras y tributación</h2><div id="bars" class="scroll"></div>
+<details><summary>Coordenadas de los nudos</summary><div id="joints" class="scroll"></div></details>
+<details><summary>Acciones de losa</summary><div id="slabs" class="scroll"></div></details>
+</section>
+<section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p><div class="scroll" id="diff"></div></section>
+<section><h2>Hipótesis y controles</h2><div id="warnings"></div><p id="method"></p>
+<p>Hormigón normal, E = 4700 √f’c en MPa, ν = 0,20. Uniones rígidas, barras de Euler–Bernoulli. Se descuenta el volumen superpuesto y se distribuye el peso de cada pieza a lo largo de su eje. El peso de la zapata queda fuera del pórtico.</p>
+<p>Se evalúan las acciones gravitatorias de NEC-SE-CG y, cuando se indica, el sismo estático equivalente de NEC-SE-DS por sentido independiente. El viento proviene de fuerzas manuales en cabeza de columnas. El cortante basal se reparte por masa tributaria nodal. Las derivas corresponden al promedio ponderado de cada piso. Verificar torsión, extremos, modos, componentes simultáneas, viento, efectos P-Δ, geotecnia, detallado y acciones adicionales.</p>
+<details><summary>Factores aplicados y equilibrio</summary><div id="factors" class="scroll"></div><p id="balance"></p></details>
+</section></main>
+<script type="application/json" id="payload">FRAME_PAYLOAD</script>
+<script>
+const $=s=>document.getElementById(s), m=JSON.parse($('payload').textContent), r=m.result, nodes=m.nodes,bars=m.bars;
+const fmt=(v,d=2)=>v==null?'—':v.toLocaleString('es-EC',{minimumFractionDigits:d,maximumFractionDigits:d});
+function el(type,p,t){const a=document.createElement(type);a.textContent=t;p.append(a);return a}
+function table(id,headers,rows){const p=$(id);p.replaceChildren();const t=el('table',p,''),head=t.createTHead().insertRow();headers.forEach(h=>el('th',head,h));const b=t.createTBody();for(const row of rows){const tr=b.insertRow();row.forEach(x=>el('td',tr,x))}return b}
+function opt(id,key,name){$(id).add(new Option(name,key))}
+const areas=Object.values(m.slabs).reduce((s,t)=>s+t.area,0);
+for(const [t,v] of [['Nudos',nodes.length],['Barras',bars.length],['Apoyos',nodes.filter(n=>n.support).length],['Losa · m²',fmt(areas)],['D · kN',fmt(r.totals[0])],['L · kN',fmt(r.totals[1])]]){const a=el('div',$('metrics'),'');el('small',a,t);el('strong',a,v)}
+bars.forEach((b,i)=>opt('member',i,'B'+(i+1)+' · '+b.name));
+r.floors.forEach((f,i)=>opt('floor',f.z,'Planta '+(i+1)+' · '+fmt(f.z)+' m'));
+Object.keys(r.cases).forEach(k=>opt('case',k,k));$('case').value='Servicio D+L';
+function draw(){
+ const z=$('floor').value,all=z==='all',pic=$('diagram');pic.replaceChildren();
+ const proj=([a,b,c])=>all?[.87*(a-b),.42*(a+b)-c]:[a,-b];
+ const xy=nodes.map(n=>proj(n.xyz)),xs=xy.map(v=>v[0]),ys=xy.map(v=>v[1]),lo=[Math.min(...xs),Math.min(...ys)],hi=[Math.max(...xs),Math.max(...ys)];
+ const scale=Math.min(510/Math.max(.01,hi[0]-lo[0]),308/Math.max(.01,hi[1]-lo[1]));
+ const at=p=>proj(p).map((v,i)=>[280,180][i]+scale*(v-(lo[i]+hi[i])/2));
+ function svg(tag,attr){const v=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attr)v.setAttribute(k,attr[k]);pic.append(v);return v}
+ if(!all)bars.forEach((b,i)=>{if(b.start[2]!==+z)return;for(const p of b.patches)svg('polygon',{points:p.polygon.map(t=>at(t).join(',')).join(' '),fill:i===+$('member').value?'#ffac5c':b.axis?'#8e88ee':'#408ecc',opacity:.48})})
+ bars.forEach((b,i)=>{if(!all&&(b.axis===2||b.start[2]!==+z))return;
+ const [x1,y1]=at(b.start),[x2,y2]=at(b.end),picked=i===+$('member').value;
+ const line=svg('line',{x1,y1,x2,y2,stroke:picked?'#ffab51':'#56d8c5','stroke-width':picked?6:3.5,tabindex:0,role:'button','aria-label':'B'+(i+1)+' '+b.name});
+ line.onclick=()=>choose(i);line.onkeydown=e=>{if(e.key==='Enter')choose(i)};if(!all){const txt=svg('text',{x:(x1+x2)/2+5,y:(y1+y2)/2-6,fill:'#fff','font-size':12});txt.textContent='B'+(i+1)}
+ })
+ nodes.forEach((n,i)=>{if(!all&&n.xyz[2]!==+z)return;const [x,y]=at(n.xyz);if(n.support)svg('rect',{x:x-5,y:y-5,width:10,height:10,fill:'#ffae66'});else svg('circle',{cx:x,cy:y,r:4,fill:'#def4ff'});if(nodes.length<32||!all){const t=svg('text',{x:x+6,y:y-6,fill:'#c4deee','font-size':11});t.textContent='N'+(i+1)}})
+}
+function actions(){
+ const b=bars[+$('member').value],co=r.cases[$('case').value],calc=M=>M.map(row=>fmt(row.reduce((v,x,i)=>v+x*co[i],0)));
+ $('ends').textContent='Acciones de extremo sobre la barra '+$('member').selectedOptions[0].text;
+ const h=['Extremo','Fx kN','Fy kN','Fz kN','Mx kN·m','My kN·m','Mz kN·m'];
+ const ends=calc(b.actions);
+ table('actions',h,[['i · N'+(b.i+1),...ends.slice(0,6)],['j · N'+(b.j+1),...ends.slice(6)]]);
+ h[0]='Nudo';table('reactions',h,nodes.flatMap((n,i)=>n.support?[['N'+(i+1),...calc(n.reactions)]]:[]));
+}
+function choose(i){
+ $('member').value=i;const b=bars[i];
+ if($('floor').value!=='all'&&(b.axis===2||b.start[2]!==+$('floor').value))$('floor').value='all';
+ $('info').textContent='N'+(b.i+1)+' → N'+(b.j+1)+' · '+fmt(b.length)+' m · '+fmt(b.b*1000,0)+' × '+fmt(b.h*1000,0)+' mm · '+fmt(b.area)+' m²';
+ table('values',['Acción','Mín.','x m','Máx.','x m'],Object.entries(b.envelope).map(([k,p])=>[k,...[p.min,p.max].flatMap(a=>[fmt(a.value)+' ('+a.case+')',fmt(a.x)])]));
+ Array.from(body.rows).forEach((tr,j)=>tr.classList.toggle('on',i===j));actions();draw()
+}
+const body=table('bars',['Barra','Pieza','i','j','L m','b mm','h mm','Área m²','f’c MPa'],bars.map((b,i)=>['B'+(i+1),b.name,b.i+1,b.j+1,fmt(b.length),fmt(b.b*1000,0),fmt(b.h*1000,0),fmt(b.area),fmt(b.fc)]));
+Array.from(body.rows).forEach((tr,i)=>{tr.dataset.bar=i;tr.onclick=()=>{choose(i);$('diagram').scrollIntoView({block:'center'})}});
+table('joints',['Nudo','X m','Y m','Z m','Apoyo','Piezas'],nodes.map((n,i)=>['N'+(i+1),...n.xyz.map(v=>fmt(v,3)),n.support||'—',[...new Set(n.members)].join(', ')]));
+table('slabs',['Losa','m²','D kPa','L kPa','Lr kPa','S kPa','R kPa'],Object.entries(m.slabs).map(([k,s])=>[k,fmt(s.area),...s.loads.map(v=>fmt(v))]));
+$('site').textContent=r.seismic?'Cortante basal · X '+fmt(r.seismic.directions.x.base)+' kN · Y '+fmt(r.seismic.directions.y.base)+' kN':'Sin sismo · revisar cargas aplicadas';
+table('stories',['Cota m','W kN','Fx kN','Fy kN','δx mm','δy mm','Deriva X %','Deriva Y %'],r.floors.map((f,i)=>[fmt(f.z),fmt(f.dead+f.storageWeight),...['x','y'].map(k=>fmt(r.seismic?.directions[k].rows[i].force)),...['x','y'].map(k=>f[k]?fmt(f[k].displacement*1000):'—'),...['x','y'].map(k=>f[k]?fmt(f[k].drift*100,3):'—')]));
+$('method').textContent='Inercias relativas · vigas '+fmt(r.beamFactor)+' · columnas '+fmt(r.columnFactor)+' · '+(r.rigid?'Diafragma rígido por cota':'Sin diafragma rígido')+' · giro '+fmt(Math.atan2(m.basis[1],m.basis[0])*180/Math.PI)+'°';
+m.warnings.forEach(w=>el('aside',$('warnings'),w));
+table('factors',['Caso',...r.basis],Object.entries(r.cases).map(([k,v])=>[k,...v]));
+$('balance').textContent='Residuo máximo de equilibrio · '+Math.max(...r.balance.slice(0,3)).toExponential(2)+' kN · '+Math.max(...r.balance.slice(3)).toExponential(2)+' kN·m';
+if(m.comparison){$('compare').hidden=false;$('summary').textContent=m.comparison.summary.join(' · ');table('diff',['Nudo','Caso','Componente','Unidad','Lumora','Externo','Diferencia'],m.comparison.rows.slice().sort((a,b)=>Math.abs(b.difference)-Math.abs(a.difference)).map(v=>['N'+(1+nodes.findIndex(n=>n.id===v.id)),v.case,v.field,v.unit,fmt(v.local,6),fmt(v.external,6),fmt(v.difference,6)]))}
+$('member').onchange=()=>choose(+$('member').value);$('floor').onchange=()=>{const i=bars.findIndex(b=>b.axis!==2&&b.start[2]===+$('floor').value);if(i>=0)choose(i);else draw()};$('case').onchange=actions;choose(Math.max(0,bars.findIndex(b=>b.area>0)));
+</script></html>"""

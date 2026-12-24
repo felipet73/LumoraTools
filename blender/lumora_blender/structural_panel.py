@@ -14,7 +14,7 @@ from bpy.props import (
 )
 from bpy_extras.io_utils import ExportHelper
 
-from . import bim
+from . import bim, frame_panel
 from . import structural_concrete as rc
 from . import structural_loads as nec
 
@@ -91,6 +91,7 @@ class LumoraFloor(bpy.types.PropertyGroup):
 class LumoraSite(bpy.types.PropertyGroup):
     floors: CollectionProperty(type=LumoraFloor)
     zone: EnumProperty(
+        update=frame_panel.changed,
         name="Zona",
         items=[("NONE", "Elegir zona", "")]
         + [
@@ -98,8 +99,13 @@ class LumoraSite(bpy.types.PropertyGroup):
             for i, name in enumerate(("I", "II", "III", "IV", "V", "VI"))
         ],
     )
-    soil: EnumProperty(name="Suelo", items=[("NONE", "Elegir perfil", "")] + [(s, s, "") for s in nec.SOILS])
+    soil: EnumProperty(
+        update=frame_panel.changed,
+        name="Suelo",
+        items=[("NONE", "Elegir perfil", "")] + [(s, s, "") for s in nec.SOILS],
+    )
     region: EnumProperty(
+        update=frame_panel.changed,
         name="Región",
         items=[
             ("NONE", "Elegir región", ""),
@@ -109,6 +115,7 @@ class LumoraSite(bpy.types.PropertyGroup):
         ],
     )
     importance: EnumProperty(
+        update=frame_panel.changed,
         name="Importancia I",
         items=[
             ("1", "Otras · 1,0", ""),
@@ -116,20 +123,21 @@ class LumoraSite(bpy.types.PropertyGroup):
             ("1.5", "Esenciales · 1,5", ""),
         ],
     )
-    plan: FloatProperty(name="φP", default=1, min=0.1, max=1)
-    elevation: FloatProperty(name="φE", default=1, min=0.1, max=1)
-    systemx: EnumProperty(name="Sistema X", items=SYSTEM_ITEMS)
-    systemy: EnumProperty(name="Sistema Y", items=SYSTEM_ITEMS)
-    rx: FloatProperty(name="Rx", default=1, min=1, max=8)
-    ry: FloatProperty(name="Ry", default=1, min=1, max=8)
-    irregular: BoolProperty(name="Configuración irregular")
-    specific: BoolProperty(name="Requiere espectro de sitio")
-    sax: FloatProperty(name="Sa X de sitio · g", min=0, max=20, precision=4)
-    say: FloatProperty(name="Sa Y de sitio · g", min=0, max=20, precision=4)
+    plan: FloatProperty(update=frame_panel.changed, name="φP", default=1, min=0.1, max=1)
+    elevation: FloatProperty(update=frame_panel.changed, name="φE", default=1, min=0.1, max=1)
+    systemx: EnumProperty(update=frame_panel.changed, name="Sistema X", items=SYSTEM_ITEMS)
+    systemy: EnumProperty(update=frame_panel.changed, name="Sistema Y", items=SYSTEM_ITEMS)
+    rx: FloatProperty(update=frame_panel.changed, name="Rx", default=1, min=1, max=8)
+    ry: FloatProperty(update=frame_panel.changed, name="Ry", default=1, min=1, max=8)
+    irregular: BoolProperty(update=frame_panel.changed, name="Configuración irregular")
+    specific: BoolProperty(update=frame_panel.changed, name="Requiere espectro de sitio")
+    sax: FloatProperty(update=frame_panel.changed, name="Sa X de sitio · g", min=0, max=20, precision=4)
+    say: FloatProperty(update=frame_panel.changed, name="Sa Y de sitio · g", min=0, max=20, precision=4)
 
 
 class LumoraMember(bpy.types.PropertyGroup):
     usage: EnumProperty(
+        update=frame_panel.changed,
         name="Uso · mín. L",
         items=[("CUSTOM", "Manual", "")] + [(k, f"{v[0]} · {v[1]:g}", "") for k, v in nec.USES.items()],
     )
@@ -139,7 +147,11 @@ class LumoraMember(bpy.types.PropertyGroup):
     floor: bpy.props.IntProperty(name="Piso", default=1, min=1, max=100)
     for key, default in rc.DEFAULTS.items():
         __annotations__[key] = FloatProperty(
-            name=NAMES[key], default=default, min=-1e6 if key.startswith(("eq_", "wind_")) else 0, precision=4
+            update=frame_panel.changed,
+            name=NAMES[key],
+            default=default,
+            min=-1e6 if key.startswith(("eq_", "wind_")) else 0,
+            precision=4,
         )
     del key, default
 
@@ -519,8 +531,7 @@ def _line(ui, message, icon="NONE"):
         icon = "NONE"
 
 
-def _building(ui, scene):
-    s = scene.lumora_site
+def site_fields(ui, s):
     for k in ("zone", "soil", "region", "importance"):
         ui.prop(s, k)
     row = ui.row(align=True)
@@ -539,6 +550,11 @@ def _building(ui, scene):
         "Suelo F fuera de alcance. Verifica microzonificación, ocupación y estudio para ciudades de más de 100 000 habitantes.",
         "INFO",
     )
+
+
+def _building(ui, scene):
+    s = scene.lumora_site
+    site_fields(ui, s)
     _line(ui, "Pesos totales de piso. Rigideces laterales de entrepiso en kN/m, 0 si se desconocen.")
     for i, f in enumerate(s.floors):
         box = ui.box()
@@ -714,6 +730,9 @@ class LUMORA_PT_structures(bpy.types.Panel):
         layout.label(text="NEC 2015 · ACI 318S-14")
         _line(layout, "Estudio preliminar. Requiere revisión profesional.", "INFO")
         layout.prop(ctx.scene, "lumora_struct_view", expand=True)
+        if ctx.scene.lumora_struct_view == "FRAME":
+            frame_panel.draw(layout, ctx)
+            return
         if ctx.scene.lumora_struct_view == "BUILDING":
             _building(layout, ctx.scene)
         else:
@@ -723,6 +742,7 @@ class LUMORA_PT_structures(bpy.types.Panel):
 
 
 CLASSES = (
+    *frame_panel.CLASSES,
     LumoraFloor,
     LumoraSite,
     LumoraMember,
@@ -737,10 +757,11 @@ CLASSES = (
 
 
 def install(enabled):
+    frame_panel.install(enabled)
     if enabled:
         bpy.types.Scene.lumora_site = PointerProperty(type=LumoraSite)
         bpy.types.Scene.lumora_struct_view = EnumProperty(
-            items=[("ELEMENT", "Pieza", ""), ("BUILDING", "Edificio", "")]
+            items=[("ELEMENT", "Pieza", ""), ("BUILDING", "Edificio", ""), ("FRAME", "Pórtico", "")]
         )
         bpy.types.Object.lumora_member = PointerProperty(type=LumoraMember)
     else:

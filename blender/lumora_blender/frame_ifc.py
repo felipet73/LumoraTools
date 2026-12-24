@@ -1,0 +1,239 @@
+"""Optional physical + analytical IFC4 snapshot. The standard authoring export is separate."""
+
+from .frame_geometry import SLAB, identity, world
+from .ifc_step import aggregate, export, guid, label, real
+
+
+def snapshot(m):
+    faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    objects = []
+    for p in m["parts"]:
+        name = p["name"]
+        a, b, z = p["lo"]
+        c, d, h = p["hi"]
+        vertices = [world(m, [x, y, v]) for v in (z, h) for x, y in ((a, b), (c, b), (c, d), (a, d))]
+        members = [q for q in m["bars"] if q["name"] == name]
+        props = {"Estado": "Preliminar", "FcMPa": p.get("fc", 28.0), "Barras": len(members)}
+        if p.get("sourceId"):
+            props["SourceGlobalId"] = p["sourceId"]
+        if members:
+            props["AreaTributariaM2"] = sum(bar["area"] for bar in members)
+            for key in members[0]["envelope"]:
+                env = max(
+                    (v for bar in members for v in bar["envelope"][key].values()),
+                    key=lambda v: abs(v["value"]),
+                )
+                props[key + ("KN" if key in ("N", "Vy", "Vz") else "KNm")] = env["value"]
+                props[key + "Caso"] = env["case"]
+        elif p["kind"] == SLAB:
+            props["AreaM2"] = m["slabs"][name]["area"]
+        level = p.get("storey") or f"Cota {p.get('level', z):.2f}"
+        objects.append(
+            dict(
+                name=name,
+                ifc_class=p["kind"],
+                frameId=identity("solid", p.get("sourceId") or name),
+                storey=level,
+                material="Hormigón",
+                vertices=vertices,
+                faces=faces,
+                properties=props,
+            )
+        )
+    return export(dict(objects=objects, project="Lumora · Pórtico preliminar"), analysis=m)
+
+
+def write(step, project, ctx, m, products):
+    add = step.add
+    place = step.placement()
+    physical = {p["name"]: ref for p, ref, *_ in products}
+
+    def point(xyz):
+        return add("IfcCartesianPoint", aggregate(map(real, world(m, xyz))))
+
+    def representation(name, item):
+        topology = add("IfcTopologyRepresentation", ctx, "'Reference'", label(name), aggregate([item]))
+        return add("IfcProductDefinitionShape", "$", "$", aggregate([topology]))
+
+    def assign(group, items):
+        if items:
+            add("IfcRelAssignsToGroup", guid(), "$", "$", "$", aggregate(items), "$", group)
+
+    def link(name, ref):
+        add("IfcRelAssignsToProduct", guid(), "$", "$", "$", aggregate([ref]), "$", physical[name])
+
+    def action(ref, load, group, curve=False, reply=False):
+        args = [guid(), "$", "$", "$", "$", "$", "$", load, ".GLOBAL_COORDS."]
+        if curve:
+            act = add("IfcStructuralCurveAction", *args, ".F.", ".TRUE_LENGTH.", ".POLYGONAL.")
+        elif reply:
+            act = add("IfcStructuralPointReaction", *args)
+        else:
+            act = add("IfcStructuralPointAction", *args, ".F.")
+        add("IfcRelConnectsStructuralActivity", guid(), "$", "$", "$", ref, act)
+        group.append(act)
+
+    def point_load(force, moment):
+        return add(
+            "IfcStructuralLoadSingleForce", "$", *[real(1000 * x) for x in world(m, force) + world(m, moment)]
+        )
+
+    refs = []
+    vertices = []
+    members = []
+    for i, n in enumerate(m["nodes"]):
+        vertex = add("IfcVertexPoint", point(n["xyz"]))
+        vertices.append(vertex)
+        bc = "$"
+        if n["support"]:
+            fixed = "IFCBOOLEAN(.T.)"
+            rot = fixed if n["support"] == "FIXED" else "IFCBOOLEAN(.F.)"
+            bc = add("IfcBoundaryNodeCondition", label(n["support"]), fixed, fixed, fixed, rot, rot, rot)
+        node = add(
+            "IfcStructuralPointConnection",
+            guid(n["id"]),
+            "$",
+            label(f"N{i + 1}"),
+            "$",
+            "$",
+            place,
+            representation("Vertex", vertex),
+            bc,
+            "$",
+        )
+        if n.get("footing"):
+            link(n["footing"], node)
+        refs.append(node)
+    for idx, b in enumerate(m["bars"]):
+        i, j = b["i"], b["j"]
+        edge = add("IfcEdge", vertices[i], vertices[j])
+        axis = world(m, [-1.0, 0.0, 0.0] if b["axis"] == 2 else [0.0, 0.0, 1.0])
+        orient = add("IfcDirection", aggregate(map(real, axis)))
+        ref = add(
+            "IfcStructuralCurveMember",
+            guid(b["id"]),
+            "$",
+            label(f"B{idx + 1} · " + b["name"]),
+            "$",
+            "$",
+            place,
+            representation("Edge", edge),
+            ".RIGID_JOINED_MEMBER.",
+            orient,
+        )
+        link(b["name"], ref)
+        for end in (i, j):
+            add("IfcRelConnectsStructuralMember", guid(), "$", "$", "$", ref, refs[end], "$", "$", "$", "$")
+        step.pset(
+            ref,
+            "Lumora_Seccion",
+            dict(
+                bM=b["b"],
+                hM=b["h"],
+                FcMPa=b["fc"],
+                AreaTributariaM2=b["area"],
+                InerciaRelativa=m["result"]["columnFactor" if b["axis"] == 2 else "beamFactor"],
+            ),
+        )
+        members.append(ref)
+    cases = []
+    results = []
+    for k, case in enumerate(m["result"]["basis"]):
+        loads = []
+        replies = []
+        for b, ref in zip(m["bars"], members):
+            if k >= 5:
+                continue
+            pairs = []
+            for left, right, q in b["intervals"]:
+                for x, value in [(left, q[0][k]), (right, q[1][k])]:
+                    if not pairs or pairs[-1] != (x, value):
+                        pairs.append((x, value))
+            if any(val for _, val in pairs):
+                values = [
+                    add("IfcStructuralLoadLinearForce", "$", "0.", "0.", real(-1000 * val), "$", "$", "$")
+                    for _, val in pairs
+                ]
+                config = add(
+                    "IfcStructuralLoadConfiguration",
+                    "$",
+                    aggregate(values),
+                    aggregate("(" + real(x) + ")" for x, _ in pairs),
+                )
+                action(ref, config, loads, curve=True)
+            if k == 0 and b["axis"] == 2 and b["top"] and b["extra"]:
+                action(refs[b["j"]], point_load([0, 0, -b["extra"]], [0] * 3), loads)
+        for n, ref in zip(m["nodes"], refs):
+            key, dof = ("earthquake", k - 5) if k < 7 else ("wind", k - 7)
+            if k >= 5 and n[key][dof]:
+                vector = [0.0, 0.0, 0.0]
+                vector[dof] = n[key][dof]
+                action(ref, point_load(vector, [0] * 3), loads)
+            if n["support"]:
+                values = [row[k] for row in n["reactions"]]
+                if any(values):
+                    action(ref, point_load(values[:3], values[3:]), replies, reply=True)
+        if not loads:
+            continue
+        source = (
+            ".WIND_W."
+            if k >= 7
+            else ".EARTHQUAKE_E."
+            if k >= 5
+            else ".DEAD_LOAD_G."
+            if not k
+            else ".LIVE_LOAD_Q."
+            if k <= 2
+            else ".NOTDEFINED."
+        )
+        kind = ".EXTRAORDINARY_A." if k in (5, 6) else ".PERMANENT_G." if not k else ".VARIABLE_Q."
+        group = add(
+            "IfcStructuralLoadCase",
+            guid(),
+            "$",
+            label(case),
+            "$",
+            "$",
+            ".LOAD_CASE.",
+            kind,
+            source,
+            "1.",
+            "$",
+            "$",
+        )
+        assign(group, loads)
+        cases.append(group)
+        if replies:
+            result = add(
+                "IfcStructuralResultGroup",
+                guid(),
+                "$",
+                label("Reacciones " + case),
+                "$",
+                "$",
+                ".FIRST_ORDER_THEORY.",
+                group,
+                ".T.",
+            )
+            assign(result, replies)
+            results.append(result)
+    frame = add(
+        "IfcStructuralAnalysisModel",
+        guid(),
+        "$",
+        label("Lumora · Análisis preliminar"),
+        "$",
+        "$",
+        ".LOADING_3D.",
+        "$",
+        aggregate(cases) if cases else "$",
+        aggregate(results) if results else "$",
+        place,
+    )
+    assign(frame, refs + members)
+    step.pset(
+        frame,
+        "Lumora_Analisis",
+        {"DiafragmaRigido": m["result"]["rigid"], "Unidades": "N, m", "Metodo": "Lineal de primer orden"},
+    )
+    add("IfcRelDeclares", guid(), "$", "$", "$", project, aggregate([frame]))

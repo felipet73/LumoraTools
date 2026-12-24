@@ -10,8 +10,8 @@ from . import cad_ports, ifc_texture
 _ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
 
 
-def guid():
-    value = uuid4().int
+def guid(seed=None):
+    value = uuid4().int if seed is None else int(seed, 16)
     return "'" + "".join(_ALPHABET[(value >> shift) & 63] for shift in range(126, -1, -6)) + "'"
 
 
@@ -79,7 +79,7 @@ class Step:
             self.add("IfcRelDefinesByProperties", guid(), "$", "$", "$", aggregate([element]), pset)
 
 
-def export(scene):
+def export(scene, analysis=None):
     items = describe(scene["objects"])
     ifc_texture.prepare(items)
     products = []
@@ -88,7 +88,14 @@ def export(scene):
     length = step.add("IfcSIUnit", "*", ".LENGTHUNIT.", "$", ".METRE.")
     area = step.add("IfcSIUnit", "*", ".AREAUNIT.", "$", ".SQUARE_METRE.")
     volume = step.add("IfcSIUnit", "*", ".VOLUMEUNIT.", "$", ".CUBIC_METRE.")
-    units = step.add("IfcUnitAssignment", aggregate([length, area, volume]))
+    unit_list = [length, area, volume]
+    if analysis:
+        force = step.add("IfcSIUnit", "*", ".FORCEUNIT.", "$", ".NEWTON.")
+        unit_list.append(force)
+        for dimension, power in ((".LINEARFORCEUNIT.", "-1"), (".TORQUEUNIT.", "1")):
+            factors = [step.add("IfcDerivedUnitElement", force, "1"), step.add("IfcDerivedUnitElement", length, power)]
+            unit_list.append(step.add("IfcDerivedUnit", aggregate(factors), dimension, "$"))
+    units = step.add("IfcUnitAssignment", aggregate(unit_list))
     origin = step.add("IfcCartesianPoint", "(0.,0.,0.)")
     axes = step.add("IfcAxis2Placement3D", origin, "$", "$")
     model = step.add("IfcGeometricRepresentationContext", "$", "'Model'", "3", "0.00001", axes, "$")
@@ -162,9 +169,9 @@ def export(scene):
             product = step.add("IfcProductDefinitionShape", "$", "$", aggregate([shape]))
             kind = item["ifc_class"]
             optional = ["$"] * (6 if kind in ("IfcDoor", "IfcWindow") else 2)
-            element = step.add(kind, guid(), "$", label(item["name"]), "$", "$", place, product, *optional)
+            element = step.add(kind, guid(item.get("frameId") if analysis else None), "$", label(item["name"]), "$", "$", place, product, *optional)
             elements.append(element)
-            if item.get("cad_ports"):
+            if analysis or item.get("cad_ports"):
                 products.append((item, element, place, offset))
             if material := item.get("material"):
                 if material not in materials:
@@ -212,8 +219,13 @@ def export(scene):
         step.add("IfcRelContainedInSpatialStructure", guid(), "$", "$", "$", aggregate([fixture]), storey)
         step.pset(fixture, "Lumora_Iluminacion", light_properties(light))
     relate(building, storeys)
+    if analysis:
+        from . import frame_ifc
+        frame_ifc.write(step, project, model, analysis, products)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     header = ("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\n"
               f"FILE_NAME({label(scene['project'] + '.ifc')},'{stamp}',(''),(''),'Lumora','Blender','');\n"
               "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n")
+    if analysis:
+        header = header.replace("ReferenceView_V1.2", "Coordination and structural exchange")
     return (header + "\n".join(step.lines) + "\nENDSEC;\nEND-ISO-10303-21;\n").encode("ascii")

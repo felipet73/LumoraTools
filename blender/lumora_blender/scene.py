@@ -236,7 +236,7 @@ def _with_bim_metadata(raw, *, selected=False):
     from . import bim_sheets, structural_panel
     bim_sheets.embed(doc, bpy.context)
     for scene in doc.get("scenes", []):
-        for private in ("_lumora_scene_revision", structural_panel.GLOBAL, "lumora_site", "lumora_struct_view"):
+        for private in ("_lumora_scene_revision", structural_panel.GLOBAL, "_lumora_frame", "lumora_frame", "lumora_site", "lumora_struct_view"):
             scene.get("extras", {}).pop(private, None)
     tool, _ = _bonsai_file()
     for node in doc.get("nodes", []):
@@ -253,6 +253,7 @@ def _with_bim_metadata(raw, *, selected=False):
                 extras.update({f"{name}.{key}": val for key, val in values.items()})
         extras.pop(structural_panel.RESULT, None)
         extras.pop("lumora_member", None)
+        extras.pop("lumora_frame", None)
         extras.pop("_lumora_bim", None)
         extras.pop("_lumora_revit_id", None)
         for key in tuple(extras):

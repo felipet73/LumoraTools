@@ -140,3 +140,14 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI** se puede hacer un 
 7. En el panel web actualizado, abre **Familias técnicas → Leer selección → Añadir controles estructurales**. Revisa y guarda la ficha. Los controles quedan pendientes. Vuelve a leer la selección tras recalcular.
 
 Consulta [método, límites, referencias y ejemplo reproducible](docs/estructuras.md).
+
+### Blender 0.60 · Pórtico espacial e intercambio estructural
+
+En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se calcula la estructura de la escena dentro de Blender. Las herramientas independientes de **Pieza** y **Edificio** siguen disponibles.
+
+1. Revisa las clases BIM de las vigas, columnas, losas y zapatas. Usa un prisma rectangular por malla en una retícula ortogonal común. Ajusta las cargas de las losas, los apoyos y el material. El viento se introduce en cabeza de las columnas. Para el sismo estático completa los parámetros del sitio.
+2. Usa **1 · Generar y revisar**. Comprueba los apoyos naranjas, nudos amarillos, ejes turquesa y superficies tributarias azules y violetas. Confirma las bases libres y revisa los elementos excluidos.
+3. Usa **2 · Calcular edificio**. Selecciona una pieza para consultar sus tramos, esfuerzos y combinaciones. Guarda el .blend y exporta la memoria interactiva. Regenera tras editar geometría o cargas.
+4. Para colaborar puedes exportar **IFC4 físico y analítico** o el ZIP para ETABS, SAP2000 y OpenSees. **Comparar resultados externos** contrasta reacciones y desplazamientos de la misma revisión.
+
+Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros resistentes quedan fuera del cálculo. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).

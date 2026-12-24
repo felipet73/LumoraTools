@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 46, 0),
+    "version": (0, 47, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -161,6 +161,7 @@ class LUMORA_OT_open(bpy.types.Operator):
     bl_label = "Abrir Lumora"
     bl_description = "Abre LumoraNet vinculado con esta sesión de Blender"
     scenes: BoolProperty(default=False, options={"SKIP_SAVE"})
+    docs: BoolProperty(default=False, options={"SKIP_SAVE"})
     autodesk: BoolProperty(default=False, options={"SKIP_SAVE"})
     external: BoolProperty(default=False, options={"SKIP_SAVE"})
 
@@ -168,7 +169,9 @@ class LUMORA_OT_open(bpy.types.Operator):
         try:
             server = start_link()
             url = server.panel_url()
-            if self.autodesk:
+            if self.docs:
+                url = url.replace("#", "?view=docs#", 1)
+            elif self.autodesk:
                 url = url.replace("#", "?view=autodesk#", 1)
             elif self.scenes:
                 url = url.replace("#", "?view=scenes#", 1)
@@ -328,6 +331,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk · SVF2", icon="EXPORT").autodesk = True
+        col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk Docs", icon="FILE_FOLDER").docs = True
         col.operator(LUMORA_OT_copy_code.bl_idname, text="Copiar código · AutoCAD", icon="COPYDOWN")
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")

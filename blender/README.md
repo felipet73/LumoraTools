@@ -19,7 +19,16 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 - **Crear IFC** guarda un IFC en disco sin pasar por Lumora.
 - En el panel, abre **Familias**, busca un elemento de la biblioteca de Interiorismo y pulsa **Insertar en el cursor 3D**. Los elementos se añaden a la colección **Familias Lumora**.
 
-## Autodesk y AutoCAD en 0.46.0
+## Publicar en Autodesk Docs desde la versión 0.47.0
+
+1. Si usas tu propia conexión, entra en **LumoraNet › Configuración › BIM y planos** y pulsa **Autorizar publicación en Docs**. La conexión para lectura permite explorar el proyecto. La publicación también requiere permisos de Autodesk sobre la carpeta.
+2. Pulsa **N › Lumora › Subir a Autodesk Docs**. En el panel **Programa**, escribe un nombre y selecciona la conexión, la cuenta de Autodesk, el proyecto y la carpeta. Puedes entrar en subcarpetas o volver a una carpeta anterior pulsando su nombre.
+3. Pulsa **Comprobar destino**. Revisa la ruta y confirma **Crear archivo en Docs** o **Publicar nueva versión**. Para conservar ambas alternativas como archivos independientes cambia el nombre antes de confirmar.
+4. Se exporta el modelo visible como IFC y se guarda una copia en LumoraCloud (BIM por defecto). Si el archivo cambió en Docs, comprueba de nuevo el destino. Para reintentar puedes reutilizar el IFC guardado o volver a exportar la escena.
+
+El acceso administrado por Lumora solo permite publicar con servicio activo, permisos de administración y proyecto asignado. Los ejemplos y las migraciones permanecen en modo lectura. Autodesk procesa la vista del archivo después de la carga.
+
+## Autodesk SVF2 y AutoCAD
 
 - **N › Lumora › Subir a Autodesk · SVF2** abre el formulario vinculado. Escribe un nombre, revisa la carpeta de LumoraCloud (BIM por defecto) y confirma la carga. Lumora valida el IFC del modelo visible y lo convierte con Autodesk Platform Services. En **Modelos** puedes seguir el progreso y abrir la vista 3D en Lumora BIM.
 - **N › Lumora › Copiar código · AutoCAD** inicia el vínculo local. En la paleta Lumora de AutoCAD abre **Modelos › Cargar modelo actual de Blender**, pega el código y pulsa **Leer modelo actual**. Comprueba el dibujo y las unidades antes de **Insertar en el origen**. El bloque contiene caras 3D estáticas. Para llevarlo a otro equipo, usa **Programa › Preparar modelo actual para AutoCAD** y guarda el DXF.

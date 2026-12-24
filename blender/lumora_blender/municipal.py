@@ -5,7 +5,7 @@ import textwrap
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import frame_exchange as exchange
-from . import frame_ifc
+from . import frame_ifc, steel_checks
 from . import structural_sheets as sheets
 from .frame_geometry import identity
 from .reinforcement import schedule
@@ -86,7 +86,19 @@ def table(pages, meta, title, heads, widths, rows, note="", prefix="M"):
             if not i % 2:
                 page.box(10, y, 277, 8.5, SOFT, SOFT)
             for j, (value, (x, w)) in enumerate(zip(row, stops)):
-                page.text(x, y + 5.7, value, 9, ORANGE if value == "Pendiente" else INK, j == 0, w)
+                page.text(
+                    x,
+                    y + 5.7,
+                    value,
+                    9,
+                    ORANGE
+                    if value in ("FUERA", "Pendiente", "REVISAR")
+                    else TEAL
+                    if value == "OK"
+                    else INK,
+                    j == 0,
+                    w,
+                )
 
 
 def memory(m, cages, meta):
@@ -139,7 +151,7 @@ def memory(m, cages, meta):
         ),
         (
             "Armado",
-            "Cuantía geométrica de las piezas modeladas. Verificar anclajes, dobleces, empalmes, recubrimientos y estribos en nudos.",
+            "Consultar verificacion-acero.pdf para los controles parciales. Los traslapes declarados no aportan masa al metrado.",
         ),
         (
             "Revisión",
@@ -170,7 +182,7 @@ def memory(m, cages, meta):
                 part.get("storey", ""),
                 " × ".join(f"{s * 1000:.0f}" for s in part["size"]),
                 f"{part.get('fc', 28):g}",
-                "Sí" if name in cages else "Pendiente" if part["kind"] in ("IfcBeam", "IfcColumn") else "-",
+                "Sí" if name in cages else "Pendiente",
             ]
         )
     section(
@@ -271,8 +283,80 @@ def memory(m, cages, meta):
         ["MARCA", "GRUPO", "Ø mm", "CANT.", "m / ud", "m TOTAL", "kg"],
         [25, 55, 28, 28, 38, 39, 34],
         rows,
-        f"Masa nominal {sum(row[-1] for c in cages.values() for row in schedule(c)):.2f} kg    /    7850 kg/m³   ·   Longitudes al eje sin ganchos, dobleces ni traslapos.",
+        f"Masa nominal {sum(row[-1] for c in cages.values() for row in schedule(c)):.2f} kg    /    7850 kg/m³   ·   Ejes modelados con dobleces, sin traslapes ni desperdicio.",
     )
+    return pdf(pages)
+
+
+def review_pdf(model, report, meta):
+    keys = sheets.marks(model)
+    pages = []
+    summary = report["summary"]
+    rows = [
+        ("Base", report["basis"]),
+        ("Cobertura", f"{summary['checked']} anfitriones armados. {summary['missing']} sin armado."),
+        (
+            "Hallazgos",
+            f"{summary['total']} controles, {summary['outside']} fuera de límite y {summary['pending']} por revisar.",
+        ),
+        (
+            "Criterio",
+            "OK solo corresponde a la magnitud indicada. FUERA exige revisar el detalle. REVISAR necesita información o juicio técnico.",
+        ),
+        (
+            "Alcance",
+            "Se comprueban dimensiones y disposiciones del acero. La resistencia del elemento y del sistema se verifica por separado.",
+        ),
+        *[("Hipótesis", line) for line in report["limits"]],
+    ]
+    table(
+        pages,
+        meta,
+        "Acero    /    Criterios del control parcial",
+        ["CONCEPTO", "ALCANCE"],
+        [42, 235],
+        rows,
+        "Los resultados corresponden al borrador identificado al pie de cada página.",
+        "A",
+    )
+    by_host = {}
+    for row in report["rows"]:
+        group = by_host.setdefault(row["host"], dict(OK=0, FUERA=0, REVISAR=0))
+        group[row["state"]] += 1
+    table(
+        pages,
+        meta,
+        "Acero    /    Índice por marca",
+        ["MARCA", "ANFITRIÓN", "OK", "FUERA", "REVISAR"],
+        [23, 147, 30, 35, 42],
+        [[keys[n], n, counts["OK"], counts["FUERA"], counts["REVISAR"]] for n, counts in by_host.items()],
+        "Revisar primero las piezas con controles fuera de límite. Identificar cada marca en planos.pdf.",
+        "A",
+    )
+    for state, title in [
+        ("FUERA", "Fuera de límite"),
+        ("REVISAR", "Revisión pendiente"),
+        ("OK", "Dentro del límite indicado"),
+    ]:
+        rows = []
+        for row in report["rows"]:
+            if row["state"] != state:
+                continue
+            for j, line in enumerate(textwrap.wrap(row["detail"], 62)):
+                rows.append(
+                    [keys[row["host"]], row["item"] if not j else "", line, row["source"] if not j else ""]
+                )
+        table(
+            pages,
+            meta,
+            "Acero    /    " + title,
+            ["MARCA", "CONTROL", "VALOR O ACCIÓN", "REFERENCIA"],
+            [21, 76, 125, 55],
+            rows,
+            report["basis"]
+            + "    /    Medidas en mm, salvo indicación expresa. El índice remite al anfitrión físico.",
+            "A",
+        )
     return pdf(pages)
 
 
@@ -283,11 +367,13 @@ def package(model, cages, template, route, project, author="", notes=None):
     author = clean(author, 140, False)
     notes = notes or {}
     warnings = []
-    missing = [
-        p["name"] for p in model["parts"] if p["kind"] in ("IfcColumn", "IfcBeam") and p["name"] not in cages
-    ]
-    if missing:
-        warnings.append(f"Falta modelar el armado de {len(missing)} vigas o columnas. Consultar inventario.")
+    review = steel_checks.audit(model, cages)
+    stats = review["summary"]
+    if stats["missing"]:
+        warnings.append(f"Falta modelar el armado de {stats['missing']} anfitriones. Consultar inventario.")
+    warnings.append(
+        f"Acero · {stats['outside']} fuera de límite y {stats['pending']} pendientes. Consultar verificacion-acero.pdf."
+    )
     if not model["result"]["seismic"]:
         warnings.append("Revisar análisis sísmico pendiente.")
     if not author:
@@ -301,14 +387,19 @@ def package(model, cages, template, route, project, author="", notes=None):
         author=author,
         delivery=route,
         warnings=warnings,
+        steelReview=stats,
         profile=template,
         requirements=[dict(title=k, reference=clean(notes.get(k, ""), 160, False)) for k in items],
     )
-    revision = identity("expediente/1", exchange.encode(info), exchange.encode(cages))
+    revision = identity(
+        "expediente/2", exchange.encode(info), exchange.encode(cages), exchange.encode(review)
+    )
     meta = dict(info, revision=revision, **template)
     keys = sheets.marks(model)
     files = {
         "planos.pdf": sheets.drawings(model, cages, meta),
+        "verificacion-acero.pdf": review_pdf(model, review, meta),
+        "verificacion-acero.json": exchange.encode(dict(review, revision=revision, marks=keys)),
         "memoria.pdf": memory(model, cages, meta),
         "memoria.html": exchange.export(model, "html"),
         "perfil-municipal.json": exchange.encode(template),

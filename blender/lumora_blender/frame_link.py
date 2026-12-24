@@ -6,7 +6,7 @@ import sys
 
 import bpy
 
-from . import frame_exchange, frame_panel, municipal, rebar_panel
+from . import frame_exchange, frame_panel, municipal, rebar_panel, steel_checks
 from .frame_csi import TARGETS
 from .frame_geometry import identity
 from .link import LinkError
@@ -50,7 +50,10 @@ def inspect(message):
     )
     try:
         cages = rebar_panel.collect(bpy.context.scene, model)
-        info["frame"].update(detailRevision=identity("steel", frame_exchange.encode(cages)), hosts=len(cages))
+        info["frame"].update(
+            detailRevision=identity("steel", frame_exchange.encode(cages)), hosts=len(cages)
+        )
+        info["frame"]["steelReview"] = steel_checks.audit(model, cages)["summary"]
     except (ValueError, TypeError, KeyError):
         info["frame"]["steelError"] = True
     return info
@@ -71,7 +74,7 @@ def package(message):
     model = current(message)
     mode = message.get("format", "zip")
     formats = {"zip": "application/zip", "ifc": "application/x-step", "html": "text/html"}
-    if not isinstance(mode, str) or mode not in (*formats, "municipal"):
+    if not isinstance(mode, str) or mode not in (*formats, "municipal", "steel"):
         raise LinkError("CSI_PRODUCT")
     cages = None
     if mode != "html":
@@ -79,11 +82,28 @@ def package(message):
             cages = rebar_panel.collect(bpy.context.scene, model)
         except (ValueError, TypeError, KeyError) as exc:
             raise LinkError("CSI_STEEL") from exc
-        if (mode == "municipal" or "detailRevision" in message) and message.get("detailRevision") != identity(
-            "steel", frame_exchange.encode(cages)
-        ):
+        if (mode in ("municipal", "steel") or "detailRevision" in message) and message.get(
+            "detailRevision"
+        ) != identity("steel", frame_exchange.encode(cages)):
             raise LinkError("CSI_STALE")
-    if mode == "municipal":
+    if mode == "steel":
+        report = steel_checks.audit(model, cages)
+        meta = dict(
+            project="Control local de armado",
+            municipality="Modelo de Blender",
+            procedure=product(message),
+            revision=identity(
+                "steel-report",
+                message["revision"],
+                message["detailRevision"],
+                frame_exchange.encode(report),
+            ),
+            author="",
+        )
+        raw = municipal.review_pdf(model, report, meta)
+        mode = "pdf"
+        formats[mode] = "application/pdf"
+    elif mode == "municipal":
         try:
             # Only use explicit request fields. Do not read project notes, attachments or local paths.
             raw = municipal.package(

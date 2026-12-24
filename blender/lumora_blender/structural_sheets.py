@@ -4,6 +4,7 @@ from math import atan2, ceil, degrees
 
 from .reinforcement import role, schedule
 from .sheet_pdf import INK, LIGHT, MUTED, ORANGE, SOFT, TEAL, WHITE, Page, pdf
+from .steel_shapes import local_path
 
 COLORS = {
     "IfcBeam": ("d1e9ed", TEAL),
@@ -44,7 +45,13 @@ def heading(sheet, meta, title, code):
         True,
     )
     sheet.text(
-        w - 125, h - 8, "Responsable declarado   /   " + (meta["author"] or "Pendiente"), 8, MUTED, False, 114
+        w - 125,
+        h - 8,
+        "Responsable declarado   /   " + (meta["author"] or "Pendiente"),
+        8,
+        MUTED,
+        False,
+        114,
     )
 
 
@@ -141,7 +148,9 @@ def projection(page, parts, axes, keys, grids):
             else:
                 page.text(345, t + 1, name, 8, TEAL, True, 10)
     dimension(page, [(x(a), a) for a in (low[0], high[0])], 255)
-    ordered = sorted(parts, key=lambda p: ("IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn").index(p["kind"]))
+    ordered = sorted(
+        parts, key=lambda p: ("IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn").index(p["kind"])
+    )
     labels = []
     for p in ordered:
         left, top = x(p["lo"][u]), y(p["hi"][v])
@@ -194,7 +203,44 @@ def projection(page, parts, axes, keys, grids):
     page.text(362, 264, "40 mm en papel", 8)
 
 
-def detail(page, cage, ids):
+def mat_views(page, cage):
+    w, h = cage["width"], cage["depth"]
+    scale = ratio(w, h, 169, 102)
+    for top in (False, True):
+        label = "superior" if top else "inferior"
+        if "X " + label not in cage["grids"]:
+            continue
+        start = 220 if top else 15
+        x = start + 87 - w / (2 * scale)
+        y = 99 - h / (2 * scale)
+        page.text(
+            start, 37, f"MALLA {label.upper()}    /    1:{scale}    ·    {w:g} × {h:g} mm", 11, TEAL, True
+        )
+        page.box(x, y, w / scale, h / scale, SOFT, INK)
+        for bar in cage["bars"]:
+            if label not in bar[0]:
+                continue
+            g = cage["grids"][bar[0]]
+            page.path(
+                [(x + u / scale, y + (h - v) / scale) for u, v, _ in local_path(cage, bar)],
+                TEAL if g["axis"] else ORANGE,
+                max(0.14, bar[1] / scale),
+            )
+        for i, axis in enumerate("XY"):
+            g = cage["grids"][axis + " " + label]
+            page.text(
+                start,
+                160 + i * 8,
+                f"{axis}   ·   {g['count']} Ø{g['d']} cada {g['pitch']:.2f} mm    /    eje a {g['z']:g} mm de la base    /    {g['provided']:.1f} mm²/m",
+                10,
+                TEAL if i else ORANGE,
+                True,
+                175,
+            )
+    page.line(205, 35, 205, 172, LIGHT)
+
+
+def member_views(page, cage):
     b, h, l = (cage[k] for k in ("width", "depth", "length"))
     opt = cage["options"]
     scale = ratio(b, h, 110, 104)
@@ -206,7 +252,7 @@ def detail(page, cage, ids):
 
     page.text(15, 37, f"SECCIÓN   /   1:{scale}    ·    {b:g} × {h:g} mm", 11, TEAL, True)
     page.box(a, t, b / scale, h / scale, SOFT, INK, 0.4)
-    page.path([xy(*p) for p in cage["ring"]], TEAL, opt["tie"] / scale, closed=True)
+    page.path([xy(*p) for p in cage["ring"]], TEAL, opt["tie"] / scale, closed=not cage["lifts"])
     for _, d, x, y in cage["bars"]:
         page.circle(*xy(x, y), d / (2 * scale), ORANGE, ORANGE, 0.1)
     page.text(
@@ -219,8 +265,9 @@ def detail(page, cage, ids):
         124,
     )
     page.line(142, 35, 142, 172, LIGHT)
-    r = ratio(l, h, 243, 82)
-    left = 275 - l / (2 * r)
+    a0, a1 = (0, 0) if cage["axis"] == 2 else (opt["anchor_start"], opt["anchor_end"])
+    r = ratio(l + a0 + a1, h, 243, 82)
+    left = 275 - (l + a1 - a0) / (2 * r)
     top = 102 - h / (2 * r)
     page.text(
         152,
@@ -233,15 +280,22 @@ def detail(page, cage, ids):
     page.box(left, top, l / r, h / r, SOFT, INK)
     for z in cage["stations"]:
         edge = (opt["cover"] + opt["tie"] / 2) / r
-        page.line(left + z / r, top + edge, left + z / r, top + h / r - edge, TEAL, max(0.18, opt["tie"] / r))
-    for _, d, x, y in cage["bars"]:
         page.line(
-            left + opt["cover"] / r,
-            top + (h - y) / r,
-            left + (l - opt["cover"]) / r,
-            top + (h - y) / r,
+            left + z / r, top + edge, left + z / r, top + h / r - edge, TEAL, max(0.18, opt["tie"] / r)
+        )
+    for bar in cage["bars"]:
+        page.path(
+            [(left + z / r, top + (h - y) / r) for _, y, z in local_path(cage, bar)],
             ORANGE,
-            max(0.23, d / r),
+            max(0.23, bar[1] / r),
+        )
+    if a0 or a1:
+        page.text(
+            152,
+            46,
+            f"Retornos 90° · proyección superior {a0} / {a1} mm · inferior retraído {2 * max(opt['top_d'], opt['bottom_d'])} mm · cola 12 Ø",
+            9,
+            INK,
         )
     page.text(
         152,
@@ -251,14 +305,35 @@ def detail(page, cage, ids):
         INK,
         True,
     )
+
+    def end_label(key):
+        return f"{opt[key + '_n']} cada {opt[key + '_pitch']} mm" if opt[key + "_n"] > 1 else "1 estribo"
+
     delta = len(cage["stations"]) - opt["start_n"] - opt["end_n"]
     page.text(
         152,
         164,
-        f"Inicio  {opt['start_n']} a {opt['start_pitch']} mm     ·     Centro  {delta} interiores a {cage['middle']:.2f} mm     ·     Fin  {opt['end_n']} a {opt['end_pitch']} mm",
+        f"Inicio  {end_label('start')}     ·     Centro  {delta} interiores a {cage['middle']:.2f} mm     ·     Fin  {end_label('end')}",
         10,
         INK,
     )
+
+
+def detail(page, cage, ids):
+    opt = cage["options"]
+    if cage.get("grids"):
+        mat_views(page, cage)
+        notes = f"Espesor {cage['length']:g} mm    /    Recubrimiento {cage['cover']} mm    /    Acero X exterior. Verificar apoyos y punzonamiento."
+    else:
+        member_views(page, cage)
+        notes = (
+            f"Cierre alterno · retorno 140° · cola {opt['tail'] or max(75, 6 * opt['tie'])} mm"
+            if cage["lifts"]
+            else "Anillo sin ganchos · revisar cierre"
+        )
+        if opt["lap"]:
+            starts = str(opt["lap_at"]) + (" y " + str(opt["lap_next"]) if opt["lap_next"] else "")
+            notes += f"    /    Traslape declarado {opt['lap']} mm desde {starts} mm · {opt['lap_percent']} % por grupo"
     page.line(10, 180, 410, 180, LIGHT)
     page.text(15, 191, "POR ANFITRIÓN    /    LONGITUDES AL EJE", 10, TEAL, True)
     for i, (group, d, n, unit, total, kg) in enumerate(schedule(cage)):
@@ -275,7 +350,7 @@ def detail(page, cage, ids):
     page.text(
         15,
         251,
-        "Acero nominal sin ganchos, radios, empalmes ni desperdicio. No usar para corte o fabricación.",
+        notes,
         11,
         ORANGE,
         True,
@@ -283,7 +358,7 @@ def detail(page, cage, ids):
     page.text(
         15,
         261,
-        "Comprobar anclajes, confinamiento por nudo, continuidad, cuantías y separación libre con el responsable del proyecto.",
+        "Longitudes de ejes modelados sin traslapes ni desperdicio. Consultar verificación de armado. Sin validez para corte o fabricación.",
         10,
         MUTED,
     )
@@ -302,7 +377,9 @@ def drawings(m, cages, meta):
     keys = marks(m)
     grids = [sorted({n["xyz"][i] for n in m["nodes"]}) for i in range(3)]
     # Include isolated column heads even when no slab or beam crosses that level.
-    levels = sorted({p["ends"][1] if p["kind"] == "IfcColumn" else p.get("level", p["hi"][2]) for p in parts})
+    levels = sorted(
+        {p["ends"][1] if p["kind"] == "IfcColumn" else p.get("level", p["hi"][2]) for p in parts}
+    )
     for z in levels:
         visible = [
             p

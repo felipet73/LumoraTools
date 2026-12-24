@@ -7,7 +7,7 @@ import numpy as np
 from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
 
-from . import bim, frame_panel
+from . import bim, frame_panel, steel_checks
 from . import reinforcement as steel
 
 KEY = "_lumora_rebar_layout"
@@ -28,6 +28,30 @@ FIELDS = {
     "end_n": ("Cantidad fin", 1, 500),
     "end_pitch": ("Cada", 10, 2000),
     "pitch": ("Paso central máximo", 10, 2000),
+    "tail": ("Cola · 0 automática", 0, 500),
+    "anchor_start": ("Proyección inicio", 0, 1500),
+    "anchor_end": ("Proyección fin", 0, 1500),
+    "aggregate": ("Tamaño máx. del árido", 4, 80),
+    "lap": ("Traslape B · 0 sin declarar", 0, 5000),
+    "lap_at": ("Inicio del traslape", 0, 100000),
+    "lap_next": ("Otro inicio · 0 sin declarar", 0, 100000),
+    "lap_percent": ("% de acero en cada grupo", 1, 100),
+    "slab_cover": ("Recubrimiento losa", 1, 300),
+    "foot_cover": ("Recubrimiento zapata", 1, 300),
+    "mesh_x": ("Ø X", 8, 36),
+    "mesh_y": ("Ø Y", 8, 36),
+    "pitch_x": ("Paso máx. X", 25, 500),
+    "pitch_y": ("Paso máx. Y", 25, 500),
+    "as_bot_x": ("Inferior X", 0, 5000),
+    "as_bot_y": ("Inferior Y", 0, 5000),
+    "as_top_x": ("Superior X", 0, 5000),
+    "as_top_y": ("Superior Y", 0, 5000),
+}
+SWITCHES = {
+    "hooked": "Ganchos sísmicos alternos",
+    "slab_upper": "Malla superior de losa",
+    "foot_upper": "Malla superior de zapata",
+    "tighten": "Ajustar paso a mínimos y As indicada",
 }
 
 
@@ -35,7 +59,15 @@ class SteelOptions(bpy.types.PropertyGroup):
     __annotations__ = {}
     for key, (label, low, high) in FIELDS.items():
         __annotations__[key] = IntProperty(name=label, default=steel.DEFAULTS[key], min=low, max=high)
+    for key, label in SWITCHES.items():
+        __annotations__[key] = bpy.props.BoolProperty(
+            name=label, default=bool(steel.DEFAULTS[key]) or key == "hooked"
+        )
     del key, label, low, high
+
+
+def proposal(opts):
+    return {k: int(getattr(opts, k)) for k in steel.DEFAULTS}
 
 
 def host(obj):
@@ -95,7 +127,7 @@ def place(obj, data, basis, scale):
                 line.points.add(len(path) - 1)
                 for pt, xyz in zip(line.points, path):
                     pt.co = (*(Vector(xyz) / scale - anchor), 1)
-                line.use_cyclic_u = role == "Estribo"
+                line.use_cyclic_u = role == "Estribo" and not data["lifts"]
             obj.users_collection[0].objects.link(item)
             item.parent = obj
             item.matrix_parent_inverse = obj.matrix_world.inverted()
@@ -151,7 +183,7 @@ def collect(scene, model):
                 if (
                     spline.type != "POLY"
                     or len(spline.points) != len(points)
-                    or spline.use_cyclic_u != (key[0] == "Estribo")
+                    or spline.use_cyclic_u != (key[0] == "Estribo" and not cage["lifts"])
                 ):
                     raise error
                 for pt, xyz in zip(spline.points, points):
@@ -165,12 +197,57 @@ def collect(scene, model):
     return cages
 
 
+def member_demand(obj, ctx, opts):
+    """Read local loads and solve the current strip or concentric footing.
+    This transfers area targets to the editable draft, never an enlarged trial.
+    """
+    from math import ceil
+
+    from .structural_concrete import design
+    from .structural_panel import member_data
+
+    part, _ = shape(obj, ctx)
+    data = member_data(obj, ctx.scene)
+    kind = part["kind"]
+    if kind not in ("IfcSlab", "IfcFooting"):
+        raise ValueError("Selecciona una losa o zapata")
+    foot = kind == "IfcFooting"
+    size = [hi - lo for lo, hi in zip(part["lo"], part["hi"])]
+    b, _, length = data["dimensions"]
+    if abs(size[0] - size[1]) < 0.001:
+        if not foot or data["inputs"]["support_x"] != data["inputs"]["support_y"]:
+            raise ValueError("Sección cuadrada con dirección ambigua. Indica As por eje en la propuesta.")
+    # Check the inner course (Y) for both directions, conservatively.
+    d = max(opts.mesh_x, opts.mesh_y)
+    params = dict(data["inputs"], bar=d, cover=opts.foot_cover if foot else opts.slab_cover + d)
+    out = design(kind, data["dimensions"], params)["current"]
+    if out["issues"]:
+        raise ValueError("Revisa Pieza · " + out["issues"][0])
+    values = dict(as_bot_x=0, as_bot_y=0, as_top_x=0, as_top_y=0)
+    if foot:
+        first_x = abs(b - size[0]) < 0.001
+        for a, key in zip("xy", "xy" if first_x else "yx"):
+            values["as_bot_" + a] = ceil(out[key]["steel"]["required"])
+    else:
+        axis = "x" if abs(length - size[0]) < 0.001 else "y"
+        for side, key in (("bot", "bottom"), ("top", "top")):
+            if key in out:
+                values["as_" + side + "_" + axis] = ceil(out[key]["required"])
+    if max(values.values()) > 5000:
+        raise ValueError("As fuera de rango. Revisa la sección.")
+    for key, v in values.items():
+        setattr(opts, key, v)
+    if not foot and out.get("top"):
+        opts.slab_upper = True
+    opts.tighten = True
+
+
 class LUMORA_OT_steel(bpy.types.Operator):
     bl_idname = "lumora.steel"
     bl_label = "Armadura del anfitrión"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
-        items=[(s, s, "") for s in ("APPLY", "READ", "REMOVE", "REBUILD", "FOCUS")]
+        items=[(s, s, "") for s in ("APPLY", "READ", "REMOVE", "REBUILD", "FOCUS", "DEMAND")]
     )
     batch: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
 
@@ -188,14 +265,20 @@ class LUMORA_OT_steel(bpy.types.Operator):
                 active.select_set(True)
                 ctx.view_layer.objects.active = active
                 return {"FINISHED"}
+            if self.action == "DEMAND":
+                member_demand(active, ctx, opts)
+                self.report(
+                    {"INFO"}, "As recalculada para la pieza activa. Revisa los ejes antes de aplicar."
+                )
+                return {"FINISHED"}
             if self.action == "READ":
-                for k, v in json.loads(active[KEY]).items():
-                    setattr(opts, k, v)
+                for k, v in {**steel.DEFAULTS, **json.loads(active[KEY])}.items():
+                    setattr(opts, k, bool(v) if k in SWITCHES else v)
                 return {"FINISHED"}
             targets = list(dict.fromkeys(host(o) for o in ctx.selected_objects)) if self.batch else [active]
             if not targets or None in targets:
                 raise ValueError("Selecciona solo anfitriones o su armado")
-            draft = {key: getattr(opts, key) for key in FIELDS}
+            draft = proposal(opts)
             pending = []
             old = []
             for o in targets:
@@ -236,14 +319,98 @@ class LUMORA_OT_steel(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+class LUMORA_OT_steel_review(bpy.types.Operator):
+    bl_idname = "lumora.steel_review"
+    bl_label = "Verificar armado · NEC y ACI"
+    bl_description = (
+        "Recalcular controles del modelo actual y consultar cada anfitrión sin alterar el acero"
+    )
+
+    def reset_page(self, ctx):
+        self.page = 1
+
+    index: IntProperty(default=1, min=1, options={"SKIP_SAVE"}, update=reset_page)
+    issues: bpy.props.BoolProperty(name="Solo alertas y pendientes", default=True, options={"SKIP_SAVE"})
+
+    def load(self, ctx):
+        if ctx.mode != "OBJECT":
+            raise ValueError("Cambia a modo Objeto")
+        model = frame_panel.inputs(ctx)
+        self.review = steel_checks.audit(model, collect(ctx.scene, model))
+        self.names = list(dict.fromkeys(row["host"] for row in self.review["rows"]))
+        active = host(ctx.active_object)
+        if active and active.name in self.names:
+            self.index = self.names.index(active.name) + 1
+
+    def invoke(self, ctx, event):
+        try:
+            self.load(ctx)
+        except (ValueError, KeyError, TypeError) as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        return ctx.window_manager.invoke_props_dialog(self, width=690, confirm_text="Seleccionar anfitrión")
+
+    def draw(self, ctx):
+        ui = self.layout
+        summary = self.review["summary"]
+        ui.label(
+            text=f"{steel_checks.BASIS}   /   {summary['outside']} fuera de límite   /   {summary['pending']} por revisar"
+        )
+        row = ui.row()
+        row.prop(self, "index", text=f"Pieza de {len(self.names)}")
+        row.prop(self, "issues")
+        name = self.names[min(self.index, len(self.names)) - 1]
+        ui.label(text=name, icon="MOD_ARRAY")
+        shown = [
+            r for r in self.review["rows"] if r["host"] == name and (not self.issues or r["state"] != "OK")
+        ]
+        if not shown:
+            ui.label(text="Sin alertas en estos controles parciales")
+        # Page long member reports to keep the confirmation button accessible.
+        pages = max(1, (len(shown) + 9) // 10)
+        page = min(pages, self.page)
+        if pages > 1:
+            ui.prop(self, "page", text=f"Página de {pages}")
+        box = ui.box()
+        for r in shown[10 * (page - 1) : 10 * page]:
+            row = box.row()
+            row.alert = r["state"] == "FUERA"
+            row.label(
+                text=r["item"] + " · " + r["source"],
+                icon={"OK": "CHECKMARK", "FUERA": "ERROR", "REVISAR": "INFO"}[r["state"]],
+            )
+            row.label(text=r["detail"])
+        ui.label(text="Preliminar · fy 420 MPa. Consulta el informe completo en el expediente.")
+
+    page: IntProperty(default=1, min=1, options={"SKIP_SAVE"})
+
+    def execute(self, ctx):
+        if not getattr(self, "names", None):
+            try:
+                self.load(ctx)
+            except (ValueError, KeyError, TypeError) as exc:
+                self.report({"WARNING"}, str(exc))
+                return {"CANCELLED"}
+        obj = ctx.view_layer.objects.get(self.names[min(self.index, len(self.names)) - 1])
+        if not obj or not obj.visible_get():
+            self.report({"WARNING"}, "El anfitrión no está visible")
+            return {"CANCELLED"}
+        for item in ctx.selected_objects:
+            item.select_set(False)
+        obj.select_set(True)
+        ctx.view_layer.objects.active = obj
+        return {"FINISHED"}
+
+
 def draw(ui, ctx):
     from .structural_panel import _line
 
+    ui.operator("lumora.steel_review", icon="VIEWZOOM")
     obj = host(ctx.active_object)
     if not obj or bim.current(obj)[0] not in steel.ROLE:
         _line(
             ui,
-            "Selecciona una viga, nervio (IfcBeam) o columna (IfcColumn) en Datos BIM. Usa prismas rectangulares.",
+            "Elige una viga, nervio, columna, losa o zapata rectangular. Revisa su clase en Datos BIM.",
             "INFO",
         )
         if obj and ctx.active_object == obj:
@@ -277,32 +444,84 @@ def draw(ui, ctx):
         button(box, "REMOVE", "Quitar armado de esta pieza")
     ui.label(text="Propuesta · milímetros")
     opts = ctx.scene.lumora_steel
-    ui.prop(opts, "cover")
     selected = {o for item in ctx.selected_objects if (o := host(item))}
-    mixed = len({bim.current(o)[0] for o in selected} & set(steel.ROLE)) > 1
-    for label, fields in [
-        ("Verticales · columnas", ("faces", "side", "vertical_d")),
-        ("Longitudinales · vigas y nervios", ("bottom", "bottom_d", "top", "top_d")),
-    ]:
-        if not mixed and (kind == "Columna") != (fields[0] == "faces"):
-            continue
+    types = {bim.current(o)[0] for o in selected | {obj}}
+    ui.prop(obj.lumora_member, "fc")
+    ui.prop(opts, "aggregate")
+    if types & {"IfcSlab", "IfcFooting"}:
         box = ui.box()
-        box.label(text=label)
-        for k in fields:
+        box.label(text="Mallas ortogonales · X exterior")
+        upper = False
+        for kind, tag in (("IfcFooting", "foot"), ("IfcSlab", "slab")):
+            if kind in types:
+                box.prop(opts, tag + "_cover")
+                box.prop(opts, tag + "_upper")
+                upper |= getattr(opts, tag + "_upper")
+        for a in "xy":
+            row = box.row(align=True)
+            row.prop(opts, "mesh_" + a)
+            row.prop(opts, "pitch_" + a)
+        box.prop(opts, "tighten")
+        if bim.current(obj)[0] in ("IfcSlab", "IfcFooting"):
+            button(box, "DEMAND", "Calcular As con cargas de Pieza")
+            _line(box, "Solo para el anfitrión activo. Recalcula al cambiar cargas o dimensiones.", "INFO")
+        box.label(text="As requerida · mm²/m · 0 solo mínimo")
+        for face in ["bot", "top"] if upper else ["bot"]:
+            row = box.row(align=True)
+            for a in "xy":
+                row.prop(opts, "as_" + face + "_" + a)
+        _line(
+            box, "El mínimo geométrico no sustituye el cálculo por cargas, suelo y punzonamiento.", "INFO"
+        )
+    if types & {"IfcBeam", "IfcColumn"}:
+        ui.prop(opts, "cover")
+        if "IfcColumn" in types:
+            box = ui.box()
+            box.label(text="Verticales · columnas")
+            for k in ("faces", "side", "vertical_d"):
+                box.prop(opts, k)
+        if "IfcBeam" in types:
+            box = ui.box()
+            box.label(text="Longitudinales · vigas y nervios")
+            for face in ("bottom", "top"):
+                row = box.row(align=True)
+                row.prop(opts, face)
+                row.prop(opts, face + "_d")
+            box.label(text="Anclaje 90° · 0 sin retorno")
+            for k in ("anchor_start", "anchor_end"):
+                box.prop(opts, k)
+            _line(
+                box,
+                "Desde la cara de la viga hacia el apoyo. El retorno inferior se retranquea dos diámetros.",
+                "INFO",
+            )
+        box = ui.box()
+        box.label(text="Estribos · desde cada extremo")
+        for k in ("tie", "offset", "hooked"):
             box.prop(opts, k)
+        if opts.hooked:
+            box.prop(opts, "tail")
+        for side in ("start", "end"):
+            row = box.row(align=True)
+            row.prop(opts, side + "_n")
+            row.prop(opts, side + "_pitch")
+        box.prop(opts, "pitch")
+        box = ui.box()
+        box.label(text="Empalmes declarados · solo control")
+        box.prop(opts, "lap")
+        if opts.lap:
+            for k in ("lap_at", "lap_next", "lap_percent"):
+                box.prop(opts, k)
     box = ui.box()
-    box.label(text="Estribos · desde cada extremo")
-    for k in ("tie", "offset"):
-        box.prop(opts, k)
-    for side in ("start", "end"):
-        row = box.row(align=True)
-        row.prop(opts, side + "_n")
-        row.prop(opts, side + "_pitch")
-    box.prop(opts, "pitch")
+    box.label(text="Vista previa de la propuesta")
     try:
         p, _ = shape(obj, ctx)
-        draft = steel.layout(p, {k: getattr(opts, k) for k in FIELDS})
-        box.label(text=f"{len(draft['stations'])} estribos · centro cada {draft['middle']:.1f} mm")
+        draft = steel.layout(p, proposal(opts))
+        if draft.get("grids"):
+            for name, g in draft["grids"].items():
+                box.label(text=f"{name} · {g['count']} Ø{g['d']} cada {g['pitch']:.1f}")
+        else:
+            box.label(text=f"{len(draft['stations'])} estribos · centro cada {draft['middle']:.1f} mm")
         box.label(text=f"Masa teórica · {sum(r[-1] for r in steel.schedule(draft)):.2f} kg")
         box.label(text=f"Luz libre mín. entre barras · {draft['clearance']:.1f} mm")
     except ValueError as exc:
@@ -313,12 +532,12 @@ def draw(ui, ctx):
         button(ui, "REBUILD", "Reajustar selección con sus valores", True)
     _line(
         ui,
-        "El lote usa los valores de cada tipo. Inicio en el menor eje del modelo o al pie. Revisa separaciones, anclajes, ganchos y confinamiento. Longitudes teóricas sin dobleces.",
+        "El lote usa los valores de cada tipo. Inicio en el menor eje del modelo o al pie. Tras aplicar, verifica el modelo. Longitudes al eje sin traslapes ni desperdicio.",
         "INFO",
     )
 
 
-CLASSES = (SteelOptions, LUMORA_OT_steel)
+CLASSES = (SteelOptions, LUMORA_OT_steel, LUMORA_OT_steel_review)
 
 
 def install(enabled):

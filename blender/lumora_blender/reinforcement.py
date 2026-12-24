@@ -1,12 +1,13 @@
 """Parametric reinforcement for prismatic hosts. Layout in mm, output paths in metres.
 
-This is a geometric takeoff. No code checks, hook/anchorage design or cutting allowance.
+Code checks are separate from the physical quantities.
 """
 
 import re
 from math import ceil, dist, isfinite, pi
 
 from .frame_geometry import world
+from .steel_shapes import centrelength, hoop, local_path, mesh_layout
 
 DEFAULTS = dict(
     cover=40,
@@ -17,21 +18,44 @@ DEFAULTS = dict(
     faces=3,
     side=1,
     vertical_d=16,
-    tie=8,
+    tie=10,
     offset=50,
     start_n=5,
     start_pitch=100,
     end_n=5,
     end_pitch=100,
     pitch=200,
+    hooked=0,
+    tail=0,
+    anchor_start=0,
+    anchor_end=0,
+    aggregate=19,
+    lap=0,
+    lap_at=0,
+    lap_next=0,
+    lap_percent=50,
+    slab_cover=25,
+    foot_cover=75,
+    slab_upper=1,
+    foot_upper=0,
+    tighten=1,
+    mesh_x=12,
+    mesh_y=12,
+    pitch_x=200,
+    pitch_y=200,
+    as_bot_x=0,
+    as_bot_y=0,
+    as_top_x=0,
+    as_top_y=0,
 )
-ROLE = {"IfcBeam": "Viga", "IfcColumn": "Columna"}
+ROLE = {"IfcBeam": "Viga", "IfcColumn": "Columna", "IfcSlab": "Losa", "IfcFooting": "Zapata"}
+FLAGS = {"slab_upper", "foot_upper", "tighten", "hooked"}
 
 
 def role(part):
     kind = part["kind"]
     if kind not in ROLE:
-        raise ValueError("Selecciona una columna, viga o nervio clasificado en Datos BIM")
+        raise ValueError("Selecciona una columna, viga, nervio, losa o zapata clasificado en Datos BIM")
     if kind == "IfcBeam" and re.search(
         r"\b(nervio|vigueta|joist|rib)\b", part["name"].lower().replace("_", " ")
     ):
@@ -62,9 +86,27 @@ def stations(length, spec):
 def layout(part, options):
     kind = role(part)
     opt = {**DEFAULTS, **options}
+    if set(opt) != set(DEFAULTS):
+        raise ValueError("Parámetros de armado desconocidos")
     for k in DEFAULTS:
         v = opt[k]
-        if type(v) is not int or v < (0 if k == "side" else 1) or v > 5000:
+        low = (
+            0
+            if k in FLAGS
+            or k in ("side", "lap", "lap_at", "lap_next", "anchor_start", "anchor_end", "tail")
+            or k.startswith("as_")
+            else 1
+        )
+        high = (
+            1
+            if k in FLAGS
+            else 100
+            if k == "lap_percent"
+            else 100000
+            if k in ("lap_at", "lap_next")
+            else 5000
+        )
+        if type(v) is not int or not low <= v <= high:
             raise ValueError("Parámetro de armado inválido · " + k)
     if (
         min(opt[k] for k in ("faces", "bottom", "top")) < 2
@@ -74,6 +116,8 @@ def layout(part, options):
     sizes = [round((b - a) * 1000, 3) for a, b in zip(part["lo"], part["hi"])]
     if len(sizes) != 3 or not all(isfinite(v) and v > 0 for v in sizes):
         raise ValueError("Dimensiones inválidas")
+    if kind in ("Losa", "Zapata"):
+        return mesh_layout(part, kind, sizes, opt)
     col = kind == "Columna"
     axis = 2 if col else int(sizes[1] > sizes[0])
     if not col and abs(sizes[0] - sizes[1]) < 1:
@@ -85,10 +129,19 @@ def layout(part, options):
     edge = cover + tie / 2
     ring = [[edge, edge], [width - edge, edge], [width - edge, depth - edge], [edge, depth - edge]]
     zs, mid = stations(length, opt)
+    lifts = []
+    if opt["hooked"]:
+        ring, lifts = hoop(width, depth, opt)
+        if any(b - a <= 2 * tie for a, b in zip(zs, zs[1:])):
+            raise ValueError("Los ganchos de estribos contiguos se superponen")
     bars = []
 
+    def inset(d):
+        # Keep corner bars inside the inside bend, not at the sharp vertex.
+        return cover + max(tie + d / 2, 3 * tie if lifts else 0)
+
     def row(n, d, upper, label):
-        r = cover + tie + d / 2
+        r = inset(d)
         if width - 2 * r <= (n - 1) * d or depth <= 2 * r:
             raise ValueError("Las barras no caben en el ancho de la sección")
         for i in range(n):
@@ -98,7 +151,7 @@ def layout(part, options):
         d = opt["vertical_d"]
         for upper in (False, True):
             row(opt["faces"], d, upper, "Vertical")
-        r = cover + tie + d / 2
+        r = inset(d)
         for j in range(1, opt["side"] + 1):
             for x in (r, width - r):
                 bars.append(("Vertical", d, x, r + (depth - 2 * r) * j / (opt["side"] + 1)))
@@ -108,7 +161,9 @@ def layout(part, options):
     clearance = min(dist(a[2:], b[2:]) - (a[1] + b[1]) / 2 for i, a in enumerate(bars) for b in bars[:i])
     if clearance <= 0:
         raise ValueError("Se superponen barras. Ajusta diámetros, recubrimiento o cantidad")
-    return dict(
+    cage = dict(
+        cover=cover,
+        lifts=lifts,
         name=part["name"],
         kind=kind,
         axis=axis,
@@ -126,6 +181,10 @@ def layout(part, options):
         options=opt,
     )
 
+    for bar in bars:
+        local_path(cage, bar)
+    return cage
+
 
 def paths(cage, basis):
     """The same centrelines drive the viewport, the drawings and IFC."""
@@ -137,22 +196,40 @@ def paths(cage, basis):
         return world({"basis": basis}, xyz)
 
     opt = cage["options"]
-    for group, d, x, y in cage["bars"]:
-        yield group, d, [point(x, y, z) for z in (opt["cover"], cage["length"] - opt["cover"])]
-    for z in cage["stations"]:
-        yield "Estribo", opt["tie"], [point(x, y, z) for x, y in cage["ring"]]
+    for bar in cage["bars"]:
+        yield bar[0], bar[1], [point(*v) for v in local_path(cage, bar)]
+    for i, z in enumerate(cage["stations"]):
+        if cage["lifts"]:
+            # Alternate closures and keep the final hook inside end cover.
+            sign = 1 if z <= cage["length"] / 2 else -1
+            yield (
+                "Estribo",
+                opt["tie"],
+                [
+                    point(
+                        cage["width"] - x if i % 2 else x,
+                        cage["depth"] - y if i % 2 else y,
+                        z + sign * lift,
+                    )
+                    for (x, y), lift in zip(cage["ring"], cage["lifts"])
+                ],
+            )
+        else:
+            yield "Estribo", opt["tie"], [point(x, y, z) for x, y in cage["ring"]]
 
 
 def schedule(cage):
-    """Nominal lengths along ideal centrelines, excluding bends, laps, hooks and waste."""
+    """Quantities measured on the exact polylines sent to Blender and IFC."""
     counts = {}
-    for group, d, *_ in cage["bars"]:
-        counts[group, d] = counts.get((group, d), 0) + 1
-    opt = cage["options"]
-    counts["Estribo", opt["tie"]] = len(cage["stations"])
-    for (group, d), n in counts.items():
-        mm = cage["length"] - 2 * opt["cover"]
-        if group == "Estribo":
-            mm = 2 * (cage["width"] + cage["depth"] - 4 * opt["cover"] - 2 * d)
+    for bar in cage["bars"]:
+        key = bar[:2]
+        if key not in counts:
+            counts[key] = [0, centrelength(local_path(cage, bar))]
+        counts[key][0] += 1
+    if cage["stations"]:
+        ring = cage["ring"]
+        line = [(*pt, z) for pt, z in zip(ring, cage["lifts"])] if cage["lifts"] else [*ring, ring[0]]
+        counts["Estribo", cage["options"]["tie"]] = [len(cage["stations"]), centrelength(line)]
+    for (group, d), (n, mm) in counts.items():
         total = mm * n / 1000
         yield group, d, n, mm / 1000, total, 7850 * pi * (d / 2000) ** 2 * total

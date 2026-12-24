@@ -20,7 +20,7 @@ builder = import_module("analytical_addon.ifc_builder")
 class SteelDetail(unittest.TestCase):
     def test_corners_once_and_nominal_mass(self):
         part = next(p for p in bay() if p["kind"] == "IfcColumn")
-        c = steel.layout(part, dict(faces=4, side=2, vertical_d=20))
+        c = steel.layout(part, dict(faces=4, side=2, vertical_d=20, tie=8))
         self.assertEqual(len(set(c["bars"])), 12)
         self.assertEqual(len(c["bars"]), 12)
         bars, ties = steel.schedule(c)
@@ -30,7 +30,7 @@ class SteelDetail(unittest.TestCase):
 
     def test_rib_axis_offset_and_opposite_exact_zones(self):
         part = dict(name="Nervio 5", lo=[0, 0, 0], hi=[0.22, 4, 0.32], kind=builder.classify("Nervio 5"))
-        c = steel.layout(part, dict(start_n=3, start_pitch=100, end_n=4, end_pitch=125, pitch=180))
+        c = steel.layout(part, dict(tie=8, start_n=3, start_pitch=100, end_n=4, end_pitch=125, pitch=180))
         self.assertEqual((c["axis"], c["kind"]), (1, "Nervio"))
         pts = c["stations"]
         self.assertEqual(pts[:3], [50, 150, 250])
@@ -113,6 +113,14 @@ class Dossier(unittest.TestCase):
             plan = json.loads(z.read("armado.json"))[self.part["name"]]
             self.assertEqual(len(bars), len(plan["bars"]) + len(plan["stations"]))
             self.assertEqual(len({bar.GlobalId for bar in bars}), len(bars))
+            self.assertLess(len(model.by_type("IfcRepresentationMap")), len(bars))
+            from ifcopenshell.util.placement import get_local_placement
+            import numpy as np
+
+            for bar, (_, _, points) in zip(bars, steel.paths(steel.layout(self.part, {}), [1, 0])):
+                np.testing.assert_allclose(
+                    get_local_placement(bar.ObjectPlacement)[:3, 3], points[0], atol=1e-7
+                )
             for bar in (bars[0], bars[-1]):
                 self.assertEqual(bar.Decomposes[0].RelatingObject.Name, self.part["name"])
                 shape = ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), bar)

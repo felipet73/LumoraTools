@@ -78,7 +78,9 @@ def write(step, project, ctx, m, products):
 
     def point_load(force, moment):
         return add(
-            "IfcStructuralLoadSingleForce", "$", *[real(1000 * x) for x in world(m, force) + world(m, moment)]
+            "IfcStructuralLoadSingleForce",
+            "$",
+            *[real(1000 * x) for x in world(m, force) + world(m, moment)],
         )
 
     refs = []
@@ -254,30 +256,44 @@ def write_bars(step, ctx, m, products):
     add = step.add
     material = add("IfcMaterial", label("Acero de refuerzo"), "$", "$")
     all_bars = []
+    shapes = {}
+    origin = add("IfcCartesianPoint", "(0.,0.,0.)")
+    axes = add("IfcAxis2Placement3D", origin, "$", "$")
+    transform = add("IfcCartesianTransformationOperator3D", "$", "$", origin, "$", "$")
+
+    def shape_for(loop, d, pts):
+        # Repeated hoops and mat bars share a local body, never a placement
+        # or host. Quantize only the lookup key to one nanometre.
+        key = (loop, d, tuple(tuple(round(v - u, 9) for v, u in zip(pt, pts[0])) for pt in pts))
+        if key not in shapes:
+            if loop:
+                solid = ring_mesh(step, pts[:4], pts[0], d / 2000)
+                kind = "Tessellation"
+            else:
+                points = [
+                    add("IfcCartesianPoint", aggregate(real(v - u) for v, u in zip(pt, pts[0])))
+                    for pt in pts
+                ]
+                spine = add("IfcPolyline", aggregate(points))
+                solid = add("IfcSweptDiskSolid", spine, real(d / 2000), "$", "$", "$")
+                kind = "AdvancedSweptSolid"
+            body = add("IfcShapeRepresentation", ctx, "'Body'", label(kind), aggregate([solid]))
+            shapes[key] = add("IfcRepresentationMap", axes, body)
+        mapped = add("IfcMappedItem", shapes[key], transform)
+        rep = add("IfcShapeRepresentation", ctx, "'Body'", "'MappedRepresentation'", aggregate([mapped]))
+        return add("IfcProductDefinitionShape", "$", "$", aggregate([rep]))
+
     for item, host, place, offset in products:
         cage = cages.get(item["name"])
         if not cage:
             continue
         bars = []
         for i, (role, d, pts) in enumerate(paths(cage, m["basis"]), 1):
-            loop = role == "Estribo"
+            loop = role == "Estribo" and not cage["lifts"]
             if loop:
                 pts = pts + [pts[0]]
-            if loop:
-                # A closed polyline with sharp corners is not a smooth sweep.
-                # Use one manifold ring so IFC readers can tessellate the stirrup.
-                solid = ring_mesh(step, pts[:4], offset, d / 2000)
-                kind = "Tessellation"
-            else:
-                vertices = [
-                    add("IfcCartesianPoint", aggregate(real(x - shift) for x, shift in zip(p, offset)))
-                    for p in pts
-                ]
-                spine = add("IfcPolyline", aggregate(vertices))
-                solid = add("IfcSweptDiskSolid", spine, real(d / 2000), "$", "$", "$")
-                kind = "AdvancedSweptSolid"
-            rep = add("IfcShapeRepresentation", ctx, "'Body'", label(kind), aggregate([solid]))
-            shape = add("IfcProductDefinitionShape", "$", "$", aggregate([rep]))
+            shape = shape_for(loop, d, pts)
+            start = tuple(v - u for v, u in zip(pts[0], offset))
             length = sum(dist(a, b) for a, b in zip(pts, pts[1:]))
             name = label(f"{role} Ø{d} · {item['name']} · {i}")
             bars.append(
@@ -286,16 +302,16 @@ def write_bars(step, ctx, m, products):
                     guid(identity("rebar", item["frameId"], i)),
                     "$",
                     name,
-                    label("Eje teórico sin ganchos ni empalmes"),
+                    label("Eje modelado · sin traslapes declarados"),
                     "$",
-                    step.placement(place),
+                    step.placement(place, start),
                     shape,
                     label(str(i)),
                     "$",
                     real(d / 1000),
                     real(pi * (d / 2000) ** 2),
                     real(length),
-                    ".LIGATURE." if loop else ".MAIN.",
+                    ".LIGATURE." if role == "Estribo" else ".MAIN.",
                     "$",
                 )
             )
@@ -304,7 +320,7 @@ def write_bars(step, ctx, m, products):
             host,
             "Lumora_Armado",
             {
-                "RecubrimientoMM": cage["options"]["cover"],
+                "RecubrimientoMM": cage["cover"],
                 "Estribos": len(cage["stations"]),
                 "Tipo": cage["kind"],
                 "Barras": len(cage["bars"]),

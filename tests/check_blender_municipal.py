@@ -128,6 +128,9 @@ rib.dimensions = (30, 1.8, 3)
 rib.rotation_euler.z = math.radians(23)
 ctx.view_layer.update()
 scene.lumora_steel.bottom = 2
+# A 180 mm rib cannot accommodate this closure. Preserve the legacy ring for rotation testing.
+assert bpy.ops.lumora.steel(action="APPLY") == {"CANCELLED"}
+scene.lumora_steel.hooked = False
 assert bpy.ops.lumora.steel(action="APPLY") == {"FINISHED"}
 assert len(rebar_panel.children(rib)) == 3
 assert bpy.ops.lumora.steel(action="REMOVE") == {"FINISHED"}

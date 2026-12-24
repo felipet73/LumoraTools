@@ -653,8 +653,19 @@ slots y otros recursos incompatibles impiden empaquetar la selección. Puedes
 elegir explícitamente la opción estática para enviar la forma evaluada.
 
 En **Crear y modificar con IA**, activa el personaje y su esqueleto. Elige
-**Respiración** o **Saludo** para crear cuatro segundos de animación desde el
+una **Animación inicial** para crear cuatro segundos de movimiento desde el
 fotograma activo. Los retratos con claves de forma también parpadean y sonríen.
+
+Desde la versión **0.41.0**, selecciona el esqueleto generado por Lumora o una
+de sus piezas. Abre **N → Lumora → Añadir movimiento**. Elige respiración, saludo,
+presentación, asentimiento o una caminata de 1 a 20 segundos. Caminar en el sitio
+conserva la posición y caminar hacia delante desplaza al personaje en su eje local −Y.
+Cada movimiento empieza tras la última clave del cuerpo y el rostro, o en el
+fotograma actual si está más adelante. Puedes encadenar gestos y deshacerlos.
+Se requieren huesos en cuaterniones y acciones locales independientes sin pistas
+NLA ni controladores. Abre el GLB en LumoraScene y pulsa **Movimientos** en la
+línea de tiempo para ajustar el inicio y la velocidad de la toma completa.
+
 Selecciona la armadura o una pieza y pulsa **Crear estudio para selección**.
 **Retrato** y **Neón** añaden un fondo curvo, tres luces y una cámara activa
 en una colección editable de la escena actual. Puedes deshacer la operación.

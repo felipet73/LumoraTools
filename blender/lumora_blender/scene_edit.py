@@ -11,7 +11,7 @@ from mathutils import Euler, Quaternion, Vector
 
 from .link import LinkError
 from . import portrait
-from .character import PARENTS, animate, build_rig, face_point
+from .character import MOTIONS, PARENTS, animate, build_rig, face_point
 
 
 MAX_OBJECTS = 41
@@ -106,6 +106,7 @@ def capture(message):
         "supportsLoft": True,
         "supportsCharacter": True,
         "supportsMotion": True,
+        "motionPresets": list(MOTIONS),
         "supportsPortrait": True,
     }
 
@@ -204,7 +205,7 @@ def _validate_assemblies(assemblies, objects):
                 and isinstance(parts, list) and 1 <= len(parts) <= MAX_PARTS):
             raise LinkError("AI_INVALID_EDITS")
         rig = group.get("rig", False)
-        if "motion" in group and (not rig or group["motion"] not in ("greet", "idle")):
+        if "motion" in group and (not rig or not isinstance(group["motion"], str) or group["motion"] not in MOTIONS):
             raise LinkError("AI_INVALID_EDITS")
         if type(rig) is not bool or (rig and len(assemblies) != 1):
             raise LinkError("AI_INVALID_EDITS")

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 40, 0),
+    "version": (0, 41, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -325,6 +325,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
         col.operator(LUMORA_OT_open.bl_idname, text="LumoraScene", icon="SCENE_DATA").scenes = True
         active = context.active_object
+        if character.selected_rig(context):
+            col.operator(character.LUMORA_OT_motion.bl_idname, icon="ACTION")
         if active:
             for part in [active, *active.children]:
                 keys = getattr(part.data, "shape_keys", None)
@@ -362,6 +364,7 @@ classes = (
     LUMORA_OT_open_interior,
     LUMORA_OT_open_ai,
     studio.LUMORA_OT_studio,
+    character.LUMORA_OT_motion,
     scene_edit.LUMORA_OT_apply_ai_edits,
     bim_ai.LUMORA_OT_apply_bim,
     bim_ai.LUMORA_OT_restore_bim_view,

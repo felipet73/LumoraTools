@@ -186,6 +186,9 @@ assert (left - world_vertex("hand.L")).length > 0.1
 assert (right - world_vertex("hand.R")).length < 0.00001
 assert len(scene_edit.capture({})["objects"]) == 16
 print("PASS Armature, facial relief, posing and opposite hand isolation")
+arm.rotation_mode = 'QUATERNION'
+assert bpy.ops.lumora.append_motion(motion="nod", seconds=1) == {'FINISHED'}
+assert rig.animation_data.action.name == "Lumora · Asentir"
 
 # A synthetic closed mesh exercises the storage path without committing a photo.
 import base64
@@ -219,6 +222,37 @@ scene_edit.apply(proposal)
 assert bpy.context.active_object.animation_data.action.name.startswith("Lumora · En reposo")
 assert bpy.data.objects["Portrait"].data.shape_keys.animation_data.action
 head = bpy.data.objects["Portrait"]
+# Chain body, face and root motion without overwriting the existing idle or
+# moving the user's playhead. Selecting a generated part also resolves its rig.
+actor = bpy.context.active_object
+assert {"advance", "walk", "present", "nod"} <= set(selection["motionPresets"])
+timeline = bpy.context.scene
+timeline.frame_end = 30
+timeline.frame_set(16)
+pose = actor.pose.bones["head"].rotation_quaternion.copy()
+origin = actor.location.copy()
+last = int(actor.animation_data.action.frame_range[1])
+bpy.context.view_layer.objects.active = head
+for name in ("greet", "nod", "present", "walk", "advance"):
+    start = last + 1
+    assert bpy.ops.lumora.append_motion(motion=name, seconds=2) == {'FINISHED'}
+    assert timeline.frame_current == 16
+    last = int(actor.animation_data.action.frame_range[1])
+    assert last == start + round(2 * timeline.render.fps / timeline.render.fps_base)
+    assert timeline.frame_end >= last
+    assert head.data.shape_keys.animation_data.action.frame_range[1] == last
+    if name == "walk":
+        timeline.frame_set(start + 12)
+        assert actor.pose.bones["thigh.L"].rotation_quaternion.angle > .1
+        assert (origin - actor.location).length < 1e-6
+        timeline.frame_set(16)
+assert pose.rotation_difference(actor.pose.bones["head"].rotation_quaternion).angle < .001
+timeline.frame_set(last)
+assert actor.location.y < origin.y - 1
+timeline.frame_set(16)
+assert (origin - actor.location).length < 1e-6
+bpy.context.view_layer.objects.active = actor
+print("PASS Editable gestures, facial synchronization, walk and forward motion")
 assert head.active_material.node_tree.nodes.get("Image Texture").image.packed_file
 entry = next(x for x in catalog.materials({}) if x["name"] == head.active_material.name)
 sample = catalog.material({"materialId": entry["id"], "id": "transport-id"})

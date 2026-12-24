@@ -54,7 +54,10 @@ def lateral_report(r, s, page, text, table):
     rows = s["braces"]
     if not rows:
         return
+    from .metal_capacity_report import sheets
+
     o = r["options"]
+    sheets(s["capacity"], o, page, text, table)
     table(
         "Cruces sísmicas    /    NEC-SE-AC 8.2 · HSS circular A500 Gr. B",
         [
@@ -153,10 +156,10 @@ def lateral_report(r, s, page, text, table):
             "PEAC · NEC-SE-AC 6.2 y 8.2, AISC 341-10 y 360-10. Comprobar edición, certificados, disponibilidad y requisitos específicos.",
             "HSS circular ERW. Fy 290 MPa, Fu 400 MPa, Ry 1,4. Espesor resistente 0,93 t. Área efectiva completa sin ranuras ni corte diferido.",
             "Cruces concéntricas articuladas sin nudo intermedio ni reducción de longitud por el cruce. Peso propio nominal repartido a los extremos.",
-            "Barras elásticas en tracción y compresión. No se simulan ciclos, pandeo inelástico o etapa pospandeo. Revisar las fuerzas desbalanceadas.",
+            "Se estudian dos estados de capacidad por eje mediante fuerzas impuestas. No se simula la historia de degradación cíclica.",
             "Justificar R, regularidad, líneas resistentes, compatibilidad con CVSR, zonas protegidas, diafragmas y fuerzas de colectores.",
-            "Las acciones de referencia no sustituyen combinaciones por capacidad. Revisar conexiones, columnas, apoyos y cimentación con esas acciones.",
-            "El encuentro en el cruce y las cartelas son indicativos. Confirmar soldaduras, Whitmore, sección neta, rotación y holguras reales.",
+            "Confirmar el reparto de fuerzas por nivel, los colectores y la transferencia de las combinaciones de capacidad hasta el suelo.",
+            "Revisar el mecanismo del cruce, placas y cartelas, tolerancias, rotación, empalmes y resistencia local de los perfiles.",
             "En nudos compartidos comprobar 0,025 rad en uniones simples o la alternativa de momento de NEC 8.2 y la transferencia de fuerzas de las diagonales.",
             "Las derivas informadas provienen del análisis global elástico con P-Delta. Validar desplazamientos, estabilidad e imperfecciones en el proyecto.",
         ]

@@ -44,7 +44,12 @@ if braced:
     assert len([ob for ob in view.objects if "Solape_mm" in ob]) == 8
     assert len([ob for ob in view.objects if "Eje_PEAC" in ob]) == 16
     assert len(view.lumora_space.overlay.data.edges) == 16
-    for i in (5, 6):
+    assert len([ob for ob in view.objects if "Filete_mm" in ob and "Vano_PEAC" in ob]) == 32
+    assert len([ob for ob in view.objects if "Cruce_MPa" in ob]) == 8
+    assert len([ob for ob in view.objects if "H1_PEAC" in ob]) == 4
+    assert s["capacity"]["cases"] == 112 and not s["capacity"]["failed"]
+    assert all(b["peak"] > 1 and "7.5" in b["case"] for b in s["bases"])
+    for i in (5, 6, 7, 8):
         assert bpy.ops.lumora.metal(view=i) == {"FINISHED"} and view.camera.get("lumora_bridge_camera") == i
 else:
     assert len([ob for ob in view.objects if "Demanda_capacidad" in ob]) == 4
@@ -76,6 +81,9 @@ assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
 if braced:
+    ctx.scene.lumora_space.gussetMax = 36
+    assert frame_link.inspect(message)["spaceStale"]
+    ctx.scene.lumora_space.gussetMax = 100
     ctx.scene.lumora_space.braceAxes = "X"
     assert frame_link.inspect(message)["spaceStale"]
     ctx.scene.lumora_space.braceAxes = "XY"

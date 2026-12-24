@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from test_metal_space import sample, O, SITE, steel, space, pdf
-from analytical_addon import metal_brace as brace, metal_moment as moment
+from analytical_addon import metal_brace as brace, metal_moment as moment, metal_gusset
 
 
 def frame():
@@ -21,6 +21,17 @@ def frame():
 
 
 OPTIONS = dict(O, braceAxes="XY", momentWeb=True, jointK=40.0, pedestal=1400.0)
+
+
+def demo():
+    bars = frame()
+    for b in bars:
+        b["section"] = (
+            (580, 320, 20, 26)
+            if b["kind"] == "COLUMN"
+            else ((420, 300, 14, 24), (260, 180, 10, 14))[b["web"]]
+        )
+    return bars
 
 
 class Springs(unittest.TestCase):
@@ -73,7 +84,11 @@ class Bracing(unittest.TestCase):
         cls.r = space.calculate(frame(), OPTIONS)
 
     def test_spring_plate_and_joint_capacity(self):
-        moments = [j for j in self.r["joints"] if j.get("kind") == "MOMENT"]
+        # Capacity mechanisms exhaust the old X beam. Retain that regression
+        # and check the clearance against an actual strong-axis continuity plate.
+        self.assertTrue(any("error" in j for j in self.r["joints"] if "kind" not in j))
+        r = space.calculate(demo(), OPTIONS)
+        moments = [j for j in r["joints"] if j.get("kind") == "MOMENT"]
         self.assertEqual(len(moments), 2)
         for j in moments:
             self.assertGreater(j["rotation"], 0)
@@ -82,7 +97,7 @@ class Bracing(unittest.TestCase):
             self.assertLessEqual(j["peak"], 1)
             for seat in j["seats"]:
                 self.assertGreaterEqual(j["mu"], seat["m82"])
-                self.assertGreaterEqual(seat["clear"], 220 + 2 * j["plate"] + 12)
+                self.assertGreaterEqual(seat["clear"], 260 + 2 * j["plate"] + 12)
         self.assertTrue(any("358" in s for s in self.r["reviews"]))
         self.assertTrue(any("PEAC" in s for s in self.r["reviews"]))
         copy = json.loads(json.dumps(self.r, allow_nan=False))
@@ -175,13 +190,16 @@ class Bracing(unittest.TestCase):
 
     def test_crossing_with_insufficient_space_is_pending(self):
         r = self.r
-        self.assertFalse(brace.clearance(r["model"], r["members"]))
-        tiny = dict(
-            nodes=[(0, 0, 0), (500, 0, 3200)],
-            braces=[dict(axis="X", i=0, j=1, name="B", d=193.7, length=np.hypot(500, 3200))],
-        )
-        cols = [dict(i=0, j=1, kind="COLUMN", web=0, section=(520, 260, 16, 22))]
-        self.assertIn("Falta espacio", brace.clearance(tiny, cols)[0])
+        from copy import deepcopy
+
+        tiny = deepcopy(r["model"])
+        for d in tiny["braces"]:
+            d["length"] *= 0.25
+        # Scale down the layout while retaining the actual tube schedule.
+        tiny["nodes"] = [tuple(x * 0.25 for x in n) for n in tiny["nodes"]]
+        bays = metal_gusset.design(tiny, r["members"], OPTIONS)
+        self.assertTrue(all(g["failed"] for g in bays))
+        self.assertTrue(any("error" in e for g in bays for e in g["ends"]))
 
     def test_iteration_and_exhaustion_keep_evaluated_sizes(self):
         for o, expected in (

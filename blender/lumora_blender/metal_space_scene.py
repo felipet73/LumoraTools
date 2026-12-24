@@ -152,7 +152,14 @@ def build(scene, r):
         else:
             if m["j"] in top:
                 b = b + Z * (ends.get(m["j"], 0) + 0.30)
-            obj = kit.profile(a, b, d, w, tf, tw, kit.dark, "IfcColumn")
+            obj = kit.profile(a, b, d, w, tf, tw, pending if m["peak"] > 1 else kit.dark, "IfcColumn")
+            if r["capacity"]:
+                cp = next((c for c in r["capacity"]["columns"] if c["name"] == m["name"]), None)
+                if cp:
+                    obj["H1_PEAC"] = cp["h1"]
+                    obj["Caso_H1"] = cp["case"]
+                    obj["Compresion_kN"] = cp["compression"] / 1000
+                    obj["Traccion_kN"] = cp["tension"] / 1000
             if m["web"]:
                 obj.rotation_euler = (
                     Matrix.Rotation(1.570796326795, 3, "Z") @ obj.rotation_euler.to_matrix()
@@ -220,7 +227,7 @@ def build(scene, r):
             for y in ys:
                 grip = thick + base["hef"] / 1000
                 fastener(kit, p + X * x + Y * y - Z * grip / 2, Z, d, grip)
-    brace_view = lateral.braces(kit, r["model"], nodes, pending)
+    brace_view = lateral.braces(kit, r, nodes, pending)
     # Separate wire shape keys retain the same topology at all load steps.
     kit.collection("Análisis · deformada nodal")
     wire = bpy.data.meshes.new("Ejes desplazados")
@@ -298,10 +305,12 @@ def build(scene, r):
         obj.location = eye
         obj.rotation_euler = (p - eye).to_track_quat("-Z", "Y").to_euler()
     if brace_view:
-        p, u, length = brace_view
+        p, u, length, corner, size = brace_view
         n = Z.cross(u)
         if n.dot(p) < 0:
             n = -n
+        kit.camera("07 · Cartela", corner + (2.6 * n + 1.52 * u + 0.68 * Z) * size, corner, 48)
+        kit.camera("08 · Cruce", p + (2.52 * n + 0.89 * u + 0.59 * Z) * size, p, 55)
         kit.camera("06 · Cruces", p + length * (1.36 * n + 0.12 * u + 0.08 * Z), p, 42)
     if tab_view:
         p, u, n, d = tab_view

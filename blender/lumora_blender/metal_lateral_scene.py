@@ -1,7 +1,7 @@
 """Nominal welded diaphragms and hollow X braces for the isolated steel study."""
 
 from mathutils import Matrix, Vector
-from .metal_scene import axes, X, Y, Z, material
+from .metal_scene import axes, Z, material
 from .metal_finish import bead, turned
 
 
@@ -93,81 +93,116 @@ def _tube(kit, d, tail, tip, mat):
         )
 
 
-def braces(kit, model, nodes, pending):
-    rows = model["braces"]
+def plate_info(ob, bay, part):
+    ob["Vano_PEAC"] = bay["name"]
+    ob["Espesor_mm"] = part["t"]
+    ob["Uso"] = part["peak"]
+    ob["Control"] = part["critical"]
+    ob["Traccion_kN"] = bay["T"] / 1000
+    ob["Compresion_kN"] = bay["C"] / 1000
+    ob["Flexion_kNm"] = bay["M"] / 1e6
+
+
+def braces(kit, r, nodes, pending):
+    rows = r["model"]["braces"]
     if not rows:
         return
     teal = material("HSS · azul petróleo", (0.028, 0.24, 0.26), 0.54, 0.28, 0.0001, 850)
     gusset = material("Cartela · titanio", (0.26, 0.34, 0.42), 0.76, 0.32, 0.0001, 610)
-    kit.collection("Cruces PEAC · encuentros indicativos")
+    kit.collection("Cruces PEAC · cartelas y uniones soldadas")
+    views = None
     for d in rows:
+        g = r["capacity"]["bays"][d["bay"]]
+        cross, cap = g["cross"], g["cap"]
         a, b = nodes[d["i"]], nodes[d["j"]]
         axis = "XY".index(d["axis"])
         u = (b - a).normalized()
         mid = (a + b) / 2
         horiz = Vector((u.x, u.y, 0)).normalized()
         normal = Z.cross(horiz)
-        radius = d["d"] / 2000
-        hub = d["hub"] / 1000
-        # The central hub and end gussets show reserved space only. Neither is
-        # a lateral restraint in the analysis or a fabrication detail.
-        if hub > 0.20 * (b - a).length:
-            kit.rod("Revisar cruce · " + d["name"], a, b, 0.015, pending, 16, "IfcMember")
+        hub = g["hub"] / 1000
+        pitch = g["pitch"] / 1000
+        width = g["width"] / 1000
+        side = g["side"] / 1000
+        thick = cap["t"] / 1000
+        x, z = abs(u[axis]), u.z
+        # No fictitious geometry if the crossing or the end seats do not fit.
+        if "error" in cross or any("error" in e for e in g["ends"]):
+            kit.rod("Revisar vano · " + d["name"], a, b, 0.015, pending, 16, "IfcMember")
             continue
         if not d["side"]:
-            kit.rod(
-                "Cruce · revisar", mid - normal * radius, mid + normal * radius, hub, gusset, 48, "IfcPlate"
-            )
-            for sign in (-1, 1):
-                plate = mid + sign * normal * radius
-                kit.rod(
-                    "Tapa de cruce",
-                    plate,
-                    plate + normal * sign * 0.016,
-                    hub * 0.78,
-                    kit.dark,
-                    48,
+            outline = [(hub / x, 0), (0, hub / z), (-hub / x, 0), (0, -hub / z)]
+            R = Matrix((-normal, horiz, Z)).transposed()
+            for s in (-1, 1):
+                ob = kit.extrude(
+                    "Cruce · " + d["name"],
+                    mid + s * normal * pitch / 2,
+                    cross["t"] / 1000,
+                    outline,
+                    gusset if cross["peak"] <= 1 else pending,
                     "IfcPlate",
+                    R,
+                    0.002,
                 )
-                kit.rod(
-                    "Centro",
-                    plate + normal * sign * 0.016,
-                    plate + normal * sign * 0.026,
-                    hub * 0.42,
-                    kit.line,
-                    48,
-                )
-        for node, sign, dimensions in zip((d["i"], d["j"]), (1, -1), d["seats"]):
-            corner = nodes[node]
-            base, height, seat = (value / 1000 for value in dimensions)
-            if seat + hub >= (b - a).length * 0.47:
-                kit.rod(
-                    "Revisar espacio · " + d["name"],
-                    corner,
-                    mid - u * sign * hub,
-                    0.015,
-                    pending,
-                    16,
-                    "IfcMember",
-                )
-                continue
-            end = corner + u * sign * seat
-            _tube(kit, d, end, mid - u * sign * hub, teal if d["peak"] <= 1 else pending)
-            R = Matrix((-normal, horiz * sign, Z * sign)).transposed()
-            x, z = abs(u[axis]) * seat, u.z * seat
-            r = 0.92 * radius
-            # Local plane uses distances inwards from the work point.
-            profile = [
-                (base, height),
-                (x + r * u.z, height),
-                (x + r * u.z, z - r * abs(u[axis])),
-                (x - r * u.z, z + r * abs(u[axis])),
-                (base, z + r * abs(u[axis])),
+                plate_info(ob, g, cross)
+                ob["Cruce_MPa"] = cross["vm"]
+        for k, (node, sign) in enumerate(((d["i"], 1), (d["j"], -1))):
+            part = g["ends"][2 * d["side"] + k]
+            origin = nodes[node]
+            face, gap, seat, depth, t, leg = [
+                part[key] / 1000 for key in ("face", "gap", "seat", "depth", "t", "leg")
             ]
-            kit.extrude("Cartela indicativa", corner, 0.02, profile, gusset, "IfcPlate", R, 0.0015)
-            kit.rod("Asiento", end - u * sign * 0.014, end, 1.07 * radius, kit.dark, 48, "IfcPlate")
-    return (
-        (nodes[rows[0]["i"]] + nodes[rows[0]["j"]]) / 2,
-        X if rows[0]["axis"] == "X" else Y,
-        rows[0]["length"] / 1000,
-    )
+            Xloc, Zloc = horiz * sign, Z * sign
+            R = Matrix((-normal, Xloc, Zloc)).transposed()
+            profile = [
+                (face, gap),
+                (x * seat + width * z / 2, z * seat - width * x / 2),
+                (x * seat - width * z / 2, z * seat + width * x / 2),
+                (face, gap + depth),
+            ]
+            for s in (-1, 1):
+                point = origin + normal * s * pitch / 2
+                ob = kit.extrude(
+                    "Cartela · " + part["column"],
+                    point,
+                    t,
+                    profile,
+                    gusset if part["peak"] <= 1 else pending,
+                    "IfcPlate",
+                    R,
+                    0.0015,
+                )
+                plate_info(ob, g, part)
+                ob["Nudo"] = node + 1
+                ob["Filete_mm"] = part["leg"]
+                for side_sign in (-1, 1):
+                    line = point + Xloc * face + Zloc * gap + normal * side_sign * t / 2
+                    bead(kit, line, Zloc, Xloc, normal * side_sign, depth, leg)
+            start = origin + sign * u * seat
+            end = mid - sign * u * hub
+            for point in (start + sign * u * thick / 2, end - sign * u * thick / 2):
+                ob = kit.box(
+                    "Tapa de transferencia",
+                    point,
+                    (thick, side, side),
+                    kit.satin if cap["peak"] <= 1 else pending,
+                    "IfcPlate",
+                    axes(u),
+                )
+                plate_info(ob, g, cap)
+            _tube(
+                kit,
+                d,
+                start + sign * u * thick,
+                end - sign * u * thick,
+                teal if d["peak"] <= 1 else pending,
+            )
+            if views is None:
+                views = (
+                    mid,
+                    horiz,
+                    d["length"] / 1000,
+                    origin + Xloc * (seat * x + face) / 2 + Zloc * (gap + depth * 0.47),
+                    max(depth, seat),
+                )
+    return views

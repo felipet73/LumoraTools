@@ -12,7 +12,7 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/3", encode(r)),
+        revision=identity("space/4", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],
@@ -36,6 +36,7 @@ def summary(r):
         arm=o["arm"],
         joints=r["joints"],
         braces=model["braces"],
+        capacity=r["capacity"],
         braceKg=sum(d["kg"] for d in model["braces"]),
         passes=len(model["braceHistory"]),
         panels=r["panels"],
@@ -116,7 +117,12 @@ def document(r):
         74,
         f"K mayor {o['kx']:g}    K menor {o['ky']:g}    Lb {o['lb']:g} m (0 = tramo)    L/{o['deflection']} en D+L    ·    Pedestal {o['pedestal']:g} mm cuadrado    Altura {o['depth']:g} mm    f'c {o['fc']:g} MPa",
     )
-    text(p, 86, "Hipótesis y verificaciones del especialista", TEAL)
+    if s["capacity"] and s["capacity"]["failed"]:
+        text(
+            p, 86, "ESTUDIO INCOMPLETO · Casos de capacidad sin resolver. No usar para dimensionar.", ORANGE
+        )
+    else:
+        text(p, 86, "Hipótesis y verificaciones del especialista", TEAL)
     for i, line in enumerate(
         [
             "Seis grados de libertad por nudo, ejes ortogonales, bases empotradas. Torsión de Vlasov y P-Delta global por cuerda.",
@@ -490,7 +496,7 @@ def document(r):
         text(
             p,
             74,
-            "Reacción simultánea    "
+            ("Cota por componentes    " if b["case"].startswith("NEC 7.5") else "Reacción simultánea    ")
             + "    ".join(
                 f"{key} {v / (1000 if i < 3 else 1e6):.3f}"
                 for i, (key, v) in enumerate(zip(("X", "Y", "Z", "Mx", "My", "Mz"), b["actions"]))
@@ -506,7 +512,11 @@ def document(r):
         text(
             p,
             178,
-            "El contacto se resuelve en 256 celdas. Tracción y corte incluyen las reacciones concurrentes. La selección es discreta y preliminar.",
+            (
+                "Sin solución en la serie de cuatro anclajes. Revisar transferencia del corte y refuerzo de anclaje al pedestal."
+                if b["peak"] > 1
+                else "Contacto en 256 celdas con cuatro barras. Revisar transferencia de corte, tracción y soldaduras de demanda crítica."
+            ),
             MUTED,
         )
     return pdf(pages)

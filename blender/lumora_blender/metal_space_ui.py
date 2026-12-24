@@ -69,6 +69,9 @@ class SpaceOptions(bpy.types.PropertyGroup):
     braceK: bpy.props.FloatProperty(name="K · diagonal completa", min=1, max=3, default=1)
     braceMax: bpy.props.FloatProperty(name="Diámetro máximo (mm)", min=89, max=457, default=457)
     braceDrift: bpy.props.FloatProperty(name="Deriva objetivo (%)", min=0.05, max=2, default=2)
+    gussetMax: bpy.props.IntProperty(name="Placa máxima (mm)", min=12, max=100, default=100)
+    gussetK: bpy.props.FloatProperty(name="K · cartela", min=1, max=2, default=2)
+    showCapacity: bpy.props.BoolProperty(name="Diseño por capacidad · PEAC")
     showBraces: bpy.props.BoolProperty(name="Diagonales por vano")
     beamWarp: bpy.props.EnumProperty(name="Alabeo · vigas", items=WARP)
     columnWarp: bpy.props.EnumProperty(name="Alabeo · columnas", items=WARP)
@@ -146,6 +149,8 @@ def read(scene, names):
         "braceK",
         "braceMax",
         "braceDrift",
+        "gussetMax",
+        "gussetK",
     ):
         value = getattr(scene.lumora_space, key)
         o[key] = round(value, 5) if isinstance(value, float) else value
@@ -160,7 +165,7 @@ def read(scene, names):
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/3", encode(bars), encode(o)) != record["source"]:
+    if identity("space/4", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
         return space.calculate(bars, o)
@@ -170,8 +175,8 @@ def inspect(scene, recalculate=False):
 def example(ctx, braced=False):
     s = ctx.scene
     kit = Kit(s, s.cursor.location)
-    shape = (0.52, 0.26, 0.022, 0.016) if braced else (0.42, 0.22, 0.018, 0.012)
-    secondary_shape = (0.22, 0.14, 0.012, 0.008) if braced else (0.26, 0.15, 0.012, 0.009)
+    shape = (0.58, 0.32, 0.026, 0.020) if braced else (0.42, 0.22, 0.018, 0.012)
+    secondary_shape = (0.26, 0.18, 0.014, 0.010) if braced else (0.26, 0.15, 0.012, 0.009)
     s.lumora_space.braceAxes = "XY" if braced else "NONE"
     if braced:
         s.lumora_space.pedestal = max(1400, s.lumora_space.pedestal)
@@ -182,7 +187,8 @@ def example(ctx, braced=False):
         secondary = kit.profile((x, 0, 3.2), (x, 4.5, 3.2), *secondary_shape, kit.paint)
         secondary.lumora_steel_ends.web = "MOMENT" if braced else "PIN"
     for y in (0, 4.5):
-        beam = kit.profile((0, y, 3.2), (6, y, 3.2), 0.30, 0.16, 0.014, 0.010, kit.paint)
+        shape_x = (0.42, 0.30, 0.024, 0.014) if braced else (0.30, 0.16, 0.014, 0.010)
+        beam = kit.profile((0, y, 3.2), (6, y, 3.2), *shape_x, kit.paint)
     ctx.view_layer.update()
     for obj in ctx.selected_objects:
         obj.select_set(False)
@@ -249,7 +255,7 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/3", encode(bars), encode(o)),
+                        source=identity("space/4", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
@@ -275,6 +281,54 @@ class LUMORA_OT_space_pdf(bpy.types.Operator, ExportHelper):
             return {"CANCELLED"}
 
 
+def show_capacity(box, cp):
+    from .structural_panel import _line
+    from .metal_capacity_report import status
+
+    _line(
+        box,
+        f"{cp['cases']} casos resueltos · {len(cp['failed'])} pendientes",
+        "ERROR" if cp["failed"] else "INFO",
+    )
+    _line(
+        box,
+        "CP5 y CP7 · C indica compresión esperada y P pospandeo al 30 %. Fuerzas en kN y momentos en kN·m.",
+    )
+    for g in cp["bays"]:
+        row = box.box()
+        _line(
+            row,
+            f"{g['axis']} · {g['name']} · {g['failed']} fuera de rango",
+            "ERROR" if g["failed"] else "INFO",
+        )
+        _line(row, f"Compresión {g['buckling'] / 1000:.1f} · Pospandeo {g['post'] / 1000:.1f}")
+        _line(row, f"Unión · T {g['T'] / 1000:.1f} · C {g['C'] / 1000:.1f} · M {g['M'] / 1e6:.1f}")
+        for key, title in (("cap", "Tapa"), ("cross", "Cruce")):
+            part = g[key]
+            _line(row, f"{title} · {part.get('t', '–')} mm · " + status(part))
+        for e in g["ends"]:
+            _line(
+                row,
+                f"Nudo {e['node'] + 1} · Cartelas 2 × {e.get('t', '–')} mm · Filete {e.get('leg', '–')} mm · "
+                + status(e),
+            )
+    row = box.box()
+    row.label(text="Columnas · Capacidad")
+    for c in cp["columns"]:
+        _line(
+            row,
+            f"{c['name']} · Compresión {c['compression'] / 1000:.1f} · Tracción {c['tension'] / 1000:.1f} · H1 {c['h1']:.1%} · {c['case']}",
+            "ERROR" if c["peak"] > 1 else "INFO",
+        )
+    row = box.box()
+    _line(row, "Apoyos · NEC 7.5 · Máximos por componente")
+    for a in cp["supports"]:
+        _line(
+            row,
+            f"{a['name']} · Compresión {a['down'] / 1000:.1f} · Levantamiento {a['up'] / 1000:.1f} · Vx {a['vx'] / 1000:.1f} · Vy {a['vy'] / 1000:.1f}",
+        )
+
+
 def draw(ui, ctx):
     from .structural_panel import _line
 
@@ -291,6 +345,8 @@ def draw(ui, ctx):
                 "Unión al alma",
                 "Momento al alma",
                 "Cruces sísmicas",
+                "Cartela soldada",
+                "Cruce central",
             ),
             1,
         ):
@@ -336,7 +392,7 @@ def draw(ui, ctx):
     box.prop(props, "jointK")
     box.prop(props, "braceAxes")
     if props.braceAxes != "NONE":
-        for key in ("braceK", "braceMax", "braceDrift"):
+        for key in ("braceK", "braceMax", "braceDrift", "gussetMax", "gussetK"):
             box.prop(props, key)
         _line(
             box,
@@ -417,6 +473,10 @@ def draw(ui, ctx):
     box.operator("lumora.space_pdf", text="Memoria 3D · PDF", icon="FILE_TICK")
     for reason in s["reviews"]:
         _line(box, reason, "ERROR")
+    if s["capacity"]:
+        box.prop(props, "showCapacity", toggle=True)
+        if props.showCapacity:
+            show_capacity(box, s["capacity"])
     if s["braces"]:
         box.label(text=f"{len(s['braces'])} diagonales · {s['braceKg']:.1f} kg · {s['passes']} iter.")
         box.prop(props, "showBraces", toggle=True)
@@ -496,7 +556,8 @@ def draw(ui, ctx):
             + (
                 b["error"]
                 if "error" in b
-                else f"Base {b['width']}×{b['height']}×{b['thickness']} · 4×{b['inches']} pulg · Hef {b['hef']} mm · {b['peak']:.2%}"
+                else ("Fuera de rango · " if b["peak"] > 1 else "")
+                + f"Base {b['width']}×{b['height']}×{b['thickness']} · 4×{b['inches']} pulg · Hef {b['hef']} mm · {b['peak']:.2%} · {b['critical']} · {b['case']}"
             ),
             "ERROR" if b.get("peak", 2) > 1 else "INFO",
         )

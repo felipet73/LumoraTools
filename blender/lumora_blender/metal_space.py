@@ -12,6 +12,8 @@ from . import (
     metal_web,
     metal_brace,
     metal_moment,
+    metal_peac,
+    metal_gusset,
 )
 from .metal_frame import DEFAULTS, validate
 from .structural_loads import checked, seismic
@@ -33,6 +35,8 @@ OPTIONS = dict(
     twistLimit=1.0,
     arm=0.0,
     braceAxes="NONE",
+    gussetMax=100,
+    gussetK=2.0,
     braceK=1.0,
     braceMax=457.0,
     braceDrift=2.0,
@@ -244,10 +248,10 @@ def solve(bars, o):
     return metal_brace.size(bays, nodes, o, lambda diagonals: solve_once(bars, o, nodes, fixed, diagonals))
 
 
-def solve_once(bars, o, nodes, fixed, diagonals):
+def solve_once(bars, o, nodes, fixed, diagonals, capacity=None):
     K, F, entries, masses = assemble(bars, nodes, o)
     struts = metal_brace.assemble(diagonals, nodes, K, F, masses)
-    eq, eccentric = lateral(nodes, masses, F, o)
+    eq, eccentric = lateral(nodes, masses, F, o) if capacity is None else (None, None)
     if eq:
         floors = {n[2] for n in nodes}
         for e in entries:
@@ -259,38 +263,20 @@ def solve_once(bars, o, nodes, fixed, diagonals):
     results = []
     for e in entries:
         e.update(actions=[], service=0.0, drift=0.0, driftCase="", compression=0.0)
-    for label, coef, load in cases(F, eccentric, bool(diagonals)):
-        u = np.zeros(len(K))
-        tangent = K
-        for iteration in range(24):
-            old = u.copy()
-            A = tangent[subset]
-            try:
-                np.linalg.cholesky(A)
-                u[free] = np.linalg.solve(A, load[free])
-            except np.linalg.LinAlgError as exc:
-                raise ValueError("Inestabilidad 3D en " + label) from exc
-            if not np.isfinite(u).all():
-                raise ValueError("Desplazamientos no finitos")
-            update = K.copy()
-            for e in entries:
-                ids = e["ids"]
-                e["u"] = e["T"] @ u[ids]
-                s = e["k"] @ e["u"] - e["f"] @ coef
-                e["s"] = s
-                update[np.ix_(ids, ids)] -= max(0, (s[0] - s[6]) / 2) * e["geo"]
-            for ids, force, geo in struts:
-                update[np.ix_(ids, ids)] -= max(0, -float(force @ u[ids])) * geo
-            if iteration and np.max(abs(u - old)) < 1e-8 * (1 + np.max(abs(u))):
-                break
-            tangent = update
-        else:
-            raise ValueError("No converge P-Delta 3D en " + label)
-        reactions = (tangent @ u - load).reshape(-1, 6)[fixed]
-        if np.linalg.norm(reactions[:, :3].sum(0) + load.reshape(-1, 6)[:, :3].sum(0)) > 1e-5 * (
-            1 + np.linalg.norm(load)
-        ):
-            raise ValueError("Reacciones sin equilibrio en " + label)
+    failed = []
+    patterns = (
+        cases(F, eccentric, bool(diagonals)) if capacity is None else metal_peac.patterns(capacity, F)
+    )
+    for label, coef, load in patterns:
+        try:
+            u, reactions, iteration = equilibrium(
+                K, free, subset, entries, struts, fixed, label, coef, load
+            )
+        except ValueError as exc:
+            if capacity is None:
+                raise
+            failed.append(str(exc))
+            continue
         drift = label.startswith(("EX", "EY"))
         strength = not drift and label != "Servicio D+L"
         results.append(
@@ -358,7 +344,42 @@ def solve_once(bars, o, nodes, fixed, diagonals):
                         float((1 - t) * s[3] - t * s[9]),
                     )
                 )
-    return dict(nodes=nodes, fixed=fixed, cases=results, eq=eq), entries
+    return dict(nodes=nodes, fixed=fixed, cases=results, eq=eq, failed=failed), entries
+
+
+def equilibrium(K, free, subset, entries, struts, fixed, label, coef, load):
+    u = np.zeros(len(K))
+    tangent = K
+    for iteration in range(24):
+        old = u.copy()
+        A = tangent[subset]
+        try:
+            np.linalg.cholesky(A)
+            u[free] = np.linalg.solve(A, load[free])
+        except np.linalg.LinAlgError as exc:
+            raise ValueError("Inestabilidad 3D en " + label) from exc
+        if not np.isfinite(u).all():
+            raise ValueError("Desplazamientos no finitos")
+        update = K.copy()
+        for e in entries:
+            ids = e["ids"]
+            e["u"] = e["T"] @ u[ids]
+            s = e["k"] @ e["u"] - e["f"] @ coef
+            e["s"] = s
+            update[np.ix_(ids, ids)] -= max(0, (s[0] - s[6]) / 2) * e["geo"]
+        for ids, force, geo in struts:
+            update[np.ix_(ids, ids)] -= max(0, -float(force @ u[ids])) * geo
+        if iteration and np.max(abs(u - old)) < 1e-8 * (1 + np.max(abs(u))):
+            break
+        tangent = update
+    else:
+        raise ValueError("No converge P-Delta 3D en " + label)
+    reactions = (tangent @ u - load).reshape(-1, 6)[fixed]
+    if np.linalg.norm(reactions[:, :3].sum(0) + load.reshape(-1, 6)[:, :3].sum(0)) > 1e-5 * (
+        1 + np.linalg.norm(load)
+    ):
+        raise ValueError("Reacciones sin equilibrio en " + label)
+    return u, reactions, iteration
 
 
 def check_member(e, o):
@@ -427,6 +448,13 @@ def calculate(bars, o):
     for key in ("rx", "ry"):
         checked(o[key], key, 1, 8)
     model, entries = solve(bars, o)
+    if model["braces"]:
+        mechanisms, actions = solve_once(bars, o, model["nodes"], model["fixed"], [], model)
+        model["cases"].extend(mechanisms["cases"])
+        model["failed"] = mechanisms["failed"]
+        for e, a in zip(entries, actions):
+            e["actions"].extend(a["actions"])
+            e["compression"] = max(e["compression"], a["compression"])
     members = [check_member(e, o) for e in entries]
     joints, panels = metal_rbs.design(members, entries, o)
     metal_web.design(members, entries, joints, panels, o)
@@ -447,7 +475,7 @@ def calculate(bars, o):
     # Flag directions where releasing secondary beams removed every moment beam at a level.
     # Cantilevers can still carry shear numerically, which alone cannot justify the chosen R.
     reviews = metal_brace.reviews(model, o)
-    reviews.extend(metal_brace.clearance(model, members))
+
     reviews.extend(metal_moment.design(members, entries, joints, panels, o))
     for axis, letter in enumerate("XY"):
         if not (model["eq"] or o[("quake", "quakeY")[axis]] or o[("wind", "windY")[axis]]):
@@ -460,9 +488,42 @@ def calculate(bars, o):
             reviews.append(
                 f"Eje {letter} · Z {level / 1000:g} m sin vigas rígidas tras articular. Justificar sistema lateral y R."
             )
+    capacity = None
+    if model["braces"]:
+        capacity = dict(
+            bays=metal_gusset.design(model, members, o),
+            cases=sum(c["case"].startswith("CP") for c in model["cases"]),
+            failed=model["failed"],
+            columns=[],
+            supports=[],
+        )
+        for bay in capacity["bays"]:
+            if bay["failed"]:
+                reviews.append(
+                    f"{bay['name']} · {bay['failed']} detalles fuera de rango en cartelas, tapas o cruce"
+                )
+        if model["failed"]:
+            reviews.append(
+                f"PEAC incompleto · {len(model['failed'])} casos sin resolver. " + model["failed"][0]
+            )
+        for m, e in zip(members, entries):
+            if e["col"]:
+                result = metal_peac.column(m, e, o)
+                if result:
+                    capacity["columns"].append(result)
+                    key = "PEAC · " + result["critical"]
+                    m["checks"][key] = result["peak"]
+                    if result["peak"] > m["peak"]:
+                        m.update(critical=key, peak=result["peak"], case=result["governingCase"])
     bases = []
     for idx, node in enumerate(model["fixed"]):
         col = next(m for m in members if m["i"] == node and m["kind"] == "COLUMN")
+        actions = [(case["case"], case["reactions"][idx]) for case in model["cases"] if case["design"]]
+        if capacity:
+            e = next(e for e in entries if e["col"] and e["i"] == node)
+            envelope, info = metal_peac.support(col, e, model["braces"], model["nodes"], o)
+            capacity["supports"].append(info)
+            actions.extend(envelope)
         if any(
             other != node
             and all(abs(model["nodes"][node][k] - model["nodes"][other][k]) < o["pedestal"] for k in (0, 1))
@@ -474,12 +535,12 @@ def calculate(bars, o):
                 )
             )
             continue
-        actions = [(case["case"], case["reactions"][idx]) for case in model["cases"] if case["design"]]
         bases.append(metal_base.design(col, actions, o))
     pending = sum("error" in j for j in joints) + sum(bool(p["issues"]) for p in panels)
     pending += sum(b.get("peak", 2) > 1 for b in bases) + sum(m["peak"] > 1 for m in members)
     return dict(
         basis=BASIS,
+        capacity=capacity,
         model=model,
         members=members,
         options=o,

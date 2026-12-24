@@ -262,38 +262,6 @@ def size(bays, nodes, o, run):
             return model, entries
 
 
-def clearance(model, members):
-    """Reserve the same end seats and crossing shown in Blender, in mm.
-    These visual allowances do not check a real gusset's limit states.
-    """
-    ends = {}
-    for m in members:
-        for node in (m["i"], m["j"]):
-            if m["kind"] == "COLUMN":
-                for axis in (0, 1):
-                    key = node, axis
-                    ends[key] = max(ends.get(key, 0), m["section"][int(axis != m["web"])] / 2)
-            else:
-                ends[node] = max(ends.get(node, 0), m["section"][0] / 2 + 25)
-    conflicts = set()
-    for d in model["braces"]:
-        axis = "XY".index(d["axis"])
-        a, b = (model["nodes"][d[k]] for k in ("i", "j"))
-        L = d["length"]
-        x, z = abs(a[axis] - b[axis]) / L, (b[2] - a[2]) / L
-        r = d["d"] / 2
-        hub = 1.6 * r / min(x, z)
-        d.update(hub=hub, seats=[])
-        for node in (d["i"], d["j"]):
-            base = ends[node, axis]
-            h = ends.get(node, 0)
-            seat = max((base + r) / x, (h + r) / z, 4 * r)
-            d["seats"].append((base, h, seat))
-            if hub > 0.20 * L or seat + hub >= 0.47 * L:
-                conflicts.add(d["name"])
-    return [name + " · Falta espacio para la cartela o el cruce indicativo" for name in sorted(conflicts)]
-
-
 def reviews(model, o):
     rows = model["braces"]
     if not rows:
@@ -310,6 +278,6 @@ def reviews(model, o):
                 f"Eje {axis} · Serie agotada. Revisar diámetro máximo, esbeltez, resistencia y deriva"
             )
     notes.append(
-        "PEAC · Verificar por capacidad cartelas, cruces, columnas y bases. Revisar compatibilidad con zonas protegidas y R."
+        "PEAC · Calificar el cruce en zona protegida y las uniones soldadas. Revisar paneles, colectores, R y cimentación."
     )
     return notes

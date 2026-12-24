@@ -14,6 +14,8 @@ def snapshot(m, cages=None):
         vertices = [world(m, [x, y, v]) for v in (z, h) for x, y in ((a, b), (c, b), (c, d), (a, d))]
         members = [q for q in m["bars"] if q["name"] == name]
         props = {"Estado": "Preliminar", "FcMPa": p.get("fc", 28.0), "Barras": len(members)}
+        if p["kind"] == "IfcWall":
+            props["ModeloAnalitico"] = "Muro equivalente centrado · Timoshenko"
         if p.get("sourceId"):
             props["SourceGlobalId"] = p["sourceId"]
         if members:

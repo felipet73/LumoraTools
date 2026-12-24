@@ -30,7 +30,7 @@ def exchange_data(model):
         factors=result["cases"],
         nodes=[{k: n[k] for k in ("xyz", "support", "id", "earthquake", "wind")} for n in model["nodes"]],
         bars=[
-            {k: b[k] for k in ("i", "j", "id", "axis", "b", "h", "fc", "intervals", "length", "extra", "top")}
+            ({"wall": True} if b.get("wall") else {}) | {k: b[k] for k in ("i", "j", "id", "axis", "b", "h", "fc", "intervals", "length", "extra", "top")}
             for b in model["bars"]
         ],
         beamFactor=result["beamFactor"],

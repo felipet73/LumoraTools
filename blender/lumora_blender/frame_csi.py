@@ -62,9 +62,9 @@ def build(m, data, program):
                 call(m.PointObj.SetConstraint, names[j], diaphragm)
     for i, b in enumerate(data["bars"]):
         factor = data["columnFactor" if b["axis"] == 2 else "beamFactor"]
-        key = b["fc"], b["b"], b["h"], factor
+        key = b["fc"], b["b"], b["h"], factor, b.get("wall", False)
         if key not in sections:
-            sec = "LMS" + str(len(sections) + 1)
+            sec = ("LMW" if b.get("wall") else "LMS") + str(len(sections) + 1)
             mat = sec + "_C"
             call(m.PropMaterial.SetMaterial, mat, 2)
             call(m.PropMaterial.SetMPIsotropic, mat, 4700000.0 * math.sqrt(b["fc"]), 0.2, 1e-5)

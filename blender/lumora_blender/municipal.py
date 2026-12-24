@@ -612,6 +612,16 @@ def review_pdf(model, report, meta):
                         quantities.get("concrete", "-"),
                     ]
                 )
+                if "metrics" in case:
+                    from . import steel_topology as topology
+
+                    layout = case["choice"]["layout"]
+                    if layout["kind"] == "wall":
+                        rows[-1][-2] = "Pendiente"
+                    notes.append([i + 1, "Base", topology.describe(comparison["baseMetrics"])])
+                    notes.append([i + 1, "Recálculo", topology.describe(case["metrics"])])
+                    for line in textwrap.wrap(topology.notice(layout), 103):
+                        notes.append(["", "Alcance", line])
                 for label, text in (("Hipótesis", case["choice"]["reason"]), ("Bloqueo", case["reason"])):
                     for j, line in enumerate(textwrap.wrap(text, 103)):
                         notes.append([i + 1 if not j else "", label if not j else "", line])

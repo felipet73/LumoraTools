@@ -1,6 +1,7 @@
 """Transient review and transactional replacement of local rectangular hosts."""
 
 import json
+from math import atan2
 
 import bpy
 import numpy as np
@@ -120,6 +121,37 @@ def restrictions(scene, names):
     return locked, fixed
 
 
+def insert(scene, part, basis, scale, created):
+    from .frame_geometry import WALL, world
+
+    name = part["name"]
+    if bpy.data.objects.get(name):
+        raise ValueError("Nombre ocupado · " + name)
+    mesh = bpy.data.meshes.new(name)
+    try:
+        obj = bpy.data.objects.new(name, mesh)
+    except Exception:
+        bpy.data.meshes.remove(mesh)
+        raise
+    created.append(obj)
+    spans = [(high - low) / (2 * scale) for low, high in zip(part["lo"], part["hi"])]
+    center = [(low + high) / 2 for low, high in zip(part["lo"], part["hi"])]
+    a, b, h = spans
+    vertices = [(x, y, z) for z in (-h, h) for x, y in ((-a, -b), (a, -b), (a, b), (-a, b))]
+    mesh.from_pydata(
+        vertices, [], [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    )
+    mesh.update()
+    obj.location = [v / scale for v in world({"basis": basis}, center)]
+    obj.rotation_euler.z = atan2(basis[1], basis[0])
+    obj["ifc_class"], obj["ifc_storey"] = part["kind"], part["storey"]
+    obj.lumora_frame.shear_wall = part["kind"] == WALL
+    obj.lumora_frame.support = part["support"]
+    obj.lumora_member.fc = part["fc"]
+    obj.lumora_member.density = part["density"]
+    scene.collection.objects.link(obj)
+
+
 def apply(ctx, model, cages, plan):
     from . import rebar_panel as steel_ui
 
@@ -128,12 +160,17 @@ def apply(ctx, model, cages, plan):
         raise ValueError("La propuesta caducó. Vuelve a calcularla.")
     scale = scene.unit_settings.scale_length
     old_parts = {p["name"]: p for p in model["input"]["parts"]}
-    shapes = {p["name"]: p for p in plan["data"]["parts"] if p != old_parts[p["name"]]}
+    added = {p["name"]: p for p in plan["data"]["parts"] if p["name"] not in old_parts}
+    if set(added) != set(plan.get("additions", ())) or added and "comparison" not in plan:
+        raise ValueError("Elementos nuevos fuera de la comparación")
+    shapes = {
+        p["name"]: p for p in plan["data"]["parts"] if p["name"] in old_parts and p != old_parts[p["name"]]
+    }
     if not shapes.keys() <= plan["recipes"].keys():
         raise ValueError("Hay cambios geométricos fuera de la propuesta")
     originals = {}
     old = []
-    if not plan["changed"]:
+    if not plan["changed"] and not added:
         raise ValueError("No hay cambios que aplicar")
     locked, fixed = restrictions(scene, plan["changed"])
     for name in plan["changed"]:
@@ -144,8 +181,10 @@ def apply(ctx, model, cages, plan):
         old.extend(items)
         originals[obj] = (obj.data, obj[steel_ui.KEY])
     raw = scene[frame_panel.KEY]
-    made = []
+    made, created = [], []
     try:
+        for p in added.values():
+            insert(scene, p, model["basis"], scale, created)
         for name, p in shapes.items():
             obj = scene.objects[name]
             obj.data = obj.data.copy()
@@ -184,6 +223,11 @@ def apply(ctx, model, cages, plan):
         frame_panel.save(ctx, solved)
     except Exception:
         steel_ui.remove(made)
+        for obj in created:
+            mesh = obj.data
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if not mesh.users:
+                bpy.data.meshes.remove(mesh)
         for obj, (mesh, recipe) in originals.items():
             obj[steel_ui.KEY] = recipe
             if obj.data != mesh:
@@ -269,6 +313,8 @@ def draw_overlay(ctx):
 
     pending = tuple(r["host"] for r in rows if visible(r["host"]))
     changed = tuple(n for n in record["changed"] if visible(n)) if proposed else ()
+    if proposed:
+        changed += tuple(record.get("additions", ()))
     key = (pending, changed, current, ctx.window.as_pointer(), record.get("signature"))
     if BATCHES.get("key") != key:
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
@@ -334,6 +380,20 @@ def focus(ctx, record):
     rows = record["unresolved"]
     name = rows[min(opts.issue_index, len(rows)) - 1]["host"]
     obj = ctx.view_layer.objects.get(name)
+    if not obj and name in record.get("additions", ()):
+        if ctx.area and ctx.area.type == "VIEW_3D":
+            from .frame_geometry import world
+            from mathutils import Vector
+
+            part = next(p for p in record["data"]["parts"] if p["name"] == name)
+            region = ctx.space_data.region_3d
+            low, high = (
+                Vector(world(record["data"], part[q])) / ctx.scene.unit_settings.scale_length
+                for q in ("lo", "hi")
+            )
+            region.view_location = (low + high) / 2
+            region.view_distance = (high - low).length * 1.6
+        return
     if not obj or not obj.visible_get() or obj.hide_select:
         raise ValueError(f"{name} está oculto o bloqueado para selección.")
     for previous in ctx.selected_objects:
@@ -362,6 +422,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
                 "FOCUS",
                 "CLOSE",
                 "LOCAL",
+                "LAYOUT",
                 "PICK",
                 "COMPUTE",
                 "RECHECK",
@@ -430,10 +491,10 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
     def execute(self, ctx):
         from .rebar_panel import collect
 
-        if self.action in ("LOCAL", "CLOSE", "COMPUTE", "PICK", "RECHECK", "ACCEPT", "FINISH"):
+        if self.action in ("LOCAL", "LAYOUT", "CLOSE", "COMPUTE", "PICK", "RECHECK", "ACCEPT", "FINISH"):
             try:
-                if self.action == "LOCAL":
-                    compare.start_local(ctx)
+                if self.action in ("LOCAL", "LAYOUT"):
+                    compare.start_local(ctx, self.action == "LAYOUT")
                 elif self.action == "FINISH":
                     compare.finalize(ctx)
                 elif self.action == "CLOSE":
@@ -578,7 +639,7 @@ def draw(ui, ctx):
         return
     first, last = state["before"], state["after"]
     box.label(text="Vista previa" if PLAN else "Resultado aplicado")
-    box.label(text=f"{len(state['history'])} mejoras · {state['attempts']} alternativas")
+    box.label(text=f"{len(state['history'])} intervenciones · {state['attempts']} alternativas")
     for label, key in [
         ("Fuera de límite", "outside"),
         ("Extremos fuera", "biaxialOutside"),

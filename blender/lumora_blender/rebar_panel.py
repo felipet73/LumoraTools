@@ -85,6 +85,8 @@ class SteelOptions(bpy.types.PropertyGroup):
     )
     extra_growth: IntProperty(name="Margen adicional", min=0, max=100, default=50, step=10)
     show_history: bpy.props.BoolProperty()
+    show_centers: bpy.props.BoolProperty(name="Centros en ejes del edificio", options={"SKIP_SAVE"})
+    accept_layout: bpy.props.BoolProperty(name="Acepto las hipótesis preliminares", options={"SKIP_SAVE"})
     proposed: bpy.props.BoolProperty(name="Superponer cambios en turquesa", default=True)
     highlight: bpy.props.BoolProperty(name="Resaltar piezas pendientes", default=True)
     issue_index: IntProperty(name="Pieza pendiente", min=1, default=1, options={"SKIP_SAVE"})
@@ -469,6 +471,13 @@ def draw(ui, ctx):
     ui.operator("lumora.steel_review", icon="VIEWZOOM")
     resize_panel.draw(ui, ctx)
     obj = host(ctx.active_object)
+    if obj and obj.lumora_frame.shear_wall and bim.current(obj)[0] == "IfcWall":
+        _line(
+            ui,
+            "Muro equivalente. El armado, los bordes y las uniones requieren diseño independiente.",
+            "INFO",
+        )
+        return
     if not obj or bim.current(obj)[0] not in steel.ROLE:
         _line(
             ui,

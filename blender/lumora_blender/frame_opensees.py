@@ -44,6 +44,24 @@ def build(ops, data):
         E = 4.7e6 * math.sqrt(bar["fc"])
         a, d = sorted((b, h))
         J = d * a**3 * (1 / 3 - 0.21 * a / d * (1 - (a / d) ** 4 / 12))
+        if bar.get("wall"):
+            area = b * h
+            ops.element(
+                "ElasticTimoshenkoBeam",
+                i,
+                bar["i"] + 1,
+                bar["j"] + 1,
+                E,
+                E / 2.4,
+                area,
+                J,
+                factor * b * h**3 / 12,
+                factor * h * b**3 / 12,
+                5 * area / 6,
+                5 * area / 6,
+                2,
+            )
+            continue
         ops.element(
             "elasticBeamColumn",
             i,
@@ -90,7 +108,9 @@ def loading(ops, data, k):
                 a = 0.5 * (t + 1)
                 x = (left + a * (right - left)) / bar["length"]
                 force = -0.5 * (right - left) * w * ((1 - a) * p + a * r)
-                ops.eleLoad("-ele", i, "-type", "-beamPoint", 0, 0 if col else force, x, force if col else 0)
+                ops.eleLoad(
+                    "-ele", i, "-type", "-beamPoint", 0, 0 if col else force, x, force if col else 0
+                )
     return active
 
 
@@ -117,7 +137,9 @@ def resolve(ops, data):
                 row["reaction"] = ops.nodeReaction(i)
             rows.append(row)
     ops.wipe()
-    return dict(source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows)
+    return dict(
+        source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows
+    )
 
 
 if __name__ == "__main__":

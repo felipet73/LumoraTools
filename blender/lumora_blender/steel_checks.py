@@ -568,6 +568,12 @@ def audit(model, cages):
     for p in model["parts"]:
         r = Review(p["name"])
         c = cages.get(r.name)
+        if p["kind"] == "IfcWall":
+            r.pending(
+                "Muro equivalente",
+                "Prediseño",
+                "Verificar cortante, flexocompresión, bordes, conexiones y armado del muro. Revisar cimentación, diafragma y factores sísmicos.",
+            )
         if not c:
             r.pending("Sin armado", "Inventario", "Modelar la armadura del anfitrión.")
         else:

@@ -9,6 +9,8 @@ from uuid import NAMESPACE_URL, uuid5
 from .structural_loads import USES, checked
 
 BEAM, COLUMN, SLAB, FOOTING = "IfcBeam", "IfcColumn", "IfcSlab", "IfcFooting"
+WALL = "IfcWall"
+VERTICAL = (COLUMN, WALL)
 LOADS = ("dead", "live", "roof", "hail", "rain")
 
 
@@ -39,7 +41,7 @@ def _volume(parts):
                 yield lower, high.copy()
                 high[k] = b[k]
 
-    ordered = sorted(parts, key=lambda p: ([SLAB, COLUMN, BEAM].index(p["kind"]), p["name"]))
+    ordered = sorted(parts, key=lambda p: ([SLAB, COLUMN, WALL, BEAM].index(p["kind"]), p["name"]))
     for i, p in enumerate(ordered):
         boxes = [(p["lo"], p["hi"])]
         for other in ordered[:i]:
@@ -63,7 +65,7 @@ def _nearest(x, targets, label):
 
 def _axes(parts, tol):
     beams = [p for p in parts if p["kind"] == BEAM]
-    cols = [p for p in parts if p["kind"] == COLUMN]
+    cols = [p for p in parts if p["kind"] in VERTICAL]
     slabs = [p for p in parts if p["kind"] == SLAB]
     for p in parts:
         p["size"] = [round(b - a, 6) for a, b in zip(p["lo"], p["hi"])]
@@ -86,10 +88,10 @@ def _axes(parts, tol):
     # Canonical coordinates prevent chains of near matches from closing large gaps.
     for axis in range(3):
         groups = []
-        for p in sorted(cols + beams + slabs, key=lambda a: (0 if a["kind"] == COLUMN else 1, a["name"])):
+        for p in sorted(cols + beams + slabs, key=lambda a: (0 if a["kind"] in VERTICAL else 1, a["name"])):
             if axis == 2:
                 key = "level" if p["kind"] == BEAM else None
-                if p["kind"] == COLUMN:
+                if p["kind"] in VERTICAL:
                     continue
                 v = p[key] if key else p["hi"][2]
             else:
@@ -340,7 +342,7 @@ def generate(parts, tol=0.01, assume=False):
     parts = [dict(p) for p in sorted(parts, key=lambda p: p["name"])]
     warnings = []
     for p in parts:
-        if p["kind"] not in (BEAM, COLUMN, SLAB, FOOTING):
+        if p["kind"] not in (BEAM, *VERTICAL, SLAB, FOOTING):
             raise ValueError("Clase incompatible · " + p["name"])
         if not all(isfinite(v) for v in p["lo"] + p["hi"]) or any(
             y - x < 0.02 for x, y in zip(p["lo"], p["hi"])
@@ -413,6 +415,12 @@ def generate(parts, tol=0.01, assume=False):
                     top=c == cuts[-1],
                 )
             )
+            if p["kind"] == WALL:
+                bars[-1]["wall"] = True
+    if any(b.get("wall") for b in bars):
+        warnings.append(
+            "Muros de corte como barras equivalentes centradas con deformación por cortante. Revisar diafragma, torsión, sistema sísmico, R, cimentación y armado con un modelo de superficie."
+        )
     _supports(
         nodes,
         [p for p in lines if p["axis"] == 2],

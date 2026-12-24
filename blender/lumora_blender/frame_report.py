@@ -66,7 +66,7 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 </section>
 <section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p><div class="scroll" id="diff"></div></section>
 <section><h2>Hipótesis y controles</h2><div id="warnings"></div><p id="method"></p>
-<p>Hormigón normal, E = 4700 √f’c en MPa, ν = 0,20. Uniones rígidas, barras de Euler–Bernoulli. Se descuenta el volumen superpuesto y se distribuye el peso de cada pieza a lo largo de su eje. El peso de la zapata queda fuera del pórtico.</p>
+<p>Hormigón normal, E = 4700 √f’c en MPa, ν = 0,20. Uniones rígidas, barras de Euler–Bernoulli. Muros de corte equivalentes de Timoshenko con área de cortante 5A/6 e inercia relativa de columnas. Se descuenta el volumen superpuesto y se distribuye el peso de cada pieza a lo largo de su eje. El peso de la zapata queda fuera del pórtico.</p>
 <p>Se evalúan las acciones gravitatorias de NEC-SE-CG y, cuando se indica, el sismo estático equivalente de NEC-SE-DS por sentido independiente. El viento proviene de fuerzas manuales en cabeza de columnas. El cortante basal se reparte por masa tributaria nodal. Las derivas corresponden al promedio ponderado de cada piso. Verificar torsión, extremos, modos, componentes simultáneas, viento, efectos P-Δ, geotecnia, detallado y acciones adicionales.</p>
 <details><summary>Factores aplicados y equilibrio</summary><div id="factors" class="scroll"></div><p id="balance"></p></details>
 </section></main>

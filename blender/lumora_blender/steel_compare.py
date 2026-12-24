@@ -12,6 +12,7 @@ from . import (
     steel_ideas as ideas,
     steel_resize as resize,
     steel_mix as mix,
+    steel_topology as topology,
 )
 from .frame_geometry import identity
 from .link import LinkError
@@ -78,20 +79,34 @@ def snapshot(ctx, optimizing=False):
     return data
 
 
-def exchange(message, send=False):
+def exchange(message, send=False, layout=False):
     from . import resize_panel as ui
 
     ctx = bpy.context
     if session(ctx):
         raise LinkError("STEEL_BUSY")
     try:
-        data = snapshot(ctx)
+        data = snapshot(ctx, optimizing=True)
+        base, _, _ = data.pop("baseline")
         brief = data["scope"]["brief"]
+        if not send or layout:
+            rows = topology.catalog(base, data["scope"]["targets"])
         if not send:
-            return dict(ticket=data["ticket"], brief=brief, preview=data["preview"])
+            return dict(
+                ticket=data["ticket"],
+                brief=brief,
+                preview=data["preview"],
+                layouts=[v["brief"] for v in rows],
+            )
         if message.get("ticket") != data["ticket"]:
             raise LinkError("STEEL_STALE")
-        choices = ideas.validate(message.get("proposals"), brief)
+        if layout:
+            if not rows or not isinstance(message.get("proposals"), list):
+                raise LinkError("STEEL_INVALID")
+            choices = topology.choices(rows, message["proposals"])
+            data["layouts"] = rows
+        else:
+            choices = ideas.validate(message.get("proposals"), brief)
         clear()
         SESSION.update(data, choices=choices, origin="IA")
         ctx.scene.lumora_struct_view = "STEEL"
@@ -266,18 +281,27 @@ def optimization(message, start=False):
 
 HANDLERS = {
     "steelBrief": exchange,
+    "steelLayoutIdeas": lambda message: exchange(message, True, True),
     "steelIdeas": lambda message: exchange(message, True),
     "steelOptimizeStart": lambda m: optimization(m, True),
     "steelOptimizeStep": optimization,
 }
 
 
-def start_local(ctx):
+def start_local(ctx, layout=False):
     if session(ctx):
         raise ValueError("Cierra primero la comparación.")
-    data = snapshot(ctx)
+    data = snapshot(ctx, optimizing=layout)
+    if layout:
+        rows = topology.catalog(data.pop("baseline")[0], data["scope"]["targets"])
+        if not rows:
+            raise ValueError("No se encontraron vanos compatibles en los niveles del pórtico.")
+        data["layouts"] = rows
+        choices = topology.choices(rows)
+    else:
+        choices = ideas.local(data["scope"]["brief"])
     clear()
-    SESSION.update(data, choices=ideas.local(data["scope"]["brief"]), origin="Local")
+    SESSION.update(data, choices=choices, origin="Local")
 
 
 def fresh(ctx):
@@ -327,7 +351,7 @@ def review_case(
             maxBiaxial=stats["maxBiaxial"],
         )
     )
-    total = sorted(n for n in new if new[n] != cages[n])
+    total = sorted(n for n in new if n in cages and new[n] != cages[n])
     plan = dict(
         scene=state["scene"],
         source=state["source"],
@@ -354,7 +378,16 @@ def review_case(
         unresolved=unresolved,
         signature=signature(audit, solved, new),
     )
-    return dict(plan=plan, reason=why, stats=stats, amounts=ideas.quantities(solved, new), hosts=changes)
+    result = dict(plan=plan, reason=why, stats=stats, amounts=ideas.quantities(solved, new), hosts=changes)
+    if "layout" in choice:
+        plan["additions"] = changes
+        plan["recipes"].update({n: new[n]["options"] for n in changes if n in new})
+        plan["stop"] = why or topology.notice(choice["layout"])
+        result["metrics"] = topology.metrics(solved, audit)
+        for row in unresolved:
+            if row["host"] in changes and row["host"] not in new:
+                row["reason"] = "Armado del muro pendiente de diseño."
+    return result
 
 
 def calculate(ctx):
@@ -370,7 +403,14 @@ def calculate(ctx):
     for i, choice in enumerate(state["choices"], 1):
         yield i, len(state["choices"]), ideas.title(choice)
         try:
-            solved, new, audit, changes, why = ideas.evaluate(base, steel, report, state["scope"], choice)
+            if "layouts" in state:
+                layout = state["layouts"][choice["layout"]["slot"] - 1]
+                solved, new, audit, changes = topology.evaluate(base, steel, layout)
+                why = topology.block(report, audit)
+            else:
+                solved, new, audit, changes, why = ideas.evaluate(
+                    base, steel, report, state["scope"], choice
+                )
             results.append(
                 review_case(
                     state,
@@ -392,7 +432,9 @@ def calculate(ctx):
     fresh(ctx)
     if session(ctx) is not state:
         raise ValueError(STALE)
-    return dict(results=results, before=before, quantities=quantities)
+    return dict(
+        results=results, before=before, quantities=quantities, base_metrics=topology.metrics(base, report)
+    )
 
 
 def pick(ctx, index):
@@ -405,6 +447,7 @@ def pick(ctx, index):
     ui.BATCHES.clear()
     opts = ctx.scene.lumora_steel
     opts.change_index = opts.issue_index = opts.check_index = 1
+    opts.accept_layout = False
     ui.redraw(ctx)
 
 
@@ -423,7 +466,11 @@ def recheck(ctx):
     if not plan or state["results"][state["index"]]["reason"]:
         raise ValueError("Alternativa bloqueada. Revisa el motivo.")
     solved, new, report = ideas.rebuild(model, cages, plan)
-    resize.check_topology(model, solved)
+    if "layouts" in state:
+        topology.verify(model, solved, plan["additions"])
+        ctx.scene.lumora_steel.accept_layout = False
+    else:
+        resize.check_topology(model, solved)
     if signature(report, solved, new) != plan["signature"]:
         raise ValueError("El recálculo integral difiere de la comparación.")
     state["verified"] = True
@@ -450,6 +497,10 @@ def apply(ctx):
             for c, r in zip(state["choices"], state["results"])
         ],
     )
+    if "layouts" in state:
+        if not ctx.scene.lumora_steel.accept_layout:
+            raise ValueError("Confirma las hipótesis del prediseño antes de incorporar piezas.")
+        plan["comparison"]["baseMetrics"] = state["base_metrics"]
     if "run" in state:
         run = state["run"]
         plan["comparison"]["optimization"] = {k: run[k] for k in ("history", "priority", "limit", "stop")}
@@ -477,6 +528,8 @@ def draw_entry(box, opts):
     )
     panel.operator("lumora.open_ai", text="Proponer alternativas con IA", icon="URL").structural = True
     operator(panel, "LOCAL", "Comparar opciones locales")
+    _line(panel, "Si el ajuste no basta, usa Proponer elementos con IA o prueba vanos locales.")
+    operator(panel, "LAYOUT", "Ensayar muros, vigas o columnas", "ADD")
 
 
 def draw(box, ctx, state):
@@ -510,6 +563,12 @@ def draw(box, ctx, state):
                     box,
                     f"Ronda {row['index']} · {stats['errors']} fuera · {stats['amounts']['steel']:.1f} kg · {stats['amounts']['concrete']:.3f} m³",
                 )
+    if "layouts" in state:
+        _line(
+            box,
+            "Nuevos elementos · prediseño a 28 MPa. Revisa interferencias, armado y sistema sísmico.",
+            "INFO",
+        )
     if "results" not in state:
         for i, c in enumerate(state["choices"], 1):
             _line(box, f"{i} · {ideas.title(c)}")
@@ -524,7 +583,21 @@ def draw(box, ctx, state):
             f" · Biaxial {value:.2%}" if value is not None else ""
         )
 
-    _line(box, summary(before))
+    def indicators(panel, stats, metrics):
+        col = panel.column(align=True)
+        col.scale_y = 0.88
+        col.label(text=f"{stats['outside']} fuera  ·  {stats['pending']} por revisar")
+        if stats["maxBiaxial"] is not None:
+            col.label(text=f"Biaxial máx.   {stats['maxBiaxial']:.2%}")
+        if metrics["drift"] is not None:
+            col.label(text=f"Deriva máx.   {metrics['drift']:.3%}")
+        col.label(text=f"D {metrics['dead']:.1f} kN  ·  {metrics['supports']} apoyos")
+        return col
+
+    if "layouts" in state:
+        indicators(box, before, state["base_metrics"])
+    else:
+        _line(box, summary(before))
     for i, (c, r) in enumerate(zip(state["choices"], state["results"])):
         panel = box.box()
         row = panel.row()
@@ -536,9 +609,20 @@ def draw(box, ctx, state):
             "RADIOBUT_ON" if i == state["index"] else "RADIOBUT_OFF",
         ).index = i
         if "stats" in r:
-            _line(panel, summary(r["stats"]))
             delta = {k: r["amounts"][k] - v for k, v in state["quantities"].items()}
-            _line(panel, f"Acero {delta['steel']:+.2f} kg · Hormigón {delta['concrete']:+.3f} m³")
+            steel = (
+                "Acero por diseñar"
+                if c.get("layout", {}).get("kind") == "wall"
+                else f"Acero {delta['steel']:+.2f} kg"
+            )
+            concrete = f"Hormigón {delta['concrete']:+.3f} m³"
+            if "metrics" in r:
+                col = indicators(panel, r["stats"], r["metrics"])
+                col.label(text=steel)
+                col.label(text=concrete)
+            else:
+                _line(panel, summary(r["stats"]))
+                _line(panel, f"{steel} · {concrete}")
         if r["reason"]:
             _line(panel, "Bloqueada · " + r["reason"], "ERROR")
     active = state["results"][state["index"]]
@@ -562,9 +646,21 @@ def draw(box, ctx, state):
     plan = active.get("plan")
     if not plan:
         return
-    _line(box, f"{len(active['hosts'])} piezas ajustadas respecto de la base.")
+    if "layouts" in state:
+        layout = state["choices"][state["index"]]["layout"]
+        _line(box, topology.notice(layout), "INFO")
+        box.prop(
+            opts, "show_centers", icon="TRIA_DOWN" if opts.show_centers else "TRIA_RIGHT", emboss=False
+        )
+        if opts.show_centers:
+            for p in plan["data"]["parts"]:
+                if p["name"] in plan["additions"]:
+                    xyz = [(v + w) / 2 for v, w in zip(p["lo"], p["hi"])]
+                    _line(box, f"{p['name']} · ({xyz[0]:.2f}, {xyz[1]:.2f}, {xyz[2]:.2f}) m")
+    else:
+        _line(box, f"{len(active['hosts'])} piezas ajustadas respecto de la base.")
     box.prop(opts, "proposed")
-    if opts.proposed:
+    if opts.proposed and "layouts" not in state:
         _line(box, "Volumen propuesto de cada pieza que cambia de sección o armado.")
     if plan["after"]["maxQi"] is not None:
         _line(
@@ -577,7 +673,13 @@ def draw(box, ctx, state):
         if state["verified"]:
             _line(box, "Recálculo integral coincidente. Requiere revisión profesional.", "CHECKMARK")
             label = "Aplicar mejora parcial" if plan["after"]["outside"] else "Aplicar alternativa"
-            operator(box, "ACCEPT", label, "CHECKMARK")
+            if "layouts" in state:
+                box.prop(opts, "accept_layout")
+                row = box.row()
+                row.enabled = opts.accept_layout
+                operator(row, "ACCEPT", "Incorporar al prediseño", "ADD")
+            else:
+                operator(box, "ACCEPT", label, "CHECKMARK")
         else:
             operator(box, "RECHECK", "Recalcular modelo completo", "FILE_REFRESH")
     ui.draw_pending(box, opts, plan["unresolved"])

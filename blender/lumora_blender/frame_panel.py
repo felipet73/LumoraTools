@@ -65,6 +65,11 @@ class FrameOptions(bpy.types.PropertyGroup):
 
 
 class FramePart(bpy.types.PropertyGroup):
+    shear_wall: BoolProperty(
+        update=changed,
+        name="Muro de corte equivalente",
+        description="Prisma macizo sin aberturas. Se conecta por el centro y usa la inercia relativa de columnas",
+    )
     wx: FloatProperty(update=changed, name="W X en cabeza · kN")
     wy: FloatProperty(update=changed, name="W Y en cabeza · kN")
     exclude: BoolProperty(update=changed, name="Excluir del pórtico")
@@ -125,7 +130,10 @@ def inputs(ctx):
             continue
         kind, storey = bim.current(obj)
         setting = obj.lumora_frame
-        if setting.exclude or kind not in (geo.BEAM, geo.COLUMN, geo.SLAB, geo.FOOTING):
+        if setting.exclude or (
+            kind not in (geo.BEAM, geo.COLUMN, geo.SLAB, geo.FOOTING)
+            and not (kind == geo.WALL and setting.shear_wall)
+        ):
             if setting.exclude or kind.startswith(
                 ("IfcWall", "IfcMember", "IfcPile", "IfcPlate", "IfcStair")
             ):
@@ -145,7 +153,7 @@ def inputs(ctx):
             support=setting.support,
             distribution=setting.distribution,
         )
-        if kind == geo.COLUMN:
+        if kind in geo.VERTICAL:
             p.update(wx=setting.wx, wy=setting.wy)
         p.update({key: getattr(obj.lumora_member, key) for key in INPUTS})
         source = obj.get("GlobalId")
@@ -418,23 +426,30 @@ def draw(ui, ctx):
         box.label(text=obj.name + " · " + kind)
         box.prop(obj.lumora_frame, "exclude")
         if not obj.lumora_frame.exclude:
-            if kind in (geo.COLUMN, geo.FOOTING):
+            if kind == geo.WALL:
+                box.prop(obj.lumora_frame, "shear_wall")
+                if obj.lumora_frame.shear_wall:
+                    _line(
+                        box,
+                        "Barra centrada sin aberturas. Usa la inercia relativa de columnas. Revisa el sistema sísmico y la cimentación.",
+                    )
+            if kind in (*geo.VERTICAL, geo.FOOTING):
                 box.prop(obj.lumora_frame, "support")
-            if kind in (geo.BEAM, geo.COLUMN):
+            if kind in (geo.BEAM, *geo.VERTICAL):
                 box.prop(obj.lumora_member, "fc")
                 box.prop(
                     obj.lumora_member,
                     "fixed",
-                    text="D en cabeza · kN" if kind == geo.COLUMN else "D lineal · kN/m",
+                    text="D en cabeza · kN" if kind in geo.VERTICAL else "D lineal · kN/m",
                 )
-            if kind == geo.COLUMN:
+            if kind in geo.VERTICAL:
                 box.prop(obj.lumora_frame, "wx")
                 box.prop(obj.lumora_frame, "wy")
             if kind == geo.SLAB:
                 box.prop(obj.lumora_frame, "distribution")
                 for prop in ("usage", *geo.LOADS):
                     box.prop(obj.lumora_member, prop)
-            if kind in (geo.SLAB, geo.COLUMN, geo.BEAM):
+            if kind in (geo.SLAB, *geo.VERTICAL, geo.BEAM):
                 box.prop(obj.lumora_member, "density")
     ui.operator("lumora.frame_generate", text="1 · Generar y revisar", icon="MESH_GRID").solve = False
     try:

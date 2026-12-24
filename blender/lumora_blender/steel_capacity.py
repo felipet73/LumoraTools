@@ -143,21 +143,27 @@ def shear_limit(c, axis, fc, d):
     return 0.75 * min(av * FY / pitch, 0.66 * min(8.3, sqrt(fc)) * b) * d / 1000
 
 
-def beam_check(r, b, c, capacity, faces, combos):
+def beam_check(r, b, c, capacity, faces, combos, last=None):
+    # A secondary beam can split a girder analytically without providing a
+    # vertical support. Use its original physical span and both exterior pieces.
+    last = last or b
     a, z = faces
-    L = z - a
+    L = last["start"][b["axis"]] - b["start"][b["axis"]] + z - a
     d = max(f["d"] for f in capacity.values()) / 1000
     if L <= d:
         r.pending("Cortante de viga", BEAM, "Luz libre insuficiente para el mecanismo de rótulas.")
         return
-    left, right = section(b, a), section(b, z)
+    if a + d / 2 > b["length"] or z < d / 2:
+        r.pending("Cortante de viga", BEAM, "Nodo interior demasiado próximo a la cara del apoyo.")
+        return
+    left, right = section(b, a), section(last, z)
     for face, sign in (("Superior", 1), ("Inferior", -1)):
         data = capacity[face]
         moment, key = max(
             (sign * (side[4] @ case), key) for key, case in combos.items() for side in (left, right)
         )
         r.check(
-            f"N{b['i'] + 1}–N{b['j'] + 1} · {face}",
+            f"N{b['i'] + 1}–N{last['j'] + 1} · {face}",
             "ACI 18.6 y 22.2",
             moment <= data["phiMn"],
             f"Caras de apoyo. Mu {max(0, moment):.2f} ({key}) / resistencia {data['phiMn']:.2f} kN m. Mn {data['Mn']:.2f}, Mpr {data['Mpr']:.2f}, M0 {data['M0']:.2f} kN m.",
@@ -165,7 +171,9 @@ def beam_check(r, b, c, capacity, faces, combos):
     # Remove the secant slope of M to recover simple-support gravity reactions
     # under the actual piecewise-linear loads on the clear span.
     slope = (right[4] - left[4]) / L
-    vug = max(abs(section(b, x)[2, 0] - slope[0]) for x in (a + d / 2, z - d / 2))
+    vug = max(
+        abs(section(segment, x)[2, 0] - slope[0]) for segment, x in ((b, a + d / 2), (last, z - d / 2))
+    )
     vg = max(
         abs((side[2, :5] - slope[:5]) @ case[:5]) for case in combos.values() for side in (left, right)
     )
@@ -175,7 +183,7 @@ def beam_check(r, b, c, capacity, faces, combos):
     design = max(vu, nec, aci)
     limit = shear_limit(c, 1, b["fc"], min(s["d"] for s in capacity.values()))
     r.check(
-        f"Viga N{b['i'] + 1}–N{b['j'] + 1}",
+        f"Viga N{b['i'] + 1}–N{last['j'] + 1}",
         BEAM,
         design <= limit,
         f"L={L:.3f} m. Vu {vu:.2f} ({case}), NEC {nec:.2f} (Vug {vug:.2f}), ACI {aci:.2f} (Vg {vg:.2f}). Exige {design:.2f} / resiste {limit:.2f} kN.",
@@ -204,8 +212,9 @@ def column_strengths(c, k, fc, axials):
     return table
 
 
-def check_beams(model, parts, cages, cols, combos, reports):
+def check_beams(model, parts, cages, cols, beams, combos, reports):
     strengths, faces = {}, {}
+    spans = {}
     for b in model["bars"]:
         name = b["name"]
         c = cages.get(name)
@@ -229,20 +238,34 @@ def check_beams(model, parts, cages, cols, combos, reports):
                     )
         if not strengths[name]:
             continue
-        bounds = []
+        bounds = {}
         for end in ("i", "j"):
             supports = [
                 parts[u["name"]]
                 for u, side in cols[b[end]]
                 if side == "j" and compatible(p, parts[u["name"]], k)
             ]
+            incident = beams[b[end]]
+            if not supports and not cols[b[end]] and sum(u["name"] == name for u, _ in incident) == 1:
+                # Only a continuous transverse girder can seat a terminating secondary beam.
+                crossing = [u["name"] for u, _ in incident if u["axis"] != k]
+                if (
+                    len(crossing) == 2
+                    and crossing[0] == crossing[1]
+                    and compatible(p, parts[crossing[0]], k)
+                ):
+                    supports = [parts[crossing[0]]]
             if len(supports) == 1:
                 x = supports[0]["hi" if end == "i" else "lo"][k] - b["start"][k]
-                bounds.append(x)
+                bounds[end] = x
                 faces[b["i"], b["j"], end] = section(b, x)
-        if len(bounds) == 2:
-            beam_check(r, b, c, strengths[name], bounds, combos)
-        else:
+        if "i" in bounds:
+            spans[name] = (b, bounds["i"])
+        if "j" in bounds and name in spans:
+            start, x = spans.pop(name)
+            beam_check(r, start, c, strengths[name], (x, bounds["j"]), combos, last=b)
+        elif "j" in bounds or b["top"]:
+            spans.pop(name, None)
             r.pending("Cortante de viga", BEAM, "Faltan dos apoyos físicos en el vano.")
 
     return strengths, faces
@@ -290,6 +313,12 @@ def check_joints(parts, beams, cols, strengths, faces, axes, combos, reports):
                     reports[b["name"]].pending(
                         f"N{n + 1} · nudo", JOINT, "Sin columna. Revisar la transferencia entre vigas."
                     )
+            continue
+        if any(bar.get("wall") for bar, _ in cols[n]):
+            for beam, _ in connections:
+                reports[beam["name"]].pending(
+                    f"N{n + 1} · unión con muro", JOINT, "Verificar transferencia y anclajes en el muro."
+                )
             continue
         primary = next((u for u, end in cols[n] if end == "j"), cols[n][0][0])
         name = primary["name"]
@@ -584,7 +613,7 @@ def check(model, cages, review):
     axes = column_sections(model, parts, cages, beams, combos, reports, sections)
     results = []
     if model["result"]["seismic"]:
-        strengths, faces = check_beams(model, parts, cages, cols, combos, reports)
+        strengths, faces = check_beams(model, parts, cages, cols, beams, combos, reports)
         results, factors = check_joints(parts, beams, cols, strengths, faces, axes, combos, reports)
         check_columns(model, cages, axes, factors, combos, site, reports, sections)
     biaxial = biaxial_checks(model, cages, sections, combos, reports)

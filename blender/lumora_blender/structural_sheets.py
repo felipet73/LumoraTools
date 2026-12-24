@@ -10,6 +10,7 @@ from .steel_shapes import local_path
 COLORS = {
     "IfcBeam": ("d1e9ed", TEAL),
     "IfcColumn": (INK, INK),
+    "IfcWall": (TEAL, INK),
     "IfcFooting": ("d5dfea", MUTED),
     "IfcSlab": ("f2f6f9", LIGHT),
 }
@@ -19,7 +20,7 @@ def marks(model):
     counts = {}
     keys = {}
     for p in sorted(model["parts"], key=lambda p: (p["hi"][2], p["name"])):
-        prefix = {"IfcSlab": "L", "IfcFooting": "Z"}.get(p["kind"]) or role(p)[0]
+        prefix = {"IfcWall": "M", "IfcSlab": "L", "IfcFooting": "Z"}.get(p["kind"]) or role(p)[0]
         counts[prefix] = counts.get(prefix, 0) + 1
         keys[p["name"]] = f"{prefix}{counts[prefix]:02}"
     return keys
@@ -150,7 +151,7 @@ def projection(page, parts, axes, keys, grids):
                 page.text(345, t + 1, name, 8, TEAL, True, 10)
     dimension(page, [(x(a), a) for a in (low[0], high[0])], 255)
     ordered = sorted(
-        parts, key=lambda p: ("IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn").index(p["kind"])
+        parts, key=lambda p: ("IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn", "IfcWall").index(p["kind"])
     )
     labels = []
     for p in ordered:
@@ -188,6 +189,7 @@ def projection(page, parts, axes, keys, grids):
             ("IfcBeam", "V   Viga  /  N   Nervio"),
             ("IfcSlab", "L   Losa"),
             ("IfcFooting", "Z   Zapata"),
+            ("IfcWall", "M   Muro de corte"),
         ]
     ):
         page.box(362, 50 + i * 9, 6, 4, *COLORS[kind])
@@ -412,7 +414,10 @@ def drawings(m, cages, meta):
     grids = [sorted({n["xyz"][i] for n in m["nodes"]}) for i in range(3)]
     # Include isolated column heads even when no slab or beam crosses that level.
     levels = sorted(
-        {p["ends"][1] if p["kind"] == "IfcColumn" else p.get("level", p["hi"][2]) for p in parts}
+        {
+            p["ends"][1] if p["kind"] in ("IfcColumn", "IfcWall") else p.get("level", p["hi"][2])
+            for p in parts
+        }
     )
     for z in levels:
         visible = [
@@ -420,7 +425,7 @@ def drawings(m, cages, meta):
             for p in parts
             if (
                 p["ends"][0] - 0.001 <= z <= p["ends"][1] + 0.001
-                if p["kind"] == "IfcColumn"
+                if p["kind"] in ("IfcColumn", "IfcWall")
                 else abs(p.get("level", p["hi"][2]) - z) < 0.0001
             )
         ]
@@ -440,7 +445,7 @@ def drawings(m, cages, meta):
                 for p in parts
                 if p["lo"][axis] - 0.001 <= z <= p["hi"][axis] + 0.001 and p.get("axis") != axis
             ]
-            if not any(p["kind"] == "IfcColumn" for p in section):
+            if not any(p["kind"] in ("IfcColumn", "IfcWall") for p in section):
                 continue
             projection(
                 add(f"Elevación   /   Eje {'XY'[axis]}{i + 1}    ·    {z:+.3f} m"),

@@ -16,6 +16,11 @@ LABELS = {
 
 
 def title(choice):
+    if choice["strategy"] == "layout":
+        from .steel_topology import LABEL
+
+        v = choice["layout"]
+        return f"{LABEL[v['kind']]} {v['axis']} × {v['count']}"
     if choice["strategy"] == "mix":
         return f"Ronda {choice['round']} · {len(choice['actions'])} piezas"
     label = LABELS[choice["strategy"]]
@@ -36,7 +41,9 @@ def rebuild(model, cages, plan=None):
         n = p["name"]
         if n in cages:
             rebuilt[n] = steel.layout(p, recipes.get(n, cages[n]["options"]))
-    if rebuilt.keys() != cages.keys():
+        elif plan and n in plan.get("additions", ()) and p["kind"] in (geo.COLUMN, geo.BEAM):
+            rebuilt[n] = steel.layout(p, recipes[n])
+    if rebuilt.keys() != cages.keys() | (recipes.keys() & set(plan.get("additions", ()) if plan else ())):
         raise ValueError("Cambió el inventario del pórtico.")
     return solved, rebuilt, checks.audit(solved, rebuilt)
 

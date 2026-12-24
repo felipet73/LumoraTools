@@ -19,14 +19,29 @@ def stiffness(bar, factor):
     E = 4700 * math.sqrt(bar["fc"]) * 1000
     width, depth = sorted((b, h))
     J = depth * width**3 * (1 / 3 - 0.21 * width / depth * (1 - (width / depth) ** 4 / 12))
+    k = local_stiffness(
+        L,
+        E,
+        E * b * h,
+        E * J / (2 * 1.2),
+        b * h**3 / 12,
+        h * b**3 / 12,
+        factor,
+        b * h if bar.get("wall") else 0,
+    )
+    return k, np.kron(np.eye(4), AXES[bar["axis"]])
+
+
+def local_stiffness(L, E, ea, gj, iy, iz, factor=1.0, shear_area=0):
+    """12-DOF beam matrix in consistent units, local x along the member."""
     k = np.zeros((12, 12))
-    for i, c in [(0, E * b * h / L), (3, E * J / (2 * 1.2 * L))]:
+    for i, c in [(0, ea / L), (3, gj / L)]:
         k[np.ix_([i, i + 6], [i, i + 6])] = [[c, -c], [-c, c]]
-    for i, j, s, I in [(1, 5, 1, h * b**3 / 12), (2, 4, -1, b * h**3 / 12)]:
+    for i, j, s, I in [(1, 5, 1, iz), (2, 4, -1, iy)]:
         idx = [i, j, i + 6, j + 6]
         u = s * 6 * L
         # Solid rectangular wall pier, Timoshenko shear area 5A/6, Poisson ratio 0.2.
-        phi = 12 * I * factor * 2.4 / ((5 / 6) * b * h * L**2) if bar.get("wall") else 0
+        phi = 12 * I * factor * 2.4 / ((5 / 6) * shear_area * L**2) if shear_area else 0
         d, v = (4 + phi) * L**2, (2 - phi) * L**2
         k[np.ix_(idx, idx)] = (
             E
@@ -35,7 +50,7 @@ def stiffness(bar, factor):
             / (L**3 * (1 + phi))
             * np.array([[12, u, -12, u], [u, d, -u, v], [-12, -u, 12, -u], [u, v, -u, d]])
         )
-    return k, np.kron(np.eye(4), AXES[bar["axis"]])
+    return k
 
 
 def segments(bar, slabs):

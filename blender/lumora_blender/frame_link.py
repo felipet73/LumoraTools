@@ -46,6 +46,13 @@ def inspect(message):
     info = dict(product=choice, api=installed(choice), frame=None)
     from . import metal_analysis as steel
 
+    from . import metal_space_ui as spatial
+
+    if spatial.KEY in bpy.context.scene:
+        try:
+            info["space"] = spatial.report.summary(spatial.inspect(bpy.context.scene, True))
+        except spatial.ERRORS:
+            info["spaceStale"] = True
     if steel.KEY in bpy.context.scene:
         try:
             info["metal"] = steel.report.summary(steel.verified(bpy.context.scene))
@@ -94,13 +101,20 @@ def current(message):
 
 
 def package(message):
-    if message.get("format") == "metal":
+    if message.get("format") in ("metal", "space"):
         from . import metal_analysis as steel
 
         product(message)
         try:
-            study = steel.verified(bpy.context.scene)
-            revision = steel.report.summary(study)["revision"]
+            if message["format"] == "space":
+                from . import metal_space_ui as spatial
+
+                study = spatial.inspect(bpy.context.scene, True)
+                report = spatial.report
+            else:
+                study = steel.verified(bpy.context.scene)
+                report = steel.report
+            revision = report.summary(study)["revision"]
         except steel.ERRORS as exc:
             raise LinkError("CSI_STALE") from exc
         if message.get("revision") != revision:
@@ -108,7 +122,7 @@ def package(message):
         return dict(
             name=f"Lumora-Acero-{revision[:8]}.pdf",
             mime="application/pdf",
-            base64=base64.b64encode(steel.report.document(study)).decode("ascii"),
+            base64=base64.b64encode(report.document(study)).decode("ascii"),
         )
     model = current(message)
     mode = message.get("format", "zip")

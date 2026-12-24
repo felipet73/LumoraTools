@@ -1,0 +1,366 @@
+"""Orthogonal I-section frames, global XYZ, N/mm, right-handed local axes."""
+
+from itertools import product
+from math import hypot
+
+import numpy as np
+
+from . import frame_solver as solver, metal_member as member
+from .metal_frame import DEFAULTS, validate
+from .structural_loads import checked, seismic
+
+BASIS = "NEC-SE-CG/DS/AC 2015 · AISC 360-10 / 358-10 · Prediseño 3D"
+OPTIONS = dict(
+    DEFAULTS, rx=3.0, ry=3.0, windY=6.0, quakeY=12.0, fc=28.0, pedestal=1200.0, depth=600.0, storage=False
+)
+
+
+def topology(bars):
+    if not 1 <= len(bars) <= 48 or len({r["name"] for r in bars}) != len(bars):
+        raise ValueError("Selecciona entre 1 y 48 perfiles I diferentes")
+    nodes = sorted({tuple(r[k]) for r in bars for k in ("a", "b")})
+    edges = []
+    for r in bars:
+        a, b = tuple(r["a"]), tuple(r["b"])
+        axes = [i for i in range(3) if a[i] != b[i]]
+        if len(axes) != 1 or a >= b or (a, b) in edges:
+            raise ValueError(r["name"] + " · Eje duplicado, oblicuo o nulo")
+        i = axes[0]
+        checked(b[i] - a[i], "longitud en mm", 250, 50000)
+        if (
+            r["kind"] != ("COLUMN" if i == 2 else "BEAM")
+            or r["web"] not in (0, 1)
+            or (i != 2 and r["web"] != i)
+        ):
+            raise ValueError(r["name"] + " · Revisa clase y orientación del alma")
+        for u, v in edges:
+            if all(max(a[j], u[j]) <= min(b[j], v[j]) for j in range(3)) and not {a, b}.intersection(
+                (u, v)
+            ):
+                raise ValueError("Divide los perfiles en cada cruce")
+        if any(n not in (a, b) and all(a[j] <= n[j] <= b[j] for j in range(3)) for n in nodes):
+            raise ValueError("Divide los perfiles en cada nudo")
+        edges.append((a, b))
+    base = min(n[2] for n in nodes)
+    fixed = [i for i, n in enumerate(nodes) if n[2] == base]
+    if not any(r["kind"] == "COLUMN" for r in bars) or any(a[2] == b[2] == base for a, b in edges):
+        raise ValueError("Usa columnas empotradas en una base común sin vigas al pie")
+    touched = {nodes[0]}
+    for _ in nodes:
+        for a, b in edges:
+            if a in touched or b in touched:
+                touched.update((a, b))
+    if len(touched) != len(nodes):
+        raise ValueError("Hay elementos desconectados")
+    return nodes, fixed
+
+
+def assemble(bars, nodes, o):
+    size = 6 * len(nodes)
+    K = np.zeros((size, size))
+    F = np.zeros((size, len(solver.CASES)))
+    weights = np.zeros((len(nodes), 2))
+    entries = []
+    for r in bars:
+        i, j = (nodes.index(tuple(r[k])) for k in ("a", "b"))
+        col = r["kind"] == "COLUMN"
+        axis = 2 if col else r["web"]
+        L = nodes[j][axis] - nodes[i][axis]
+        local = solver.AXES[axis]
+        if col and r["web"] == 1:
+            local = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
+        T = np.kron(np.eye(4), local)
+        p = member.properties(r["section"])
+        k = solver.local_stiffness(L, member.E, member.E * p["A"], member.G * p["J"], p["Ix"], p["Iy"])
+        ids = np.r_[i * 6 : i * 6 + 6, j * 6 : j * 6 + 6]
+        K[np.ix_(ids, ids)] += T.T @ k @ T
+        q = np.zeros(F.shape[1])
+        if not col:
+            q[:5] = [o[key] for key in ("dead", "live", "roof", "hail", "rain")]
+        q[0] += p["kgm"] * 9.80665 / 1000
+        weights[[i, j]] += q[:2] * L / 2000
+        f = np.zeros((12, len(q)))
+        if col:
+            f[[0, 6]] = -L * q / 2
+        else:
+            f[[2, 8]] = -L * q / 2
+            f[4] = L * L * q / 12
+            f[10] = -f[4]
+        F[ids] += T.T @ f
+        chord = T[1:3] - T[7:9]
+        entries.append(
+            dict(i=i, j=j, bar=r, col=col, L=L, T=T, k=k, ids=ids, f=f, q=q, geo=chord.T @ chord / L)
+        )
+    return K, F, entries, weights
+
+
+def lateral(nodes, weights, F, o):
+    base = min(n[2] for n in nodes)
+    levels = sorted({n[2] for n in nodes if n[2] > base})
+    ids = [[i for i, n in enumerate(nodes) if n[2] == z] for z in levels]
+    floors = []
+    for z, indices in zip(levels, ids):
+        dead, live = weights[indices].sum(axis=0)
+        floors.append(
+            dict(
+                height=(z - base) / 1000,
+                dead=float(dead),
+                live=float(live),
+                storage=o["storage"],
+                kx=0.0,
+                ky=0.0,
+            )
+        )
+    site = o.get("site")
+    if site and (site["irregular"] or site["systemx"] != "STEEL" or site["systemy"] != "STEEL"):
+        raise ValueError("Usa acero sin arriostramiento en X/Y y una estructura regular, o ingresa EX/EY")
+    eq = seismic(floors, site) if site else None
+    eccentric = np.zeros((len(F), 2))
+    for level, indices in enumerate(ids):
+        masses = weights[indices] @ np.array([1, 0.25 if o["storage"] else 0])
+        share = masses / masses.sum()
+        h = (levels[level] - base) / sum(z - base for z in levels)
+        for axis, letter in enumerate("xy"):
+            rows = 6 * np.array(indices) + axis
+            force = (
+                eq["directions"][letter]["rows"][level]["force"] if eq else h * o[("quake", "quakeY")[axis]]
+            )
+            F[rows, 5 + axis] = 1000 * force * share
+            F[rows, 7 + axis] = 1000 * h * o[("wind", "windY")[axis]] * share
+            # Self-equilibrated horizontal forces for 5% transverse eccentricity.
+            transverse = np.array([nodes[i][1 - axis] for i in indices])
+            offset = transverse - transverse @ share
+            if np.ptp(transverse) > 0:
+                eccentric[rows, axis] = (
+                    0.05 * np.ptp(transverse) * force * 1000 * share * offset / (share @ offset**2)
+                )
+    return eq, eccentric
+
+
+def cases(F, eccentric):
+    active = [name for name, row in zip(solver.CASES, F.T) if np.any(row)]
+    base = solver.combinations(active)
+    for label, row in base.items():
+        if label in ("D", "0.9D", "WX", "WY"):
+            continue
+        direction = row[5:7]
+        if not np.any(direction):
+            yield label, row, F @ row
+            continue
+        other = 1 - int(np.argmax(abs(direction)))
+        extra = [0.0]
+        if label not in ("EX", "EY") and np.any(F[:, 5 + other]):
+            extra.extend([0.3, -0.3])
+        for second in extra:
+            w = row.copy()
+            w[5 + other] = second
+            suffix = "" if not second else (" +0.3" if second > 0 else " −0.3") + "XY"[other]
+            signs = [(-1, 1) if w[5 + k] and np.any(eccentric[:, k]) else (0,) for k in range(2)]
+            for pair in product(*signs):
+                tag = "".join(f" e{'xy'[k]}{'+' if a > 0 else '-'}" for k, a in enumerate(pair) if a)
+                yield label + suffix + tag, w, F @ w + eccentric @ (w[5:7] * pair)
+
+
+def solve(bars, o):
+    validate(o)
+    for key in ("windY", "quakeY"):
+        checked(o[key], key, 0, 10000)
+    nodes, fixed = topology(bars)
+    K, F, entries, masses = assemble(bars, nodes, o)
+    eq, eccentric = lateral(nodes, masses, F, o)
+    if eq:
+        floors = {n[2] for n in nodes}
+        for e in entries:
+            if e["col"] and any(nodes[e["i"]][2] < z < nodes[e["j"]][2] for z in floors):
+                raise ValueError("Para sismo automático divide las columnas en cada nivel")
+    pinned = np.array([6 * i + k for i in fixed for k in range(6)])
+    free = np.delete(np.arange(len(K)), pinned)
+    subset = np.ix_(free, free)
+    results = []
+    for e in entries:
+        e.update(actions=[], service=0.0, drift=0.0, driftCase="", compression=0.0)
+    for label, coef, load in cases(F, eccentric):
+        u = np.zeros(len(K))
+        tangent = K
+        for iteration in range(24):
+            old = u.copy()
+            A = tangent[subset]
+            try:
+                np.linalg.cholesky(A)
+                u[free] = np.linalg.solve(A, load[free])
+            except np.linalg.LinAlgError as exc:
+                raise ValueError("Inestabilidad 3D en " + label) from exc
+            if not np.isfinite(u).all():
+                raise ValueError("Desplazamientos no finitos")
+            update = K.copy()
+            for e in entries:
+                ids = e["ids"]
+                e["u"] = e["T"] @ u[ids]
+                s = e["k"] @ e["u"] - e["f"] @ coef
+                e["s"] = s
+                update[np.ix_(ids, ids)] -= max(0, (s[0] - s[6]) / 2) * e["geo"]
+            if iteration and np.max(abs(u - old)) < 1e-8 * (1 + np.max(abs(u))):
+                break
+            tangent = update
+        else:
+            raise ValueError("No converge P-Delta 3D en " + label)
+        reactions = (tangent @ u - load).reshape(-1, 6)[fixed]
+        if np.linalg.norm(reactions[:, :3].sum(0) + load.reshape(-1, 6)[:, :3].sum(0)) > 1e-5 * (
+            1 + np.linalg.norm(load)
+        ):
+            raise ValueError("Reacciones sin equilibrio en " + label)
+        drift = label.startswith(("EX", "EY"))
+        strength = not drift and label != "Servicio D+L"
+        results.append(
+            dict(
+                case=label,
+                design=strength,
+                load=load.reshape(-1, 6)[:, :3].sum(0).tolist(),
+                reactions=reactions.tolist(),
+                motion=u.reshape(-1, 6).tolist(),
+                iterations=iteration + 1,
+            )
+        )
+        for e in entries:
+            L, s, v = e["L"], e["s"], e["u"]
+            q = e["q"] @ coef
+            if drift:
+                if e["col"]:
+                    axis = label[1].lower()
+                    R = o["site"]["r" + axis] if eq else o["r" + axis]
+                    # Upper bound for a 50% RBS flange reduction, NEC-SE-AC §4.
+                    ratio = 0.75 * R * 1.08 * hypot(v[7] - v[1], v[8] - v[2]) / L
+                    if ratio > e["drift"]:
+                        e.update(drift=ratio, driftCase=label)
+                continue
+            if not strength:
+                if not e["col"]:
+                    t = np.linspace(0, 1, 65)
+                    rel = (3 * t * t - 2 * t**3 - t) * (v[8] - v[2]) + L * t * (1 - t) * (
+                        t * v[10] - (1 - t) * v[4]
+                    )
+                    rel -= (
+                        q
+                        * L**4
+                        * t**2
+                        * (1 - t) ** 2
+                        / (24 * member.E * member.properties(e["bar"]["section"])["Ix"])
+                    )
+                    e["service"] = float(max(abs(rel)))
+                continue
+            stations = {0.0, 1.0}
+            if not e["col"] and q and 0 < s[2] / q < L:
+                stations.add(float(s[2] / q / L))
+            for t in sorted(stations):
+                x = L * t
+                n = s[0] - q * x if e["col"] else s[0]
+                qz = 0 if e["col"] else q
+                e["compression"] = max(e["compression"], float(n))
+                e["actions"].append(
+                    (
+                        label,
+                        t,
+                        float(n),
+                        float(s[4] + s[2] * x - qz * x * x / 2),
+                        float(-s[5] + s[1] * x),
+                        float(s[2] - qz * x),
+                        float(s[1]),
+                        float(s[3]),
+                    )
+                )
+    return dict(nodes=nodes, fixed=fixed, cases=results, eq=eq), entries
+
+
+def check_member(e, o):
+    r, L = e["bar"], e["L"]
+    d, b, w, t = r["section"]
+    fy = member.GRADES[o["grade"]][0]
+    cap = member.capacities(r["section"], L, o, max(abs(a[5]) for a in e["actions"]))
+    weak = 0.9 * fy * min((2 * t * b**2 + (d - 2 * t) * w**2) / 4, 1.6 * 2 * cap["Iy"] / b)
+    weak_v = 0.9 * 0.6 * fy * 2 * b * t
+    checks = {**cap["constraints"], **member.seismic_limits(r["section"], cap["A"], fy, e["compression"])}
+    if e["col"]:
+        checks["Deriva XY"] = e["drift"] / 0.02
+    else:
+        checks["Flecha"] = e["service"] * o["deflection"] / L
+    cases = {"Deriva XY": e["driftCase"]} if e["col"] else {"Flecha": "Servicio D+L"}
+    h1 = -1.0
+    for label, x, n, m, y, v, h, tor in e["actions"]:
+        axial = abs(n) / (cap["phiPc"] if n >= 0 else cap["phiPt"])
+        flex = abs(m) / cap["phiM"] + abs(y) / weak
+        usage = member.utilization(cap, n, m, v)
+        del usage["H1 · interacción"]
+        usage.update(
+            {
+                "H1 · biaxial": axial + 8 * flex / 9 if axial >= 0.2 else axial / 2 + flex,
+                "F6 · eje débil": abs(y) / weak,
+                "Corte transversal": abs(h) / weak_v,
+            }
+        )
+        if usage["H1 · biaxial"] > h1:
+            h1 = usage["H1 · biaxial"]
+            concurrent = [n, m, y, v, h, tor]
+        for key, value in usage.items():
+            if key not in checks or value > checks[key]:
+                checks[key] = value
+                cases[key] = f"{label} · {x:.2f} L"
+    critical = max(checks, key=checks.get) if max(checks.values()) > 1 else max(cases, key=checks.get)
+    return dict(
+        **r,
+        i=e["i"],
+        j=e["j"],
+        length=L,
+        compression=e["compression"],
+        cap=cap,
+        torsion=max(abs(a[-1]) for a in e["actions"]),
+        weak=weak,
+        kg=cap["kgm"] * L / 1000,
+        checks=checks,
+        critical=critical,
+        case=cases.get(critical, "Geometría"),
+        interaction=h1,
+        h1case=cases["H1 · biaxial"],
+        actions=concurrent,
+        peak=checks[critical],
+        drift=e["drift"],
+        service=e["service"],
+    )
+
+
+def calculate(bars, o):
+    from . import metal_base, metal_rbs
+
+    for key in ("rx", "ry"):
+        checked(o[key], key, 1, 8)
+    model, entries = solve(bars, o)
+    members = [check_member(e, o) for e in entries]
+    joints, panels = metal_rbs.design(members, entries, o)
+    bases = []
+    for idx, node in enumerate(model["fixed"]):
+        col = next(m for m in members if m["i"] == node and m["kind"] == "COLUMN")
+        if any(
+            other != node
+            and all(abs(model["nodes"][node][k] - model["nodes"][other][k]) < o["pedestal"] for k in (0, 1))
+            for other in model["fixed"]
+        ):
+            bases.append(
+                dict(
+                    name=col["name"], node=node, error="Pedestales solapados · revisar cimentación conjunta"
+                )
+            )
+            continue
+        actions = [(case["case"], case["reactions"][idx]) for case in model["cases"] if case["design"]]
+        bases.append(metal_base.design(col, actions, o))
+    pending = sum("error" in j for j in joints) + sum(bool(p["issues"]) for p in panels)
+    pending += sum(b.get("peak", 2) > 1 for b in bases) + sum(m["peak"] > 1 for m in members)
+    return dict(
+        basis=BASIS,
+        model=model,
+        members=members,
+        options=o,
+        joints=joints,
+        panels=panels,
+        bases=bases,
+        pending=pending,
+        kg=sum(m["kg"] for m in members),
+    )

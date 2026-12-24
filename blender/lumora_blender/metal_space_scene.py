@@ -1,0 +1,233 @@
+"""Independent design study. Never cut, translate or replace source members."""
+
+from math import sqrt
+import json
+import bpy
+from mathutils import Matrix, Vector
+from .metal_scene import Kit, X, Y, Z, axes, material
+from .metal_finish import fastener, perforated
+
+
+def cut(kit, m, g, a, b):
+    d, w, tw, tf = [x / 1000 for x in m["section"]]
+    u = (b - a).normalized()
+    start = a + u * g["offsets"][0] / 1000
+    end = b - u * g["offsets"][1] / 1000
+    length = (end - start).length
+    center = (start + end) / 2
+    kit.box("Alma · " + m["name"], center, (length, tw, d - 2 * tf), kit.dark, "IfcBeam", axes(u))
+    # Sample a circular arc at each end of both sides of each flange.
+    first = [(0, w / 2)]
+    for i in range(33):
+        dx = g["b"] * (i / 32 - 0.5)
+        depth = sqrt(max(0, g["radius"] ** 2 - dx**2)) - g["radius"] + g["c"]
+        first.append(((g["sh"] + dx) / 1000, w / 2 - depth / 1000))
+    side = first + [(length - x, y) for x, y in reversed(first)]
+    outline = side + [(x, -y) for x, y in reversed(side)]
+    rot = Matrix((Z, u, Z.cross(u))).transposed()
+    for sign in (-1, 1):
+        ob = kit.extrude(
+            "CVSR · " + m["name"],
+            start + Z * sign * (d - tf) / 2,
+            tf,
+            outline,
+            kit.paint,
+            "IfcBeam",
+            rot,
+            0.001,
+        )
+        for key in ("a", "b", "c", "radius", "protected"):
+            ob[key + "_mm"] = g[key]
+    for point, direction in ((start, u), (end, -u)):
+        t = g["plate"] / 1000
+        kit.box(
+            "Respaldo de alma",
+            point + direction * 0.05 + Z.cross(direction) * (tw + t) / 2,
+            (0.10, t, g["plateDepth"] / 1000),
+            kit.line,
+            "IfcPlate",
+            axes(direction),
+        )
+
+
+def build(scene, r):
+    kit = Kit(scene, (0, 0, 0))
+    nodes = [Vector(n) / 1000 for n in r["model"]["nodes"]]
+    target = sum(nodes, Vector((0, 0, 0))) / len(nodes)
+    nodes = [p - target for p in nodes]
+    steel = material("Placa · óxido rojo", (0.38, 0.077, 0.02), 0.53, 0.35, 0.00016, 680)
+    pending = material("Pendiente de revisión", (0.84, 0.31, 0.035), 0.48, 0.36)
+    joints = {g["name"]: g for g in r["joints"]}
+    columns = {m["name"]: m for m in r["members"] if m["kind"] == "COLUMN"}
+    top = {m["j"] for m in columns.values()} - {m["i"] for m in columns.values()}
+    ends = {}
+    for m in r["members"]:
+        if m["kind"] == "BEAM":
+            for node in (m["i"], m["j"]):
+                ends[node] = max(ends.get(node, 0), m["section"][0] / 2000)
+    kit.collection("Perfiles y recortes · naranja pendiente")
+    for m in r["members"]:
+        a, b = nodes[m["i"]], nodes[m["j"]]
+        d, w, tw, tf = [x / 1000 for x in m["section"]]
+        if m["kind"] == "BEAM":
+            g = joints[m["name"]]
+            if "error" not in g:
+                cut(kit, m, g, a, b)
+            else:
+                # Keep unresolved connections as axes, not intersecting solids.
+                kit.rod("Sin detalle · " + m["name"], a, b, 0.019, pending, 16, "IfcBeam")
+        else:
+            if m["j"] in top:
+                b = b + Z * (ends.get(m["j"], 0) + 0.30)
+            obj = kit.profile(a, b, d, w, tf, tw, kit.dark, "IfcColumn")
+            if m["web"]:
+                obj.rotation_euler = (
+                    Matrix.Rotation(1.570796326795, 3, "Z") @ obj.rotation_euler.to_matrix()
+                ).to_euler()
+    kit.collection("Nudos · refuerzo y continuidad")
+    for panel in r["panels"]:
+        col = columns[panel["column"]]
+        d, w, tw, tf = [x / 1000 for x in col["section"]]
+        t = panel["continuity"] / 1000
+        db = panel["doubler"] / 1000
+        p = nodes[panel["node"]]
+        v = Y if col["web"] else X
+        R = axes(v)
+        h = ends[panel["node"]]
+        if not panel["issues"]:
+            for side in (-1, 1):
+                normal = Z.cross(v) * side
+                if db:
+                    kit.box(
+                        "Refuerzo de panel",
+                        p + normal * (tw + db) / 2,
+                        (d - 2 * tf, db, 2 * h - 2 * t),
+                        steel,
+                        "IfcPlate",
+                        R,
+                    )
+                for f in (-1, 1):
+                    kit.box(
+                        "Continuidad",
+                        p + normal * (w + tw) / 4 + Z * f * (h - t / 2),
+                        (d - 2 * tf, (w - tw) / 2, t),
+                        kit.line,
+                        "IfcPlate",
+                        R,
+                    )
+    anchor_view = None
+    for base in r["bases"]:
+        if "error" in base:
+            continue
+        kit.collection("Base · " + base["name"] + (" · revisar" if base["peak"] > 1 else ""))
+        p = nodes[base["node"]]
+        if anchor_view is None:
+            anchor_view = p
+        thick = base["thickness"] / 1000
+        d = base["diameter"] / 1000
+        ys = [-base["y"] / 1000, base["y"] / 1000]
+        xs = [-base["x"] / 1000, base["x"] / 1000]
+        perforated(
+            kit,
+            "Placa base",
+            p - Z * thick / 2,
+            Matrix((Z, X, Y)).transposed(),
+            base["width"] / 1000,
+            base["height"] / 1000,
+            thick,
+            xs,
+            ys,
+            base["hole"] / 1000,
+            pending if base["peak"] > 1 else steel,
+        )
+        side = r["options"]["pedestal"] / 1000
+        depth = r["options"]["depth"] / 1000
+        kit.box("Pedestal", p - Z * (thick + depth / 2), (side, side, depth), kit.concrete, "IfcFooting")
+        for x in xs:
+            for y in ys:
+                grip = thick + base["hef"] / 1000
+                fastener(kit, p + X * x + Y * y - Z * grip / 2, Z, d, grip)
+    # Separate wire shape keys retain the same topology at all load steps.
+    kit.collection("Análisis · deformada nodal")
+    wire = bpy.data.meshes.new("Ejes desplazados")
+    wire.from_pydata(nodes, [(m["i"], m["j"]) for m in r["members"]], [])
+    obj = bpy.data.objects.new("Deformada · solo visor", wire)
+    kit.group.objects.link(obj)
+    obj.hide_render = True
+    obj.show_in_front = True
+    obj.display_type = "WIRE"
+    obj.color = (0.15, 0.95, 1, 1)
+    obj["lumora_motion"] = json.dumps(
+        [dict(case=c["case"], u=[v[:3] for v in c["motion"]]) for c in r["model"]["cases"]]
+    )
+    obj["lumora_nodes"] = json.dumps([list(p) for p in nodes])
+    if hasattr(obj, "lumora_frame"):
+        obj.lumora_frame.exclude = True
+    scene.lumora_space.overlay = obj
+    scene.lumora_space.step = (
+        max(
+            range(len(r["model"]["cases"])),
+            key=lambda i: max(abs(v[j]) for v in r["model"]["cases"][i]["motion"] for j in (0, 1)),
+        )
+        + 1
+    )
+    update_motion(scene.lumora_space, None)
+    kit.collection("Iluminación")
+    scene.world = bpy.data.worlds.new("Acero · estudio")
+    scene.world.color = (0.12, 0.17, 0.24)
+    ground = material("Piso de estudio", (0.055, 0.076, 0.096), 0.15, 0.55, 0.001, 155)
+    floor = (
+        min(n.z for n in nodes)
+        - r["options"]["depth"] / 1000
+        - 0.025
+        - max((b.get("thickness", 0) for b in r["bases"]), default=0) / 1000
+    )
+    kit.box("Piso de estudio", (0, 0, floor), (150, 150, 0.05), ground, "IfcSite")
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 128
+    scene.cycles.sample_clamp_indirect = 3
+    scene.cycles.use_denoising = False
+    scene.render.resolution_x = 1440
+    scene.render.resolution_y = 900
+    scene.render.resolution_percentage = 100
+    scene.view_settings.look = "AgX - Medium High Contrast"
+    span = max(p.length for p in nodes) + 1
+    for i, loc in enumerate(((1, -1, 1.65), (-1, -0.5, 0.7), (0.2, 1, 1))):
+        light = bpy.data.lights.new("Panel", "AREA")
+        light.size = span * (0.45 if i == 1 else 1.2)
+        light.energy = (85 if i == 0 else 36) * span**2
+        light.color = ((1, 0.91, 0.8), (0.70, 0.85, 1), (0.91, 0.95, 1))[i]
+        lamp = bpy.data.objects.new("Panel", light)
+        scene.collection.objects.link(lamp)
+        lamp.location = Vector(loc) * span
+        lamp.rotation_euler = (-lamp.location).to_track_quat("-Z", "Y").to_euler()
+    scene.camera = kit.camera("01 · Conjunto", Vector((1.6, -2.3, 1.1)) * span, (0, 0, -0.25), 37)
+    if r["panels"]:
+        panel = r["panels"][0]
+        p = nodes[panel["node"]]
+        col = columns[panel["column"]]
+        v = Y if col["web"] else X
+        beam = next(m for m in r["members"] if m["name"] == panel["beams"][0])
+        if beam["j"] == panel["node"]:
+            v = -v
+        size = max(col["section"][0], beam["section"][0]) / 1000
+        kit.camera("02 · CVSR", p + (v * 2.5 - Z.cross(v) * 3 + Z * 1.6) * size, p + v * size, 48)
+    if anchor_view is not None:
+        p = anchor_view
+        kit.camera("03 · Placa base", p + Vector((0.86, -0.97, 0.67)), p, 56)
+
+
+def update_motion(opts, ctx):
+    obj = opts.overlay
+    if not obj or "lumora_motion" not in obj or obj.type != "MESH" or obj.mode != "OBJECT":
+        return
+    cases = json.loads(obj["lumora_motion"])
+    if opts.step > len(cases):
+        opts.step = len(cases)
+        return
+    case = cases[opts.step - 1]
+    for vertex, p, u in zip(obj.data.vertices, json.loads(obj["lumora_nodes"]), case["u"]):
+        vertex.co = Vector(p) + Vector(u) * (opts.factor / 1000)
+    obj.data.update()
+    obj.hide_viewport = not opts.visible
+    opts.caption = case["case"]

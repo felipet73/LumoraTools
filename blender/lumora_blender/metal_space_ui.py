@@ -1,0 +1,297 @@
+"""Blender steel space-frame adapter. Derived geometry is isolated from the source."""
+
+import json
+from pathlib import Path
+import bpy
+from bpy_extras.io_utils import ExportHelper
+from . import (
+    metal_analysis as planar,
+    metal_space as space,
+    metal_space_report as report,
+    metal_space_scene,
+)
+from .frame_geometry import identity
+from .frame_exchange import encode
+from .metal_scene import Kit
+
+KEY = "_lumora_space_steel"
+ERRORS = planar.ERRORS
+
+
+class SpaceOptions(bpy.types.PropertyGroup):
+    expanded: bpy.props.BoolProperty()
+    data: bpy.props.BoolProperty(name="Cargas, estabilidad y pedestal")
+    windY: bpy.props.FloatProperty(name="WY (kN)", default=6, min=0, max=10000)
+    quakeY: bpy.props.FloatProperty(name="EY (kN)", default=12, min=0, max=10000)
+    rx: bpy.props.FloatProperty(name="R en X", default=3, min=1, max=8)
+    ry: bpy.props.FloatProperty(name="R en Y", default=3, min=1, max=8)
+    lb: bpy.props.FloatProperty(name="Lb 3D (m) · 0 = tramo", default=0, min=0, max=100)
+    fc: bpy.props.FloatProperty(name="Pedestal · f'c (MPa)", default=28, min=17, max=55)
+    pedestal: bpy.props.FloatProperty(name="Lado (mm)", default=1200, min=350, max=3000)
+    depth: bpy.props.FloatProperty(name="Altura (mm)", default=600, min=250, max=3000)
+    overlay: bpy.props.PointerProperty(type=bpy.types.Object)
+    caption: bpy.props.StringProperty()
+    step: bpy.props.IntProperty(name="Caso", min=1, default=1, update=metal_space_scene.update_motion)
+    factor: bpy.props.FloatProperty(
+        name="Amplificación", min=0, max=2000, default=50, update=metal_space_scene.update_motion
+    )
+    visible: bpy.props.BoolProperty(
+        name="Deformada nodal", default=True, update=metal_space_scene.update_motion
+    )
+
+
+def read(scene, names):
+    if not 1 <= len(names) <= 48:
+        raise ValueError("Selecciona entre 1 y 48 perfiles I de Lumora")
+    bars = []
+    for name in names:
+        obj = scene.objects.get(name)
+        if not obj or obj.mode != "OBJECT":
+            raise ValueError("Verifica los perfiles en modo Objeto")
+        row = planar.inspect_bar(scene, obj)
+        a, b = sorted([[round(v, 1) for v in pt] for pt in row.pop("points")])
+        normal = row.pop("normal")
+        if abs(normal.z) > 1e-5 or max(abs(normal.x), abs(normal.y)) < 0.999999:
+            raise ValueError(name + " · Alinea el alma con X o Y")
+        bars.append(dict(**row, a=a, b=b, web=0 if abs(normal.y) > 0.99 else 1))
+    o = planar.options(scene)
+    for key in ("diameter", "rows", "plate", "weld", "station", "prying"):
+        o[key] = space.OPTIONS[key]
+    for key in ("windY", "quakeY", "rx", "ry", "fc", "depth", "pedestal", "lb"):
+        o[key] = round(getattr(scene.lumora_space, key), 5)
+    if not o.get("site"):
+        o["storage"] = False
+    else:
+        o["quakeY"] = 0.0
+        o.update(rx=o["site"]["rx"], ry=o["site"]["ry"])
+    return bars, o
+
+
+def inspect(scene, recalculate=False):
+    record = json.loads(scene[KEY])
+    bars, o = read(scene, record["names"])
+    if identity("space/1", encode(bars), encode(o)) != record["source"]:
+        raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
+    if recalculate:
+        return space.calculate(bars, o)
+    return record["summary"]
+
+
+def example(ctx):
+    s = ctx.scene
+    kit = Kit(s, s.cursor.location)
+    for x in (0, 6):
+        for y in (0, 4.5):
+            kit.profile((x, y, 0), (x, y, 3.2), 0.42, 0.22, 0.018, 0.012, kit.dark, "IfcColumn")
+        kit.profile((x, 0, 3.2), (x, 4.5, 3.2), 0.26, 0.15, 0.012, 0.009, kit.paint)
+    for y in (0, 4.5):
+        beam = kit.profile((0, y, 3.2), (6, y, 3.2), 0.30, 0.16, 0.014, 0.010, kit.paint)
+    ctx.view_layer.update()
+    for obj in ctx.selected_objects:
+        obj.select_set(False)
+    for obj in kit.root.objects:
+        obj.select_set(True)
+    ctx.view_layer.objects.active = beam
+    if s.lumora_space.lb == 0:
+        s.lumora_space.lb = 1.5
+
+
+def preview(ctx, r):
+    from .metal_panel import camera
+
+    source = ctx.scene
+    s = bpy.data.scenes.new("Lumora · Acero 3D")
+    try:
+        s.unit_settings.system = "METRIC"
+        s.lumora_struct_view = "STEEL"
+        s["lumora_space_view"] = report.summary(r)["revision"][:12]
+        s["lumora_space_cases"] = len(r["model"]["cases"])
+        metal_space_scene.build(s, r)
+        ctx.window.scene = s
+        camera(ctx, 1)
+    except Exception:
+        ctx.window.scene = source
+        bpy.data.scenes.remove(s)
+        raise
+
+
+class LUMORA_OT_space_steel(bpy.types.Operator):
+    bl_idname = "lumora.space_steel"
+    bl_label = "Acero espacial · NEC / AISC"
+    bl_options = {"UNDO"}
+    action: bpy.props.EnumProperty(
+        items=[(a, a, "") for a in ("EXAMPLE", "CALCULATE", "PREVIEW", "CLEAR")], options={"SKIP_SAVE"}
+    )
+
+    def execute(self, ctx):
+        scene = ctx.scene
+        try:
+            if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
+                raise ValueError("Usa la escena original en modo Objeto")
+            if self.action == "EXAMPLE":
+                example(ctx)
+                self.report({"INFO"}, "Ejemplo · confirma las cargas y el arriostramiento lateral supuesto")
+            elif self.action == "CLEAR":
+                scene.pop(KEY, None)
+            elif self.action == "PREVIEW":
+                preview(ctx, inspect(scene, True))
+            else:
+                names = sorted(obj.name for obj in ctx.selected_objects)
+                bars, o = read(scene, names)
+                result = space.calculate(bars, o)
+                scene[KEY] = encode(
+                    dict(
+                        names=names,
+                        source=identity("space/1", encode(bars), encode(o)),
+                        summary=report.summary(result),
+                    )
+                )
+                self.report(
+                    {"INFO"}, f"{len(bars)} perfiles · {result['pending']} piezas o nudos pendientes"
+                )
+            return {"FINISHED"}
+        except ERRORS as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+
+class LUMORA_OT_space_pdf(bpy.types.Operator, ExportHelper):
+    bl_idname = "lumora.space_pdf"
+    bl_label = "Memoria de acero 3D"
+    filename_ext = ".pdf"
+    filter_glob: bpy.props.StringProperty(default="*.pdf", options={"HIDDEN"})
+
+    def execute(self, ctx):
+        try:
+            Path(self.filepath).write_bytes(report.document(inspect(ctx.scene, True)))
+            return {"FINISHED"}
+        except ERRORS + (OSError,) as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+
+def draw(ui, ctx):
+    from .structural_panel import _line
+
+    scene = ctx.scene
+    props = scene.lumora_space
+    box = ui.box()
+    if scene.get("lumora_space_view"):
+        box.label(text="Revisión " + scene["lumora_space_view"])
+        for i, title in enumerate(("Conjunto", "Recorte CVSR", "Placa base"), 1):
+            if any(x.get("lumora_bridge_camera") == i for x in scene.objects if x.type == "CAMERA"):
+                box.operator("lumora.metal", text=title, icon="CAMERA_DATA").view = i
+        box.prop(props, "visible", toggle=True)
+        if props.visible:
+            box.prop(props, "step", text=f"Caso de {scene['lumora_space_cases']}")
+            box.label(text=props.caption)
+            box.prop(props, "factor")
+        _line(
+            box,
+            "Las líneas naranjas son vigas sin detalle. La deformada une nudos y solo aparece en el visor. Vuelve con el selector de escenas.",
+            "INFO",
+        )
+        return
+    box.prop(
+        props,
+        "expanded",
+        text="Pórtico 3D · CVSR y bases",
+        icon="TRIA_DOWN" if props.expanded else "TRIA_RIGHT",
+        emboss=False,
+    )
+    if not props.expanded:
+        return
+
+    def button(group, action, text, icon):
+        group.operator("lumora.space_steel", text=text, icon=icon).action = action
+
+    button(box, "EXAMPLE", "Insertar ejemplo 3D", "ADD")
+    m = scene.lumora_metal
+    _line(
+        box,
+        "Selecciona perfiles I con ejes X, Y y Z. Las cargas de viga y el acero se comparten con el cálculo plano. Confirma Lb y los apoyos.",
+        "INFO",
+    )
+    box.prop(m, "grade", text="Acero")
+    box.prop(props, "lb")
+    box.prop(props, "data", toggle=True)
+    if props.data:
+        for key in ("dead", "live", "roof", "rain", "hail", "deflection", "kx", "ky"):
+            box.prop(m, key)
+        box.prop(m, "wind", text="WX (kN)")
+        box.prop(props, "windY")
+        box.prop(m, "autoQuake")
+        if m.autoQuake:
+            for key in (
+                "zone",
+                "soil",
+                "region",
+                "importance",
+                "plan",
+                "elevation",
+                "systemx",
+                "systemy",
+                "rx",
+                "ry",
+                "specific",
+                "sax",
+                "say",
+                "irregular",
+            ):
+                box.prop(scene.lumora_site, key)
+            box.prop(m, "storage")
+        else:
+            box.prop(m, "quake", text="EX (kN)")
+            for key in ("quakeY", "rx", "ry"):
+                box.prop(props, key)
+        for key in ("fc", "pedestal", "depth"):
+            box.prop(props, key)
+    button(box, "CALCULATE", "Analizar y dimensionar", "DRIVER")
+    if KEY not in scene:
+        return
+    try:
+        s = inspect(scene)
+    except ERRORS:
+        _line(box, "Datos o perfiles modificados. Recalcula la selección.", "ERROR")
+        button(box, "CLEAR", "Quitar estudio", "TRASH")
+        return
+    box.label(text=f"{s['bars']} perfiles · {s['nodes']} nudos · {s['cases']} casos")
+    box.label(text=f"Deriva máx. {s['drift']:.2%} · {s['pending']} pendientes")
+    _line(
+        box,
+        "Prediseño. Revisa la precalificación, las soldaduras críticas y los anclajes antes de fabricar.",
+        "ERROR",
+    )
+    button(box, "PREVIEW", "Ver detalles y deformada", "CAMERA_DATA")
+    box.operator("lumora.space_pdf", text="Memoria 3D · PDF", icon="FILE_TICK")
+    for j in s["joints"]:
+        _line(
+            box,
+            j["name"]
+            + " · "
+            + (
+                j["error"]
+                if "error" in j
+                else f"CVSR a/b/c {j['a']}/{j['b']}/{j['c']} mm · Radio {j['radius']:.1f} mm"
+            ),
+            "ERROR" if "error" in j else "INFO",
+        )
+    for p in s["panels"]:
+        _line(
+            box,
+            f"Nudo {p['node'] + 1} · C/V {p['ratio']:.2f} · Placa {p['continuity']} mm · Refuerzo {p['doubler']} mm "
+            + " · ".join(p["issues"]),
+            "ERROR" if p["issues"] else "INFO",
+        )
+    for b in s["bases"]:
+        _line(
+            box,
+            b["name"]
+            + " · "
+            + (
+                b["error"]
+                if "error" in b
+                else f"Base {b['width']}×{b['height']}×{b['thickness']} · 4×{b['inches']} pulg · Hef {b['hef']} mm · {b['peak']:.2%}"
+            ),
+            "ERROR" if b.get("peak", 2) > 1 else "INFO",
+        )

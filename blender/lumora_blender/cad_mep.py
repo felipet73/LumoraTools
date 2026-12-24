@@ -65,6 +65,7 @@ def resolve(items, tolerance, issues):
 
     for key, item in nodes.items():
         category = item["category"]
+        item["source_system"] = systems[key]
         item["domain"] = DOMAINS[category]
         path = [_axis(item, p) for p in item["points"]]
         if category in FITTINGS or item["kind"] == "block":

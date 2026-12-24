@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import bpy
 import mathutils
 
-from . import cad_ports, ifc_texture, appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
+from . import cad_live, cad_ports, ifc_texture, appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
 from .link import LinkError
 
 
@@ -46,6 +46,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
+    cad_live.sync(scene)
     scale = scene.unit_settings.scale_length or 1.0
     depsgraph = context.evaluated_depsgraph_get()
     tool, _ = _bonsai_file()
@@ -236,6 +237,9 @@ def _with_bim_metadata(raw, *, selected=False):
             continue
         extras = node.setdefault("extras", {})
         extras.pop("_lumora_bim", None)
+        for key in tuple(extras):
+            if key.startswith("_lumora_cad_"):
+                del extras[key]
         for key in bim.edits(obj).get("props", {}):
             extras.pop(key, None)
         extras.update(_bim_extras(obj, tool))
@@ -252,6 +256,7 @@ def _json_chunk(raw, size, doc):
 
 def _glb_bytes(selected: bool = False) -> bytes:
     """Binary glTF of the visible scene, or only of the selected objects (families)."""
+    cad_live.sync(bpy.context.scene)
     if not selected:
         from .bim_ai import restore_view
         restore_view()

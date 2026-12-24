@@ -1,0 +1,80 @@
+"""Run in windowed Blender with --factory-startup --python tests/check_blender_cad_events.py."""
+from pathlib import Path
+import sys
+import traceback
+
+import bpy
+from mathutils import Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
+import lumora_blender as addon
+
+addon.register()
+wall = dict(id="A", layer="P", category="IfcWall", kind="path", points=[[0,0,0],[7,0,0]],
+            width=.2, height=3, offset=0)
+door = dict(wall, id="C", category="IfcDoor", kind="block", points=[[1,0,0]],
+            centered=True, width=.8, height=2.1)
+pipe = dict(wall, id="1", category="IfcPipeSegment", points=[[0,2,0],[2,2,0]])
+other = dict(pipe, id="2", points=[[2,2,0],[4,2,0]])
+
+
+def part(uid):
+    return next(o for o in bpy.context.scene.objects if o.get("CAD.Handle") == uid)
+
+
+def solid(x):
+    return part("A").ray_cast(Vector((x,-1,1)), Vector((0,1,0)))[0]
+
+
+def steps():
+    bpy.ops.object.select_all(action='DESELECT')
+    addon.cad_plan.build(dict(items=[wall,door,pipe,other]))
+    part("C").select_set(True)
+    bpy.context.view_layer.objects.active = part("C")
+    bpy.ops.ed.undo_push(message="Seleccionar puerta")
+    yield
+    assert not solid(1) and solid(3)
+    bpy.ops.transform.translate('EXEC_DEFAULT', True, value=(2,0,0))
+    yield
+    assert solid(1) and not solid(3)
+    bpy.ops.ed.undo()
+    yield
+    assert not solid(1) and solid(3)
+    bpy.ops.ed.redo()
+    yield
+    assert solid(1) and not solid(3)
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.transform.translate(value=(1,0,0))
+    yield
+    bpy.ops.object.mode_set(mode='OBJECT')
+    yield
+    assert solid(3) and not solid(4)
+    part("2").location.z += 1
+    yield
+    assert not part("1")["CAD.MEP.Neighbors"]
+    part("2").location.z -= 1
+    yield
+    assert part("1")["CAD.MEP.Neighbors"] == "2"
+    bpy.data.objects.remove(part("C"), do_unlink=True)
+    yield
+    assert solid(4)
+    print("PASS automatic Blender event loop, transform, undo/redo, edit mode, pipe disconnect/reconnect, deletion")
+
+
+steps_iter = steps()
+
+
+def run():
+    try:
+        next(steps_iter)
+        return .7
+    except StopIteration:
+        pass
+    except Exception:
+        traceback.print_exc()
+    addon.unregister()
+    bpy.ops.wm.quit_blender()
+
+
+bpy.app.timers.register(run, first_interval=.8)

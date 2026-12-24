@@ -1,15 +1,13 @@
 """Turn reviewed metric CAD evidence into editable meshes. No DWG or script execution."""
-import json
 import math
 from uuid import uuid4
-from collections import defaultdict
 import unicodedata
 
 import bpy
 from mathutils import Vector, Matrix
 
 from .link import LinkError
-from . import cad_openings, cad_mep
+from . import cad_openings, cad_mep, cad_live
 
 ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcValve"}
 RUN = ROUND | {"IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment"}
@@ -96,13 +94,10 @@ def _prepare(message):
             raise LinkError("CAD_INVALID")
         tolerance = _number(message.get("toleranceMm", 20), 1, 100) / 1000
         issues = []
-        opened = cad_openings.resolve(items, tolerance, issues) if message.get("cutOpenings", True) else 0
+        if message.get("cutOpenings", True):
+            cad_openings.resolve(items, tolerance, issues)
         links, networks, loose = cad_mep.resolve(items, tolerance, issues) if message.get("connectMep", True) else ([], 0, 0)
-        reports = {"opened": opened, "networks": networks, "connections": len(links),
-                   "free": loose, "issueCount": len(issues), "issues": issues[:100],
-                   "hosts": [(o["id"], o["host"]) for o in items if "host" in o][:100],
-                   "links": [(a, b) for a, b, _, _ in links[:100]]}
-        return items, links, reports
+        return items, links, cad_live.report(items, links, issues, networks, loose)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise LinkError("CAD_INVALID") from exc
 
@@ -215,12 +210,12 @@ def build(message):
     created, meshes, materials, collections = [], [], {}, {}
     root = bpy.data.collections.new("CAD · " + title)
     try:
-        ports = defaultdict(list)
-        for a, b, p, q in links:
-            uid = uuid4().hex
-            ports[a].append((uid, p))
-            ports[b].append((uid, q))
-        for item in items:
+        batch = uuid4().hex
+        ports = cad_live.paired_ports(batch, links)
+        linked = False
+        warnings = dict(report["issues"])
+        for order, item in enumerate(items):
+            item["order"] = order
             location, vertices, faces = _geometry(item, origin, units)
             category = item["category"]
             layer, ident = _label(item["layer"]), _label(item["id"])
@@ -241,20 +236,16 @@ def build(message):
             obj["CAD.Drawing"] = _label(message.get("drawingId", ""))
             obj["CAD.Dynamic"] = bool(item.get("dynamic"))
             obj["CAD.OriginM"] = ", ".join(str(v) for v in origin)
-            if "host" in item:
-                obj["CAD.Wall"] = item["host"]
-            if "openings" in item:
-                obj["CAD.Openings"] = ", ".join(item["openings"])
-            if "domain" in item:
-                obj["CAD.MEP.Network"] = item["network"]
-                obj["CAD.MEP.System"] = item["system"]
-                obj["CAD.MEP.Neighbors"] = ", ".join(item["neighbors"])
-                obj["CAD.MEP.OpenEnds"] = item["free"]
-                if ports[ident]:
-                    anchor = item["points"][0]
-                    local = [[uid, [(v-anchor[k]-(item["offset"] if k == 2 else 0))/units
-                                    for k, v in enumerate(point)]] for uid, point in ports[ident]]
-                    obj["_lumora_cad_ports"] = json.dumps(local)
+            if "domain" in item or category in cad_openings.OPENINGS | {"IfcWall"}:
+                anchor = item["points"][0]
+                cad_live.attributes(obj, item, ports.get(ident, ()),
+                                    lambda p: [(v-anchor[k]-(item["offset"] if k == 2 else 0))/units
+                                               for k, v in enumerate(p)])
+                if message.get("autoUpdate", True) and cad_live.eligible(item, message):
+                    cad_live.bind(obj, item, batch, message, units)
+                    linked = True
+                    if ident in warnings:
+                        obj[cad_live.ISSUE] = warnings[ident]
             for source in ("parameters", "attributes", "distancesM"):
                 values = item.get(source, {})
                 if not isinstance(values, dict) or len(values) > 512:
@@ -285,4 +276,56 @@ def build(message):
     bpy.context.view_layer.update()
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Lumora · Levantar plano AutoCAD")
-    return {"count": len(created), "collection": root.name, **report}
+    return {"count": len(created), "collection": root.name, "batch": batch if linked else None, **report}
+
+
+def relink(message):
+    """Attach original CAD evidence to an existing import without replacing any object."""
+    active = bpy.context.active_object
+    if (bpy.context.mode != "OBJECT" or not active or not active.select_get()
+            or active.get("CAD.Drawing") != message.get("drawingId")):
+        raise LinkError("CAD_SELECT_PLAN")
+    roots = [root for root in bpy.context.scene.collection.children
+             if root.name.startswith("CAD · ") and active.name in root.all_objects]
+    if len(roots) != 1:
+        raise LinkError("CAD_SELECT_PLAN")
+    root = roots[0]
+    items, _, _ = _prepare(message)
+    units = bpy.context.scene.unit_settings.scale_length or 1.
+    objects = {}
+    for obj in root.all_objects:
+        if "CAD.Handle" not in obj:
+            continue
+        if obj["CAD.Handle"] in objects or cad_live.BATCH in obj:
+            raise LinkError("CAD_PLAN_MISMATCH")
+        objects[obj["CAD.Handle"]] = obj
+    if objects.keys() != {item["id"] for item in items}:
+        raise LinkError("CAD_PLAN_MISMATCH")
+
+    # Older files did not store the wall axes or unconnected sockets. Verify
+    # original local geometry first. Object-level moves and renames are safe.
+    targets = []
+    for order, item in enumerate(items):
+        if not cad_live.eligible(item, message):
+            continue
+        obj = objects[item["id"]]
+        if (obj.type != 'MESH' or obj.library or obj.get("CAD.Drawing") != message["drawingId"]
+                or obj.get("ifc_class") != item["category"] or obj.get("CAD.Layer") != item["layer"]):
+            raise LinkError("CAD_PLAN_MISMATCH")
+        _, vertices, faces = _geometry(item, (0,0,0), units)
+        mesh = obj.data
+        if (len(mesh.vertices) != len(vertices) or len(mesh.polygons) != len(faces)
+                or any((v.co-co).length * units > .00001 for v, co in zip(mesh.vertices, vertices))
+                or any(tuple(p.vertices) != tuple(face) for p, face in zip(mesh.polygons, faces))):
+            raise LinkError("CAD_PLAN_MISMATCH")
+        item["order"] = order
+        targets.append((obj, item))
+    if not targets:
+        raise LinkError("CAD_PLAN_MISMATCH")
+    batch = uuid4().hex
+    for obj, item in targets:
+        cad_live.bind(obj, item, batch, message, units)
+    result = cad_live.refresh({"batch": batch})
+    if bpy.ops.ed.undo_push.poll():
+        bpy.ops.ed.undo_push(message="Lumora · Vincular planta AutoCAD")
+    return dict(result, count=len(targets), batch=batch, collection=root.name)

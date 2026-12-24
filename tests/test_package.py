@@ -30,6 +30,8 @@ class PackageTest(unittest.TestCase):
         self.assertIn("lumora_blender/blender_manifest.toml", names)
         self.assertIn("lumora_blender/web_pane.py", names)
         self.assertIn("lumora_blender/bim.py", names)
+        self.assertIn("lumora_blender/cad_live.py", names)
+        self.assertIn("lumora_blender/cad_live_geometry.py", names)
         self.assertIn("lumora_blender/bim_resources.py", names)
         self.assertIn("lumora_blender/bim_relink.py", names)
         self.assertIn("lumora_blender/bim_preview_area.py", names)

@@ -42,7 +42,8 @@ def resolve(items, tolerance, issues):
             length = math.dist(a[:2], b[:2])
             if length < .001 or abs(a[2] - b[2]) > EPS:
                 continue
-            rows.append((a, b, wall["width"]/2, (wall, i, length, a, b)))
+            half_depth = (wall["widths"][i] if "widths" in wall else wall["width"]) / 2
+            rows.append((a, b, half_depth, (wall, i, length, a, b, half_depth)))
     index = Index(rows, 2)
     count = 0
     for frame in items:
@@ -55,7 +56,7 @@ def resolve(items, tolerance, issues):
         x, y, z = frame["points"][0]
         matches = []
         half = frame["width"] / 2
-        for wall, i, length, a, b in index.near((x, y), tolerance):
+        for wall, i, length, a, b, half_depth in index.near((x, y), tolerance):
             angle = math.atan2(b[1]-a[1], b[0]-a[0])
             if abs(math.cos(angle - frame["rotation"])) < math.cos(math.radians(5)):
                 continue
@@ -64,7 +65,7 @@ def resolve(items, tolerance, issues):
             s = (x-a[0])*u + (y-a[1])*v
             sill = (z - a[2]) + (frame["offset"] - wall["offset"])
             top = sill + frame["height"]
-            if (distance > wall["width"]/2 + tolerance or s-half < -EPS or s+half > length+EPS
+            if (distance > half_depth + tolerance or s-half < -EPS or s+half > length+EPS
                     or sill < -EPS or top > wall["height"]+EPS):
                 continue
             rect = (max(0., s-half), min(length, s+half), max(0., sill), min(wall["height"], top))

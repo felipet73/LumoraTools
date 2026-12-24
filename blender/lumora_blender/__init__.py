@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 50, 0),
+    "version": (0, 51, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import cad_plan, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import cad_plan, cad_live, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -48,7 +48,12 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            {"cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
+            {
+                "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
+                "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
+                **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS,
+                **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS,
+            },
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
             dispatch=lambda fn: bim_blend.finish(_queue.submit(fn, timeout=3600)),
@@ -341,6 +346,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
         col.operator(LUMORA_OT_open.bl_idname, text="LumoraScene", icon="SCENE_DATA").scenes = True
         active = context.active_object
+        cad_live.draw(self.layout, active)
         if character.selected_rig(context):
             col.operator(character.LUMORA_OT_motion.bl_idname, icon="ACTION")
         if active:
@@ -395,6 +401,7 @@ classes = (
     LUMORA_OT_stop,
     LUMORA_OT_export_ifc,
     LUMORA_OT_export_glb,
+    cad_live.LUMORA_OT_cad_refresh,
     LUMORA_PT_panel,
     bim.LUMORA_OT_classify,
     bim.LUMORA_OT_property,
@@ -417,11 +424,13 @@ def register():
         handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    cad_live.install(True)
     bim_restore.register_pick()
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
 
 
 def unregister():
+    cad_live.install(False)
     bim_restore.unregister_pick()
     stop_link()
     bim_blend.reset_recovery()

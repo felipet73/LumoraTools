@@ -97,6 +97,23 @@ class LinkTest(unittest.TestCase):
         res, _ = request(self.server, method="OPTIONS", headers={**headers, "Origin": "https://evil.example"})
         self.assertEqual(res.status, 403)
 
+    def test_local_autocad_can_only_request_blender_glb(self):
+        local = LinkServer("blender", "Blender", {"export": lambda _: {"name": "test.glb"}})
+        cad = "http://127.0.0.1:4302"
+        self.assertNotIn(cad, self.server.origins)
+        self.assertNotIn(cad, LinkServer("archicad", "Archicad", {}).origins)
+        local.start()
+        try:
+            headers = {"Origin": cad, "X-Lumora-Token": local.token}
+            body = {"type": "lumora.blender.export", "format": "glb", "id": "1"}
+            self.assertEqual(request(local, method="OPTIONS", headers=headers)[0].status, 204)
+            self.assertEqual(request(local, body=body, headers={"Origin": cad})[0].status, 401)
+            self.assertEqual(request(local, body=body, headers=headers)[1]["result"]["name"], "test.glb")
+            for denied in ({"format": "ifc"}, {"type": "lumora.blender.import"}):
+                self.assertEqual(request(local, body={**body, **denied}, headers=headers)[0].status, 403)
+        finally:
+            local.stop()
+
     def test_panel_url_keeps_the_token_in_the_fragment(self):
         url = self.server.panel_url()
         self.assertTrue(url.startswith(ORIGIN + "/tools/blender/#link="))

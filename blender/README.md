@@ -19,6 +19,12 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 - **Crear IFC** guarda un IFC en disco sin pasar por Lumora.
 - En el panel, abre **Familias**, busca un elemento de la biblioteca de Interiorismo y pulsa **Insertar en el cursor 3D**. Los elementos se añaden a la colección **Familias Lumora**.
 
+## Autodesk y AutoCAD en 0.46.0
+
+- **N › Lumora › Subir a Autodesk · SVF2** abre el formulario vinculado. Escribe un nombre, revisa la carpeta de LumoraCloud (BIM por defecto) y confirma la carga. Lumora valida el IFC del modelo visible y lo convierte con Autodesk Platform Services. En **Modelos** puedes seguir el progreso y abrir la vista 3D en Lumora BIM.
+- **N › Lumora › Copiar código · AutoCAD** inicia el vínculo local. En la paleta Lumora de AutoCAD abre **Modelos › Cargar modelo actual de Blender**, pega el código y pulsa **Leer modelo actual**. Comprueba el dibujo y las unidades antes de **Insertar en el origen**. El bloque contiene caras 3D estáticas. Para llevarlo a otro equipo, usa **Programa › Preparar modelo actual para AutoCAD** y guarda el DXF.
+- Conserva el código en privado y pulsa **Cerrar vínculo** al terminar. En desarrollo, el panel local de Blender en 4305 admite desde la paleta de AutoCAD en 4302 la conexión y la lectura GLB con código.
+
 ## Compilar el complemento
 
 En Windows x64, con el SDK de .NET 10 y Python, ejecuta este comando desde la raíz del repositorio.

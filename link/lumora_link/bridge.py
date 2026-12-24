@@ -124,6 +124,12 @@ class LinkServer:
         self.origins |= {"http://127.0.0.1:4305", "http://localhost:4305"}
         # …and the main web app in development (Interiorismo orchestrates Blender).
         self.origins |= {"http://127.0.0.1:4300", "http://localhost:4300"}
+        # Only the local Blender development panel needs a second origin
+        # for AutoCAD. The deployed panels already share one HTTPS origin.
+        self.cad_origins = set()
+        if kind == "blender" and origin_of(web_url) in {"http://127.0.0.1:4305", "http://localhost:4305"}:
+            self.cad_origins = {"http://127.0.0.1:4302", "http://localhost:4302"}
+            self.origins.update(self.cad_origins)
         self.dispatch = dispatch or (lambda fn: fn())
         self.token = token or secrets.token_urlsafe(24)
         self.port_range = port_range
@@ -266,6 +272,12 @@ class LinkServer:
                         raise ValueError
                 except ValueError:
                     self._send(400, origin=origin)
+                    return
+                if origin in link.cad_origins and not (
+                    message.get("type") == "lumora.blender.hello"
+                    or (message.get("type") == "lumora.blender.export" and message.get("format") == "glb")
+                ):
+                    self._send(403, origin=origin)
                     return
                 reply = link.handle(message)
                 self._send(200, json.dumps(reply, ensure_ascii=False).encode("utf-8"), origin=origin)

@@ -110,6 +110,33 @@ def _ranges(action):
             and -1048574 <= row[1] < row[2] <= 1048574]
 
 
+def export_camera_anchors(doc, scene):
+    """Tag joints by role, so renamed/re-exported bones keep their camera anchors."""
+    nodes = doc.get("nodes", [])
+    parents = {child: node for node in nodes for child in node.get("children", [])}
+    for skin in doc.get("skins", []):
+        joints = {nodes[i].get("name"): i for i in skin.get("joints", [])}
+        if "hips" not in joints or "head" not in joints:
+            continue
+        parent = parents.get(joints["hips"], {})
+        armature = scene.objects.get(parent.get("name", ""))
+        if not armature or armature.type != "ARMATURE" or not armature.get("lumora_generated"):
+            continue
+        hips = armature.data.bones.get("hips")
+        head = armature.data.bones.get("head")
+        if not hips or not head:
+            continue
+        # The head joint starts at the neck. Normalize its eye offset by the
+        # torso length to stay independent of units and model scaling.
+        torso = (head.head_local - hips.head_local).length
+        if torso < 1e-6:
+            continue
+        ratio = round(min(0.75, 0.56 * head.length / torso), 6)
+        nodes[joints["hips"]].setdefault("extras", {})["lumoraCamera"] = {"role": "hips"}
+        nodes[joints["head"]].setdefault("extras", {})["lumoraCamera"] = {
+            "role": "head", "eyeRatio": ratio}
+
+
 def export_motion_ranges(doc, scene):
     """Store sections of each body action in source seconds. Leave the keys intact."""
     fps = scene.render.fps / scene.render.fps_base

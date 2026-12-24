@@ -268,6 +268,10 @@ glb = scene._glb_bytes(True)
 info = json.loads(glb[20:20 + int.from_bytes(glb[12:16], "little")])
 assert info["skins"] and info["images"] and info["animations"]
 def check_segments(doc):
+    anchors = [node["extras"]["lumoraCamera"] for node in doc["nodes"]
+               if "lumoraCamera" in node.get("extras", {})]
+    assert any(anchor["role"] == "hips" for anchor in anchors)
+    assert any(anchor["role"] == "head" and 0 < anchor["eyeRatio"] <= .75 for anchor in anchors)
     sections = next(a["extras"]["lumoraMotions"] for a in doc["animations"]
                     if "lumoraMotions" in a.get("extras", {}) and a["name"].startswith("Lumora · En reposo"))
     assert [s["id"] for s in sections] == ["idle", "greet", "nod", "present", "walk", "advance"]

@@ -200,8 +200,9 @@ def _with_bim_metadata(raw, *, selected=False):
     size = int.from_bytes(raw[12:16], "little")
     doc = json.loads(raw[20:20 + size])
     if doc.get("animations"):
-        from .character import export_motion_ranges
+        from .character import export_camera_anchors, export_motion_ranges
         export_motion_ranges(doc, bpy.context.scene)
+        export_camera_anchors(doc, bpy.context.scene)
     if selected:
         # Family exports omit private BIM and arbitrary object properties.
         return _json_chunk(raw, size, doc) if doc.get("animations") else raw

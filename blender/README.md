@@ -677,6 +677,12 @@ Selecciona la armadura o una pieza y pulsa **Crear estudio para selección**.
 **Retrato** y **Neón** añaden un fondo curvo, tres luces y una cámara activa
 en una colección editable de la escena actual. Puedes deshacer la operación.
 
+Desde **0.43.0**, el GLB de un personaje animado creado con Lumora incluye
+referencias de cadera y cabeza para la cámara de **Modelos BIM**. La altura
+de los ojos se estima a partir de las proporciones del esqueleto. Puedes
+seleccionar una pieza del personaje y cambiar de **Vista libre** a **Primera
+persona** o **Tercera persona** sin modificar las cámaras de Blender.
+
 ### Intercambiar escenas con LumoraScene e historial de originales (0.36.0)
 
 1. En el panel **Lumora** de Blender pulsa **LumoraScene**. Escribe un nombre

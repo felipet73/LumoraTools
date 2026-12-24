@@ -38,7 +38,9 @@ def read(message):
         if obj
         else {}
     )
+    from . import structural_panel
     return dict(
+        structure=structural_panel.properties(obj) if obj else {},
         manufacturer=tags,
         target=_id(obj) if obj else "",
         name=obj.name if obj else "",

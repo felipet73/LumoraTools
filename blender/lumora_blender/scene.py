@@ -50,7 +50,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
     scale = scene.unit_settings.scale_length or 1.0
     depsgraph = context.evaluated_depsgraph_get()
     tool, _ = _bonsai_file()
-    from . import technical
+    from . import technical, structural_panel
     objects: List[Dict[str, Any]] = []
     surfaces = {}
     images = {}
@@ -67,6 +67,8 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             if changes is None or not entity.is_a("IfcElement"):
                 continue
             override = dict(bim.edits(obj))
+            if structural := structural_panel.properties(obj):
+                override["props"] = {**override.get("props", {}), **structural}
             if sheet := technical.stored(obj):
                 override["technical"] = sheet
             tint = appearance.unstyled_body(obj, entity, surfaces)
@@ -96,7 +98,8 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
         if not faces:
             continue
         explicit, storey = bim.metadata(obj, entity)
-        props = bim.properties(obj)
+        props = {k: v for k, v in bim.properties(obj).items() if not k.startswith(structural_panel.PREFIX)}
+        props.update(structural_panel.properties(obj))
         material = obj.active_material.name if obj.active_material else None
         objects.append(
             {
@@ -230,10 +233,11 @@ def _with_bim_metadata(raw, *, selected=False):
     if selected:
         # Family exports omit private BIM and arbitrary object properties.
         return _json_chunk(raw, size, doc) if doc.get("animations") or doc.get("skins") else raw
-    from . import bim_sheets
+    from . import bim_sheets, structural_panel
     bim_sheets.embed(doc, bpy.context)
     for scene in doc.get("scenes", []):
-        scene.get("extras", {}).pop("_lumora_scene_revision", None)
+        for private in ("_lumora_scene_revision", structural_panel.GLOBAL, "lumora_site", "lumora_struct_view"):
+            scene.get("extras", {}).pop(private, None)
     tool, _ = _bonsai_file()
     for node in doc.get("nodes", []):
         if "mesh" not in node or not node.get("name"):
@@ -247,6 +251,8 @@ def _with_bim_metadata(raw, *, selected=False):
         if sheet := technical.stored(obj):
             for name, values in ifc_technical.groups(sheet).items():
                 extras.update({f"{name}.{key}": val for key, val in values.items()})
+        extras.pop(structural_panel.RESULT, None)
+        extras.pop("lumora_member", None)
         extras.pop("_lumora_bim", None)
         extras.pop("_lumora_revit_id", None)
         for key in tuple(extras):
@@ -255,6 +261,10 @@ def _with_bim_metadata(raw, *, selected=False):
         for key in bim.edits(obj).get("props", {}):
             extras.pop(key, None)
         extras.update(_bim_extras(obj, tool))
+        for key in tuple(extras):
+            if key.startswith((structural_panel.PREFIX, "Lumora_Propiedades." + structural_panel.PREFIX)):
+                del extras[key]
+        extras.update(structural_panel.properties(obj))
     return _json_chunk(raw, size, doc)
 
 

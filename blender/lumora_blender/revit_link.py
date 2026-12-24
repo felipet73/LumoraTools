@@ -177,7 +177,7 @@ def send(message):
             and not k.startswith("_")
             and (not isinstance(v, float) or math.isfinite(v))
         }
-        from . import technical, ifc_technical
+        from . import technical, ifc_technical, structural_panel
 
         if sheet := technical.stored(obj):
             # Keep the transfer limit. Send a brief identification, never inspection evidence.
@@ -190,6 +190,9 @@ def send(message):
             for group in ifc_technical.FIELDS:
                 short.update({"LM.IFC." + k: v for k, v in info.get(group, {}).items()})
             props = {**props, **short}
+        # Place current structural warnings before the generic 64-field cutoff.
+        current = {k: str(v)[:512] for k,v in structural_panel.properties(obj).items()}
+        props = {**current, **{k:v for k,v in props.items() if not k.startswith(structural_panel.PREFIX)}}
         elements.append(
             dict(
                 id=identity,

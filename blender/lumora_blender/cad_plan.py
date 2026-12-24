@@ -53,8 +53,10 @@ def _reviewed(item):
     out["layer"] = _label(out["layer"])
     if not out["id"] or out["kind"] not in ("block", "path", "contour") or out["category"] not in RUN | SOLID:
         raise LinkError("CAD_INVALID")
-    for key in ("attributes", "parameters", "distancesM"):
+    for key in ("attributes", "parameters", "distancesM", "structuralFields", "manufacturerFields"):
         values = item.get(key, {})
+        if key in ("structuralFields", "manufacturerFields") and values is None:
+            continue
         if not isinstance(values, dict) or len(values) > 512:
             raise LinkError("CAD_INVALID")
         out[key] = values
@@ -266,6 +268,16 @@ def build(message):
                 for key, v in values.items():
                     prop = f"CAD.{source}.{key}".encode()[:63].decode(errors="ignore")
                     obj[prop] = _label(v) if isinstance(v, str) else v if type(v) is bool else _number(v)
+            if item.get("structuralFields"):
+                from .structural_panel import CAD_FIELDS
+                tags = item["structuralFields"]
+                if not isinstance(tags, dict):
+                    raise LinkError("CAD_INVALID")
+                for key in set(CAD_FIELDS).intersection(tags):
+                    val = _number(tags[key])
+                    if not 0 <= val <= 10000:
+                        raise LinkError("CAD_INVALID")
+                    obj["CAD.Struct." + CAD_FIELDS[key]] = val
             if item.get("manufacturerFields"):
                 from .ifc_technical import FIELDS
                 tags = item["manufacturerFields"]

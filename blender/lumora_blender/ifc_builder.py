@@ -274,7 +274,13 @@ def merge_bonsai(source, objects, changes=None):
                     pset = api.pset.unshare_pset(f, products=[product], pset=pset)[0]
             else:
                 pset = api.pset.add_pset(f, product=product, name=name)
-            api.pset.edit_pset(f, pset=pset, properties=dict(change["props"]))
+            props = dict(change["props"])
+            if existing and "LM.Struct.Status" in props:
+                # Remove obsolete forces on this occurrence, including stale returns.
+                for key in existing:
+                    if key.startswith("LM.Struct.") and key not in props:
+                        props[key] = None
+            api.pset.edit_pset(f, pset=pset, properties=props)
     return append_meshes(f, items, body or contexts[0], storeys)
 
 

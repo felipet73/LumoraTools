@@ -113,3 +113,9 @@ En `cadRefresh`, `sourceCount` cuenta las cargas fijas, `atmosphere` y `vaporPre
 `technicalRead` recibe `active` y devuelve clases, identificador de sesión del objeto, fabricante detectado, ficha y resultados hidráulicos. `technicalApply` recibe `target` y `sheet` con `discipline, category, spec, parts, notes, results`. La ficha sigue BudgetSpecification, con resultados WorkQualityResult por id de control. Un destino vacío crea una pieza. El enlace exige que la malla seleccionada y su clase coincidan para editar. Las solicitudes usan el mismo token local de Blender.
 
 `cadRefresh` añade `protection` a la fila del tramo de control. En `revitPull` el campo `section.protection.kind` es TANK, RELIEF o AIR. Volumen en litros, presiones manométricas en bar, DN de salida de aire en mm. El diámetro del conector está en `section.width` en metros. `section.branchOf` referencia el identificador de la tubería principal de la transferencia.
+
+#### Resumen estructural · 0.59
+
+El cálculo se ejecuta en Blender. Se guardan las entradas y resultados completos en el .blend. Los operadores locales lumora.struct_seismic, lumora.struct_member y lumora.struct_report o lumora.struct_html procesan el edificio, las piezas y las memorias respectivamente. La memoria de escena rechaza resultados locales desactualizados. El índice interno de zona va de 0 a 5 para I a VI.
+
+En technicalRead, structure contiene las propiedades LM.Struct.* vigentes, un estado STALE si se debe recalcular o un objeto vacío. PRELIMINARY indica un cálculo inicial, REVIEW identifica problemas de sección y Review contiene los avisos. Ningún estado acredita cumplimiento. Se transmiten los resúmenes al IFC, GLB de modelo y Revit. Al intercambio de ficha con IA solo se añade el estado. Las cargas, resultados numéricos y registros de control no se adjuntan al mensaje. El usuario controla los textos y campos libres que decide compartir.

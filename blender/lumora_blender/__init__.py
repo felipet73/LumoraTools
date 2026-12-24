@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 58, 0),
+    "version": (0, 59, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import technical, bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import structural_panel, technical, bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -423,6 +423,7 @@ classes = (
     cad_water.LUMORA_OT_cad_validate,
     cad_water.LUMORA_OT_cad_set_k,
     LUMORA_PT_panel,
+    *structural_panel.CLASSES,
     bim.LUMORA_OT_classify,
     bim.LUMORA_OT_property,
     bim.LUMORA_OT_interaction,
@@ -444,12 +445,14 @@ def register():
         handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    structural_panel.install(True)
     cad_live.install(True)
     bim_restore.register_pick()
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
 
 
 def unregister():
+    structural_panel.install(False)
     cad_live.install(False)
     bim_restore.unregister_pick()
     stop_link()

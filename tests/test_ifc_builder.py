@@ -97,6 +97,19 @@ except ImportError:  # pragma: no cover
 
 @unittest.skipIf(ifcopenshell is None, "IfcOpenShell is not installed")
 class BuildIfcTest(unittest.TestCase):
+    def test_stale_calculation_removes_only_previous_structural_properties(self):
+        import ifcopenshell.util.element as elements
+        source = ib.build_ifc(scene())
+        guid = source.by_type("IfcColumn")[0].GlobalId
+        original = {"LM.Struct.Status": "PRELIMINARY", "LM.Struct.PuKN": 10., "Code": 42}
+        source = ib.merge_bonsai(source, [], {guid: {"props": original}})
+        out = ib.merge_bonsai(source, [], {guid: {"props": {"LM.Struct.Status": "STALE"}}})
+        p = elements.get_pset(out.by_guid(guid), "Lumora_Propiedades")
+        self.assertEqual(p["Code"], 42)
+        self.assertNotIn("LM.Struct.PuKN", p)
+        self.assertEqual(p["LM.Struct.Status"], "STALE")
+        self.assertEqual(elements.get_pset(source.by_guid(guid), "Lumora_Propiedades")["LM.Struct.PuKN"], 10.)
+
     def test_mixed_export_preserves_source_and_adds_only_loose_meshes(self):
         import ifcopenshell.geom
         source = ib.build_ifc(scene())

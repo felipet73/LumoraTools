@@ -19,6 +19,31 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 - **Crear IFC** guarda un IFC en disco sin pasar por Lumora.
 - En el panel, abre **Familias**, busca un elemento de la biblioteca de Interiorismo y pulsa **Insertar en el cursor 3D**. Los elementos se añaden a la colección **Familias Lumora**.
 
+## Editar un IFC de Autodesk Docs con Lumora 0.48.0
+
+1. Activa Bonsai en Blender. Si tienes un IFC abierto, guárdalo y abre otro archivo de Blender antes de importar el siguiente. En modo Objeto, pulsa **N › Lumora › Abrir IFC de Autodesk Docs**.
+2. Elige la conexión, cuenta, proyecto, carpeta y archivo IFC. Selecciona una versión y pulsa **Abrir en Blender**. Se descarga el IFC original de hasta 200 MB. Para modelos grandes, termina la carga en el panel de Bonsai.
+3. Edita con las herramientas de Bonsai. Confirma las ediciones pendientes y vuelve al modo Objeto. Solo se devuelven los elementos del proyecto IFC, incluidos los nuevos que hayas asignado en Bonsai. Las mallas sueltas de la escena se excluyen.
+4. En **Autodesk Docs › Modelo vinculado**, pulsa **Comprobar versión actual** y revisa el destino. Si partiste de otra versión, confirma que deseas publicar tu copia como versión siguiente. Esto conserva el historial y no fusiona automáticamente las ediciones de otras personas.
+5. Pulsa **Publicar nueva versión**. Se guarda una copia del IFC en LumoraCloud y se publica en el archivo de origen. Si el archivo cambió después de comprobarlo, vuelve a revisar la versión antes de reintentar.
+
+Cada apertura crea una carpeta local distinta en `Lumora/Blender/Modelos/Docs` con `modelo.ifc` y su referencia `modelo.json`, sin credenciales. El vínculo se recupera al abrir esa copia con Bonsai y actualizar el panel. Guarda el proyecto en Bonsai antes de cerrar Blender. Publicar no guarda el archivo .blend. Si mueves el IFC o usas Guardar como, usa la publicación manual para escoger el destino.
+
+## Publicar en Autodesk Docs desde la versión 0.47.0
+
+1. Si usas tu propia conexión, entra en **LumoraNet › Configuración › BIM y planos** y pulsa **Autorizar publicación en Docs**. La conexión para lectura permite explorar el proyecto. La publicación también requiere permisos de Autodesk sobre la carpeta.
+2. Pulsa **N › Lumora › Subir a Autodesk Docs**. En el panel **Programa**, escribe un nombre y selecciona la conexión, la cuenta de Autodesk, el proyecto y la carpeta. Puedes entrar en subcarpetas o volver a una carpeta anterior pulsando su nombre.
+3. Pulsa **Comprobar destino**. Revisa la ruta y confirma **Crear archivo en Docs** o **Publicar nueva versión**. Para conservar ambas alternativas como archivos independientes cambia el nombre antes de confirmar.
+4. Se exporta el modelo visible como IFC y se guarda una copia en LumoraCloud (BIM por defecto). Si el archivo cambió en Docs, comprueba de nuevo el destino. Para reintentar puedes reutilizar el IFC guardado o volver a exportar la escena.
+
+El acceso administrado por Lumora solo permite publicar con servicio activo, permisos de administración y proyecto asignado. Los ejemplos y las migraciones permanecen en modo lectura. Autodesk procesa la vista del archivo después de la carga.
+
+## Autodesk SVF2 y AutoCAD
+
+- **N › Lumora › Subir a Autodesk · SVF2** abre el formulario vinculado. Escribe un nombre, revisa la carpeta de LumoraCloud (BIM por defecto) y confirma la carga. Lumora valida el IFC del modelo visible y lo convierte con Autodesk Platform Services. En **Modelos** puedes seguir el progreso y abrir la vista 3D en Lumora BIM.
+- **N › Lumora › Copiar código · AutoCAD** inicia el vínculo local. En la paleta Lumora de AutoCAD abre **Modelos › Cargar modelo actual de Blender**, pega el código y pulsa **Leer modelo actual**. Comprueba el dibujo y las unidades antes de **Insertar en el origen**. El bloque contiene caras 3D estáticas. Para llevarlo a otro equipo, usa **Programa › Preparar modelo actual para AutoCAD** y guarda el DXF.
+- Conserva el código en privado y pulsa **Cerrar vínculo** al terminar. En desarrollo, el panel local de Blender en 4305 admite desde la paleta de AutoCAD en 4302 la conexión y la lectura GLB con código.
+
 ## Compilar el complemento
 
 En Windows x64, con el SDK de .NET 10 y Python, ejecuta este comando desde la raíz del repositorio.
@@ -833,3 +858,94 @@ Puedes comparar con las vistas originales en cualquier momento. Solo
 estudio y muestras de las texturas disponibles. Los nodos complejos, los
 modificadores sobre mallas sustituidas y las piezas que exceden el presupuesto
 gráfico pueden verse simplificados.
+
+## Color e iluminación del IFC en la versión 0.48.1
+
+Las exportaciones nuevas guardan los colores y la transparencia por material y por cara, con o sin IfcOpenShell. En materiales con nodos se usa el color base de los sombreadores compatibles. Una imagen conectada directamente al color base y cargada en memoria se aproxima con un color medio. Para objetos sin material se usa el color del objeto. Un IFC anterior que solo contiene el nombre del material requiere una nueva exportación desde la escena con sus colores.
+
+Al generar un IFC 4 desde mallas, las luces visibles se guardan como luminarias con posición, color y potencia. Las luces de área se aproximan mediante fuentes puntuales. Los visores pueden interpretar estos datos de forma distinta. El IFC no reproduce los nodos de sombreado, el entorno ni el render de Cycles o Eevee.
+
+Para editar un IFC existente se conservan los estilos de Bonsai. En geometrías simples sin estilo se puede aplicar el color de un único material de Blender en la copia de exportación. En el flujo vinculado edita las luminarias como parte del proyecto IFC en Bonsai.
+
+## Texturas IFC y planos de AutoCAD en 0.49.0
+
+**Materiales**. Conecta el color de una imagen 2D al color base del material activo y comprueba las UV de la malla. Se admite el mapa UV de render o un nodo UV Map, con transformación estática opcional mediante Mapping. Al exportar las mallas a IFC4 se incluyen el PNG RGB de color base y las UV por esquina en IfcImageTexture e IfcIndexedTriangleTextureMap. Las texturas repetidas comparten una imagen. El límite es de 1024 píxeles en el lado mayor y 8 megapíxeles en conjunto. Para materiales procedurales, hornea primero el color base en una imagen. Las normales, los reflejos y el alfa por píxel no se hornean.
+
+Los visores que descartan mapas UV, incluida la conversión a SVF2 cuando ocurre, disponen de una aproximación por zonas de color. La subdivisión se limita a la representación visual. Los elementos, identificadores y cantidades se mantienen. El visor local de Modelos BIM puede recuperar las imágenes completas de IFC de hasta 32 MiB y 200 000 triángulos texturizados. Las representaciones nativas de un proyecto Bonsai vinculado mantienen los materiales del IFC de origen.
+
+**AutoCAD**. Usa Lumora para AutoCAD 2027 con el comando LUMORABLENDER. Guarda el plano o la selección como `.lumora-plan.json`. En el panel web de Blender entra en **Plano AutoCAD**, abre el archivo y revisa cada grupo resaltado por capa, tipo y bloque. Puedes pedir a la IA una propuesta por lotes de hasta 40 grupos. Solo se envían las instrucciones y resúmenes del grupo, sin coordenadas absolutas, atributos privados ni el dibujo completo. Revisa el número de solicitudes antes de empezar.
+
+### Vanos y redes MEP en 0.50.0
+
+1. Revisa la clase, el espesor o diámetro, la altura, el desfase vertical y la planta. Puedes aprovechar los ejes de muros emparejados, las medidas dinámicas de los bloques y un origen XY cercano para planos georreferenciados.
+2. En cada grupo de puertas o ventanas, elige si el bloque se inserta por la jamba (predeterminado) o el centro. El desfase vertical fija la base del marco. Para instalaciones, indica el sistema si dos redes distintas comparten recorrido.
+3. En **Vanos y redes MEP**, pulsa **Revisar uniones sin crear mallas**. Los dos procesos están activos de inicio. Ajusta la tolerancia de 1 a 100 mm (20 mm inicialmente). Pulsa un elemento del informe para ubicarlo en el plano. Los totales incluyen todo el plano y se muestran hasta 100 relaciones por lista.
+4. Pulsa **Crear en Blender** en modo Objeto. Cada malla conserva su capa, clase IFC y datos CAD. Deja marcada **Actualizar al editar en Blender** para conservar las uniones activas en el archivo. Desmárcala si prefieres crear geometría estática.
+
+**Muros.** Un tramo recto y horizontal de un eje o contorno puede alojar varios huecos. El marco debe caber en el tramo y su altura, estar dentro del espesor más la tolerancia y seguir su dirección con hasta 5 grados de diferencia. El corte atraviesa el espesor completo. Los marcos sin anfitrión claro, superpuestos o que vaciarían todo el tramo quedan para revisión. Consulta `CAD.Wall` en el marco y `CAD.Openings` en el muro.
+
+**Instalaciones.** Se comprueban los extremos en 3D, los ramales en T y los accesorios, incluidas válvulas y codos. Para declarar tomas en bloques se admiten hasta 32 puntos en las capas `LUMORA_PORTS` o `MEP_PORTS` con Lumora para AutoCAD 0.52.0. En su ausencia se utiliza el punto de inserción. Se respetan los sistemas indicados en el panel o los atributos SYSTEM, SISTEMA, MEP_SYSTEM y MEP_SISTEMA. Un cruce interior entre dos líneas por sí solo no crea unión. Las redes de ductos y tuberías son independientes.
+
+Consulta `CAD.MEP.Network`, `CAD.MEP.System`, `CAD.MEP.Neighbors` y `CAD.MEP.OpenEnds` en las propiedades de cada objeto. El IFC4 generado por Lumora conserva los huecos en la geometría y las conexiones mediante IfcDistributionPort e IfcRelConnectsPorts cuando se exportan ambos elementos. Los extremos libres incluyen posibles terminales de red. Esta lectura geométrica no calcula caudal ni sentido de flujo. Los parámetros de bloque se conservan como datos de origen, sin las restricciones dinámicas de AutoCAD.
+
+### Actualización automática en Blender 0.51.0
+
+- Tras mover, girar o redimensionar una puerta o ventana, se cierra el hueco previo y se mide el marco actual para abrir el nuevo vano. Puedes cambiarlo de muro dentro de la misma importación. Si el marco deja de caber o queda apartado del muro, el hueco anterior se cierra y aparece un aviso.
+- Al mover tramos o accesorios se recalculan las redes, los vecinos, las tomas y los extremos libres según la tolerancia del plano. Un extremo separado queda libre. Con el ajuste de tramos desactivado, las tuberías y los ductos conservan sus dimensiones y trazado.
+- La actualización ocurre tras una breve pausa, al salir del modo Edición, al deshacer o rehacer y antes de guardar o exportar con Lumora. Funciona aunque cierres el panel web. Mantén activo el complemento de Blender en el equipo donde edites el archivo.
+- Selecciona un elemento y abre **N → Lumora → Plano AutoCAD** para consultar su muro o sus conexiones. **Recalcular uniones** fuerza la comprobación. En el panel web, **Actualizar informe** lee la última revisión de Blender. El dibujo de referencia sigue mostrando el plano de origen.
+- Cada importación mantiene sus propias relaciones. La actualización respeta los materiales del objeto. Si se ha editado directamente la malla del muro, tiene mapas UV, datos por cara o está compartida, se conserva la malla y aparece un aviso. Se admiten marcos rectangulares verticales y muros rectos horizontales. Cambiar la topología de los anillos de un tramo o de un accesorio puede invalidar sus tomas.
+
+**Plantas de versiones anteriores.** En modo Objeto, selecciona una pieza de la colección CAD original. Abre el mismo `.lumora-plan.json` en **Plano AutoCAD** con las mismas opciones y medidas. En **¿Ya creaste la planta?** pulsa **Vincular planta existente**. Se verifican la identidad del dibujo, los elementos y la geometría local antes de guardar las referencias. Se conservan los nombres y transformaciones de los objetos sin duplicarlos. Si cambiaste las mallas vinculables, la estructura de la colección o la lista de piezas, el complemento puede rechazar la vinculación para proteger tu trabajo. Guarda el .blend después de vincular.
+
+### Ajuste de tramos al mover accesorios en Blender 0.52.0
+
+En **Plano AutoCAD → Vanos y redes MEP**, deja activadas **Conectar tuberías, ductos y accesorios**, **Actualizar al editar en Blender** y **Ajustar tramos al mover accesorios**. Esta última opción está activa de forma predeterminada. Las plantas vinculadas en 0.51.0 recuperan las uniones al abrir el .blend con la versión nueva. Para plantas anteriores usa **Vincular planta existente**.
+
+- Selecciona una válvula, codo o accesorio de tubería o de ducto. Al moverlo o girarlo, los extremos conectados siguen las tomas originales en 3D. Se conservan el diámetro o la sección rectangular, los extremos opuestos y las demás derivaciones. Las tomas explícitas de un mismo bloque se siguen por separado.
+- Si mueves una derivación en T sobre un tramo recto, el ramal acompaña a la toma. Si la separas del eje, Lumora puede dividir el tramo en dos secciones del mismo objeto para conservar la continuidad. Se mantienen el objeto, sus materiales y su identificación BIM.
+- Para desconectar un accesorio, selecciónalo y desactiva **N → Lumora → Ajustar tramos al mover** antes de desplazarlo. Acércalo a un tramo compatible dentro de la tolerancia para reconectar. Vuelve a activar la opción para que los tramos lo sigan en movimientos posteriores.
+- Si desplazas directamente una tubería, se vuelve a comprobar su conectividad. Si un tramo tiene una malla compartida, cambios manuales, modificadores o claves de forma, Lumora protege la geometría. Tampoco fuerza una sección de longitud cero o dos posiciones incompatibles en un extremo. Revisa el aviso y los extremos libres en el panel.
+- Guarda el .blend para continuar editando. En el IFC4 se exportan las mallas y pares de puertos actualizados. Para comprobar interferencias, activa el trazado del apartado siguiente.
+
+### Trazado MEP en Blender 0.53.0
+
+Selecciona uno o varios tramos de tubería o ducto de una planta vinculada en modo Objeto y abre **N → Lumora → Trazado MEP**. También puedes configurar **Trazado MEP del grupo** en **Plano AutoCAD** antes de crear o vincular la planta. Activa la conexión MEP y la actualización al editar. El modo inicial conserva las rutas existentes.
+
+- **Solo comprobar interferencias** mantiene el recorrido. **Ortogonal** busca una ruta por los ejes mundiales con codos de 90° o desvíos a 45°. Prueba diferentes órdenes de ejes, pasos laterales y cambios de altura. Favorece el retorno al eje original junto al obstáculo. **Libre** conserva la forma actual y desactiva la búsqueda.
+- **Separación** añade un margen en milímetros al perfil del tramo. En las tuberías, **Pendiente sanitaria** aplica una caída en porcentaje de la distancia horizontal desarrollada. Por ejemplo, el 2 % baja 2 cm por cada metro en planta. El inicio es el primer punto del trazado CAD. **Invertir sentido de caída** invierte esa dirección. Usa 0 para desactivar la pendiente.
+- Los extremos conectados y las tomas intermedias mantienen su cota. Si las cotas impiden la pendiente solicitada, revisa el aviso y ajusta la posición de los accesorios. Los desvíos sanitarios se buscan en planta para mantener la caída. La configuración se guarda en el .blend y el trazado se recalcula al mover las piezas.
+- Revisa las clases BIM y elevaciones de las mallas que servirán de obstáculos. La prueba 3D tiene en cuenta muros con sus vanos, vigas, columnas, losas y otras instalaciones de la escena. **Seleccionar interferencias** selecciona el tramo y los obstáculos visibles. En el panel web, **Actualizar informe** muestra los tramos revisados, los codos y las interferencias. **Revisar uniones sin crear mallas** solo comprueba el plano original.
+- La búsqueda prueba un conjunto limitado de alternativas por tramo. Un aviso puede requerir ajustar la ruta, la separación o los puntos fijos. Los codos se integran por unión a inglete en la malla del tramo y conservan sus materiales e identidad BIM. En el IFC puedes consultar los ángulos, longitud, pendiente solicitada y separación en las propiedades CAD.MEP. La comprobación geométrica no certifica el cumplimiento normativo, el cálculo hidráulico ni los radios de fabricación.
+
+### Piezas independientes en Blender 0.54.0
+
+1. En una planta vinculada, termina el trazado y revisa las interferencias. Guarda una copia del .blend si deseas conservar el recorrido continuo.
+2. En modo Objeto selecciona los tramos de una misma planta. En **N → Lumora → Generar piezas MEP**, elige el tipo de accesorio. Comprueba dimensiones, sentido del trazado y coeficientes en la documentación del fabricante.
+3. Confirma para dividir los recorridos. La geometría se recorta en las caras de unión. Cada pieza tiene su propio objeto, material, propiedades BIM y tomas. Se seleccionan los accesorios nuevos. Puedes deshacer la operación con Ctrl+Z.
+4. Mueve el accesorio para reajustar los tramos vecinos. Comprueba el alineamiento de las caras tras editar las piezas. Las conexiones siguen los centros de las tomas. Si el tramo tenía trazado activo pasa a **Solo comprobar interferencias** para conservar los cortes. En las piezas curvas se comprueba el cuerpo real. En los tramos rectos también se considera la separación solicitada.
+
+| Pieza | Selección y dimensiones |
+| --- | --- |
+| Codo de tubería o ducto | Uno o varios recorridos con giros internos de 45° o 90°. Se generan arcos tangentes con secciones cada 5° o menos. |
+| Manguito o válvula | Una o varias tuberías rectas. Indica la longitud y la posición porcentual desde el inicio. |
+| Reducción concéntrica | Dos tuberías rectas colineales unidas por un extremo y de diámetros distintos. |
+| T igual | Dos tuberías rectas del mismo diámetro. El ramal debe terminar perpendicularmente en el interior de la principal. |
+
+Para los codos puedes usar **Serie LR por DN** con referencias de DN 25 a DN 300. Se comprueba el diámetro exterior con un margen de 0,5 mm. Las series 1 D, 1,5 D, 3 D y 5 D permiten indicar la dimensión nominal. El valor 0 toma la sección geométrica en el plano de giro. Para reproducir una ficha concreta usa **Ficha del fabricante** e introduce el radio al eje en milímetros. La distancia de tangencia es R × tan(ángulo / 2). Si el radio invade una toma o no deja suficiente tramo recto, corrige la geometría o selecciona otra pieza. La herramienta conserva el radio pedido.
+
+Los cuerpos son representaciones BIM macizas. Los radios y coeficientes propuestos son referencias de diseño. Confirma diámetros, espesores, tolerancias, extremos y longitud de montaje con el proveedor. Los codos, T, manguitos y reducciones se exportan como IfcPipeFitting o IfcDuctFitting y las válvulas como IfcValve. Exporta todos los elementos visibles de la red para conservar ambos lados de cada conexión.
+
+### Validar una red de tuberías
+
+- Selecciona las tuberías que comparten servicio y sección. Configura **Datos hidráulicos** por lote. Indica el diámetro interior real en milímetros, incluso cuando ya se conoce el exterior. Repite por grupo. Cambiar el servicio borra las condiciones de extremo de esas tuberías.
+- Selecciona una tubería y abre **Condiciones de los extremos**. Identifica el inicio y el fin por sus coordenadas XYZ en metros. En cada red define una alimentación a presión o una descarga sanitaria. Define el caudal en L/s en los otros terminales o marca los cierres. Mantén los extremos interiores sin asignar. Se admite una condición por nodo.
+- Para agua a presión, indica la pérdida local K de cada accesorio según su ficha técnica. El valor inicial de generación es provisional. K se refiere al diámetro interior menor en una transición y se aplica por brazo en las T. En símbolos de una sola toma que actúan como terminal sin resistencia utiliza K igual a 0. Genera los codos para incluir sus pérdidas.
+- Pulsa **Validar red hidráulica** para recalcular la planta y seleccionar las piezas visibles con avisos. El panel muestra valores por elemento, incluidos los máximos de caudal y velocidad, la presión mínima o la capacidad sanitaria. Los resultados se actualizan al mover piezas, guardar o exportar y quedan en las propiedades CAD.Hydraulic. En el panel web pulsa **Actualizar informe → Piezas MEP e hidráulica**. Las primeras 100 filas dan prioridad a los avisos.
+- Si faltan condiciones, hay puertos incompatibles o el cálculo no converge, revisa los avisos. Los resultados anteriores se retiran de las piezas afectadas.
+
+**Agua a presión.** Modelo estacionario con una alimentación por red, demandas simultáneas fijas y agua a 20 °C. Se aplica continuidad en nodos, Darcy-Weisbach en tramos y K × v²/(2g) en accesorios. La carga piezométrica incluye la elevación. El factor de Darcy usa 64/Re en régimen laminar, Swamee–Jain en turbulento e interpolación con aviso en transición. Se equilibran hasta 64 lazos independientes con correcciones iterativas de caudal. Se comprueban la presión mínima y el límite de velocidad configurados. Quedan fuera bombas, transitorios y regulación dinámica de válvulas.
+
+**Saneamiento.** Se suman aportes hacia una descarga en una red ramificada y se comprueba cada pendiente real. Manning a superficie libre calcula la capacidad de la sección circular al llenado máximo indicado y estima el tirante normal al caudal de diseño. Se revisan contrapendiente, pendiente mínima, velocidad y capacidad. Las bajantes verticales y los anillos sanitarios generan avisos. El cálculo no simula remansos, pérdidas locales de saneamiento ni flujo a presión en tuberías sobrecargadas.
+
+Los resultados sirven para revisar el modelo. Ajusta los parámetros a la normativa aplicable y valida el dimensionamiento antes de construir.

@@ -1,0 +1,386 @@
+"""Hydraulics checks with independent analytical cases, without Blender."""
+
+from importlib import import_module
+from pathlib import Path
+from types import ModuleType
+import math
+import sys
+import unittest
+
+package = ModuleType("water_addon")
+package.__path__ = [str(Path(__file__).resolve().parents[1] / "blender" / "lumora_blender")]
+sys.modules[package.__name__] = package
+hydro = import_module("water_addon.cad_hydraulics")
+
+
+def run(a, b, **options):
+    water = dict(mode="PRESSURE", bore=50, minimumBar=1, roughness=0.0015, maxSpeed=3)
+    water.update(options)
+    return dict(category="IfcPipeSegment", points=[a, b], widthMm=60, kind="path", water=water)
+
+
+class HydraulicsTest(unittest.TestCase):
+    def test_reference_laminar_and_fitting(self):
+        # Hagen–Poiseuille, independent of any friction-factor approximation.
+        q, d = 0.000001, 0.05
+        expected = 128 * hydro.NU * 100 * q / (math.pi * hydro.G * d**4)
+        self.assertAlmostEqual(hydro.loss(q, d, 100, 0.0001, 0), expected, 12)
+        self.assertAlmostEqual(hydro.loss(-q, d, 100, 0.0001, 0), -expected, 12)
+        self.assertAlmostEqual(
+            hydro.loss(0.001, d, 0, 0, 0.8), 0.8 * (0.001 / (math.pi * 0.025**2)) ** 2 / (2 * 9.80665)
+        )
+        self.assertAlmostEqual(hydro.friction(100000, 0.001), 0.02234, 4)
+
+    def test_elevation_residual_and_safety_limits(self):
+        a, b = (0, 0, 0), (0, 0, 15)
+        p = run(a, b, start=["SOURCE", 2], end=["FLOW", 1], maxSpeed=0.4)
+        result = hydro.solve({"A": p}, [])["A"]
+        self.assertEqual(result["issues"], ["fast", "pressure"])
+        self.assertAlmostEqual(result["bar"], 2 - (15 + result["loss"]) * 998.2 * 9.80665 / 1e5)
+
+    def test_tee_tap_and_different_flows(self):
+        a, p, b, c = (0, 0, 0), (5, 0, 0), (10, 0, 0), (5, 5, 0)
+        members = {"A": run(a, b, start=["SOURCE", 3], end=["FLOW", 1]), "B": run(p, c, end=["FLOW", 2])}
+        result = hydro.solve(members, [("A", "B", p, p)])
+        self.assertAlmostEqual(result["A"]["flow"], 3)
+        self.assertAlmostEqual(result["B"]["flow"], 2)
+        self.assertAlmostEqual(
+            result["A"]["loss"], sum(hydro.loss(q, 0.05, 5, 0.0000015, 0) for q in (0.003, 0.001))
+        )
+
+    def test_parallel_loop_balances_and_gravity_rejects_loops(self):
+        a, b = (0, 0, 0), (10, 0, 0)
+        items = {"A": run(a, b, start=["SOURCE", 3], end=["FLOW", 2]), "B": run(a, b)}
+        links = [("A", "B", a, a), ("A", "B", b, b)]
+        rows = hydro.solve(items, links)
+        self.assertAlmostEqual(rows["B"]["flow"], 1)
+        self.assertAlmostEqual(rows["A"]["loss"], rows["B"]["loss"])
+        for p in items.values():
+            p["water"]["mode"] = "GRAVITY"
+        items["A"]["water"]["start"] = ["OUTLET", 0]
+        with self.assertRaisesRegex(ValueError, "loop"):
+            hydro.solve(items, links)
+
+    def test_missing_and_disconnected_inputs(self):
+        p = run((0, 0, 0), (1, 0, 0), start=["SOURCE", 3])
+        with self.assertRaisesRegex(ValueError, "open"):
+            hydro.solve({"a": p}, [])
+        p["water"]["bore"] = 62
+        with self.assertRaisesRegex(ValueError, "input"):
+            hydro.solve({"a": p}, [])
+        p["water"] = None
+        with self.assertRaisesRegex(ValueError, "missing"):
+            hydro.solve({"a": p}, [])
+
+    def test_manning_half_full_and_reverse_discharge(self):
+        capacity, v = hydro.manning(0.1, 0.02, 0.013, 0.5)
+        self.assertAlmostEqual(v, 0.025 ** (2 / 3) * math.sqrt(0.02) / 0.013)
+        self.assertAlmostEqual(capacity, v * math.pi * 0.1**2 / 8)
+        p = run(
+            (0, 0, 0),
+            (10, 0, 0.2),
+            mode="GRAVITY",
+            bore=100,
+            fill=75,
+            minimumGrade=2,
+            manning=0.013,
+            minSpeed=0.5,
+            start=["OUTLET", 0],
+            end=["FLOW", capacity * 1000],
+        )
+        p["widthMm"] = 110
+        result = hydro.solve({"P": p}, [])["P"]
+        self.assertEqual(result["issues"], [])
+        self.assertAlmostEqual(result["fill"], 50, 5)
+        p["water"]["end"][1] = 100
+        self.assertIn("capacity", hydro.solve({"P": p}, [])["P"]["issues"])
+        p["points"].reverse()
+        self.assertIn("uphill", hydro.solve({"P": p}, [])["P"]["issues"])
+
+    def test_pump_curve_orientation_and_pressure(self):
+        a, b, c, d = [(i, 0, 0) for i in range(4)]
+        parts = {
+            "a": run(a, b, start=["SOURCE", 2]),
+            "b": run(c, d, end=["FLOW", 2]),
+            "p": dict(
+                category="IfcPump", k=0, ports=[b, c], pump=dict(rated=2, head=20, shut=25, efficiency=70)
+            ),
+        }
+        links = [("b", "p", c, c), ("p", "a", b, b)]
+        rows = hydro.solve(parts, links)
+        self.assertAlmostEqual(rows["p"]["gain"], 20)
+        self.assertAlmostEqual(rows["p"]["power"], 998.2 * 9.80665 * 0.002 * 20 / 700)
+        self.assertAlmostEqual(rows["b"]["inletBar"], rows["a"]["bar"] + 20 / hydro.BAR)
+        parts["p"]["pump"]["reverse"] = True
+        with self.assertRaisesRegex(ValueError, "reversePump"):
+            hydro.solve(parts, links)
+        parts["p"]["pump"]["reverse"] = False
+        parts["b"]["water"]["end"][1] = 6
+        with self.assertRaisesRegex(ValueError, "pumpRange"):
+            hydro.solve(parts, links)
+
+    def test_bajante_accumulates_branches_and_reports_limit(self):
+        a, b, c, d = (0, 0, 9), (0, 0, 6), (0, 0, 0), (10, 0, 6.2)
+        opts = dict(mode="GRAVITY", manning=0.013, fill=75, minSpeed=0.6, minimumGrade=1)
+        stack = run(a, c, **opts, start=["FLOW", 3], end=["OUTLET", 0])
+        branch = run(d, b, **opts, start=["FLOW", 6])
+
+        def row():
+            return hydro.solve({"s": stack, "b": branch}, [("s", "b", b, b)])["s"]
+
+        self.assertAlmostEqual(row()["flow"], 9)
+        self.assertEqual(row()["stackOD"], 125)
+        self.assertIn("stackSmall", row()["issues"])
+        branch["water"]["start"][1] = 500
+        self.assertIn("stackLimit", row()["issues"])
+        self.assertNotIn("stackOD", row())
+
+    def test_joukowsky_and_downsurge(self):
+        surge = import_module("water_addon.cad_design").surge
+        args = [100, 0, 0.1, 1, 20, 0.00001, 1000]
+        fast = surge(*args, 0, 0.5)
+        self.assertAlmostEqual(fast[1][2] - fast[0][2], 998.2 * 1000 * 1 / 1e5)
+        slow = surge(*args, 2, 3)
+        self.assertLess(max(r[4] for r in slow), max(r[4] for r in fast))
+        trip = surge(*args, 0.1, 0.5, 20)
+        self.assertAlmostEqual(trip[-1][1], 20 - 20 / hydro.BAR)
+        self.assertAlmostEqual(trip[-1][2], trip[0][2])
+        with self.assertRaises(ValueError):
+            surge(*args, 2, 1)
+
+
+network = import_module("water_addon.cad_network_surge")
+
+
+def branched():
+    a, b, c, d, e, f, g, h = [(x, 0, 0) for x in (0, 10, 11, 21, 22, 32, 33, 43)]
+    tap, end = (21, 1, 0), (21, 11, 0)
+    pieces = dict(
+        inlet=run(a, b, start=["SOURCE", 5]),
+        pump=dict(
+            category="IfcPump", ports=[b, c], k=0.2, pump=dict(rated=1, head=10, shut=14, efficiency=80)
+        ),
+        main=run(c, d),
+        tee=dict(category="IfcPipeFitting", ports=[d, e, tap], k=0.4),
+        lateral=run(tap, end, end=["FLOW", 0.4]),
+        line=run(e, f),
+        valve=dict(category="IfcValve", ports=[f, g], k=2),
+        tail=run(g, h, end=["FLOW", 0.6]),
+    )
+    links = [
+        (i, j, p, p)
+        for i, j, p in [
+            ("inlet", "pump", b),
+            ("pump", "main", c),
+            ("main", "tee", d),
+            ("line", "tee", e),
+            ("lateral", "tee", tap),
+            ("valve", "line", f),
+            ("valve", "tail", g),
+        ]
+    ]
+    return pieces, links
+
+
+class NetworkTest(unittest.TestCase):
+    def test_conservation_device_characteristics_and_delay(self):
+        parts, links = branched()
+        result = network.simulate(parts, links, {"valve": (0.02, 0)}, 1000, 0.12)
+        self.assertEqual(set(result["rows"]), set(parts))
+        rows = result["trace"]
+        for t in sorted(set(r[0] for r in rows)):
+            block = [r for r in rows if r[0] == t]
+            self.assertAlmostEqual(sum(r[7] for r in block if r[1] == "tee"), 0, 7)
+            for r in block:
+                if t < 0.02:
+                    self.assertAlmostEqual(r[3], next(x[3] for x in rows if x[2] == r[2]), 7)
+                if r[1] == "valve" and t >= 0.02:
+                    self.assertEqual(r[7], 0)
+                if r[1] == "pump":
+                    self.assertGreaterEqual(r[7], 0)
+                if r[1] == "lateral" and t < 0.03:
+                    self.assertAlmostEqual(r[7], 0.4, 7)
+        self.assertGreater(result["rows"]["lateral"]["high"] - result["rows"]["lateral"]["low"], 0.1)
+
+    def test_terminal_closure_matches_joukowsky(self):
+        p = run((0, 0, 0), (100, 0, 0), start=["SOURCE", 12], end=["FLOW", 1])
+        trace = network.simulate({"pipe": p}, [], {"pipe": (0, 0)}, 1000, 0.4)["trace"]
+        self.assertAlmostEqual(
+            trace[1][4] - trace[0][4], 998.2 * 1000 * 0.001 / (math.pi * 0.025**2) / 1e5, 6
+        )
+        self.assertAlmostEqual(trace[1][8], 0, 7)
+
+    def test_combined_events_and_limits(self):
+        parts, links = branched()
+        r = network.simulate(parts, links, {"pump": (0, 0.01), "valve": (0.1, 0.03)}, 1000, 0.2)
+        self.assertLess(r["rows"]["main"]["low"], 5)
+        self.assertTrue(all(q[7] >= 0 for q in r["trace"] if q[1] == "pump"))
+        for event in ({"main": (0, 0)}, {"valve": (0, 2)}, {}):
+            with self.assertRaisesRegex(ValueError, "event"):
+                network.simulate(parts, links, event, 1000, 0.1)
+        with self.assertRaisesRegex(ValueError, "resolution"):
+            network.simulate(parts, links, {"pump": (0, 0)}, 3000, 120)
+
+    def test_loop_and_reverse_pipe(self):
+        a, b, c = (0, 0, 0), (10, 0, 0), (20, 0, 0)
+        parts = {"a": run(a, b, start=["SOURCE", 5]), "b": run(b, a), "c": run(b, c, end=["FLOW", 1])}
+        links = [("a", "b", a, a), ("a", "b", b, b), ("a", "c", b, b)]
+        result = network.simulate(parts, links, {"c": (0, 0.04)}, 1000, 0.25)
+        self.assertAlmostEqual(result["rows"]["a"]["high"], result["rows"]["b"]["high"], 6)
+        self.assertAlmostEqual(result["trace"][1][7], -0.5, 6)
+
+    def test_pump_in_loop_redistributes_flow(self):
+        a, b, c, d = (0, 0, 0), (100, 0, 0), (101, 0, 0), (201, 0, 0)
+        parts = {
+            "p": dict(
+                category="IfcPump", ports=[b, c], k=0.5, pump=dict(rated=1, head=1, shut=2, efficiency=70)
+            ),
+            "up": run(a, b, start=["SOURCE", 8]),
+            "down": run(c, d, end=["FLOW", 1.3]),
+            "bypass": run(a, d),
+        }
+        links = [("p", "up", b, b), ("p", "down", c, c), ("up", "bypass", a, a), ("down", "bypass", d, d)]
+        result = network.simulate(parts, links, {"p": (0.1, 0.2)}, 1000, 1)
+        first = {r[1]: r[7] for r in result["trace"] if r[0] == 0}
+        self.assertAlmostEqual(first["up"] + first["bypass"], 1.3, 6)
+        self.assertGreater(result["rows"]["bypass"]["peakFlow"], first["bypass"])
+        self.assertTrue(all(r[7] >= 0 for r in result["trace"] if r[1] == "p"))
+
+
+class SupplyAndCavitationTests(unittest.TestCase):
+    def test_equal_total_head_different_elevations_and_three_supplies(self):
+        hub = (0, 0, 0)
+        pieces = {"load": run(hub, (0, 10, 0), end=["FLOW", 3])}
+        links = []
+        for n, point in enumerate(((10, 0, 0), (-10, 0, 0), (0, -8, 6))):
+            key = str(n)
+            pieces[key] = run(point, hub, start=["SOURCE", 3 - point[2] / hydro.BAR])
+            links.append(("load", key, hub, hub))
+        state = {}
+        rows = hydro.solve(pieces, links, state=state)
+        for i in range(3):
+            self.assertAlmostEqual(rows[str(i)]["flow"], 1, 4)
+        self.assertEqual(len(state["sources"]), 3)
+        r = network.simulate(pieces, links, {"load": (0.02, 0)}, 1000, 0.08)
+        self.assertEqual(r["sourceCount"], 3)
+        for t, uid, _, a, *_ in r["trace"]:
+            if uid != "load":
+                self.assertAlmostEqual(a, pieces[uid]["water"]["start"][1], 9)
+
+    def test_backfed_pump_closes_and_unconnected_sources_fail(self):
+        pieces, links = branched()
+        pieces["lateral"]["water"]["end"] = ["SOURCE", 7]
+        r = network.simulate(pieces, links, {"pump": (0, 0)}, 1000, 0.05)
+        self.assertEqual(r["rows"]["pump"]["peakFlow"], 0)
+        self.assertAlmostEqual(r["rows"]["lateral"]["peakFlow"], 0.6, 5)
+        pieces["other"] = run((5, 7, 0), (7, 12, 0), start=["SOURCE", 9], end=["FLOW", 1])
+        with self.assertRaisesRegex(ValueError, "ports"):
+            hydro.solve(pieces, links)
+
+    def test_gravity_rejects_second_discharge(self):
+        pipe = run((0, 0, 1), (10, 0, 0), mode="GRAVITY", start=["OUTLET", 0], end=["OUTLET", 0])
+        with self.assertRaisesRegex(ValueError, "source"):
+            hydro.solve({"a": pipe}, [])
+
+    def test_absolute_threshold_and_void_balance_until_rejoining(self):
+        a, b, c, d = (0, 0, 0), (10, 0, 0), (11, 0, 0), (21, 0, 0)
+        parts = {
+            "a": run(a, b, start=["SOURCE", 1.01]),
+            "v": dict(category="IfcValve", ports=[b, c], k=0.5),
+            "b": run(c, d, end=["SOURCE", 1]),
+        }
+        links = [("a", "v", b, b), ("b", "v", c, c)]
+        r = network.simulate(
+            parts, links, {"v": (0.01, 0)}, 1000, 0.12, samples=10000, atmosphere=72, vapor_pressure=2.4
+        )
+        self.assertEqual(r["stride"], 1)
+        self.assertAlmostEqual(r["vaporBar"], -0.696)
+        self.assertGreater(r["rows"]["v"]["collapses"], 0)
+        self.assertGreater(r["rows"]["v"]["high"], 1.01)
+        self.assertTrue(all(x["low"] >= -0.69600001 for x in r["rows"].values()))
+        # Device pocket in litres must equal the time integral of the
+        # downstream minus upstream liquid flux (including the collapse step).
+        balance = 0
+        for i in range(0, len(r["trace"]), 3):
+            left, right, valve = r["trace"][i : i + 3]
+            balance += (right[7] - left[8]) * r["step"]
+            self.assertAlmostEqual(valve[9], balance, 9)
+            if valve[9] > 1e-10:
+                self.assertAlmostEqual(min(valve[3:5]), -0.696)
+        self.assertAlmostEqual(valve[9], r["rows"]["v"]["vaporEndL"])
+        self.assertEqual(valve[10], r["rows"]["v"]["collapses"])
+
+    def test_negative_gauge_alone_does_not_form_vapor(self):
+        p = run((0, 0, 0), (10, 0, 0), start=["SOURCE", 0.3], end=["FLOW", 0.15])
+        r = network.simulate({"a": p}, [], {"a": (0, 0)}, 1000, 0.07)
+        self.assertLess(r["rows"]["a"]["low"], 0)
+        self.assertEqual(r["rows"]["a"]["vaporPeakL"], 0)
+        self.assertEqual(r["rows"]["a"]["collapses"], 0)
+        for pressure in (float("nan"), 0, 101.325):
+            with self.assertRaisesRegex(ValueError, "absolute"):
+                network.simulate({"a": p}, [], {"a": (0, 0)}, 1000, 0.07, vapor_pressure=pressure)
+        p["points"].insert(1, (5, 0, 20))
+        with self.assertRaisesRegex(ValueError, "initialVapor"):
+            network.simulate({"a": p}, [], {"a": (0, 0)}, 1000, 0.07)
+
+
+guards = import_module("water_addon.cad_surge_devices")
+
+
+class SurgeEquipmentTest(unittest.TestCase):
+    def device(self, kind, **extra):
+        return guards.Device(dict(kind=kind, dn=40, cd=0.65, **extra), 2e5, 101.325, 2.339, 0.001)
+
+    def test_tank_balance_and_reversal(self):
+        t = self.device("TANK", liters=100, precharge=1, exponent=1.2)
+        initial = t.gas
+        self.assertAlmostEqual(initial, 0.1 * (201325 / 301325) ** (1 / 1.2))
+        high = t.step(5e5, 1e8)
+        self.assertTrue(2e5 < high < 5e5)
+        self.assertAlmostEqual(initial - t.gas, (5e5 - high) / 1e8 * 0.001, 10)
+        low = t.step(0, 1e8)
+        self.assertGreater(low, 0)
+        self.assertTrue(0 < t.gas < t.vessel)
+        with self.assertRaises(ValueError):
+            self.device("TANK", liters=100, precharge=3, exponent=1.2)
+
+    def test_relief_progressive_opening_and_discharge(self):
+        t = self.device("RELIEF", setting=3, full=4)
+        self.assertEqual(t.step(3e5, 1e8), 3e5)
+        high = t.step(5e5, 1e8)
+        q = (5e5 - high) / 1e8
+        self.assertAlmostEqual(q, t.summary()["dischargeL"], 8)
+        self.assertAlmostEqual(q, t.coef * min(1, (high - 3e5) / 1e5) * math.sqrt(2 * high / 998.2), 8)
+        self.assertGreater(high, 3e5)
+
+    def test_air_choking_and_mass(self):
+        self.assertAlmostEqual(guards.air_flux(101325, 40000), guards.air_flux(101325, 10000))
+        t = self.device("AIR", outDn=20)
+        self.assertGreater(t.step(-5e4, 1e8), -5e4)
+        self.assertGreater(t.mass, 0)
+        t.step(1e5, 1e8)
+        self.assertAlmostEqual(t.mass, t.stats["airInKg"] - t.stats["airOutKg"])
+        self.assertGreater(t.stats["airOutKg"], 0)
+
+    def test_proposal_uses_same_grid_and_reports_unmet_limits(self):
+        parts = dict(pipe=run((0, 0, 0), (100, 0, 0), start=["SOURCE", 3], end=["FLOW", 1]))
+        scenario = dict(
+            events={"pipe": (0, 0.02)}, wave=1000, duration=0.35, atmosphere=101.325, vapor_pressure=2.339
+        )
+        plan, a, b = guards.design(parts, [], scenario, "pipe", dict(TANK=0.95), -0.2, 4)
+        self.assertEqual(a["step"], b["step"])
+        self.assertLess(plan["after"]["high"], plan["before"]["high"])
+        self.assertEqual(plan["after"]["high"] > 4, "maximum" in plan["flags"])
+        with self.assertRaises(ValueError):
+            guards.design(parts, [], scenario, "pipe", dict(AIR=0.6), 1, 4)
+
+    def test_moderate_closure_satisfies_both_limits(self):
+        parts = dict(pipe=run((0, 0, 0), (100, 0, 0), start=["SOURCE", 3], end=["FLOW", 1]))
+        scenario = dict(
+            events={"pipe": (0, 0.05)}, wave=1000, duration=0.35, atmosphere=101.325, vapor_pressure=2.339
+        )
+        plan, _, _ = guards.design(parts, [], scenario, "pipe", dict(TANK=0.95), -0.2, 4)
+        self.assertFalse(plan["flags"])
+        self.assertGreater(plan["before"]["high"], 8)
+        self.assertLess(plan["after"]["high"], 4)
+        self.assertEqual(plan["after"]["cavitating"], 0)

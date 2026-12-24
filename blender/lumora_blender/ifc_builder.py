@@ -33,6 +33,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcMember", ("perfil", "correa", "member")),
 ]
 IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy"}
+IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcPump", "IfcValve", "IfcTank"})
 
 
 def classify(name: str, explicit: Optional[str] = None) -> str:
@@ -202,6 +203,7 @@ def build_ifc(scene: Dict[str, Any]):
         storeys[name] = storey
     api.aggregate.assign_object(f, relating_object=building, products=list(storeys.values()))
 
+    _lights(f, scene.get("lights", []), model, storeys)
     return append_meshes(f, items, body, storeys)
 
 
@@ -241,8 +243,17 @@ def merge_bonsai(source, objects, changes=None):
         api.geometry.edit_object_placement(f, product=storey, matrix=matrix)
         storeys[name] = storey
 
+    styles = {}
     for guid, change in (changes or {}).items():
         product = f.by_guid(guid)
+        if change.get("surface") and product.Representation:
+            name, rgba = change["surface"]
+            for rep in product.Representation.Representations:
+                if rep.RepresentationIdentifier != "Body" or f.get_total_inverses(rep) > 1:
+                    continue
+                for part in rep.Items:
+                    if not part.StyledByItem and not part.is_a("IfcMappedItem") and f.get_total_inverses(part) == 1:
+                        _style(f, styles, part, name, rgba)
         kind = change.get("class")
         if kind and not product.is_a(kind):
             # Reclassifying a typed occurrence would also reclassify its siblings.
@@ -251,6 +262,9 @@ def merge_bonsai(source, objects, changes=None):
             product = api.root.reassign_class(f, product=product, ifc_class=kind)
         if change.get("level"):
             api.spatial.assign_container(f, relating_structure=storeys[change["level"]], products=[product])
+        if change.get("technical"):
+            from . import ifc_technical
+            ifc_technical.write(f, product, change["technical"])
         if change.get("props"):
             name = "Lumora_Propiedades"
             existing = elements.get_pset(product, name, should_inherit=False)
@@ -260,14 +274,26 @@ def merge_bonsai(source, objects, changes=None):
                     pset = api.pset.unshare_pset(f, products=[product], pset=pset)[0]
             else:
                 pset = api.pset.add_pset(f, product=product, name=name)
-            api.pset.edit_pset(f, pset=pset, properties=dict(change["props"]))
+            props = dict(change["props"])
+            if existing and "LM.Struct.Status" in props:
+                # Remove obsolete forces on this occurrence, including stale returns.
+                for key in existing:
+                    if key.startswith("LM.Struct.") and key not in props:
+                        props[key] = None
+            api.pset.edit_pset(f, pset=pset, properties=props)
     return append_meshes(f, items, body or contexts[0], storeys)
 
 
 def append_meshes(f, items, body, storeys):
     import numpy as np
+    from . import cad_ports, ifc_texture
+    products = []
+    if f.schema != "IFC2X3":
+        ifc_texture.prepare(items)
+    images = {}
     api = _api().api
     materials: Dict[str, Any] = {}
+    styles = {}
     for o in items:
         element = api.root.create_entity(f, ifc_class=o["ifc_class"], name=o["name"][:255])
         storey = storeys.get(o.get("storey") or "Nivel 0") or next(iter(storeys.values()))
@@ -279,9 +305,42 @@ def append_meshes(f, items, body, storeys):
         matrix = np.eye(4)
         matrix[0][3], matrix[1][3], matrix[2][3] = origin
         api.geometry.edit_object_placement(f, product=element, matrix=matrix)
-        faces = [list(face) for face in o["faces"] if len(face) >= 3]
-        rep = api.geometry.add_mesh_representation(f, context=body, vertices=[local], faces=[faces])
+        if o.get("cad_ports"):
+            products.append((o, element, element.ObjectPlacement, origin))
+        groups = visual_groups(o)
+        vertices, faces = [], []
+        for _, _, _, group, _ in groups:
+            # Compact the vertices of each material instead of duplicating a
+            # complete high-poly mesh for every slot.
+            mapping = {}
+            faces.append([[mapping.setdefault(i, len(mapping)) for i in face] for face in group])
+            vertices.append([local[i] for i in mapping])
+        # IfcOpenShell converts the vertices of one call to a rectangular
+        # numpy array. Material groups may have different vertex counts.
+        reps = []
+        for v, g, (_, _, image, _, coords) in zip(vertices, faces, groups):
+            if not image:
+                reps.append(api.geometry.add_mesh_representation(f, context=body, vertices=[v], faces=[g]))
+                continue
+            import ifcopenshell.util.unit
+            unit = ifcopenshell.util.unit.calculate_unit_scale(f)
+            points = f.createIfcCartesianPointList3D([[float(x / unit) for x in point] for point in v])
+            part = f.createIfcTriangulatedFaceSet(points, None, bool(o["closed"] and len(groups) == 1),
+                                                  [[i + 1 for i in face] for face in g], None)
+            reps.append(f.createIfcShapeRepresentation(body, "Body", "Tessellation", [part]))
+            if image not in images:
+                images[image] = f.createIfcImageTexture(image.repeat, image.repeat, "DIFFUSE", None, None, image.uri())
+            uv, indices = ifc_texture.uv_index(coords)
+            f.createIfcIndexedTriangleTextureMap([images[image]], part, f.createIfcTextureVertexList(uv), indices)
+        rep = reps[0]
+        if len(reps) > 1:
+            rep.Items = [part for group in reps for part in group.Items]
+            for group in reps[1:]:
+                f.remove(group)
         api.geometry.assign_representation(f, product=element, representation=rep)
+        for part, (name, color, image, _, _) in zip(rep.Items, groups):
+            if color:
+                _style(f, styles, part, name, color, images.get(image))
 
         if o.get("material"):
             mat = materials.get(o["material"])
@@ -305,8 +364,88 @@ def append_meshes(f, items, body, storeys):
         if o["volume"] is not None:
             quantities["GrossVolume"] = float(o["volume"])
         api.pset.edit_qto(f, qto=qto, properties=quantities)
+        if o.get("technical"):
+            from . import ifc_technical
+            ifc_technical.write(f, element, o["technical"])
         extra = {k[:255]: v for k, v in (o.get("properties") or {}).items() if _simple(v)}
         if extra:
             custom = api.pset.add_pset(f, product=element, name="Lumora_Propiedades")
             api.pset.edit_pset(f, pset=custom, properties=extra)
+    cad_ports.write_ifc(f, products)
     return f
+
+
+def visual_groups(item):
+    if "texture_groups" in item:
+        return item["texture_groups"]
+    return [(name, color, None, faces, []) for (name, color), faces in surface_groups(item).items()]
+
+
+def surface_groups(item):
+    """One representation item per material, still a single selectable BIM element."""
+    groups = {}
+    slots = item.get("surfaces", {})
+    indices = item.get("face_materials")
+    for i, face in enumerate(item["faces"]):
+        if len(face) < 3:
+            continue
+        slot = indices[i] if indices is not None else 0
+        name, color = slots.get(slot, (item.get("material"), None))
+        groups.setdefault((name, tuple(color) if color else None), []).append(face)
+    return groups
+
+
+def _style(f, styles, part, name, rgba, image=None):
+    key = (name, rgba, image)
+    if key not in styles:
+        r, g, b, alpha = rgba
+        color = f.createIfcColourRgb(None, float(r), float(g), float(b))
+        rendering = f.create_entity("IfcSurfaceStyleRendering", SurfaceColour=color,
+                                    Transparency=1. - alpha, DiffuseColour=color, ReflectanceMethod="NOTDEFINED")
+        layers = [rendering]
+        if image:
+            layers.append(f.createIfcSurfaceStyleWithTextures([image]))
+        style = f.createIfcSurfaceStyle(name, "BOTH", layers)
+        if f.schema == "IFC2X3":
+            style = f.createIfcPresentationStyleAssignment([style])
+        styles[key] = style
+    f.createIfcStyledItem(part, [styles[key]], name)
+
+
+def light_properties(light):
+    # Fragments exposes property sets but not the IfcLightSource placement.
+    return {"Tipo": light["type"], "Potencia": light["energy"], "Tamano": light["size"],
+            "ColorRGB": ",".join(str(round(c * 255)) for c in light["color"]),
+            "Posicion": ",".join(str(v) for v in light["position"]),
+            "Direccion": ",".join(str(v) for v in light["direction"]),
+            "Radio": light["radius"], "Angulo": light["spread"], "Suavizado": light["blend"]}
+
+
+def _lights(f, lights, model, storeys):
+    import numpy as np
+    api = _api().api
+    for light in lights:
+        name = light["name"]
+        fixture = api.root.create_entity(f, ifc_class="IfcLightFixture", name=name)
+        level = min(storeys.values(), key=lambda s: abs(s.Elevation - light["position"][2]))
+        api.spatial.assign_container(f, relating_structure=level, products=[fixture])
+        matrix = np.eye(4)
+        matrix[:3, 3] = light["position"]
+        api.geometry.edit_object_placement(f, product=fixture, matrix=matrix)
+        color = f.createIfcColourRgb(None, *light["color"])
+        if light["type"] in ("SUN", "SPOT"):
+            direction = f.createIfcDirection(light["direction"])
+        args = [name, color, None, 1.]
+        if light["type"] == "SUN":
+            source = f.createIfcLightSourceDirectional(*args, direction)
+        else:
+            args.extend([f.createIfcCartesianPoint((0., 0., 0.)), light["radius"], 1., 0., 1.])
+            if light["type"] == "SPOT":
+                angle = light["spread"]
+                source = f.createIfcLightSourceSpot(*args, direction, None, angle, angle * (1. - light["blend"]))
+            else:
+                source = f.createIfcLightSourcePositional(*args)
+        rep = f.createIfcShapeRepresentation(model, "Lighting", "LightSource", [source])
+        api.geometry.assign_representation(f, product=fixture, representation=rep)
+        pset = api.pset.add_pset(f, product=fixture, name="Lumora_Iluminacion")
+        api.pset.edit_pset(f, pset=pset, properties=light_properties(light))

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 45, 0),
+    "version": (0, 59, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import structural_panel, technical, bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -48,7 +48,13 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            {**bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
+            {
+                "revitPush": revit_link.receive, "revitPull": revit_link.send,
+                "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
+                "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
+                **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
+                **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS,
+            },
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
             dispatch=lambda fn: bim_blend.finish(_queue.submit(fn, timeout=3600)),
@@ -161,13 +167,22 @@ class LUMORA_OT_open(bpy.types.Operator):
     bl_label = "Abrir Lumora"
     bl_description = "Abre LumoraNet vinculado con esta sesión de Blender"
     scenes: BoolProperty(default=False, options={"SKIP_SAVE"})
+    docs_open: BoolProperty(default=False, options={"SKIP_SAVE"})
+    docs: BoolProperty(default=False, options={"SKIP_SAVE"})
+    autodesk: BoolProperty(default=False, options={"SKIP_SAVE"})
     external: BoolProperty(default=False, options={"SKIP_SAVE"})
 
     def execute(self, context):
         try:
             server = start_link()
             url = server.panel_url()
-            if self.scenes:
+            if self.docs_open:
+                url = url.replace("#", "?view=docs-open#", 1)
+            elif self.docs:
+                url = url.replace("#", "?view=docs#", 1)
+            elif self.autodesk:
+                url = url.replace("#", "?view=autodesk#", 1)
+            elif self.scenes:
                 url = url.replace("#", "?view=scenes#", 1)
             location = _open_web(context, url, "Lumora", self.external)
         except Exception as exc:  # shown in the status bar
@@ -236,12 +251,15 @@ class LUMORA_OT_toggle_panel(bpy.types.Operator):
 class LUMORA_OT_copy_code(bpy.types.Operator):
     bl_idname = "lumora.copy_code"
     bl_label = "Copiar código"
-    bl_description = "Copia el código de vínculo para pegarlo en Interiorismo (Blender › Vincular)"
+    bl_description = "Activa el vínculo y copia el código para Revit, AutoCAD o Interiorismo"
 
     def execute(self, context):
-        if _server is None:
+        try:
+            server = start_link()
+        except (OSError, ValueError, RuntimeError):
+            self.report({"ERROR"}, "No se pudo iniciar el vínculo de Blender")
             return {"CANCELLED"}
-        context.window_manager.clipboard = interior_plan.link_code(_server.port, _server.token)
+        context.window_manager.clipboard = interior_plan.link_code(server.port, server.token)
         self.report({"INFO"}, "Código copiado")
         return {"FINISHED"}
 
@@ -321,10 +339,16 @@ class LUMORA_PT_panel(bpy.types.Panel):
                 col.label(text="Panel integrado no instalado", icon="INFO")
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
+        col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk · SVF2", icon="EXPORT").autodesk = True
+        col.operator(LUMORA_OT_open.bl_idname, text="Abrir IFC de Autodesk Docs", icon="IMPORT").docs_open = True
+        col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk Docs", icon="FILE_FOLDER").docs = True
+        col.operator(LUMORA_OT_copy_code.bl_idname, text="Copiar código · Revit / AutoCAD", icon="COPYDOWN")
+        bim_sheets.draw(col, context.scene)
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
         col.operator(LUMORA_OT_open.bl_idname, text="LumoraScene", icon="SCENE_DATA").scenes = True
         active = context.active_object
+        cad_live.draw(self.layout, active)
         if character.selected_rig(context):
             col.operator(character.LUMORA_OT_motion.bl_idname, icon="ACTION")
         if active:
@@ -345,7 +369,6 @@ class LUMORA_PT_panel(bpy.types.Panel):
             col.operator(bim_compare.LUMORA_OT_close_comparison.bl_idname, icon='X')
         if _server is not None:
             col.label(text=f"Vínculo activo · puerto {_server.port}", icon="LINKED")
-            col.operator(LUMORA_OT_copy_code.bl_idname, icon="COPYDOWN")
             col.operator(LUMORA_OT_stop.bl_idname, icon="UNLINKED")
         prefs = _prefs()
         col.label(
@@ -380,7 +403,27 @@ classes = (
     LUMORA_OT_stop,
     LUMORA_OT_export_ifc,
     LUMORA_OT_export_glb,
+    cad_live.LUMORA_OT_cad_refresh,
+    cad_live.LUMORA_OT_cad_route,
+    cad_live.LUMORA_OT_cad_clashes,
+    cad_fabrication.LUMORA_OT_cad_fabricate,
+    cad_water.LUMORA_OT_cad_pump,
+    cad_water.LUMORA_OT_cad_stack,
+    cad_water.LUMORA_OT_cad_surge,
+    cad_water.LUMORA_OT_cad_network_surge,
+    technical.LUMORA_OT_technical_apply,
+    cad_protection.LUMORA_OT_guard_size,
+    cad_protection.LUMORA_OT_guard_place,
+    cad_protection.LUMORA_OT_guard_remove,
+    bim_sheets.LUMORA_OT_sheet,
+    bim_sheets.LUMORA_OT_sheet_svg,
+    bim_sheets.LUMORA_OT_sheet_remove,
+    cad_water.LUMORA_OT_cad_water,
+    cad_water.LUMORA_OT_cad_boundary,
+    cad_water.LUMORA_OT_cad_validate,
+    cad_water.LUMORA_OT_cad_set_k,
     LUMORA_PT_panel,
+    *structural_panel.CLASSES,
     bim.LUMORA_OT_classify,
     bim.LUMORA_OT_property,
     bim.LUMORA_OT_interaction,
@@ -402,11 +445,15 @@ def register():
         handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    structural_panel.install(True)
+    cad_live.install(True)
     bim_restore.register_pick()
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
 
 
 def unregister():
+    structural_panel.install(False)
+    cad_live.install(False)
     bim_restore.unregister_pick()
     stop_link()
     bim_blend.reset_recovery()

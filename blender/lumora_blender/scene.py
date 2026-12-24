@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import bpy
 import mathutils
 
-from . import bim, ifc_builder, ifc_step, model_files, lumora_scene
+from . import cad_live, cad_ports, ifc_texture, appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
 from .link import LinkError
 
 
@@ -42,14 +42,18 @@ def _document() -> str:
     return os.path.basename(bpy.data.filepath) or "Sin guardar.blend"
 
 
-def collect(context=None, *, skip_represented=False, changes=None) -> Dict[str, Any]:
+def collect(context=None, *, skip_represented=False, changes=None, ifc_only=False, textures=False) -> Dict[str, Any]:
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
+    cad_live.sync(scene)
     scale = scene.unit_settings.scale_length or 1.0
     depsgraph = context.evaluated_depsgraph_get()
     tool, _ = _bonsai_file()
+    from . import technical, structural_panel
     objects: List[Dict[str, Any]] = []
+    surfaces = {}
+    images = {}
     for obj in scene.objects:
         if obj.type != "MESH" or not obj.visible_get():
             continue
@@ -60,11 +64,22 @@ def collect(context=None, *, skip_represented=False, changes=None) -> Dict[str, 
             except (AttributeError, RuntimeError, KeyError):
                 pass
         if skip_represented and entity is not None and getattr(entity, "Representation", None):
-            override = bim.edits(obj)
-            if override and changes is not None and entity.is_a("IfcElement"):
+            if changes is None or not entity.is_a("IfcElement"):
+                continue
+            override = dict(bim.edits(obj))
+            if structural := structural_panel.properties(obj):
+                override["props"] = {**override.get("props", {}), **structural}
+            if sheet := technical.stored(obj):
+                override["technical"] = sheet
+            tint = appearance.unstyled_body(obj, entity, surfaces)
+            if tint:
+                override["surface"] = tint
+            if override:
                 override["elevation"] = min((obj.matrix_world @ mathutils.Vector(v)).z
                                             for v in obj.bound_box) * scale
                 changes[entity.GlobalId] = override
+            continue
+        if ifc_only:
             continue
         evaluated = obj.evaluated_get(depsgraph)
         mesh = evaluated.to_mesh()
@@ -73,24 +88,33 @@ def collect(context=None, *, skip_represented=False, changes=None) -> Dict[str, 
             vertices = [tuple(c * scale for c in (mw @ v.co)) for v in mesh.vertices]
             mesh.calc_loop_triangles()
             faces = [tuple(triangle.vertices) for triangle in mesh.loop_triangles]
-            if mw.to_3x3().determinant() < 0:
+            indices, slots = appearance.faces_by_material(evaluated, mesh, surfaces)
+            mirrored = mw.to_3x3().determinant() < 0
+            uvs = ifc_texture.collect_uvs(evaluated, mesh, indices, mirrored, images) if textures else {}
+            if mirrored:
                 faces = [tuple(reversed(face)) for face in faces]
         finally:
             evaluated.to_mesh_clear()
         if not faces:
             continue
         explicit, storey = bim.metadata(obj, entity)
-        props = bim.properties(obj)
+        props = {k: v for k, v in bim.properties(obj).items() if not k.startswith(structural_panel.PREFIX)}
+        props.update(structural_panel.properties(obj))
         material = obj.active_material.name if obj.active_material else None
         objects.append(
             {
                 "name": obj.name,
                 "vertices": vertices,
                 "faces": faces,
+                "face_materials": indices,
+                "uvs": uvs,
+                "cad_ports": cad_ports.world_ports(obj, mw, scale),
+                "surfaces": slots,
                 "storey": storey,
                 "material": material,
                 "ifc_class": explicit if isinstance(explicit, str) else None,
                 "properties": props,
+                "technical": technical.stored(obj),
             }
         )
     return {
@@ -98,6 +122,7 @@ def collect(context=None, *, skip_represented=False, changes=None) -> Dict[str, 
         "site": scene.name,
         "building": scene.name,
         "objects": objects,
+        "lights": list(appearance.lights(scene, scale)),
     }
 
 
@@ -148,14 +173,14 @@ def ifc_bytes() -> bytes:
         for e in bonsai.by_type("IfcElement")
     ):
         changes = {}
-        extra = collect(skip_represented=True, changes=changes)["objects"]
+        extra = collect(skip_represented=True, changes=changes, textures=True)["objects"]
         if extra or changes:
             try:
                 bonsai = ifc_builder.merge_bonsai(bonsai, extra, changes)
             except RuntimeError as exc:
                 raise LinkError("IFC_INVALID_GEOMETRY") from exc
         return bonsai.to_string().encode("utf-8")
-    data = collect()
+    data = collect(textures=True)
     if not data["objects"]:
         raise LinkError("NO_ELEMENTS")
     try:
@@ -208,8 +233,11 @@ def _with_bim_metadata(raw, *, selected=False):
     if selected:
         # Family exports omit private BIM and arbitrary object properties.
         return _json_chunk(raw, size, doc) if doc.get("animations") or doc.get("skins") else raw
+    from . import bim_sheets, structural_panel
+    bim_sheets.embed(doc, bpy.context)
     for scene in doc.get("scenes", []):
-        scene.get("extras", {}).pop("_lumora_scene_revision", None)
+        for private in ("_lumora_scene_revision", structural_panel.GLOBAL, "lumora_site", "lumora_struct_view"):
+            scene.get("extras", {}).pop(private, None)
     tool, _ = _bonsai_file()
     for node in doc.get("nodes", []):
         if "mesh" not in node or not node.get("name"):
@@ -218,10 +246,25 @@ def _with_bim_metadata(raw, *, selected=False):
         if obj is None:
             continue
         extras = node.setdefault("extras", {})
+        from . import ifc_technical, technical
+        extras.pop(ifc_technical.KEY, None)
+        if sheet := technical.stored(obj):
+            for name, values in ifc_technical.groups(sheet).items():
+                extras.update({f"{name}.{key}": val for key, val in values.items()})
+        extras.pop(structural_panel.RESULT, None)
+        extras.pop("lumora_member", None)
         extras.pop("_lumora_bim", None)
+        extras.pop("_lumora_revit_id", None)
+        for key in tuple(extras):
+            if key.startswith("_lumora_cad_"):
+                del extras[key]
         for key in bim.edits(obj).get("props", {}):
             extras.pop(key, None)
         extras.update(_bim_extras(obj, tool))
+        for key in tuple(extras):
+            if key.startswith((structural_panel.PREFIX, "Lumora_Propiedades." + structural_panel.PREFIX)):
+                del extras[key]
+        extras.update(structural_panel.properties(obj))
     return _json_chunk(raw, size, doc)
 
 
@@ -235,6 +278,7 @@ def _json_chunk(raw, size, doc):
 
 def _glb_bytes(selected: bool = False) -> bytes:
     """Binary glTF of the visible scene, or only of the selected objects (families)."""
+    cad_live.sync(bpy.context.scene)
     if not selected:
         from .bim_ai import restore_view
         restore_view()

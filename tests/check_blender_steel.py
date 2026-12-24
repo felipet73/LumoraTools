@@ -93,7 +93,7 @@ for kind in ("IfcColumn", "IfcBeam"):
 cages = rebar_panel.collect(scene, model)
 audit = steel_checks.audit(model, cages)
 print(audit["summary"])
-assert not audit["summary"]["outside"] and audit["summary"]["pending"] > 0
+assert audit["summary"]["outside"] == audit["summary"]["capacityOutside"] and audit["summary"]["pending"] > 0
 assert audit["summary"]["missing"] == 0
 status = frame_link.inspect(link)["frame"]
 assert status["steelReview"] == audit["summary"]

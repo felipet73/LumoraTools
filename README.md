@@ -152,8 +152,8 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros resistentes quedan fuera del cálculo. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
-### Blender 0.62 · Armado y expediente municipal
+### Blender 0.63 · Armado, capacidad y expediente municipal
 
 [Guía de acero, láminas y memorias](docs/expediente-estructural.md). Desde Estructuras se modelan armaduras por anfitrión y se generan expedientes preliminares en PDF o PDF con IFC4. Los perfiles JSON comparten requisitos con LumoraNet.
 
-En **Acero → Verificar armado · NEC y ACI** se revisan las armaduras generadas, incluidos ganchos, anclajes, empalmes declarados y confinamiento por nudos. Las losas y zapatas admiten mallas ortogonales automáticas. Ambas entregas incluyen un informe por marca en PDF y JSON. La revisión es parcial y exige validación profesional.
+En **Acero → Verificar armado · NEC y ACI** se revisan las armaduras generadas, incluidos ganchos, anclajes, empalmes físicos, arranques de columnas y amarres suplementarios. Tras calcular el pórtico con sismo, activa **Solo capacidad** para revisar momentos, cortantes, jerarquía columna fuerte y viga débil y cortante de nudos por eje y sentido. Las losas y zapatas admiten mallas ortogonales automáticas. Ambas entregas incluyen un informe por marca en PDF y JSON. La revisión es parcial y exige validación profesional.

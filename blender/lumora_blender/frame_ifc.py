@@ -302,7 +302,7 @@ def write_bars(step, ctx, m, products):
                     guid(identity("rebar", item["frameId"], i)),
                     "$",
                     name,
-                    label("Eje modelado · sin traslapes declarados"),
+                    label("Longitud medida al eje modelado"),
                     "$",
                     step.placement(place, start),
                     shape,
@@ -311,7 +311,7 @@ def write_bars(step, ctx, m, products):
                     real(d / 1000),
                     real(pi * (d / 2000) ** 2),
                     real(length),
-                    ".LIGATURE." if role == "Estribo" else ".MAIN.",
+                    ".LIGATURE." if role == "Estribo" or role.startswith("Amarre") else ".MAIN.",
                     "$",
                 )
             )
@@ -323,7 +323,12 @@ def write_bars(step, ctx, m, products):
                 "RecubrimientoMM": cage["cover"],
                 "Estribos": len(cage["stations"]),
                 "Tipo": cage["kind"],
-                "Barras": len(cage["bars"]),
+                "Barras": len(cage["bars"]) + cage.get("splices", 0),
+                "Empalmes": cage.get("splices", 0),
+                "Amarres": len(cage.get("crosses", [])) * len(cage["stations"]),
+                "Arranques": len(cage["bars"])
+                if cage["kind"] == "Columna" and cage["options"]["starters"]
+                else 0,
                 "PasoCentralMM": cage["middle"],
             },
         )

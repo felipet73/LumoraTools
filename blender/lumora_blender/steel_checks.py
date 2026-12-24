@@ -6,6 +6,8 @@ Distances here are mm, stress MPa and steel areas mm² (per m for mats).
 
 from math import dist, pi, sqrt
 
+from . import steel_capacity
+from .steel_detail import cross_levels, longitudinal
 from .steel_shapes import hooked_end
 from .structural_concrete import FY, beta1
 
@@ -13,8 +15,11 @@ BASIS = "NEC-SE-HM 2015 · ACI 318S-14"
 LIMITS = [
     "Hormigón normal, acero corrugado sin epoxi, fy = fyt = 420 MPa. Revisar exposición y materiales.",
     "Hipótesis de pórtico especial en vigas y columnas. Verificar sistema sísmico y zonas de rótula.",
-    "El traslape es declarado. La revisión de longitudes no comprueba su ejecución ni modifica el metrado.",
-    "Verificar resistencia, cortante del nudo, continuidad, interferencias, punzonamiento y estudio de suelo.",
+    "Solo se miden traslapes físicos. Revisar interferencias, continuidad, tolerancias y longitudes de corte.",
+    "DBF, sección rectangular y flexión por eje. Confirmar efectos biaxiales, torsión, losa participante y segundo orden.",
+    "Cortante de piezas con Vc = 0, dos ramas y factor 0.75. Confirmar cierre y anclaje del acero transversal.",
+    "Nudos con factor 0.85. Cota conservadora Tpr + |Vcol| con Vcol del análisis. Revisar equilibrio plástico y confinamiento.",
+    "Sin certificación. Revisar punzonamiento, suelo y validación profesional de la edición y del proyecto.",
 ]
 
 
@@ -162,7 +167,18 @@ def lap_checks(r, c, fc, clear_spans, depth, pitch_limit):
         r.check(
             "Diámetro de empalme", "ACI 25.5", False, "Traslape fuera del rango de diámetros admitidos."
         )
-    r.bound("Acero traslapado", ref, o["lap_percent"], 50, "%")
+    if o["physical"]:
+        areas = [
+            sum(
+                area(d)
+                for name, d, _ in longitudinal(c)
+                if name.startswith("Empalme") and name.endswith(mark)
+            )
+            for mark in (" A", " B")
+        ]
+        r.bound("Acero traslapado", ref, 100 * max(areas) / sum(map(area, ds)), 50, "%")
+    else:
+        r.bound("Acero traslapado", ref, o["lap_percent"], 50, "%")
     positions = [o["lap_at"]]
     if o["lap_next"]:
         positions.append(o["lap_next"])
@@ -179,12 +195,14 @@ def lap_checks(r, c, fc, clear_spans, depth, pitch_limit):
     for group, d, x, y in c["bars"]:
         half_pitch = min(dist((x, y), other[2:]) / 2 for other in c["bars"] if other[2:] != (x, y))
         cb = min(x, c["width"] - x, y, c["depth"] - y, half_pitch)
+        if c["splices"]:
+            cb = min(cb, (c["clearance"] + min(ds)) / 2)
         lengths.append(development(d, fc, cb, not col and y - d / 2 > 300))
     r.bound("Traslape B a tracción", "ACI 25.5.2", lap, max(300, 1.3 * max(lengths)), minimum=True)
     for i, pos in enumerate(positions, 1):
         inside = False
         for a, b in clear_spans:
-            margin = (b - a) / 4 if col else 2 * c["depth"]
+            margin = max((b - a) / 4, 450, c["depth"], c["width"]) if col else 2 * c["depth"]
             if pos >= a + margin and pos + lap <= b - margin:
                 inside = True
         r.check(
@@ -200,6 +218,13 @@ def lap_checks(r, c, fc, clear_spans, depth, pitch_limit):
                 gap(c, pos, pos + lap),
                 pitch_limit if col else min(depth / 4, 100),
             )
+    if c["splices"]:
+        r.pending(
+            "Empalmes físicos",
+            ref,
+            f"{c['splices']} uniones en contacto de {lap} mm. Comprobar transiciones, confinamiento y rótulas.",
+        )
+        return
     r.pending(
         "Traslapes declarados", "NEC 3.4.7", "Comprobar alternancia y rótulas. Traslapes fuera del metrado."
     )
@@ -282,6 +307,47 @@ def anchors(r, p, c, columns, cages):
             )
 
 
+def foundation(r, p, c, parts, cages):
+    if not c["options"]["starters"]:
+        return
+    feet = [
+        q
+        for q in parts
+        if q["kind"] == "IfcFooting" and contact(p, q) and abs(p["lo"][2] - q["hi"][2]) <= 1e-6
+    ]
+    ref = "ACI 18.13 y 25.4.3"
+    if len(feet) != 1:
+        r.pending("Arranques · apoyo", ref, "Se necesita una zapata única bajo el pie de la columna.")
+        return
+    foot = feet[0]
+    mat = cages.get(foot["name"])
+    cover = mat["cover"] if mat else 75
+    depth = 1000 * (foot["hi"][2] - foot["lo"][2])
+    d = c["options"]["vertical_d"]
+    embed = c["options"]["embed"]
+    fc = foot.get("fc", 28)
+    r.bound("Arranques · ldh", ref, embed, max(150, 8 * d, 0.24 * FY * d / sqrt(fc)), minimum=True)
+    r.bound("Arranques · fondo", ref, depth - embed, cover, minimum=True)
+    clearance = min(
+        min(1000 * (p["lo"][k] - foot["lo"][k]) + pt[k], 1000 * (foot["hi"][k] - p["lo"][k]) - pt[k])
+        - d / 2
+        for name, _, path in longitudinal(c)
+        if name.startswith("Arranque")
+        for pt in path
+        if pt[2] < 0
+        for k in (0, 1)
+    )
+    r.bound("Arranques · laterales", ref, clearance, cover, minimum=True)
+    if mat:
+        top = max(g["z"] + g["d"] / 2 for name, g in mat["grids"].items() if name.endswith("inferior"))
+        r.bound("Arranques · sobre malla", ref, depth - embed, top, minimum=True)
+    r.pending(
+        "Arranques · detalle",
+        ref,
+        "Comprobar mallas, transferencia y desarrollo en compresión. En base empotrada revisar el giro hacia el centro.",
+    )
+
+
 def member(r, p, c, adjacent, cages, fc):
     o = c["options"]
     col = c["kind"] == "Columna"
@@ -336,16 +402,64 @@ def member(r, p, c, adjacent, cages, fc):
         r.bound("Lado menor", "ACI 18.7.2", min(w, h), 300, minimum=True)
         r.bound("Relación de lados", "ACI 18.7.2", min(w, h) / max(w, h), 0.4, "", True)
         core = (w - 2 * c["cover"], h - 2 * c["cover"])
-        r.bound("Ramas hx", "NEC 4.3.4", max(core) - tie, 350)
+        counts = [sum(1 for label, _ in c["crosses"] if label == "Amarre " + k) for k in "XY"]
+        # Actual straight leg axes, including the offset to each wrapped bar.
+        hx = 0.0
+        for k, size in enumerate((w, h)):
+            edge = c["cover"] + tie / 2
+            legs = [line[len(line) // 2][k] for name, line in c["crosses"] if name == "Amarre " + "YX"[k]]
+            points = [edge, *sorted(legs), size - edge]
+            hx = max(hx, max(b - a for a, b in zip(points, points[1:])))
+        r.bound("Ramas hx", "NEC 4.3.4", hx, 350)
+        if c["crosses"]:
+            for axis in ("X", "Y"):
+                levels = [z for label, z in cross_levels(c) if label == "Amarre " + axis]
+                if levels:
+                    seq = [0, *levels, c["length"]]
+                    r.bound(
+                        "Amarres " + axis + " · paso máximo",
+                        "NEC 4.3.4",
+                        max(b - a for a, b in zip(seq, seq[1:])),
+                        min(min(w, h) / 4, 6 * db, 100),
+                    )
         limit = min(min(w, h) / 4, 6 * db, 100)
         middle = min(6 * db, 150)
         depth = h
 
-        # Two legs only. More demanding axial-force conditions require
-        # separate checks, never credit absent supplementary cross-ties.
-        def ash(label, pitch):
-            req = max(0.3 * (w * h / (core[0] * core[1]) - 1), 0.09) * pitch * max(core) * fc / FY
-            r.bound("Ash base · " + label, "NEC 4.3.4", 2 * area(tie), req, "mm²", True)
+        # Conservative credit for one set per hoop. A direction without an
+        # actual crosstie in the zone receives the two outer legs only.
+        def ash(label, pitch, start, stop):
+            coeff = max(0.3 * (w * h / (core[0] * core[1]) - 1), 0.09) * fc / FY
+            if not c["crosses"]:
+                r.bound(
+                    "Ash base · " + label,
+                    "NEC 4.3.4",
+                    2 * area(tie),
+                    coeff * pitch * max(core),
+                    "mm²",
+                    True,
+                )
+                return
+            for i, axis in enumerate("XY"):
+                zs = [z for name, z in cross_levels(c) if name == "Amarre " + axis]
+                seq = [0, *zs, c["length"]]
+                use = any(start <= z <= stop for z in zs) and (o["tail"] or max(75, 6 * tie)) >= max(
+                    75, 6 * tie
+                )
+                spacing = (
+                    max([pitch] + [b - a for a, b in zip(seq, seq[1:]) if b > start and a < stop])
+                    if use
+                    else pitch
+                )
+                available = (2 + (counts[i] if use else 0)) * area(tie)
+                r.bound(
+                    "Ash " + axis + " · " + label,
+                    "NEC 4.3.4",
+                    available,
+                    coeff * spacing * core[1 - i],
+                    "mm²",
+                    True,
+                )
 
         for i, (x, y, names) in enumerate(zones, 1):
             a, b = max(0, x), min(y, c["length"])
@@ -353,7 +467,7 @@ def member(r, p, c, adjacent, cages, fc):
                 continue
             pitch = gap(c, a, b)
             r.bound(f"Nudo {i} · paso", "ACI 18.8.3", pitch, limit)
-            ash(f"nudo {i}", pitch)
+            ash(f"nudo {i}", pitch, a, b)
             count = sum(a <= z <= b for z in c["stations"])
             r.check(
                 f"Nudo {i} · estribos",
@@ -361,14 +475,16 @@ def member(r, p, c, adjacent, cages, fc):
                 count > 0,
                 f"{count} entre {a:g} y {b:g} mm · " + ", ".join(names),
             )
-        if max(w, h) >= 500 or max(o["faces"], o["side"] + 2) > 3:
+        if not c["crosses"] and (max(w, h) >= 500 or max(o["faces"], o["side"] + 2) > 3):
             r.pending(
                 "Amarres interiores",
                 "NEC 4.3.4",
                 "Revisar barras alternas y añadir amarres suplementarios donde corresponda.",
             )
         r.pending(
-            "Nudos y arranques", "ACI 18.7 y 18.8", "Verificar axial, amarres, corte del nudo y arranques."
+            "Nudos y arranques",
+            "ACI 18.7 y 18.8",
+            "Revisar axial biaxial, enganche, cruces y continuidad de arranques.",
         )
     else:
         by_face = {}
@@ -418,7 +534,7 @@ def member(r, p, c, adjacent, cages, fc):
             pitch = gap(c, low, high)
             r.bound("Paso " + tag, ref, pitch, limit)
             if col:
-                ash(f"{i}{side}", pitch)
+                ash(f"{i}{side}", pitch, low, high)
             else:
                 first = min(
                     (abs(z - (a if side == "A" else b)) for z in c["stations"] if a <= z <= b),
@@ -453,12 +569,29 @@ def audit(model, cages):
                 mats(r, c, fc, contacts)
             else:
                 member(r, p, c, contacts, cages, fc)
+                if c["kind"] == "Columna":
+                    foundation(r, p, c, model["parts"], cages)
         rows.extend(r.rows)
+    capacity, joints = steel_capacity.check(model, cages, Review)
+    for row in capacity:
+        row["category"] = "capacity"
+    rows.extend(capacity)
     summary = dict(
+        splices=sum(c.get("splices", 0) for c in cages.values()),
+        starters=sum(
+            len(c["bars"]) for c in cages.values() if c["kind"] == "Columna" and c["options"]["starters"]
+        ),
+        crossTies=sum(len(c.get("crosses", [])) * len(c["stations"]) for c in cages.values()),
+        joints=len({j["node"] for j in joints}),
+        jointCases=len(joints),
+        capacityOutside=sum(i["state"] == "FUERA" for i in capacity),
+        capacityPending=sum(i["state"] == "REVISAR" for i in capacity),
         checked=len(cages),
         missing=len(model["parts"]) - len(cages),
         outside=sum(i["state"] == "FUERA" for i in rows),
         pending=sum(i["state"] == "REVISAR" for i in rows),
         total=len(rows),
     )
-    return dict(schema="lumora-acero/1", basis=BASIS, limits=LIMITS, summary=summary, rows=rows)
+    return dict(
+        schema="lumora-acero/1", basis=BASIS, limits=LIMITS, summary=summary, rows=rows, joints=joints
+    )

@@ -1,6 +1,7 @@
 """Host-bound steel. Curve bundles keep object count independent of stirrup count."""
 
 import json
+import textwrap
 
 import bpy
 import numpy as np
@@ -9,10 +10,15 @@ from mathutils import Vector
 
 from . import bim, frame_panel, steel_checks
 from . import reinforcement as steel
+from .steel_detail import count
 
 KEY = "_lumora_rebar_layout"
 TAG = "_lumora_rebar_group"
+
 FIELDS = {
+    "embed": ("Anclaje bajo columna (mm)", 1, 5000),
+    "as_flange_top": ("As adicional superior", 0, 5000),
+    "as_flange_bottom": ("As adicional inferior", 0, 5000),
     "cover": ("Recubrimiento libre", 1, 300),
     "offset": ("Primer y último eje", 5, 2000),
     "bottom": ("Inferiores", 2, 50),
@@ -48,6 +54,10 @@ FIELDS = {
     "as_top_y": ("Superior Y", 0, 5000),
 }
 SWITCHES = {
+    "physical": "Modelar traslapes alternados",
+    "starters": "Arranques en L hacia zapata",
+    "cross": "Amarres suplementarios",
+    "inward": "Patillas hacia el centro",
     "hooked": "Ganchos sísmicos alternos",
     "slab_upper": "Malla superior de losa",
     "foot_upper": "Malla superior de zapata",
@@ -115,6 +125,14 @@ def place(obj, data, basis, scale):
             item.show_in_front = True
             item.color = (1, 0.31, 0.03, 1) if role == "Estribo" else (0.03, 0.56, 0.95, 1)
             mat_name = "Lumora · Estribos" if role == "Estribo" else "Lumora · Acero longitudinal"
+            for prefix, color in [
+                ("Arranque", (0.1, 0.83, 0.44, 1)),
+                ("Empalme", (0.81, 0.2, 0.69, 1)),
+                ("Amarre", (1, 0.78, 0.07, 1)),
+            ]:
+                if role.startswith(prefix):
+                    item.color = color
+                    mat_name = "Lumora · " + prefix
             mat = bpy.data.materials.get(mat_name)
             if mat is None:
                 mat = bpy.data.materials.new(mat_name)
@@ -294,7 +312,7 @@ class LUMORA_OT_steel(bpy.types.Operator):
                 except ValueError as exc:
                     raise ValueError(o.name + " · " + str(exc)) from exc
                 pending.append((o, cage, basis))
-            if sum(len(c["stations"]) + len(c["bars"]) for _, c, _ in pending) > 30000:
+            if sum(count(c) for _, c, _ in pending) > 30000:
                 raise ValueError("Divide el lote en menos de 30 000 barras")
             made = []
             try:
@@ -330,12 +348,20 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
         self.page = 1
 
     index: IntProperty(default=1, min=1, options={"SKIP_SAVE"}, update=reset_page)
-    issues: bpy.props.BoolProperty(name="Solo alertas y pendientes", default=True, options={"SKIP_SAVE"})
+    issues: bpy.props.BoolProperty(
+        name="Solo alertas y pendientes", default=True, options={"SKIP_SAVE"}, update=reset_page
+    )
+    capacity: bpy.props.BoolProperty(
+        name="Solo capacidad", default=False, options={"SKIP_SAVE"}, update=reset_page
+    )
 
     def load(self, ctx):
         if ctx.mode != "OBJECT":
             raise ValueError("Cambia a modo Objeto")
-        model = frame_panel.inputs(ctx)
+        try:
+            model = frame_panel.solved(ctx)
+        except ValueError:
+            model = frame_panel.inputs(ctx)
         self.review = steel_checks.audit(model, collect(ctx.scene, model))
         self.names = list(dict.fromkeys(row["host"] for row in self.review["rows"]))
         active = host(ctx.active_object)
@@ -359,27 +385,36 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
         row = ui.row()
         row.prop(self, "index", text=f"Pieza de {len(self.names)}")
         row.prop(self, "issues")
+        row.prop(self, "capacity")
+        ui.label(
+            text=f"{summary['splices']} empalmes · {summary['starters']} arranques · {summary['crossTies']} amarres · {summary['joints']} nudos con cálculo"
+        )
         name = self.names[min(self.index, len(self.names)) - 1]
         ui.label(text=name, icon="MOD_ARRAY")
         shown = [
-            r for r in self.review["rows"] if r["host"] == name and (not self.issues or r["state"] != "OK")
+            r
+            for r in self.review["rows"]
+            if r["host"] == name
+            and (not self.capacity or r.get("category") == "capacity")
+            and (not self.issues or r["state"] != "OK")
         ]
         if not shown:
-            ui.label(text="Sin alertas en estos controles parciales")
+            ui.label(text="Sin resultados para este filtro")
         # Page long member reports to keep the confirmation button accessible.
-        pages = max(1, (len(shown) + 9) // 10)
+        pages = max(1, (len(shown) + 4) // 5)
         page = min(pages, self.page)
         if pages > 1:
             ui.prop(self, "page", text=f"Página de {pages}")
         box = ui.box()
-        for r in shown[10 * (page - 1) : 10 * page]:
+        for r in shown[5 * (page - 1) : 5 * page]:
             row = box.row()
             row.alert = r["state"] == "FUERA"
             row.label(
                 text=r["item"] + " · " + r["source"],
                 icon={"OK": "CHECKMARK", "FUERA": "ERROR", "REVISAR": "INFO"}[r["state"]],
             )
-            row.label(text=r["detail"])
+            for text in textwrap.wrap(r["detail"], 82):
+                box.label(text=text)
         ui.label(text="Preliminar · fy 420 MPa. Consulta el informe completo en el expediente.")
 
     page: IntProperty(default=1, min=1, options={"SKIP_SAVE"})
@@ -480,6 +515,14 @@ def draw(ui, ctx):
             box.label(text="Verticales · columnas")
             for k in ("faces", "side", "vertical_d"):
                 box.prop(opts, k)
+            box.prop(opts, "starters")
+            if opts.starters:
+                box.prop(opts, "embed")
+                box.prop(opts, "inward")
+                _line(
+                    box, "Proyección a cara exterior. Verifica la zapata y el cruce con sus mallas.", "INFO"
+                )
+            box.prop(opts, "cross")
         if "IfcBeam" in types:
             box = ui.box()
             box.label(text="Longitudinales · vigas y nervios")
@@ -496,6 +539,12 @@ def draw(ui, ctx):
                 "INFO",
             )
         box = ui.box()
+        if "IfcBeam" in types:
+            box.label(text="Capacidad · aporte de losa (mm²)")
+            for k in ("as_flange_top", "as_flange_bottom"):
+                box.prop(opts, k)
+            _line(box, "Área eficaz adicional en la cota de cada capa. No añade barras al metrado.", "INFO")
+            box = ui.box()
         box.label(text="Estribos · desde cada extremo")
         for k in ("tie", "offset", "hooked"):
             box.prop(opts, k)
@@ -507,11 +556,19 @@ def draw(ui, ctx):
             row.prop(opts, side + "_pitch")
         box.prop(opts, "pitch")
         box = ui.box()
-        box.label(text="Empalmes declarados · solo control")
+        box.label(text="Empalmes de tracción · clase B")
+        box.prop(opts, "physical")
         box.prop(opts, "lap")
         if opts.lap:
-            for k in ("lap_at", "lap_next", "lap_percent"):
+            for k in ("lap_at", "lap_next"):
                 box.prop(opts, k)
+            if opts.physical:
+                _line(
+                    box, "Alterna una barra de cada dos. Segundo inicio 0 deja las demás continuas.", "INFO"
+                )
+            else:
+                box.prop(opts, "lap_percent")
+                box.label(text="Solo control, sin cambiar barras")
     box = ui.box()
     box.label(text="Vista previa de la propuesta")
     try:
@@ -522,6 +579,7 @@ def draw(ui, ctx):
                 box.label(text=f"{name} · {g['count']} Ø{g['d']} cada {g['pitch']:.1f}")
         else:
             box.label(text=f"{len(draft['stations'])} estribos · centro cada {draft['middle']:.1f} mm")
+            box.label(text=f"{count(draft)} piezas · {draft['splices']} empalmes")
         box.label(text=f"Masa teórica · {sum(r[-1] for r in steel.schedule(draft)):.2f} kg")
         box.label(text=f"Luz libre mín. entre barras · {draft['clearance']:.1f} mm")
     except ValueError as exc:
@@ -532,7 +590,7 @@ def draw(ui, ctx):
         button(ui, "REBUILD", "Reajustar selección con sus valores", True)
     _line(
         ui,
-        "El lote usa los valores de cada tipo. Inicio en el menor eje del modelo o al pie. Tras aplicar, verifica el modelo. Longitudes al eje sin traslapes ni desperdicio.",
+        "El lote usa los valores de cada tipo. Inicio en el menor eje del modelo o al pie. Tras aplicar, verifica el modelo. Solo se miden traslapes modelados.",
         "INFO",
     )
 

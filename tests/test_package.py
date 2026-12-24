@@ -30,7 +30,7 @@ class PackageTest(unittest.TestCase):
         self.assertIn("lumora_blender/blender_manifest.toml", names)
         self.assertIn("lumora_blender/web_pane.py", names)
         self.assertIn("lumora_blender/bim.py", names)
-        for module in ("municipal", "municipal_panel", "reinforcement", "steel_checks", "steel_shapes", "rebar_panel", "structural_sheets", "sheet_pdf"):
+        for module in ("municipal", "municipal_panel", "reinforcement", "steel_checks", "steel_capacity", "steel_detail", "steel_shapes", "rebar_panel", "structural_sheets", "sheet_pdf"):
             self.assertIn(f"lumora_blender/{module}.py", names)
         self.assertIn("lumora_blender/cad_live.py", names)
         self.assertIn("lumora_blender/cad_live_geometry.py", names)

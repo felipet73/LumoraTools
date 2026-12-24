@@ -10,6 +10,7 @@ from . import structural_sheets as sheets
 from .frame_geometry import identity
 from .reinforcement import schedule
 from .sheet_pdf import INK, MUTED, ORANGE, SOFT, TEAL, Page, pdf
+from .steel_detail import count as piece_count
 
 SCHEMA = "lumora-municipio/1"
 ROUTES = {"OPEN_BIM": "openBIM", "TRADITIONAL": "Tradicional"}
@@ -147,7 +148,7 @@ def memory(m, cages, meta):
         ),
         (
             "Límites",
-            "No se analizan muros, efectos P-Delta, capacidad ni servicio del armado. Verificar combinaciones y criterios de sitio.",
+            "No se analizan muros, efectos P-Delta ni servicio del armado. Verificar combinaciones y criterios de sitio.",
         ),
         (
             "Armado",
@@ -283,7 +284,7 @@ def memory(m, cages, meta):
         ["MARCA", "GRUPO", "Ø mm", "CANT.", "m / ud", "m TOTAL", "kg"],
         [25, 55, 28, 28, 38, 39, 34],
         rows,
-        f"Masa nominal {sum(row[-1] for c in cages.values() for row in schedule(c)):.2f} kg    /    7850 kg/m³   ·   Ejes modelados con dobleces, sin traslapes ni desperdicio.",
+        f"Masa nominal {sum(row[-1] for c in cages.values() for row in schedule(c)):.2f} kg    /    7850 kg/m³   ·   Ejes modelados con dobleces, con traslapes físicos, sin desperdicio.",
     )
     return pdf(pages)
 
@@ -305,7 +306,15 @@ def review_pdf(model, report, meta):
         ),
         (
             "Alcance",
-            "Se comprueban dimensiones y disposiciones del acero. La resistencia del elemento y del sistema se verifica por separado.",
+            "Detalle y capacidad uniaxial de pórticos. Revisar el sistema completo y los datos de proyecto con un especialista.",
+        ),
+        (
+            "Despiece",
+            f"{summary['splices']} empalmes físicos, {summary['starters']} arranques y {summary['crossTies']} amarres suplementarios.",
+        ),
+        (
+            "Capacidad",
+            f"{summary['joints']} nudos con cálculo, {summary['jointCases']} cortantes por eje y sentido. {summary['capacityOutside']} fuera y {summary['capacityPending']} pendientes en capacidad.",
         ),
         *[("Hipótesis", line) for line in report["limits"]],
     ]
@@ -317,6 +326,47 @@ def review_pdf(model, report, meta):
         [42, 235],
         rows,
         "Los resultados corresponden al borrador identificado al pie de cada página.",
+        "A",
+    )
+    table(
+        pages,
+        meta,
+        "Capacidad    /    Nudos por eje y sentido",
+        [
+            "MARCA",
+            "NUDO",
+            "CASO P",
+            "Mnc",
+            "Mnb",
+            "RAZÓN",
+            "JERARQ.",
+            "Aj",
+            "FACTOR",
+            "Vj",
+            "COTA",
+            "RESIST.",
+            "CORTE",
+        ],
+        [21, 20, 22, 22, 22, 17, 22, 24, 20, 21, 21, 22, 23],
+        [
+            [
+                keys[j["host"]],
+                f"N{j['node']} {j['axis']}{'+' if j['sign'] > 0 else '-'}",
+                j["case"],
+                f"{j['Mnc']:.2f}",
+                f"{j['Mnb']:.2f}",
+                f"{j['ratio']:.3f}",
+                "OK" if j["ratio"] >= 1.2 else "FUERA",
+                f"{j['Aj']:.0f}",
+                f"{j['gamma']:.2f}",
+                f"{j['Vj']:.2f}",
+                f"{j['VjBound']:.2f}",
+                f"{j['phiVn']:.2f}",
+                "OK" if j["VjBound"] <= j["phiVn"] else "FUERA",
+            ]
+            for j in sorted(report["joints"], key=lambda item: item["node"])
+        ],
+        "Mnc y Mnb sumados en kN m, razón mínima 1.20. Aj en mm². Cortante en kN por equilibrio y cota conservadora frente a resistencia reducida.",
         "A",
     )
     by_host = {}
@@ -378,7 +428,7 @@ def package(model, cages, template, route, project, author="", notes=None):
         warnings.append("Revisar análisis sísmico pendiente.")
     if not author:
         warnings.append("Falta identificar al profesional responsable.")
-    if sum(len(c["stations"]) + len(c["bars"]) for c in cages.values()) > 30000:
+    if sum(piece_count(c) for c in cages.values()) > 30000:
         raise ValueError("Límite de 30 000 barras por expediente")
     analysis = exchange.revision(model)
     info = dict(

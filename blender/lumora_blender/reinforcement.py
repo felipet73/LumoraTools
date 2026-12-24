@@ -7,7 +7,8 @@ import re
 from math import ceil, dist, isfinite, pi
 
 from .frame_geometry import world
-from .steel_shapes import centrelength, hoop, local_path, mesh_layout
+from .steel_detail import cross_levels, longitudinal, prepare
+from .steel_shapes import centrelength, hoop, mesh_layout
 
 DEFAULTS = dict(
     cover=40,
@@ -30,6 +31,13 @@ DEFAULTS = dict(
     anchor_start=0,
     anchor_end=0,
     aggregate=19,
+    physical=0,
+    starters=0,
+    inward=0,
+    embed=350,
+    cross=0,
+    as_flange_top=0,
+    as_flange_bottom=0,
     lap=0,
     lap_at=0,
     lap_next=0,
@@ -49,7 +57,7 @@ DEFAULTS = dict(
     as_top_y=0,
 )
 ROLE = {"IfcBeam": "Viga", "IfcColumn": "Columna", "IfcSlab": "Losa", "IfcFooting": "Zapata"}
-FLAGS = {"slab_upper", "foot_upper", "tighten", "hooked"}
+FLAGS = {"inward", "physical", "starters", "cross", "slab_upper", "foot_upper", "tighten", "hooked"}
 
 
 def role(part):
@@ -181,8 +189,7 @@ def layout(part, options):
         options=opt,
     )
 
-    for bar in bars:
-        local_path(cage, bar)
+    prepare(cage)
     return cage
 
 
@@ -196,8 +203,23 @@ def paths(cage, basis):
         return world({"basis": basis}, xyz)
 
     opt = cage["options"]
-    for bar in cage["bars"]:
-        yield bar[0], bar[1], [point(*v) for v in local_path(cage, bar)]
+    for group, d, line in longitudinal(cage):
+        yield group, d, [point(*v) for v in line]
+    if cage.get("crosses"):
+        reverse = {}
+        for group, z in cross_levels(cage):
+            flip = reverse.get(group, False)
+            reverse[group] = not flip
+            for name, line in cage["crosses"]:
+                if name == group:
+                    yield (
+                        name,
+                        opt["tie"],
+                        [
+                            point(cage["width"] - x, cage["depth"] - y, z) if flip else point(x, y, z)
+                            for x, y in line
+                        ],
+                    )
     for i, z in enumerate(cage["stations"]):
         if cage["lifts"]:
             # Alternate closures and keep the final hook inside end cover.
@@ -221,15 +243,22 @@ def paths(cage, basis):
 def schedule(cage):
     """Quantities measured on the exact polylines sent to Blender and IFC."""
     counts = {}
-    for bar in cage["bars"]:
-        key = bar[:2]
+
+    def add(group, d, line, n=1):
+        mm = centrelength(line)
+        key = (group, d, round(mm, 6))
         if key not in counts:
-            counts[key] = [0, centrelength(local_path(cage, bar))]
-        counts[key][0] += 1
+            counts[key] = [0, mm]
+        counts[key][0] += n
+
+    for group, d, line in longitudinal(cage):
+        add(group, d, line)
     if cage["stations"]:
         ring = cage["ring"]
         line = [(*pt, z) for pt, z in zip(ring, cage["lifts"])] if cage["lifts"] else [*ring, ring[0]]
-        counts["Estribo", cage["options"]["tie"]] = [len(cage["stations"]), centrelength(line)]
-    for (group, d), (n, mm) in counts.items():
+        add("Estribo", cage["options"]["tie"], line, len(cage["stations"]))
+        for name, line in cage.get("crosses", []):
+            add(name, cage["options"]["tie"], line, len(cage["stations"]))
+    for (group, d, _), (n, mm) in counts.items():
         total = mm * n / 1000
         yield group, d, n, mm / 1000, total, 7850 * pi * (d / 2000) ** 2 * total

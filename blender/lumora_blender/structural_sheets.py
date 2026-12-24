@@ -4,6 +4,7 @@ from math import atan2, ceil, degrees
 
 from .reinforcement import role, schedule
 from .sheet_pdf import INK, LIGHT, MUTED, ORANGE, SOFT, TEAL, WHITE, Page, pdf
+from .steel_detail import longitudinal
 from .steel_shapes import local_path
 
 COLORS = {
@@ -253,6 +254,8 @@ def member_views(page, cage):
     page.text(15, 37, f"SECCIÓN   /   1:{scale}    ·    {b:g} × {h:g} mm", 11, TEAL, True)
     page.box(a, t, b / scale, h / scale, SOFT, INK, 0.4)
     page.path([xy(*p) for p in cage["ring"]], TEAL, opt["tie"] / scale, closed=not cage["lifts"])
+    for _, line in cage.get("crosses", []):
+        page.path([xy(*p) for p in line], TEAL, opt["tie"] / scale)
     for _, d, x, y in cage["bars"]:
         page.circle(*xy(x, y), d / (2 * scale), ORANGE, ORANGE, 0.1)
     page.text(
@@ -266,7 +269,18 @@ def member_views(page, cage):
     )
     page.line(142, 35, 142, 172, LIGHT)
     a0, a1 = (0, 0) if cage["axis"] == 2 else (opt["anchor_start"], opt["anchor_end"])
-    r = ratio(l + a0 + a1, h, 243, 82)
+    if cage["axis"] == 2 and opt["starters"]:
+        a0 = opt["embed"]
+    extent = max(
+        [h]
+        + [
+            abs(2 * y - h)
+            for group, d, pts in longitudinal(cage)
+            if group.startswith("Arranque")
+            for _, y, _ in pts
+        ]
+    )
+    r = ratio(l + a0 + a1, extent, 243, 82)
     left = 275 - (l + a1 - a0) / (2 * r)
     top = 102 - h / (2 * r)
     page.text(
@@ -283,13 +297,28 @@ def member_views(page, cage):
         page.line(
             left + z / r, top + edge, left + z / r, top + h / r - edge, TEAL, max(0.18, opt["tie"] / r)
         )
-    for bar in cage["bars"]:
+    for label, d, path in longitudinal(cage):
         page.path(
-            [(left + z / r, top + (h - y) / r) for _, y, z in local_path(cage, bar)],
-            ORANGE,
-            max(0.23, bar[1] / r),
+            [(left + z / r, top + (h - y) / r) for _, y, z in path],
+            INK if label.startswith("Empalme") else ORANGE,
+            max(0.23, d / r),
         )
-    if a0 or a1:
+    if cage["splices"]:
+        for group, key in (("A", "lap_at"), ("B", "lap_next")):
+            if opt[key]:
+                x = left + opt[key] / r
+                y = 52 if group == "A" else 58
+                page.line(x, y, x + opt["lap"] / r, y, INK, 0.5)
+                page.text(x, y - 1, group, 8, INK, True)
+    if a0 and cage["axis"] == 2:
+        page.text(
+            152,
+            46,
+            f"Arranques 90° · proyección {a0} mm · cola 12 Ø {'hacia el centro' if opt['inward'] else 'hacia fuera'} · comprobar zapata",
+            9,
+            INK,
+        )
+    elif a0 or a1:
         page.text(
             152,
             46,
@@ -333,17 +362,22 @@ def detail(page, cage, ids):
         )
         if opt["lap"]:
             starts = str(opt["lap_at"]) + (" y " + str(opt["lap_next"]) if opt["lap_next"] else "")
-            notes += f"    /    Traslape declarado {opt['lap']} mm desde {starts} mm · {opt['lap_percent']} % por grupo"
+            if opt["physical"]:
+                notes += f"    /    {cage['splices']} empalmes de {opt['lap']} mm en {starts} mm"
+            else:
+                notes += f"    /    Traslape declarado {opt['lap']} mm desde {starts} mm · {opt['lap_percent']} % por grupo"
     page.line(10, 180, 410, 180, LIGHT)
     page.text(15, 191, "POR ANFITRIÓN    /    LONGITUDES AL EJE", 10, TEAL, True)
-    for i, (group, d, n, unit, total, kg) in enumerate(schedule(cage)):
+    rows = list(schedule(cage))
+    dy = min(10, 43 / max(1, len(rows) - 1))
+    for i, (group, d, n, unit, total, kg) in enumerate(rows):
         for j, (x, label) in enumerate(
             zip(
                 [15, 68, 98, 151, 190],
                 [group, f"{n} Ø{d}", f"{unit:.3f} m / ud", f"{total:.2f} m", f"{kg:.2f} kg"],
             )
         ):
-            page.text(x, 203 + 10 * i, label, 10, INK, not j)
+            page.text(x, 201 + dy * i, label, 9, INK, not j, 50 if not j else None)
     page.text(232, 191, "MARCAS   /   " + str(len(ids)), 10, TEAL, True)
     for i in range(0, len(ids), 15):
         page.text(232, 203 + i // 15 * 8, "   ".join(ids[i : i + 15]), 9, INK, True, 172)
@@ -358,7 +392,7 @@ def detail(page, cage, ids):
     page.text(
         15,
         261,
-        "Longitudes de ejes modelados sin traslapes ni desperdicio. Consultar verificación de armado. Sin validez para corte o fabricación.",
+        "Se incluyen solo traslapes modelados, sin desperdicio. Consultar verificación de armado. Sin validez para corte o fabricación.",
         10,
         MUTED,
     )

@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 import math
 from uuid import uuid4
 
-from .ifc_builder import describe, _simple, surface_groups, light_properties
+from .ifc_builder import describe, _simple, visual_groups, light_properties
+from . import ifc_texture
 
 _ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
 
@@ -72,6 +73,8 @@ class Step:
 
 def export(scene):
     items = describe(scene["objects"])
+    ifc_texture.prepare(items)
+    images = {}
     step = Step()
     length = step.add("IfcSIUnit", "*", ".LENGTHUNIT.", "$", ".METRE.")
     area = step.add("IfcSIUnit", "*", ".AREAUNIT.", "$", ".SQUARE_METRE.")
@@ -113,23 +116,38 @@ def export(scene):
             local = (aggregate(real(value - shift) for value, shift in zip(vertex, offset)) for vertex in vertices)
             points = step.add("IfcCartesianPointList3D", aggregate(local))
             parts = []
-            groups = surface_groups(item)
-            for (material, rgba), group in groups.items():
-                faces = [
-                    step.add("IfcIndexedPolygonalFace", aggregate(str(index + 1) for index in face))
-                    for face in group
-                ]
-                closed = item["closed"] and len(groups) == 1
-                mesh = step.add("IfcPolygonalFaceSet", points, ".T." if closed else ".F.", aggregate(faces), "$")
+            groups = visual_groups(item)
+            for material, rgba, image, group, coords in groups:
+                closed = ".T." if item["closed"] and len(groups) == 1 else ".F."
+                if image:
+                    if image not in images:
+                        wrap = ".T." if image.repeat else ".F."
+                        images[image] = step.add("IfcImageTexture", wrap, wrap, "'DIFFUSE'", "$", "$",
+                                                 "'" + image.uri() + "'")
+                    triangles = aggregate(aggregate(str(i + 1) for i in face) for face in group)
+                    mesh = step.add("IfcTriangulatedFaceSet", points, "$", closed, triangles, "$")
+                    uv, indices = ifc_texture.uv_index(coords)
+                    mapping = step.add("IfcTextureVertexList", aggregate(aggregate(map(real, pair)) for pair in uv))
+                    step.add("IfcIndexedTriangleTextureMap", aggregate([images[image]]), mesh, mapping,
+                             aggregate(aggregate(map(str, face)) for face in indices))
+                else:
+                    faces = [
+                        step.add("IfcIndexedPolygonalFace", aggregate(str(index + 1) for index in face))
+                        for face in group
+                    ]
+                    mesh = step.add("IfcPolygonalFaceSet", points, closed, aggregate(faces), "$")
                 parts.append(mesh)
                 if rgba:
                     title = label(material) if material else "$"
-                    key = (material, rgba)
+                    key = (material, rgba, image)
                     if key not in styles:
                         rgb = step.add("IfcColourRgb", "$", *map(real, rgba[:3]))
                         shading = step.add("IfcSurfaceStyleRendering", rgb, real(1. - rgba[3]), rgb,
                                            "$", "$", "$", "$", "$", ".NOTDEFINED.")
-                        styles[key] = step.add("IfcSurfaceStyle", title, ".BOTH.", aggregate([shading]))
+                        layers = [shading]
+                        if image:
+                            layers.append(step.add("IfcSurfaceStyleWithTextures", aggregate([images[image]])))
+                        styles[key] = step.add("IfcSurfaceStyle", title, ".BOTH.", aggregate(layers))
                     step.add("IfcStyledItem", mesh, aggregate([styles[key]]), title)
             shape = step.add("IfcShapeRepresentation", body, "'Body'", "'Tessellation'", aggregate(parts))
             product = step.add("IfcProductDefinitionShape", "$", "$", aggregate([shape]))

@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import bpy
 import mathutils
 
-from . import appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
+from . import ifc_texture, appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
 from .link import LinkError
 
 
@@ -42,7 +42,7 @@ def _document() -> str:
     return os.path.basename(bpy.data.filepath) or "Sin guardar.blend"
 
 
-def collect(context=None, *, skip_represented=False, changes=None, ifc_only=False) -> Dict[str, Any]:
+def collect(context=None, *, skip_represented=False, changes=None, ifc_only=False, textures=False) -> Dict[str, Any]:
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
@@ -51,6 +51,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
     tool, _ = _bonsai_file()
     objects: List[Dict[str, Any]] = []
     surfaces = {}
+    images = {}
     for obj in scene.objects:
         if obj.type != "MESH" or not obj.visible_get():
             continue
@@ -82,7 +83,9 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             mesh.calc_loop_triangles()
             faces = [tuple(triangle.vertices) for triangle in mesh.loop_triangles]
             indices, slots = appearance.faces_by_material(evaluated, mesh, surfaces)
-            if mw.to_3x3().determinant() < 0:
+            mirrored = mw.to_3x3().determinant() < 0
+            uvs = ifc_texture.collect_uvs(evaluated, mesh, indices, mirrored, images) if textures else {}
+            if mirrored:
                 faces = [tuple(reversed(face)) for face in faces]
         finally:
             evaluated.to_mesh_clear()
@@ -97,6 +100,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
                 "vertices": vertices,
                 "faces": faces,
                 "face_materials": indices,
+                "uvs": uvs,
                 "surfaces": slots,
                 "storey": storey,
                 "material": material,
@@ -160,14 +164,14 @@ def ifc_bytes() -> bytes:
         for e in bonsai.by_type("IfcElement")
     ):
         changes = {}
-        extra = collect(skip_represented=True, changes=changes)["objects"]
+        extra = collect(skip_represented=True, changes=changes, textures=True)["objects"]
         if extra or changes:
             try:
                 bonsai = ifc_builder.merge_bonsai(bonsai, extra, changes)
             except RuntimeError as exc:
                 raise LinkError("IFC_INVALID_GEOMETRY") from exc
         return bonsai.to_string().encode("utf-8")
-    data = collect()
+    data = collect(textures=True)
     if not data["objects"]:
         raise LinkError("NO_ELEMENTS")
     try:

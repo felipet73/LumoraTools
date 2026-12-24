@@ -161,6 +161,28 @@ class BuildIfcTest(unittest.TestCase):
         changed = ib.merge_bonsai(red, [], {guid: {"surface": ("Otro", (0., 0., 1., 1.))}})
         self.assertEqual([s.Name for s in changed.by_type("IfcStyledItem")], ["Terracota"])
 
+    def test_texture_is_self_contained_and_reuses_one_image_in_both_writers(self):
+        import ifcopenshell.validate
+        from ifc_test_addon.ifc_texture import Texture
+        tex = Texture(2, 1, bytes([255, 0, 0, 0, 0, 255]), True)
+        wall = dict(scene()["objects"][0], vertices=[(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)],
+                    faces=[(0, 1, 2)], face_materials=[0], surfaces={0: ("Mosaico", (.5, .5, .5, 1.))},
+                    uvs={0: (tex, ((0., 0.), (1., 0.), (0., 1.)))})
+        data = dict(scene(), objects=[wall, dict(wall, name="Muro B")])
+        for raw in (ib.build_ifc(data).to_string(), step.export(data).decode("ascii")):
+            f = ifcopenshell.file.from_string(raw)
+            log = ifcopenshell.validate.json_logger()
+            ifcopenshell.validate.validate(f, log)
+            self.assertFalse(log.statements, str(log.statements)[:300])
+            self.assertEqual(len(f.by_type("IfcWall")), 2)
+            self.assertEqual([t.URLReference for t in f.by_type("IfcImageTexture")], [tex.uri()])
+            maps = f.by_type("IfcIndexedTriangleTextureMap")
+            self.assertEqual(len(maps), 4)
+            for mapping in maps:
+                self.assertEqual(len(mapping.TexCoordIndex), len(mapping.MappedTo.CoordIndex))
+                self.assertTrue(mapping.MappedTo.StyledByItem)
+            self.assertEqual(len(wall["vertices"]), 3)
+
     def test_material_groups_and_light_sources_in_both_writers(self):
         import ifcopenshell.geom
         import ifcopenshell.validate

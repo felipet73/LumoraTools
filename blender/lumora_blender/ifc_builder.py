@@ -33,6 +33,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcMember", ("perfil", "correa", "member")),
 ]
 IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy"}
+IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcValve"})
 
 
 def classify(name: str, explicit: Optional[str] = None) -> str:
@@ -276,6 +277,10 @@ def merge_bonsai(source, objects, changes=None):
 
 def append_meshes(f, items, body, storeys):
     import numpy as np
+    from . import ifc_texture
+    if f.schema != "IFC2X3":
+        ifc_texture.prepare(items)
+    images = {}
     api = _api().api
     materials: Dict[str, Any] = {}
     styles = {}
@@ -290,9 +295,9 @@ def append_meshes(f, items, body, storeys):
         matrix = np.eye(4)
         matrix[0][3], matrix[1][3], matrix[2][3] = origin
         api.geometry.edit_object_placement(f, product=element, matrix=matrix)
-        groups = surface_groups(o)
+        groups = visual_groups(o)
         vertices, faces = [], []
-        for group in groups.values():
+        for _, _, _, group, _ in groups:
             # Compact the vertices of each material instead of duplicating a
             # complete high-poly mesh for every slot.
             mapping = {}
@@ -300,17 +305,30 @@ def append_meshes(f, items, body, storeys):
             vertices.append([local[i] for i in mapping])
         # IfcOpenShell converts the vertices of one call to a rectangular
         # numpy array. Material groups may have different vertex counts.
-        reps = [api.geometry.add_mesh_representation(f, context=body, vertices=[v], faces=[g])
-                for v, g in zip(vertices, faces)]
+        reps = []
+        for v, g, (_, _, image, _, coords) in zip(vertices, faces, groups):
+            if not image:
+                reps.append(api.geometry.add_mesh_representation(f, context=body, vertices=[v], faces=[g]))
+                continue
+            import ifcopenshell.util.unit
+            unit = ifcopenshell.util.unit.calculate_unit_scale(f)
+            points = f.createIfcCartesianPointList3D([[float(x / unit) for x in point] for point in v])
+            part = f.createIfcTriangulatedFaceSet(points, None, bool(o["closed"] and len(groups) == 1),
+                                                  [[i + 1 for i in face] for face in g], None)
+            reps.append(f.createIfcShapeRepresentation(body, "Body", "Tessellation", [part]))
+            if image not in images:
+                images[image] = f.createIfcImageTexture(image.repeat, image.repeat, "DIFFUSE", None, None, image.uri())
+            uv, indices = ifc_texture.uv_index(coords)
+            f.createIfcIndexedTriangleTextureMap([images[image]], part, f.createIfcTextureVertexList(uv), indices)
         rep = reps[0]
         if len(reps) > 1:
             rep.Items = [part for group in reps for part in group.Items]
             for group in reps[1:]:
                 f.remove(group)
         api.geometry.assign_representation(f, product=element, representation=rep)
-        for part, (name, color) in zip(rep.Items, groups):
+        for part, (name, color, image, _, _) in zip(rep.Items, groups):
             if color:
-                _style(f, styles, part, name, color)
+                _style(f, styles, part, name, color, images.get(image))
 
         if o.get("material"):
             mat = materials.get(o["material"])
@@ -341,6 +359,12 @@ def append_meshes(f, items, body, storeys):
     return f
 
 
+def visual_groups(item):
+    if "texture_groups" in item:
+        return item["texture_groups"]
+    return [(name, color, None, faces, []) for (name, color), faces in surface_groups(item).items()]
+
+
 def surface_groups(item):
     """One representation item per material, still a single selectable BIM element."""
     groups = {}
@@ -355,14 +379,17 @@ def surface_groups(item):
     return groups
 
 
-def _style(f, styles, part, name, rgba):
-    key = (name, rgba)
+def _style(f, styles, part, name, rgba, image=None):
+    key = (name, rgba, image)
     if key not in styles:
         r, g, b, alpha = rgba
         color = f.createIfcColourRgb(None, float(r), float(g), float(b))
         rendering = f.create_entity("IfcSurfaceStyleRendering", SurfaceColour=color,
                                     Transparency=1. - alpha, DiffuseColour=color, ReflectanceMethod="NOTDEFINED")
-        style = f.createIfcSurfaceStyle(name, "BOTH", [rendering])
+        layers = [rendering]
+        if image:
+            layers.append(f.createIfcSurfaceStyleWithTextures([image]))
+        style = f.createIfcSurfaceStyle(name, "BOTH", layers)
         if f.schema == "IFC2X3":
             style = f.createIfcPresentationStyleAssignment([style])
         styles[key] = style

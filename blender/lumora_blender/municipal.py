@@ -738,6 +738,10 @@ def review_pdf(model, report, meta):
             + "    /    Medidas en mm, salvo indicación expresa. El índice remite al anfitrión físico.",
             "A",
         )
+    if "fem" in report:
+        from .wall_report import appendix
+
+        appendix(pages, meta, keys, report["fem"], table)
     return pdf(pages)
 
 
@@ -750,6 +754,15 @@ def package(model, cages, template, route, project, author="", notes=None):
     warnings = []
     review = steel_checks.audit(model, cages)
     stats = review["summary"]
+    if "fem" in model:
+        fm = model["fem"]["summary"]
+        warnings.append(
+            f"MEF · {fm['outside']} fuera de límite y {fm['pending']} pendientes. Planos y acero de referencia bruta. Revisar vanos y conexiones."
+        )
+    elif any(p.get("openings") for p in model["parts"]):
+        warnings.append(
+            "Hay muros con vanos físicos pendientes de análisis MEF. Barras y planos de referencia bruta."
+        )
     if stats["missing"]:
         warnings.append(f"Falta modelar el armado de {stats['missing']} anfitriones. Consultar inventario.")
     warnings.append(
@@ -785,6 +798,8 @@ def package(model, cages, template, route, project, author="", notes=None):
         "memoria.html": exchange.export(model, "html"),
         "perfil-municipal.json": exchange.encode(template),
     }
+    if "fem" in model:
+        files["muros-mef.json"] = exchange.encode(model["fem"])
     if cages:
         files["acero.csv"] = exchange._csv(
             [["marca", "tipo", "diametro_mm", "cantidad", "largo_m", "total_m", "kg"]]

@@ -664,6 +664,8 @@ def audit(model, cages):
         biaxial=biaxial,
         stability=stability,
     )
+    if "fem" in model:
+        report["fem"] = model["fem"]
     if walls:
         report["walls"] = walls
         summary.update(wall_summary)

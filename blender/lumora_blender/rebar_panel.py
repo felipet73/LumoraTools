@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
 
-from . import bim, frame_panel, steel_checks, resize_panel, wall_panel
+from . import bim, frame_panel, steel_checks, resize_panel, wall_panel, fem_panel
 from . import reinforcement as steel
 from .steel_detail import count
 
@@ -74,6 +74,25 @@ class SteelOptions(bpy.types.PropertyGroup):
             name=label, default=bool(steel.DEFAULTS[key]) or key == "hooked"
         )
     del key, label, low, high
+    expand_fem: bpy.props.BoolProperty()
+    fem_step: bpy.props.FloatProperty(name="Paso máximo (m)", default=0.35, min=0.05, max=2, precision=3)
+    fem_refine: bpy.props.BoolProperty(name="Comparar con paso mitad")
+    fem_options: bpy.props.BoolProperty(name="Rigidez y cimentación")
+    fem_whatif: bpy.props.BoolProperty(name="Ensayar aberturas")
+    fem_modulus: bpy.props.FloatProperty(name="E efectivo / Ec", default=1, min=0.05, max=1)
+    fem_coupling: bpy.props.FloatProperty(name="E dintel / E efectivo", default=1, min=0.05, max=1)
+    fem_joint: bpy.props.FloatProperty(name="Unión por planta (kN/m)", min=0, max=1e9)
+    fem_soil: bpy.props.FloatProperty(name="Balasto vertical (kN/m³)", min=0, max=1e9)
+    fem_offset: bpy.props.FloatProperty(name="Distancia a jamba", default=0.6, min=0.02)
+    fem_width: bpy.props.FloatProperty(name="Ancho libre", default=0.8, min=0.02)
+    fem_sill: bpy.props.FloatProperty(name="Altura del antepecho desde base", min=0)
+    fem_height: bpy.props.FloatProperty(name="Altura libre", default=2.1, min=0.02)
+    fem_index: IntProperty(name="Muro", min=1, max=800, default=1)
+    fem_overlay: bpy.props.BoolProperty(name="Superponer malla", options={"SKIP_SAVE"})
+    fem_field: bpy.props.EnumProperty(
+        name="Envolvente",
+        items=[("shear", "Cortante absoluto", ""), ("compression", "Compresión vertical", "")],
+    )
     expand_walls: bpy.props.BoolProperty()
     wall_selected: bpy.props.BoolProperty(name="Solo muros seleccionados")
     wall_index: IntProperty(name="Muro", min=1, max=800, default=1)
@@ -477,9 +496,12 @@ def draw(ui, ctx):
 
     ui.operator("lumora.steel_review", icon="VIEWZOOM")
     wall_panel.draw(ui, ctx)
+    fem_panel.draw(ui, ctx)
     resize_panel.draw(ui, ctx)
     obj = host(ctx.active_object)
     if obj and obj.lumora_frame.shear_wall and bim.current(obj)[0] == "IfcWall":
+        if KEY in obj:
+            ui.operator("lumora.steel", text="Retirar armado del muro", icon="TRASH").action = "REMOVE"
         _line(
             ui,
             "Usa Muros de corte para dimensionar el alma, los bordes y la zapata.",
@@ -645,6 +667,7 @@ CLASSES = (
     LUMORA_OT_steel_review,
     resize_panel.LUMORA_OT_steel_resize,
     wall_panel.LUMORA_OT_wall_design,
+    fem_panel.LUMORA_OT_wall_fem,
 )
 
 

@@ -35,6 +35,12 @@ def installed(choice):
     return "NOT_FOUND"
 
 
+def detail_revision(model, cages):
+    if "fem" in model:
+        return identity("steel", frame_exchange.encode(cages), frame_exchange.encode(model["fem"]))
+    return identity("steel", frame_exchange.encode(cages))
+
+
 def inspect(message):
     choice = product(message)
     info = dict(product=choice, api=installed(choice), frame=None)
@@ -48,11 +54,11 @@ def inspect(message):
         bars=len(model["bars"]),
         warnings=len(model["warnings"]),
     )
+    if "fem" in model:
+        info["frame"]["wallFEM"] = model["fem"]["summary"]
     try:
         cages = rebar_panel.collect(bpy.context.scene, model)
-        info["frame"].update(
-            detailRevision=identity("steel", frame_exchange.encode(cages)), hosts=len(cages)
-        )
+        info["frame"].update(detailRevision=detail_revision(model, cages), hosts=len(cages))
         report = steel_checks.audit(model, cages)
         info["frame"]["steelReview"] = report["summary"]
         if "resize" in report:
@@ -94,7 +100,7 @@ def package(message):
             raise LinkError("CSI_STEEL") from exc
         if (mode in ("municipal", "steel") or "detailRevision" in message) and message.get(
             "detailRevision"
-        ) != identity("steel", frame_exchange.encode(cages)):
+        ) != detail_revision(model, cages):
             raise LinkError("CSI_STALE")
     if mode == "steel":
         report = steel_checks.audit(model, cages)

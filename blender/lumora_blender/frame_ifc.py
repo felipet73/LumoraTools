@@ -14,8 +14,23 @@ def snapshot(m, cages=None):
         vertices = [world(m, [x, y, v]) for v in (z, h) for x, y in ((a, b), (c, b), (c, d), (a, d))]
         members = [q for q in m["bars"] if q["name"] == name]
         props = {"Estado": "Preliminar", "FcMPa": p.get("fc", 28.0), "Barras": len(members)}
+        item_faces = faces
         if p["kind"] == "IfcWall":
             props["ModeloAnalitico"] = "Muro equivalente centrado · Timoshenko"
+            if p.get("openings"):
+                from .cad_openings import cut_segment
+
+                dx, dy, dz = p["size"]
+                mesh, item_faces = cut_segment(max(dx, dy), min(dx, dy), dz, p["openings"])
+                vertices = [
+                    world(
+                        m, (a + x, (b + d) / 2 + y, z + v) if dx >= dy else ((a + c) / 2 - y, b + x, z + v)
+                    )
+                    for x, y, v in mesh
+                ]
+                props.update(
+                    ModeloAnalitico="Referencia bruta · revisar MEF", VanosPasantes=len(p["openings"])
+                )
         if p.get("sourceId"):
             props["SourceGlobalId"] = p["sourceId"]
         if members:
@@ -38,7 +53,7 @@ def snapshot(m, cages=None):
                 storey=level,
                 material="Hormigón",
                 vertices=vertices,
-                faces=faces,
+                faces=item_faces,
                 properties=props,
             )
         )

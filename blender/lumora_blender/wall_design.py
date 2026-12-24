@@ -16,7 +16,13 @@ def audit(model, design, cages):
         r = steel_checks.Review(name)
         data = dict(host=name)
         try:
-            if not c:
+            if p.get("openings"):
+                r.pending(
+                    "Vanos físicos",
+                    "ACI 18.10",
+                    "Verificar jambas, bordes y dinteles por separado. Se excluye el armado macizo.",
+                )
+            elif not c:
                 r.pending(
                     "Sin armado",
                     "Muro equivalente",
@@ -126,6 +132,10 @@ def design(model, cages, soil, selection=None, *, limit=450):
         for p in model["parts"]
         if p["kind"] == WALL and (selection is None or p["name"] in selection)
     }
+    if any(p.get("openings") for p in hosts.values()):
+        raise ValueError(
+            "Dimensionamiento macizo incompatible con aberturas. Usa Elementos finitos o selecciona solo muros macizos."
+        )
     if not hosts:
         raise ValueError("Elige un muro de corte del pórtico calculado")
     names = {p["name"] for p in model["parts"]}

@@ -94,6 +94,12 @@ def stations(length, spec):
 
 def layout(part, options):
     if part["kind"] == "IfcWall":
+        if part.get("openings"):
+            raise ValueError(
+                "Retira el armado macizo de "
+                + part["name"]
+                + " y revisa jambas y dinteles en Elementos finitos"
+            )
         return wall_steel.layout(part, options)
     kind = role(part)
     opt = {**DEFAULTS, **options}

@@ -67,8 +67,8 @@ class FrameOptions(bpy.types.PropertyGroup):
 class FramePart(bpy.types.PropertyGroup):
     shear_wall: BoolProperty(
         update=changed,
-        name="Muro de corte equivalente",
-        description="Prisma macizo sin aberturas. Se conecta por el centro y usa la inercia relativa de columnas",
+        name="Muro de corte",
+        description="El pórtico usa la referencia bruta. En Acero → Elementos finitos se consideran vanos pasantes",
     )
     wx: FloatProperty(update=changed, name="W X en cabeza · kN")
     wy: FloatProperty(update=changed, name="W Y en cabeza · kN")
@@ -86,7 +86,7 @@ class FramePart(bpy.types.PropertyGroup):
     )
 
 
-def _points(obj, graph, scale):
+def _points(obj, graph, scale, *, wall=False):
     from .structural_panel import _rectangular
 
     evaluated = obj.evaluated_get(graph)
@@ -98,7 +98,10 @@ def _points(obj, graph, scale):
     if np.max(abs(axes.T @ axes - np.eye(3))) > 1e-5:
         raise ValueError("Transformación con sesgo")
     mesh = evaluated.data
-    _rectangular(mesh, scale * sizes)
+    if not wall:
+        _rectangular(mesh, scale * sizes)
+    elif len(mesh.vertices) < 8:
+        raise ValueError("Muro incompleto")
     raw = np.empty(3 * len(mesh.vertices), dtype=np.float32)
     mesh.vertices.foreach_get("co", raw)
     return (raw.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]) * scale
@@ -123,6 +126,7 @@ def inputs(ctx):
     opts = scene.lumora_frame
     graph = ctx.evaluated_depsgraph_get()
     points = []
+    triangles = {}
     parts = []
     ignored = []
     for obj in sorted(scene.objects, key=lambda o: o.name):
@@ -142,7 +146,12 @@ def inputs(ctx):
         if len(parts) >= 800:
             raise ValueError("Límite de 800 piezas")
         try:
-            xyz = _points(obj, graph, scene.unit_settings.scale_length)
+            xyz = _points(obj, graph, scene.unit_settings.scale_length, wall=kind == geo.WALL)
+            if kind == geo.WALL:
+                mesh = obj.evaluated_get(graph).data
+                tri = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int32)
+                mesh.loop_triangles.foreach_get("vertices", tri)
+                triangles[obj.name] = tri.reshape(-1, 3)
         except ValueError as exc:
             raise ValueError(obj.name + " · " + str(exc)) from exc
         points.append(xyz)
@@ -178,6 +187,15 @@ def inputs(ctx):
         corners = np.minimum(abs(xyz - lo), abs(xyz - hi)).max(axis=1) < 1e-4
         if len(np.unique(xyz[corners] > (lo + hi) / 2, axis=0)) != 8:
             raise ValueError(p["name"] + " · se requiere una retícula ortogonal común")
+        if p["name"] in triangles:
+            from .wall_openings import detect
+
+            try:
+                holes = detect(xyz, triangles[p["name"]])
+            except ValueError as exc:
+                raise ValueError(p["name"] + " · " + str(exc)) from exc
+            if holes:
+                p["openings"] = holes
         p.update(lo=lo.round(5).tolist(), hi=hi.round(5).tolist())
     ids = [p["sourceId"] for p in parts if p.get("sourceId")]
     if len(ids) != len(set(ids)):
@@ -370,7 +388,10 @@ def draw_overlay():
     opts = ctx.scene.lumora_frame
     from . import resize_panel
 
+    from . import fem_panel
+
     resize_panel.draw_overlay(ctx)
+    fem_panel.draw_overlay(ctx)
     if not opts.overlay or ctx.mode != "OBJECT":
         return
     if not CACHE.get("valid") or CACHE.get("raw") != ctx.scene.get(KEY):
@@ -431,7 +452,7 @@ def draw(ui, ctx):
                 if obj.lumora_frame.shear_wall:
                     _line(
                         box,
-                        "Barra centrada sin aberturas. Usa la inercia relativa de columnas. Revisa el sistema sísmico y la cimentación.",
+                        "Barras de referencia en sección bruta. Para incluir aberturas rectangulares calcula también en Acero → Elementos finitos.",
                     )
             if kind in (*geo.VERTICAL, geo.FOOTING):
                 box.prop(obj.lumora_frame, "support")

@@ -341,6 +341,10 @@ def generate(parts, tol=0.01, assume=False):
         raise ValueError("Nombres de pieza repetidos")
     parts = [dict(p) for p in sorted(parts, key=lambda p: p["name"])]
     warnings = []
+    if any(p.get("openings") for p in parts):
+        warnings.append(
+            "Vanos físicos · barras, masas, planos y armado de referencia bruta. Analiza el muro neto en Acero → Elementos finitos."
+        )
     for p in parts:
         if p["kind"] not in (BEAM, *VERTICAL, SLAB, FOOTING):
             raise ValueError("Clase incompatible · " + p["name"])

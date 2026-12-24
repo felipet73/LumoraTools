@@ -119,6 +119,8 @@ def export(model, mode, cages=None):
         raise ValueError("Formato desconocido")
     out = BytesIO()
     with ZipFile(out, "w", ZIP_DEFLATED) as z:
+        if "fem" in model:
+            z.writestr("muros-mef.json", encode(model["fem"]))
         z.writestr("frame.json", encode(exchange_data(model)))
         z.writestr("analisis.json", export(model, "json"))
         z.writestr("portico.ifc", export(model, "ifc",cages))

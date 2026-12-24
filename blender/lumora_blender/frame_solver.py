@@ -306,7 +306,7 @@ def _envelopes(bar, cases):
     return result
 
 
-def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False):
+def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, panels=None):
     """Populate the reviewed topology with signed, fully superposable basic responses."""
     nodes = model["nodes"]
     bars = model["bars"]
@@ -321,6 +321,18 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False):
         dof = np.r_[i * 6 : i * 6 + 6, j * 6 : j * 6 + 6]
         k, t = stiffness(bar, column_factor if bar["axis"] == 2 else beam_factor)
         fe, weight = equivalent(bar, model["slabs"])
+        if panels and bar["name"] in panels:
+            # The condensed membrane owns in-plane bending, axial stiffness
+            # and body loads. Keep only the weak axis and torsion of the line.
+            panel = panels[bar["name"]]
+            remove = [0, 2 - panel.axis, 4 + panel.axis]
+            remove += [v + 6 for v in remove]
+            k[remove, :] = 0
+            k[:, remove] = 0
+            k *= panel.volume / panel.part["volume"]
+            fe.fill(0)
+            weight.fill(0)
+            bar["intervals"] = [[0.0, bar["length"], [[0.0] * 5, [0.0] * 5]]]
         weights[[i, j]] += weight
         if bar["axis"] == 2 and bar["top"]:
             F[6 * j + 2, 0] -= bar["extra"]
@@ -334,6 +346,9 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False):
         top = next(b["j"] for b in bars if b["name"] == p["name"] and b["top"])
         for k, key in enumerate(("wx", "wy")):
             F[6 * top + k, 7 + k] += checked(p.get(key, 0.0), "viento nodal", -1e6, 1e6)
+    if panels:
+        for panel in panels.values():
+            panel.assemble(K, F, weights)
     floors, reference = _lateral(nodes, weights, site, F)
     if not np.any(F[:, 7:]):
         model["warnings"].append("Sin fuerzas nodales de viento")

@@ -42,7 +42,7 @@ def _document() -> str:
     return os.path.basename(bpy.data.filepath) or "Sin guardar.blend"
 
 
-def collect(context=None, *, skip_represented=False, changes=None) -> Dict[str, Any]:
+def collect(context=None, *, skip_represented=False, changes=None, ifc_only=False) -> Dict[str, Any]:
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
@@ -65,6 +65,8 @@ def collect(context=None, *, skip_represented=False, changes=None) -> Dict[str, 
                 override["elevation"] = min((obj.matrix_world @ mathutils.Vector(v)).z
                                             for v in obj.bound_box) * scale
                 changes[entity.GlobalId] = override
+            continue
+        if ifc_only:
             continue
         evaluated = obj.evaluated_get(depsgraph)
         mesh = evaluated.to_mesh()

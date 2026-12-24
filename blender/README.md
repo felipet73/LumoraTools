@@ -19,6 +19,16 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 - **Crear IFC** guarda un IFC en disco sin pasar por Lumora.
 - En el panel, abre **Familias**, busca un elemento de la biblioteca de Interiorismo y pulsa **Insertar en el cursor 3D**. Los elementos se añaden a la colección **Familias Lumora**.
 
+## Editar un IFC de Autodesk Docs con Lumora 0.48.0
+
+1. Activa Bonsai en Blender. Si tienes un IFC abierto, guárdalo y abre otro archivo de Blender antes de importar el siguiente. En modo Objeto, pulsa **N › Lumora › Abrir IFC de Autodesk Docs**.
+2. Elige la conexión, cuenta, proyecto, carpeta y archivo IFC. Selecciona una versión y pulsa **Abrir en Blender**. Se descarga el IFC original de hasta 200 MB. Para modelos grandes, termina la carga en el panel de Bonsai.
+3. Edita con las herramientas de Bonsai. Confirma las ediciones pendientes y vuelve al modo Objeto. Solo se devuelven los elementos del proyecto IFC, incluidos los nuevos que hayas asignado en Bonsai. Las mallas sueltas de la escena se excluyen.
+4. En **Autodesk Docs › Modelo vinculado**, pulsa **Comprobar versión actual** y revisa el destino. Si partiste de otra versión, confirma que deseas publicar tu copia como versión siguiente. Esto conserva el historial y no fusiona automáticamente las ediciones de otras personas.
+5. Pulsa **Publicar nueva versión**. Se guarda una copia del IFC en LumoraCloud y se publica en el archivo de origen. Si el archivo cambió después de comprobarlo, vuelve a revisar la versión antes de reintentar.
+
+Cada apertura crea una carpeta local distinta en `Lumora/Blender/Modelos/Docs` con `modelo.ifc` y su referencia `modelo.json`, sin credenciales. El vínculo se recupera al abrir esa copia con Bonsai y actualizar el panel. Guarda el proyecto en Bonsai antes de cerrar Blender. Publicar no guarda el archivo .blend. Si mueves el IFC o usas Guardar como, usa la publicación manual para escoger el destino.
+
 ## Publicar en Autodesk Docs desde la versión 0.47.0
 
 1. Si usas tu propia conexión, entra en **LumoraNet › Configuración › BIM y planos** y pulsa **Autorizar publicación en Docs**. La conexión para lectura permite explorar el proyecto. La publicación también requiere permisos de Autodesk sobre la carpeta.

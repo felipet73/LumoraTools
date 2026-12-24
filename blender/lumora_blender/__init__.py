@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 47, 0),
+    "version": (0, 48, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -48,7 +48,7 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            {**bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
+            {**bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
             dispatch=lambda fn: bim_blend.finish(_queue.submit(fn, timeout=3600)),
@@ -161,6 +161,7 @@ class LUMORA_OT_open(bpy.types.Operator):
     bl_label = "Abrir Lumora"
     bl_description = "Abre LumoraNet vinculado con esta sesión de Blender"
     scenes: BoolProperty(default=False, options={"SKIP_SAVE"})
+    docs_open: BoolProperty(default=False, options={"SKIP_SAVE"})
     docs: BoolProperty(default=False, options={"SKIP_SAVE"})
     autodesk: BoolProperty(default=False, options={"SKIP_SAVE"})
     external: BoolProperty(default=False, options={"SKIP_SAVE"})
@@ -169,7 +170,9 @@ class LUMORA_OT_open(bpy.types.Operator):
         try:
             server = start_link()
             url = server.panel_url()
-            if self.docs:
+            if self.docs_open:
+                url = url.replace("#", "?view=docs-open#", 1)
+            elif self.docs:
                 url = url.replace("#", "?view=docs#", 1)
             elif self.autodesk:
                 url = url.replace("#", "?view=autodesk#", 1)
@@ -331,6 +334,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk · SVF2", icon="EXPORT").autodesk = True
+        col.operator(LUMORA_OT_open.bl_idname, text="Abrir IFC de Autodesk Docs", icon="IMPORT").docs_open = True
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk Docs", icon="FILE_FOLDER").docs = True
         col.operator(LUMORA_OT_copy_code.bl_idname, text="Copiar código · AutoCAD", icon="COPYDOWN")
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")

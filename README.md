@@ -151,3 +151,7 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 4. Para colaborar puedes exportar **IFC4 físico y analítico** o el ZIP para ETABS, SAP2000 y OpenSees. **Comparar resultados externos** contrasta reacciones y desplazamientos de la misma revisión.
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros resistentes quedan fuera del cálculo. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
+
+### Blender 0.61 · Armado y expediente municipal
+
+[Guía de acero, láminas y memorias](docs/expediente-estructural.md). Desde Estructuras se modelan armaduras por anfitrión y se generan expedientes preliminares en PDF o PDF con IFC4. Los perfiles JSON comparten requisitos con LumoraNet.

@@ -14,7 +14,7 @@ from bpy.props import (
 )
 from bpy_extras.io_utils import ExportHelper
 
-from . import bim, frame_panel
+from . import bim, frame_panel, municipal_panel, rebar_panel
 from . import structural_concrete as rc
 from . import structural_loads as nec
 
@@ -730,6 +730,9 @@ class LUMORA_PT_structures(bpy.types.Panel):
         layout.label(text="NEC 2015 · ACI 318S-14")
         _line(layout, "Estudio preliminar. Requiere revisión profesional.", "INFO")
         layout.prop(ctx.scene, "lumora_struct_view", expand=True)
+        if ctx.scene.lumora_struct_view == "STEEL":
+            rebar_panel.draw(layout, ctx)
+            return
         if ctx.scene.lumora_struct_view == "FRAME":
             frame_panel.draw(layout, ctx)
             return
@@ -743,6 +746,7 @@ class LUMORA_PT_structures(bpy.types.Panel):
 
 CLASSES = (
     *frame_panel.CLASSES,
+    *rebar_panel.CLASSES,
     LumoraFloor,
     LumoraSite,
     LumoraMember,
@@ -753,15 +757,23 @@ CLASSES = (
     LUMORA_OT_struct_report,
     LUMORA_OT_struct_html,
     LUMORA_PT_structures,
+    *municipal_panel.CLASSES,
 )
 
 
 def install(enabled):
     frame_panel.install(enabled)
+    rebar_panel.install(enabled)
+    municipal_panel.install(enabled)
     if enabled:
         bpy.types.Scene.lumora_site = PointerProperty(type=LumoraSite)
         bpy.types.Scene.lumora_struct_view = EnumProperty(
-            items=[("ELEMENT", "Pieza", ""), ("BUILDING", "Edificio", ""), ("FRAME", "Pórtico", "")]
+            items=[
+                ("ELEMENT", "Pieza", ""),
+                ("BUILDING", "Edificio", ""),
+                ("FRAME", "Pórtico", ""),
+                ("STEEL", "Acero", ""),
+            ]
         )
         bpy.types.Object.lumora_member = PointerProperty(type=LumoraMember)
     else:

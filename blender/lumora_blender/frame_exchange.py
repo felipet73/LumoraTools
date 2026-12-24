@@ -104,11 +104,11 @@ def _csv(rows):
     return output.getvalue().encode("utf-8-sig")
 
 
-def export(model, mode):
+def export(model, mode, cages=None):
     if mode == "ifc":
         from .frame_ifc import snapshot
 
-        return snapshot(model)
+        return snapshot(model,cages)
     if mode == "html":
         from .frame_report import render
 
@@ -121,7 +121,7 @@ def export(model, mode):
     with ZipFile(out, "w", ZIP_DEFLATED) as z:
         z.writestr("frame.json", encode(exchange_data(model)))
         z.writestr("analisis.json", export(model, "json"))
-        z.writestr("portico.ifc", export(model, "ifc"))
+        z.writestr("portico.ifc", export(model, "ifc",cages))
         z.writestr("memoria.html", export(model, "html"))
         z.writestr(
             "nudos.csv",

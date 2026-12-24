@@ -99,6 +99,18 @@ def _points(obj, graph, scale):
     return (raw.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]) * scale
 
 
+def grid_basis(obj):
+    normals = np.array([tuple(face.normal) for face in obj.data.polygons])
+    transform = np.array(obj.matrix_world)[:3, :3]
+    normals = normals @ np.linalg.inv(transform)
+    dx, dy = normals[np.argmax(np.linalg.norm(normals[:, :2], axis=1)), :2]
+    angle = (math.atan2(dy, dx) + math.pi / 4) % (math.pi / 2) - math.pi / 4
+    if abs(abs(angle) - math.pi / 4) < 1e-6:
+        angle = math.pi / 4
+    c, s = round(math.cos(angle), 8), round(math.sin(angle), 8)
+    return c, s
+
+
 def inputs(ctx):
     from .structural_panel import site_data
 
@@ -150,14 +162,7 @@ def inputs(ctx):
     # Use a horizontal face edge of the first beam to recover the common rotated grid.
     seed = next((i for i, p in enumerate(parts) if p["kind"] == geo.BEAM), 0)
     obj = scene.objects[parts[seed]["name"]].evaluated_get(graph)
-    normals = np.array([tuple(face.normal) for face in obj.data.polygons])
-    transform = np.array(obj.matrix_world)[:3, :3]
-    normals = normals @ np.linalg.inv(transform)
-    dx, dy = normals[np.argmax(np.linalg.norm(normals[:, :2], axis=1)), :2]
-    angle = (math.atan2(dy, dx) + math.pi / 4) % (math.pi / 2) - math.pi / 4
-    if abs(abs(angle) - math.pi / 4) < 1e-6:
-        angle = math.pi / 4
-    c, s = round(math.cos(angle), 8), round(math.sin(angle), 8)
+    c, s = grid_basis(obj)
     for p, xyz in zip(parts, points):
         xyz[:, :2] = xyz[:, :2] @ np.array([[c, -s], [s, c]])
         lo, hi = xyz.min(axis=0), xyz.max(axis=0)
@@ -285,7 +290,10 @@ class LUMORA_OT_frame_export(bpy.types.Operator, ExportHelper):
             from . import frame_exchange
 
             m = solved(ctx)
-            raw = frame_exchange.export(m, self.mode)
+            from . import rebar_panel
+
+            cages = rebar_panel.collect(ctx.scene, m) if self.mode in ("zip", "ifc") else None
+            raw = frame_exchange.export(m, self.mode, cages)
             Path(bpy.path.ensure_ext(self.filepath, self.filename_ext)).write_bytes(raw)
             return {"FINISHED"}
         except (ValueError, OSError) as exc:

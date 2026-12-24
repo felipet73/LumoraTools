@@ -129,3 +129,7 @@ Las tres acciones usan el vínculo local de Blender y requieren product igual a 
 - **csiCompare** requiere revision y json, el texto de resultados del producto indicado. Guarda únicamente la comparación validada en la escena y devuelve summary. El usuario guarda el .blend por separado.
 
 Estas acciones no aceptan rutas, ejecutables ni claves de CSI. Consulta [Pórtico espacial](portico.md).
+
+### Blender 0.61 · Armado y expedientes
+
+Para un pórtico calculado, `csiInspect` devuelve además `frame.detailRevision` y `frame.hosts` o `frame.steelError` cuando debe reajustarse el acero. En `csiPackage` enviar `format=municipal`, `product`, `revision`, `detailRevision`, `delivery` (OPEN_BIM o TRADITIONAL), `project`, `author` y `profile`. La respuesta es un ZIP en el formato habitual. El flujo es local e independiente del licenciamiento CSI. El perfil tiene esquema `lumora-municipio/1`, cuatro campos de texto (municipality, procedure, edition, source) y listas common, openBim y traditional. Se validan formato y revisiones sin leer rutas de archivos recibidas por el vínculo.

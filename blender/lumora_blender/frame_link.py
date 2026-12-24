@@ -6,8 +6,9 @@ import sys
 
 import bpy
 
-from . import frame_exchange, frame_panel
+from . import frame_exchange, frame_panel, municipal, rebar_panel
 from .frame_csi import TARGETS
+from .frame_geometry import identity
 from .link import LinkError
 
 
@@ -47,6 +48,11 @@ def inspect(message):
         bars=len(model["bars"]),
         warnings=len(model["warnings"]),
     )
+    try:
+        cages = rebar_panel.collect(bpy.context.scene, model)
+        info["frame"].update(detailRevision=identity("steel", frame_exchange.encode(cages)), hosts=len(cages))
+    except (ValueError, TypeError, KeyError):
+        info["frame"]["steelError"] = True
     return info
 
 
@@ -65,12 +71,38 @@ def package(message):
     model = current(message)
     mode = message.get("format", "zip")
     formats = {"zip": "application/zip", "ifc": "application/x-step", "html": "text/html"}
-    if not isinstance(mode, str) or mode not in formats:
+    if not isinstance(mode, str) or mode not in (*formats, "municipal"):
         raise LinkError("CSI_PRODUCT")
+    cages = None
+    if mode != "html":
+        try:
+            cages = rebar_panel.collect(bpy.context.scene, model)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise LinkError("CSI_STEEL") from exc
+        if (mode == "municipal" or "detailRevision" in message) and message.get("detailRevision") != identity(
+            "steel", frame_exchange.encode(cages)
+        ):
+            raise LinkError("CSI_STALE")
+    if mode == "municipal":
+        try:
+            # Only use explicit request fields. Do not read project notes, attachments or local paths.
+            raw = municipal.package(
+                model,
+                cages,
+                message.get("profile"),
+                message.get("delivery"),
+                message.get("project"),
+                message.get("author", ""),
+            )
+        except (ValueError, TypeError, KeyError) as exc:
+            raise LinkError("CSI_DOSSIER") from exc
+        mode = "zip"
+    else:
+        raw = frame_exchange.export(model, mode, cages)
     return dict(
         name=f"Lumora-{product(message)}-{message['revision'][:8]}.{mode}",
         mime=formats[mode],
-        base64=base64.b64encode(frame_exchange.export(model, mode)).decode("ascii"),
+        base64=base64.b64encode(raw).decode("ascii"),
     )
 
 

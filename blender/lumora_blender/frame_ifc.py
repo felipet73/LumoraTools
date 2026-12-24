@@ -4,7 +4,7 @@ from .frame_geometry import SLAB, identity, world
 from .ifc_step import aggregate, export, guid, label, real
 
 
-def snapshot(m):
+def snapshot(m, cages=None):
     faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
     objects = []
     for p in m["parts"]:
@@ -40,7 +40,10 @@ def snapshot(m):
                 properties=props,
             )
         )
-    return export(dict(objects=objects, project="Lumora · Pórtico preliminar"), analysis=m)
+    return export(
+        dict(objects=objects, project="Lumora · Pórtico preliminar"),
+        analysis=dict(m, reinforcement=cages or {}),
+    )
 
 
 def write(step, project, ctx, m, products):
@@ -237,3 +240,103 @@ def write(step, project, ctx, m, products):
         {"DiafragmaRigido": m["result"]["rigid"], "Unidades": "N, m", "Metodo": "Lineal de primer orden"},
     )
     add("IfcRelDeclares", guid(), "$", "$", "$", project, aggregate([frame]))
+
+
+def write_bars(step, ctx, m, products):
+    """Aggregate each distinct bar into its physical host, in host coordinates."""
+    from math import dist, pi
+
+    from .reinforcement import paths
+
+    cages = m.get("reinforcement")
+    if not cages:
+        return
+    add = step.add
+    material = add("IfcMaterial", label("Acero de refuerzo"), "$", "$")
+    all_bars = []
+    for item, host, place, offset in products:
+        cage = cages.get(item["name"])
+        if not cage:
+            continue
+        bars = []
+        for i, (role, d, pts) in enumerate(paths(cage, m["basis"]), 1):
+            loop = role == "Estribo"
+            if loop:
+                pts = pts + [pts[0]]
+            if loop:
+                # A closed polyline with sharp corners is not a smooth sweep.
+                # Use one manifold ring so IFC readers can tessellate the stirrup.
+                solid = ring_mesh(step, pts[:4], offset, d / 2000)
+                kind = "Tessellation"
+            else:
+                vertices = [
+                    add("IfcCartesianPoint", aggregate(real(x - shift) for x, shift in zip(p, offset)))
+                    for p in pts
+                ]
+                spine = add("IfcPolyline", aggregate(vertices))
+                solid = add("IfcSweptDiskSolid", spine, real(d / 2000), "$", "$", "$")
+                kind = "AdvancedSweptSolid"
+            rep = add("IfcShapeRepresentation", ctx, "'Body'", label(kind), aggregate([solid]))
+            shape = add("IfcProductDefinitionShape", "$", "$", aggregate([rep]))
+            length = sum(dist(a, b) for a, b in zip(pts, pts[1:]))
+            name = label(f"{role} Ø{d} · {item['name']} · {i}")
+            bars.append(
+                add(
+                    "IfcReinforcingBar",
+                    guid(identity("rebar", item["frameId"], i)),
+                    "$",
+                    name,
+                    label("Eje teórico sin ganchos ni empalmes"),
+                    "$",
+                    step.placement(place),
+                    shape,
+                    label(str(i)),
+                    "$",
+                    real(d / 1000),
+                    real(pi * (d / 2000) ** 2),
+                    real(length),
+                    ".LIGATURE." if loop else ".MAIN.",
+                    "$",
+                )
+            )
+        add("IfcRelAggregates", guid(), "$", "$", "$", host, aggregate(bars))
+        step.pset(
+            host,
+            "Lumora_Armado",
+            {
+                "RecubrimientoMM": cage["options"]["cover"],
+                "Estribos": len(cage["stations"]),
+                "Tipo": cage["kind"],
+                "Barras": len(cage["bars"]),
+                "PasoCentralMM": cage["middle"],
+            },
+        )
+        all_bars.extend(bars)
+    if all_bars:
+        add("IfcRelAssociatesMaterial", guid(), "$", "$", "$", aggregate(all_bars), material)
+
+
+def ring_mesh(step, vertices, origin, radius):
+    import numpy as np
+
+    points = np.array(vertices) - origin
+    x = points[1] - points[0]
+    y = points[3] - points[0]
+    x /= np.linalg.norm(x)
+    y /= np.linalg.norm(y)
+    normal = np.cross(x, y)
+    n = 12
+    angles = np.arange(n)[:, None] * 2 * np.pi / n
+    coords = []
+    faces = []
+    for i, radial in enumerate((-x - y, x - y, x + y, -x + y)):
+        circle = points[i] + radius * (np.cos(angles) * radial + np.sin(angles) * normal)
+        coords.extend(aggregate(map(real, p)) for p in circle)
+        for k in range(n):
+            a = i * n + k + 1
+            b = i * n + (k + 1) % n + 1
+            c = (i + 1) % 4 * n + k + 1
+            d = (i + 1) % 4 * n + (k + 1) % n + 1
+            faces.extend((f"({a},{c},{d})", f"({a},{d},{b})"))
+    pts = step.add("IfcCartesianPointList3D", aggregate(coords))
+    return step.add("IfcTriangulatedFaceSet", pts, "$", ".T.", aggregate(faces), "$")

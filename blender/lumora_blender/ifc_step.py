@@ -222,6 +222,7 @@ def export(scene, analysis=None):
     if analysis:
         from . import frame_ifc
         frame_ifc.write(step, project, model, analysis, products)
+        frame_ifc.write_bars(step, body, analysis, products)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     header = ("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\n"
               f"FILE_NAME({label(scene['project'] + '.ifc')},'{stamp}',(''),(''),'Lumora','Blender','');\n"

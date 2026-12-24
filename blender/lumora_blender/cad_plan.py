@@ -1,11 +1,15 @@
 """Turn reviewed metric CAD evidence into editable meshes. No DWG or script execution."""
+import json
 import math
+from uuid import uuid4
+from collections import defaultdict
 import unicodedata
 
 import bpy
 from mathutils import Vector, Matrix
 
 from .link import LinkError
+from . import cad_openings, cad_mep
 
 ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcValve"}
 RUN = ROUND | {"IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment"}
@@ -43,20 +47,78 @@ def _distance(item, names, scale, fallback):
     return fallback
 
 
+def _reviewed(item):
+    # Rebuild the approved geometry from an allow-list. No caller-supplied cut
+    # rectangles or connections may bypass the spatial checks.
+    out = {key: item[key] for key in ("id", "layer", "category", "kind")}
+    out["id"] = _label(out["id"])
+    out["layer"] = _label(out["layer"])
+    if not out["id"] or out["kind"] not in ("block", "path", "contour") or out["category"] not in RUN | SOLID:
+        raise LinkError("CAD_INVALID")
+    for key in ("attributes", "parameters", "distancesM"):
+        values = item.get(key, {})
+        if not isinstance(values, dict) or len(values) > 512:
+            raise LinkError("CAD_INVALID")
+        out[key] = values
+    points = [_point(p) for p in item["points"]]
+    if not {"block": 1, "path": 2, "contour": 3}[out["kind"]] <= len(points) <= 2048:
+        raise LinkError("CAD_INVALID")
+    if out["kind"] == "block" and len(points) != 1:
+        raise LinkError("CAD_INVALID")
+    ports = item.get("ports") or []
+    if not isinstance(ports, list) or len(ports) > 32:
+        raise LinkError("CAD_INVALID")
+    width = _number(item["width"], .001, 100)
+    height = _number(item["height"], .001, 100)
+    scale = _point(item.get("scale", [1, 1, 1]))
+    depth = .08 if out["category"] in cad_openings.OPENINGS else width
+    if out["kind"] == "block" and item.get("useDynamic"):
+        width = _distance(item, ("ancho", "width", "diametro", "diameter", "longitud", "length"), scale[0], width)
+        height = _distance(item, ("alto", "altura", "height"), scale[2], height)
+        depth = _distance(item, ("fondo", "profundidad", "espesor", "depth", "thickness"), scale[1], depth)
+    out.update(points=points, width=width, height=height, depth=depth, scale=scale,
+               offset=_number(item["offset"], -100, 100), rotation=_number(item.get("rotation", 0)),
+               block=_label(item.get("block", "")), dynamic=bool(item.get("dynamic")),
+               centered=bool(item.get("centered")), ports=[_point(p) for p in ports],
+               system=_label(item.get("system", "")))
+    return out
+
+
+def _prepare(message):
+    try:
+        raw = message.get("items")
+        if not isinstance(raw, list) or not 0 < len(raw) <= 10000:
+            raise LinkError("CAD_INVALID")
+        if sum(len(o["points"]) for o in raw) > 80000:
+            raise LinkError("CAD_INVALID")
+        items = [_reviewed(o) for o in raw]
+        if len({o["id"] for o in items}) != len(items):
+            raise LinkError("CAD_INVALID")
+        tolerance = _number(message.get("toleranceMm", 20), 1, 100) / 1000
+        issues = []
+        opened = cad_openings.resolve(items, tolerance, issues) if message.get("cutOpenings", True) else 0
+        links, networks, loose = cad_mep.resolve(items, tolerance, issues) if message.get("connectMep", True) else ([], 0, 0)
+        reports = {"opened": opened, "networks": networks, "connections": len(links),
+                   "free": loose, "issueCount": len(issues), "issues": issues[:100],
+                   "hosts": [(o["id"], o["host"]) for o in items if "host" in o][:100],
+                   "links": [(a, b) for a, b, _, _ in links[:100]]}
+        return items, links, reports
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+        raise LinkError("CAD_INVALID") from exc
+
+
+def inspect(message):
+    return _prepare(message)[2]
+
+
 def _geometry(item, origin, units):
-    kind, category = item.get("kind"), item.get("category")
-    if kind not in ("block", "path", "contour") or category not in RUN | SOLID:
-        raise LinkError("CAD_INVALID")
-    width = _number(item.get("width"), .001, 100)
-    height = _number(item.get("height"), .001, 100)
-    offset = _number(item.get("offset"), -100, 100)
+    kind, category = item["kind"], item["category"]
+    width, height, offset = item["width"], item["height"], item["offset"]
     raw = item["points"]
-    if not isinstance(raw, list) or not 1 <= len(raw) <= 2048:
-        raise LinkError("CAD_INVALID")
-    anchor = _point(raw[0])
+    anchor = raw[0]
     position = [(anchor[i] - origin[i] + (offset if i == 2 else 0)) / units for i in range(3)]
     # Subtract survey coordinates in double precision before entering Blender's float space.
-    points = [Vector([c - anchor[i] for i, c in enumerate(_point(p))]) for p in raw]
+    points = [Vector([c - anchor[i] for i, c in enumerate(p)]) for p in raw]
     if kind == "contour" and (points[-1] - points[0]).length < 1e-6:
         points.pop()
     if len(points) < {"path": 2, "contour": 3, "block": 1}[kind]:
@@ -93,18 +155,16 @@ def _geometry(item, origin, units):
         prism(ring, delta)
 
     if kind == "block":
-        scale = _point(item.get("scale", [1, 1, 1]))
-        rotation = Matrix.Rotation(_number(item.get("rotation", 0)), 3, 'Z')
-        depth = .08 if category in {"IfcDoor", "IfcWindow"} else width
-        if item.get("useDynamic"):
-            width = _distance(item, ("ancho", "width", "diametro", "diameter", "longitud", "length"), scale[0], width)
-            height = _distance(item, ("alto", "altura", "height"), scale[2], height)
-            depth = _distance(item, ("fondo", "profundidad", "espesor", "depth", "thickness"), scale[1], depth)
+        scale = item["scale"]
+        rotation = Matrix.Rotation(item["rotation"], 3, 'Z')
+        depth = item["depth"]
         if category in ROUND:
-            segment(Vector(), Vector((0, 0, height)))
+            # A fitting's insertion elevation is its centre, as for the pipe axes.
+            bottom = -height/2 if category in cad_mep.FITTINGS else 0
+            segment(Vector((0, 0, bottom)), Vector((0, 0, bottom + height)))
         else:
             # Door/window insertion is often at the jamb rather than at the centre.
-            shift = math.copysign(width / 2, scale[0]) if category in {"IfcDoor", "IfcWindow"} else 0
+            shift = math.copysign(width / 2, scale[0]) if category in {"IfcDoor", "IfcWindow"} and not item["centered"] else 0
             def box(x, z, w, h):
                 prism([rotation @ Vector((shift + x + u * w / 2, v * depth / 2, z))
                        for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1))], Vector((0, 0, h)))
@@ -116,7 +176,7 @@ def _geometry(item, origin, units):
                 if category == "IfcWindow":
                     box(0, 0, width - 2 * t, t)
             else:
-                box(0, 0, width, height)
+                box(0, -height/2 if category in cad_mep.FITTINGS else 0, width, height)
     elif kind == "contour" and category not in RUN | {"IfcWall", "IfcBeam"}:
         if max(abs(v.z) for v in points) > .005:
             raise LinkError("CAD_INVALID")
@@ -127,17 +187,27 @@ def _geometry(item, origin, units):
     else:
         if category == "IfcSlab":
             raise LinkError("CAD_INVALID")
-        for p, q in zip(points, points[1:] + (points[:1] if kind == "contour" else [])):
-            segment(p, q)
+        for i, (p, q) in enumerate(zip(points, points[1:] + (points[:1] if kind == "contour" else []))):
+            cuts = item.get("cuts", {}).get(i)
+            if not cuts:
+                segment(p, q)
+                continue
+            axis = (q-p).normalized()
+            normal = Vector((-axis.y, axis.x, 0))
+            length = math.dist(raw[i][:2], raw[(i+1) % len(raw)][:2])
+            vertices, panels = cad_openings.cut_segment(length, width, height, cuts)
+            first = len(verts)
+            verts.extend(p + axis*x + normal*y + Vector((0, 0, z)) for x, y, z in vertices)
+            faces.extend(tuple(first+j for j in panel) for panel in panels)
     if not faces:
         raise LinkError("CAD_INVALID")
     return position, [v / units for v in verts], faces
 
 
 def build(message):
-    items = message.get("items")
-    if not isinstance(items, list) or not 0 < len(items) <= 10000 or bpy.context.mode != "OBJECT":
+    if bpy.context.mode != "OBJECT":
         raise LinkError("CAD_INVALID")
+    items, links, report = _prepare(message)
     origin = _point(message.get("origin", [0, 0, 0]))
     units = bpy.context.scene.unit_settings.scale_length or 1.
     title = _label(message.get("name", "AutoCAD"))
@@ -145,13 +215,12 @@ def build(message):
     created, meshes, materials, collections = [], [], {}, {}
     root = bpy.data.collections.new("CAD · " + title)
     try:
-        total = 0
+        ports = defaultdict(list)
+        for a, b, p, q in links:
+            uid = uuid4().hex
+            ports[a].append((uid, p))
+            ports[b].append((uid, q))
         for item in items:
-            if not isinstance(item, dict) or not isinstance(item.get("points"), list):
-                raise LinkError("CAD_INVALID")
-            total += len(item["points"])
-            if total > 80000:
-                raise LinkError("CAD_INVALID")
             location, vertices, faces = _geometry(item, origin, units)
             category = item["category"]
             layer, ident = _label(item["layer"]), _label(item["id"])
@@ -172,6 +241,20 @@ def build(message):
             obj["CAD.Drawing"] = _label(message.get("drawingId", ""))
             obj["CAD.Dynamic"] = bool(item.get("dynamic"))
             obj["CAD.OriginM"] = ", ".join(str(v) for v in origin)
+            if "host" in item:
+                obj["CAD.Wall"] = item["host"]
+            if "openings" in item:
+                obj["CAD.Openings"] = ", ".join(item["openings"])
+            if "domain" in item:
+                obj["CAD.MEP.Network"] = item["network"]
+                obj["CAD.MEP.System"] = item["system"]
+                obj["CAD.MEP.Neighbors"] = ", ".join(item["neighbors"])
+                obj["CAD.MEP.OpenEnds"] = item["free"]
+                if ports[ident]:
+                    anchor = item["points"][0]
+                    local = [[uid, [(v-anchor[k]-(item["offset"] if k == 2 else 0))/units
+                                    for k, v in enumerate(point)]] for uid, point in ports[ident]]
+                    obj["_lumora_cad_ports"] = json.dumps(local)
             for source in ("parameters", "attributes", "distancesM"):
                 values = item.get(source, {})
                 if not isinstance(values, dict) or len(values) > 512:
@@ -202,4 +285,4 @@ def build(message):
     bpy.context.view_layer.update()
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Lumora · Levantar plano AutoCAD")
-    return {"count": len(created), "collection": root.name}
+    return {"count": len(created), "collection": root.name, **report}

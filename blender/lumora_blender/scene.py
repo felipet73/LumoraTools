@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import bpy
 import mathutils
 
-from . import ifc_texture, appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
+from . import cad_ports, ifc_texture, appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
 from .link import LinkError
 
 
@@ -101,6 +101,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
                 "faces": faces,
                 "face_materials": indices,
                 "uvs": uvs,
+                "cad_ports": cad_ports.world_ports(obj, mw, scale),
                 "surfaces": slots,
                 "storey": storey,
                 "material": material,

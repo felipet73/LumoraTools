@@ -277,7 +277,8 @@ def merge_bonsai(source, objects, changes=None):
 
 def append_meshes(f, items, body, storeys):
     import numpy as np
-    from . import ifc_texture
+    from . import cad_ports, ifc_texture
+    products = []
     if f.schema != "IFC2X3":
         ifc_texture.prepare(items)
     images = {}
@@ -295,6 +296,8 @@ def append_meshes(f, items, body, storeys):
         matrix = np.eye(4)
         matrix[0][3], matrix[1][3], matrix[2][3] = origin
         api.geometry.edit_object_placement(f, product=element, matrix=matrix)
+        if o.get("cad_ports"):
+            products.append((o, element, element.ObjectPlacement, origin))
         groups = visual_groups(o)
         vertices, faces = [], []
         for _, _, _, group, _ in groups:
@@ -356,6 +359,7 @@ def append_meshes(f, items, body, storeys):
         if extra:
             custom = api.pset.add_pset(f, product=element, name="Lumora_Propiedades")
             api.pset.edit_pset(f, pset=custom, properties=extra)
+    cad_ports.write_ifc(f, products)
     return f
 
 

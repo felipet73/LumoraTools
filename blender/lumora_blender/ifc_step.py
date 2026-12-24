@@ -5,7 +5,7 @@ import math
 from uuid import uuid4
 
 from .ifc_builder import describe, _simple, visual_groups, light_properties
-from . import ifc_texture
+from . import cad_ports, ifc_texture
 
 _ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
 
@@ -74,6 +74,7 @@ class Step:
 def export(scene):
     items = describe(scene["objects"])
     ifc_texture.prepare(items)
+    products = []
     images = {}
     step = Step()
     length = step.add("IfcSIUnit", "*", ".LENGTHUNIT.", "$", ".METRE.")
@@ -155,6 +156,8 @@ def export(scene):
             optional = ["$"] * (6 if kind in ("IfcDoor", "IfcWindow") else 2)
             element = step.add(kind, guid(), "$", label(item["name"]), "$", "$", place, product, *optional)
             elements.append(element)
+            if item.get("cad_ports"):
+                products.append((item, element, place, offset))
             if material := item.get("material"):
                 if material not in materials:
                     materials[material] = step.add("IfcMaterial", label(material), "$", "$")
@@ -171,6 +174,7 @@ def export(scene):
             qto = step.add("IfcElementQuantity", guid(), "$", "'Qto_LumoraCantidades'", "$", "$", aggregate(measures))
             step.add("IfcRelDefinesByProperties", guid(), "$", "$", "$", aggregate([element]), qto)
         step.add("IfcRelContainedInSpatialStructure", guid(), "$", "$", "$", aggregate(elements), storey)
+    cad_ports.write_step(step, products, guid, aggregate)
     for light in scene.get("lights", []):
         x, y, z = light["position"]
         elevation, storey, parent = min(levels, key=lambda level: abs(level[0] - z))

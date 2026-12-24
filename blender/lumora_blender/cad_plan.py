@@ -7,7 +7,7 @@ import bpy
 from mathutils import Vector, Matrix
 
 from .link import LinkError
-from . import cad_openings, cad_mep, cad_live
+from . import cad_openings, cad_mep, cad_live, cad_live_geometry
 
 ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcValve"}
 RUN = ROUND | {"IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment"}
@@ -124,11 +124,7 @@ def _geometry(item, origin, units):
         n, i = len(base), len(verts)
         verts.extend(base)
         verts.extend(p + delta for p in base)
-        faces.append(tuple(range(i + n - 1, i - 1, -1)))
-        faces.append(tuple(range(i + n, i + n * 2)))
-        for a in range(n):
-            b = (a + 1) % n
-            faces.append((i + a, i + b, i + b + n, i + a + n))
+        faces.extend(cad_live_geometry.prism_faces(i, n))
 
     def segment(p, q):
         delta = q - p
@@ -242,7 +238,7 @@ def build(message):
                                     lambda p: [(v-anchor[k]-(item["offset"] if k == 2 else 0))/units
                                                for k, v in enumerate(p)])
                 if message.get("autoUpdate", True) and cad_live.eligible(item, message):
-                    cad_live.bind(obj, item, batch, message, units)
+                    cad_live.bind(obj, item, batch, message, units, ports.get(ident, ()), origin)
                     linked = True
                     if ident in warnings:
                         obj[cad_live.ISSUE] = warnings[ident]
@@ -276,7 +272,8 @@ def build(message):
     bpy.context.view_layer.update()
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Lumora · Levantar plano AutoCAD")
-    return {"count": len(created), "collection": root.name, "batch": batch if linked else None, **report}
+    return {"count": len(created), "collection": root.name, "batch": batch if linked else None,
+            "stretchMep": bool(linked and message.get("connectMep", True) and message.get("stretchMep", True)), **report}
 
 
 def relink(message):
@@ -328,4 +325,5 @@ def relink(message):
     result = cad_live.refresh({"batch": batch})
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Lumora · Vincular planta AutoCAD")
-    return dict(result, count=len(targets), batch=batch, collection=root.name)
+    return dict(result, count=len(targets), batch=batch, collection=root.name,
+                stretchMep=bool(message.get("connectMep", True) and message.get("stretchMep", True)))

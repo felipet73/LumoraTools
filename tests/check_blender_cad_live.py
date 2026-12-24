@@ -31,7 +31,8 @@ duct = dict(pipe, id="4", category="IfcDuctSegment", offset=2.5, width=.3, heigh
 elbow = dict(duct, id="5", category="IfcDuctFitting", kind="block", points=[[2,2,0]])
 duct2 = dict(duct, id="6", points=[[2,2,0],[2,5,0]])
 items = [wall,other,door,window,pipe,valve,pipe2,duct,elbow,duct2]
-req = dict(items=items, toleranceMm=10)
+# Explicit disconnect mode continues to support free movement and reconnection.
+req = dict(items=items, toleranceMm=10, stretchMep=False)
 result = cad_plan.build(req)
 batch = result["batch"]
 assert batch and result["opened"] == 2 and result["connections"] == 4

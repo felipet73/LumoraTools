@@ -1,4 +1,5 @@
 """Run in windowed Blender with --factory-startup --python tests/check_blender_cad_events.py."""
+import json
 from pathlib import Path
 import sys
 import traceback
@@ -8,6 +9,7 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 import lumora_blender as addon
+from lumora_blender import cad_live_geometry, cad_live
 
 addon.register()
 wall = dict(id="A", layer="P", category="IfcWall", kind="path", points=[[0,0,0],[7,0,0]],
@@ -16,6 +18,15 @@ door = dict(wall, id="C", category="IfcDoor", kind="block", points=[[1,0,0]],
             centered=True, width=.8, height=2.1)
 pipe = dict(wall, id="1", category="IfcPipeSegment", points=[[0,2,0],[2,2,0]])
 other = dict(pipe, id="2", points=[[2,2,0],[4,2,0]])
+duct = dict(pipe, id="3", category="IfcDuctSegment", offset=2.6)
+elbow = dict(duct, id="4", category="IfcDuctFitting", kind="block", points=[[2,2,0]])
+outlet = dict(duct, id="5", points=[[2,2,0],[2,5,0]])
+
+
+def end(uid, index):
+    obj = part(uid)
+    points = cad_live_geometry.run(obj, json.loads(obj[cad_live.SOURCE]), 1.)["points"]
+    return Vector(points[index])
 
 
 def part(uid):
@@ -28,7 +39,7 @@ def solid(x):
 
 def steps():
     bpy.ops.object.select_all(action='DESELECT')
-    addon.cad_plan.build(dict(items=[wall,door,pipe,other]))
+    addon.cad_plan.build(dict(items=[wall,door,pipe,other,duct,elbow,outlet]))
     part("C").select_set(True)
     bpy.context.view_layer.objects.active = part("C")
     bpy.ops.ed.undo_push(message="Seleccionar puerta")
@@ -59,6 +70,25 @@ def steps():
     bpy.data.objects.remove(part("C"), do_unlink=True)
     yield
     assert solid(4)
+    bpy.ops.object.select_all(action="DESELECT")
+    part("4").select_set(True)
+    bpy.context.view_layer.objects.active = part("4")
+    bpy.ops.ed.undo_push(message="Seleccionar codo")
+    yield
+    before = end("3",1)
+    delta = Vector((.4,.6,.2))
+    bpy.ops.transform.translate('EXEC_DEFAULT', True, value=delta)
+    yield
+    assert (end("3",1)-before-delta).length < .00001
+    assert (end("5",0)-part("4").location).length < .00001
+    bpy.ops.ed.undo()
+    yield
+    assert (end("3",1)-before).length < .00001
+    bpy.ops.ed.redo()
+    yield
+    assert (end("3",1)-before-delta).length < .00001
+    assert part("4")["CAD.MEP.Neighbors"] == "3, 5"
+    print("PASS automatic fitting move + undo and redo")
     print("PASS automatic Blender event loop, transform, undo/redo, edit mode, pipe disconnect/reconnect, deletion")
 
 

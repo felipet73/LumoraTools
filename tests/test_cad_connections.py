@@ -10,6 +10,7 @@ package = ModuleType("cad_test_addon")
 package.__path__ = [os.path.join(os.path.dirname(__file__), "..", "blender", "lumora_blender")]
 sys.modules[package.__name__] = package
 mep = importlib.import_module("cad_test_addon.cad_mep")
+stretch = importlib.import_module("cad_test_addon.cad_stretch")
 openings = importlib.import_module("cad_test_addon.cad_openings")
 ib = importlib.import_module("cad_test_addon.ifc_builder")
 step = importlib.import_module("cad_test_addon.ifc_step")
@@ -46,6 +47,27 @@ class ConnectionsTest(unittest.TestCase):
         self.assertEqual(mep.resolve(items, .02, issues), ([],0,100))
         self.assertEqual(len(issues), 100)
         self.assertTrue(all(kind=="crowded" for _, kind in issues))
+
+    def test_fit_endpoint_and_keep_stationary_tee(self):
+        points = [(0,0,0),(6,0,0)]
+        contacts = [((0,0,0),(1,1,1)),((3,0,0),None)]
+        self.assertEqual(stretch.route(points, contacts, .02),
+                         ([(1,1,1),(3,0,0),(6,0,0)],[0,0]))
+        self.assertEqual(stretch.route(points, [((3,0,0),(4,0,0))], .02), (points,[0]))
+
+    def test_fit_polyline_and_two_moving_ends(self):
+        line = [(0,0,0),(0,0,2),(4,0,2)]
+        contacts = [(line[0], (1,0,0)), (line[2], (4,2,2))]
+        self.assertEqual(stretch.route(line, contacts, .01),
+                         ([(1,0,0),(0,0,2),(4,2,2)],[0,1]))
+        self.assertEqual(stretch.route(line, [(line[1], (2,1,2))], .01),
+                         ([(0,0,0),(2,1,2),(4,0,2)],[0,1]))
+
+    def test_conflicting_and_collapsed_endpoints_are_rejected(self):
+        a, b = (0,0,0), (1,0,0)
+        self.assertIsNone(stretch.route([a,b], [(a,b)], .01))
+        self.assertIsNone(stretch.route([a,b], [(b,(1,1,0)),(b,(1,2,0))], .01))
+        self.assertIsNone(stretch.route([a,b], [((2,0,0),(1,1,0))], .01))
 
     def test_manifold_sill_jamb_header_and_stacked_openings(self):
         holes = [(0, .8, 0, 2.1), (1,2,.8,1.5), (1,2,2,2.5), (3,4,0,2.2)]

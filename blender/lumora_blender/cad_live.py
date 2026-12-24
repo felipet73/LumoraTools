@@ -9,7 +9,7 @@ import bpy
 from bpy.app.handlers import persistent
 from mathutils import Vector
 
-from . import bim, cad_live_geometry as geometry, cad_mep, cad_openings
+from . import bim, cad_live_geometry as geometry, cad_mep, cad_openings, cad_stretch
 from .link import LinkError
 
 BATCH = "_lumora_cad_batch"
@@ -22,15 +22,23 @@ _LABELS = {
     "isolated": "Sin conexión", "ports": "Accesorio con tomas libres",
     "manual": "Muro protegido por edición manual",
     "shape": "Revisar geometría o clase BIM",
+    "stretchProtected": "Tramo protegido · revisar unión",
+    "stretchConflict": "Tramo nulo o tomas incompatibles",
 }
 
 
 def _set(obj, key, value):
     if value is None:
-        if key in obj:
-            del obj[key]
+        if key not in obj:
+            return
+        del obj[key]
     elif obj.get(key) != value:
         obj[key] = value
+    else:
+        return
+    # IDProperty assignment alone doesn't tell Blender's incremental undo
+    # that the Object state must be restored along with its Mesh.
+    obj.update_tag()
 
 
 def _json(value):
@@ -49,7 +57,7 @@ def eligible(item, message):
     return "domain" in item
 
 
-def bind(obj, item, batch, message, units):
+def bind(obj, item, batch, message, units, ports=(), origin=(0., 0., 0.)):
     category = item["category"]
     data = geometry.source(item, obj.data, units)
     data["tolerance"] = float(message.get("toleranceMm", 20)) / 1000
@@ -57,6 +65,11 @@ def bind(obj, item, batch, message, units):
     data["order"] = item["order"]
     if category == "IfcWall":
         data["cuts"] = _cuts_key(item.get("cuts", {}), units)
+    elif category in cad_mep.FITTINGS:
+        obj[cad_stretch.FOLLOW] = bool(message.get("stretchMep", True))
+        cad_stretch.remember(data, item, ports, origin)
+    elif category in cad_mep.DOMAINS:
+        data["signature"] = geometry.signature(obj.data)
     obj[BATCH] = batch
     obj[SOURCE] = _json(data)
 
@@ -108,6 +121,8 @@ def _resolve(objects, batch, scene):
             while f"{uid}~{i}" in refs:
                 i += 1
             uid = data["id"] = f"{uid}~{i}"
+            data.pop("ties", None)
+            _set(obj, "_lumora_cad_ports", None)
         refs[uid] = obj, data
         category = data["category"]
         item = None
@@ -149,7 +164,9 @@ def _resolve(objects, batch, scene):
         if item.get("host") in blocked:
             issues.append((item["id"], "manual"))
             del item["host"]
+    stretch_issues = cad_stretch.follow(items, refs, scale, tolerance)
     links, networks, loose = cad_mep.resolve(items, tolerance, issues)
+    issues.extend(stretch_issues)
     ports = paired_ports(batch, links)
     by_id = {item["id"]: item for item in items}
     warnings = dict(issues)
@@ -160,6 +177,16 @@ def _resolve(objects, batch, scene):
         item = by_id.get(uid, dict(category=data["category"], system=data.get("system", "")))
         if data["category"] in cad_mep.DOMAINS:
             data["assigned"] = item["system"]
+            if data["category"] in cad_mep.FITTINGS:
+                if cad_stretch.FOLLOW not in obj:
+                    obj[cad_stretch.FOLLOW] = True
+                if uid in by_id:
+                    cad_stretch.remember(data, item, ports.get(uid, ()))
+                else:
+                    data.pop("ties", None)
+            elif "signature" not in data:
+                # Seed the editable base on first opening a linked 0.51 file.
+                data["signature"] = geometry.signature(obj.data)
         inverse = obj.matrix_world.inverted_safe() if ports.get(uid) else None
         attributes(obj, item, ports.get(uid, ()), lambda p: inverse @ (Vector(p)/scale))
         _set(obj, SOURCE, _json(data))
@@ -268,6 +295,23 @@ def _reset(*_):
 
 
 @persistent
+def _loaded(*_):
+    # A linked 0.51 file already knows its pairs. Record their anchors before
+    # the first gesture, even if the user moves a fitting before the timer runs.
+    scene = getattr(bpy.context, "scene", None)
+    _pending.clear()
+    if not scene:
+        return
+    if any(obj.get(BATCH) and obj.get("ifc_class") in cad_mep.FITTINGS
+           and cad_stretch.FOLLOW not in obj for obj in scene.objects):
+        # load_post may still expose identity matrices. sync evaluates the
+        # view layer first, then records the same contacts used for export.
+        sync(scene)
+    else:
+        _schedule(scene)
+
+
+@persistent
 def _save(*_):
     sync(bpy.context.scene)
 
@@ -276,12 +320,19 @@ def install(enabled):
     handlers = bpy.app.handlers
     for callbacks, fn in ((handlers.depsgraph_update_post, _changed), (handlers.save_pre, _save),
                           (handlers.undo_post, _reset), (handlers.redo_post, _reset),
-                          (handlers.load_post, _reset)):
+                          (handlers.load_post, _loaded)):
         if enabled and fn not in callbacks:
             callbacks.append(fn)
         if not enabled and fn in callbacks:
             callbacks.remove(fn)
-    if not enabled:
+    if enabled:
+        if getattr(bpy.context, "scene", None):
+            _loaded()
+        elif not bpy.app.timers.is_registered(_loaded):
+            bpy.app.timers.register(_loaded)
+    else:
+        if bpy.app.timers.is_registered(_loaded):
+            bpy.app.timers.unregister(_loaded)
         _pending.clear()
         if bpy.app.timers.is_registered(_tick):
             bpy.app.timers.unregister(_tick)
@@ -317,6 +368,8 @@ def draw(layout, obj):
         box.label(text="Muro · " + obj["CAD.Wall"])
     if obj.get("CAD.Openings"):
         box.label(text="Vanos · " + obj["CAD.Openings"])
+    if cad_stretch.FOLLOW in obj:
+        box.prop(obj, f'["{cad_stretch.FOLLOW}"]', text="Ajustar tramos al mover", toggle=True)
     if "CAD.MEP.Network" in obj:
         box.label(text=obj["CAD.MEP.Network"] or "Sin red")
         box.label(text="Conectado a · " + (obj["CAD.MEP.Neighbors"] or "—"))

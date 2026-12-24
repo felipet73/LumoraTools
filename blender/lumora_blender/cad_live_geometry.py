@@ -129,6 +129,7 @@ def recut(obj, data, cuts):
     mesh.clear_geometry()
     mesh.from_pydata(verts, [], faces)
     mesh.update()
+    mesh.update_tag()
     data["signature"] = signature(mesh)
 
 
@@ -162,3 +163,72 @@ def run(obj, data, scale):
             else:
                 points.append(pt)
     return dict(points=points, kind=data["kind"], ports=ports, offset=0., system=data["system"])
+
+
+def prism_faces(first, n):
+    yield tuple(range(first+n-1, first-1, -1))
+    yield tuple(range(first+n, first+2*n))
+    for k in range(n):
+        u, v = first+k, first+(k+1)%n
+        yield u, v, v+n, u+n
+
+
+def _turn(old, new):
+    # Keep the rectangular duct's top face upright when the slope changes.
+    z = Vector((0, 0, 1))
+    if min(old.xy.length, new.xy.length) < 1e-5:
+        return old.rotation_difference(new).to_matrix()
+
+    def frame(axis):
+        side = z.cross(axis).normalized()
+        return Matrix((axis, side, axis.cross(side))).transposed()
+
+    return frame(new) @ frame(old).transposed()
+
+
+def reshape(obj, data, old, points, sections, scale):
+    """Rotate each original ring onto its new axis without scaling its profile."""
+    mesh = obj.data
+    if (obj.mode != "OBJECT" or obj.library or mesh.library or mesh.users != 1
+            or mesh.shape_keys or obj.modifiers or signature(mesh) != data.get("signature")):
+        return False
+    split = len(sections) != len(old)-1
+    if split and protected(obj, data):
+        return False
+    n = 16 if data["category"] == "IfcPipeSegment" else 4
+    if len(mesh.vertices) != 2*n*(len(old)-1):
+        return False
+    mw = obj.matrix_world
+    inverse = mw.inverted_safe()
+    vertices, faces = [], []
+    for j, i in enumerate(sections):
+        if split:
+            faces.extend(prism_faces(j*2*n, n))
+        if points[j] == old[i] and points[j+1] == old[i+1]:
+            # Leave distant spans byte-for-byte unchanged.
+            vertices.extend(mesh.vertices[k].co.copy() for k in range(i*2*n, (i+1)*2*n))
+            continue
+        a, b = Vector(points[j]), Vector(points[j+1])
+        tangent = (Vector(old[i+1]) - Vector(old[i])).normalized()
+        direction = (b-a).normalized()
+        if not tangent.length or not direction.length:
+            return False
+        turn = _turn(tangent, direction)
+        transform = inverse.to_3x3() @ turn @ mw.to_3x3()
+        for side, center in enumerate((a,b)):
+            k = (i*2+side)*n
+            ring = [mesh.vertices[k+r].co for r in range(n)]
+            pivot = sum(ring, Vector())/n
+            local = inverse @ (center / scale)
+            vertices.extend(local + transform @ (v-pivot) for v in ring)
+    if split:
+        mesh.clear_geometry()
+        mesh.from_pydata(vertices, [], faces)
+        data["count"] = len(vertices)
+    else:
+        for v, co in zip(mesh.vertices, vertices):
+            v.co = co
+    mesh.update()
+    mesh.update_tag()
+    data["signature"] = signature(mesh)
+    return True

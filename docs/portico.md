@@ -65,3 +65,13 @@ python tests/check_frame_opensees.py
 ```
 
 Define FRAME_DEMO con la ruta de una carpeta vacía existente para guardar el ejemplo durante la prueba de Blender. El edificio tiene dos plantas de 12 × 4 m, seis zapatas, seis columnas continuas, 18 nudos y 26 barras. La superficie total es 96 m² y L suma 192 kN. El ejemplo utiliza datos ilustrativos de emplazamiento, viento y rigidez. Sustitúyelos por los del proyecto.
+
+## Integraciones de LumoraNet y licencias de CSI
+
+En **Aplicaciones → Integraciones → BIM**, abre ETABS o SAP2000. Hay dos flujos independientes.
+
+- **Cálculo con Lumora** permite a la administración de la empresa solicitar una cotización y elegir un expediente openBIM con IFC o tradicional con planos y memoria en PDF. La solicitud incluye los datos del formulario. La transferencia de modelos al especialista, el contrato, la firma y la gestión municipal se acuerdan aparte.
+- **Usar mi licencia** permite indicar si es propia o asignada por la empresa. El inicio de sesión y el derecho de uso se gestionan en el producto de CSI. Para usar el vínculo local abre Blender, copia el código temporal del panel Lumora en la casilla de vínculo y pulsa **Comprobar Blender y API**. Se consulta el registro de la API en Windows sin iniciar el producto. El registro no acredita una licencia activa.
+- Con el pórtico calculado, descarga el IFC, la memoria HTML para imprimir a PDF o el ZIP local. Ejecuta el conector de escritorio en el equipo autorizado. Selecciona el archivo resultados.json del producto correcto para comparar y guarda el .blend. La comparación requiere la misma revisión. Los comandos web solo transfieren datos. El usuario decide cuándo iniciar el programa externo.
+
+[CSI Developer Network](https://www.csiamerica.com/developer/csidn) indica que la API se incluye con una licencia del producto. La suscripción de soporte a desarrolladores se gestiona aparte. Revisa el [contrato de software de CSI](https://www.csiamerica.com/legal/software-license-agreement), en particular las secciones 2 y 4, el país y los usuarios concurrentes autorizados. Las claves y las sesiones pertenecen al titular. Las licencias estándar no habilitan la reventa ni el acceso indirecto compartido. Para un servicio profesional confirma con CSI las condiciones aplicables al titular, al personal que utiliza el producto y a los entregables.

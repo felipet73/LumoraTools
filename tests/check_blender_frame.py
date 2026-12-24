@@ -1,16 +1,20 @@
 """Headless Blender integration test. FRAME_DEMO exports a reusable two-storey example."""
 
+import base64
 import json
 import os
 import sys
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import bpy
 
 sys.path.insert(0, os.environ.get("FRAME_ADDON", str(Path(__file__).resolve().parents[1] / "blender")))
 import lumora_blender as addon
+from lumora_blender import frame_link, revit_link, scene
 from lumora_blender import frame_panel as ui
-from lumora_blender import revit_link, scene
+from lumora_blender.link import LinkError
 
 addon.register()
 ctx = bpy.context
@@ -109,6 +113,35 @@ if os.environ.get("FRAME_DEMO"):
     )
     assert bpy.ops.lumora.frame_compare(filepath=str(comparison)) == {"FINISHED"}
     assert ui.solved(ctx)["comparison"]["count"] == 1
+for product in ("ETABS", "SAP2000"):
+    info = frame_link.inspect({"product": product})
+    assert info["api"] in ("REGISTERED", "NOT_FOUND", "NOT_WINDOWS")
+    assert info["frame"]["bars"] == 26
+    msg = dict(product=product, revision=info["frame"]["revision"])
+    for ext, marker in (("ifc", b"IFCSTRUCTURALANALYSISMODEL"), ("html", b"<html")):
+        document = frame_link.package(dict(msg, format=ext))
+        assert marker in base64.b64decode(document["base64"])
+    packet = frame_link.package(msg)
+    with ZipFile(BytesIO(base64.b64decode(packet["base64"]))) as z:
+        assert json.loads(z.read("frame.json"))["revision"] == msg["revision"]
+    response = dict(
+        source=product,
+        revision=msg["revision"],
+        units="kN,m,rad",
+        rows=[dict(id=model["nodes"][0]["id"], case="D", reaction=[0] * 6)],
+    )
+    assert product in frame_link.compare(dict(msg, json=json.dumps(response)))["summary"][0]
+    for patch, code in [
+        ({"product": "bad"}, "CSI_PRODUCT"),
+        ({"revision": "old"}, "CSI_STALE"),
+        ({"json": "[]"}, "CSI_RESULTS"),
+        ({"json": json.dumps(dict(response, source="other"))}, "CSI_PRODUCT"),
+    ]:
+        try:
+            frame_link.compare({**msg, **patch})
+            raise AssertionError("Unexpected CSI reply")
+        except LinkError as error:
+            assert error.code == code
 assert len(revit_link.send(dict(selected=False))["elements"]) == 24
 assert b"IFCSTRUCTURALANALYSISMODEL" not in scene.ifc_bytes()
 glb = scene._glb_bytes()

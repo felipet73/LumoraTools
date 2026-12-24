@@ -1,0 +1,93 @@
+"""Explicit Lumora Link operations. No code execution or CSI sign-in via the web."""
+
+import base64
+import json
+import sys
+
+import bpy
+
+from . import frame_exchange, frame_panel
+from .frame_csi import TARGETS
+from .link import LinkError
+
+
+def product(message):
+    choice = message.get("product")
+    if not isinstance(choice, str) or choice not in TARGETS:
+        raise LinkError("CSI_PRODUCT")
+    return choice
+
+
+def installed(choice):
+    if sys.platform != "win32":
+        return "NOT_WINDOWS"
+    import winreg
+
+    # Only query the known CSI helper registrations. This cannot verify a license.
+    library = TARGETS[choice][0]
+    try:
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, library + r".Helper\CLSID") as key:
+            if winreg.QueryValue(key, ""):
+                return "REGISTERED"
+    except OSError:
+        pass
+    return "NOT_FOUND"
+
+
+def inspect(message):
+    choice = product(message)
+    info = dict(product=choice, api=installed(choice), frame=None)
+    try:
+        model = frame_panel.solved(bpy.context)
+    except ValueError:
+        return info
+    info["frame"] = dict(
+        revision=frame_exchange.revision(model),
+        nodes=len(model["nodes"]),
+        bars=len(model["bars"]),
+        warnings=len(model["warnings"]),
+    )
+    return info
+
+
+def current(message):
+    product(message)
+    try:
+        model = frame_panel.solved(bpy.context)
+    except ValueError as exc:
+        raise LinkError("CSI_STALE") from exc
+    if frame_exchange.revision(model) != message.get("revision"):
+        raise LinkError("CSI_STALE")
+    return model
+
+
+def package(message):
+    model = current(message)
+    mode = message.get("format", "zip")
+    formats = {"zip": "application/zip", "ifc": "application/x-step", "html": "text/html"}
+    if not isinstance(mode, str) or mode not in formats:
+        raise LinkError("CSI_PRODUCT")
+    return dict(
+        name=f"Lumora-{product(message)}-{message['revision'][:8]}.{mode}",
+        mime=formats[mode],
+        base64=base64.b64encode(frame_exchange.export(model, mode)).decode("ascii"),
+    )
+
+
+def compare(message):
+    model = current(message)
+    text = message.get("json")
+    if not isinstance(text, str) or len(text) > 12_000_000:
+        raise LinkError("CSI_RESULTS")
+    try:
+        data = json.loads(text.lstrip("\ufeff"))
+        if data.get("source") != product(message):
+            raise LinkError("CSI_PRODUCT")
+        comparison = frame_exchange.compare(model, data)
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
+        raise LinkError("CSI_RESULTS") from exc
+    frame_panel.save(bpy.context, dict(model, comparison=comparison))
+    return dict(summary=comparison["summary"])
+
+
+HANDLERS = {"csiInspect": inspect, "csiPackage": package, "csiCompare": compare}

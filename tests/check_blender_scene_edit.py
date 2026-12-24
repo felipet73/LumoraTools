@@ -146,3 +146,163 @@ bm.from_mesh(body.data)
 assert all(edge.is_manifold for edge in bm.edges) and bm.calc_volume(signed=True) > 0
 bm.free()
 print("PASS Personaje con torso curvo cerrado, normales y dimensiones correctas")
+
+# Pose the left arm and verify that only its own chain follows the bone.
+for obj in list(bpy.context.selected_objects):
+    obj.select_set(False)
+selection = scene_edit.capture({"allowEmpty": True})
+assert selection["supportsCharacter"] and selection["supportsMotion"]
+parts = []
+def segment(role, x, z, height):
+    parts.append({"name": "Test " + role, "bone": role, "shape": "SPHERE",
+                  "size": [0.16, 0.21, height], "position": [x, 0, z], "rotation": [0, 0, 0]})
+segment("hips", 0, 0.9, 0.2)
+segment("spine", 0, 1.2, 0.4)
+segment("head", 0, 1.55, 0.3)
+parts[-1].update(shape="LOFT", face=[0.14, 0.2, 0.72, 0.2],
+                 sections=[[0, 0.25, 0.3, 0, 0], [0.5, 1, 1, 0, 0], [1, 0.1, 0.1, 0, 0]])
+for side, sign in ((".L", 1), (".R", -1)):
+    for role, z, height in [("upper_arm", 1.25, 0.3), ("forearm", 0.95, 0.3), ("hand", 0.72, 0.16),
+                            ("thigh", 0.65, 0.4), ("shin", 0.27, 0.36), ("foot", 0.05, 0.1)]:
+        segment(role + side, sign * (0.25 if z > 0.7 else 0.1), z, height)
+def rig_payload(pieces):
+    return {"snapshot": selection["snapshot"], "operations": [], "assemblies": [
+        {"name": "Avatar", "offset": [1, 0, 0], "rig": True, "parts": pieces}]}
+reject(rig_payload(parts[:-1]), "AI_INVALID_EDITS")
+reject(rig_payload([{**parts[0], "face": []}, *parts[1:]]), "AI_INVALID_EDITS")
+assert scene_edit.apply(rig_payload(parts))["parts"] == 15
+rig = bpy.context.active_object
+assert rig.type == 'ARMATURE' and len(rig.pose.bones) == 15 and rig.mode == "OBJECT"
+assert len(bpy.data.objects["Test head"].data.vertices) > 10000
+def world_vertex(role):
+    obj = bpy.data.objects["Test " + role].evaluated_get(bpy.context.evaluated_depsgraph_get())
+    return obj.matrix_world @ obj.data.vertices[0].co
+left, right = world_vertex("hand.L"), world_vertex("hand.R")
+arm = rig.pose.bones["upper_arm.L"]
+arm.rotation_mode = 'XYZ'
+arm.rotation_euler.x = 1.1
+bpy.context.view_layer.update()
+assert (left - world_vertex("hand.L")).length > 0.1
+assert (right - world_vertex("hand.R")).length < 0.00001
+assert len(scene_edit.capture({})["objects"]) == 16
+print("PASS Armature, facial relief, posing and opposite hand isolation")
+arm.rotation_mode = 'QUATERNION'
+assert bpy.ops.lumora.append_motion(motion="nod", seconds=1) == {'FINISHED'}
+assert rig.animation_data.action.name == "Lumora · Asentir"
+
+# A synthetic closed mesh exercises the storage path without committing a photo.
+import base64
+import json
+from math import cos, sin, tau
+from lumora_blender import catalog, scene
+
+for obj in list(bpy.context.selected_objects):
+    obj.select_set(False)
+selection = scene_edit.capture({"allowEmpty": True})
+assert selection["supportsPortrait"]
+n = 647
+portrait = {
+    "vertices": [[.4 * cos(i*tau/n), .4 * sin(i*tau/n), 0] for i in range(n)]
+                + [[0, 0, .5], [0, 0, -.5]],
+    "uv": [[.5, .5]] * 649,
+    "faces": [[i, (i+1) % n, n] for i in range(n)] + [[(i+1) % n, i, n+1] for i in range(n)],
+    "rgb": base64.b64encode(bytes([180, 120, 90]) * 512**2).decode("ascii"),
+}
+face_part = {**parts[2], "name": "Portrait", "shape": "SPHERE", "portrait": portrait}
+del face_part["sections"], face_part["face"]
+def with_face(value):
+    return rig_payload([*parts[:2], {**face_part, "portrait": value}, *parts[3:]])
+reject(with_face({**portrait, "rgb": "invalid"}), "AI_INVALID_EDITS")
+reject(with_face({**portrait, "faces": [[0,1,649]] * 1294}), "AI_INVALID_EDITS")
+proposal = with_face(portrait)
+proposal["assemblies"][0]["motion"] = "invalid"
+reject(proposal, "AI_INVALID_EDITS")
+proposal["assemblies"][0]["motion"] = "idle"
+scene_edit.apply(proposal)
+assert bpy.context.active_object.animation_data.action.name.startswith("Lumora · En reposo")
+assert bpy.data.objects["Portrait"].data.shape_keys.animation_data.action
+head = bpy.data.objects["Portrait"]
+# Chain body, face and root motion without overwriting the existing idle or
+# moving the user's playhead. Selecting a generated part also resolves its rig.
+actor = bpy.context.active_object
+assert {"advance", "walk", "present", "nod"} <= set(selection["motionPresets"])
+timeline = bpy.context.scene
+timeline.frame_end = 30
+timeline.frame_set(16)
+pose = actor.pose.bones["head"].rotation_quaternion.copy()
+origin = actor.location.copy()
+last = int(actor.animation_data.action.frame_range[1])
+bpy.context.view_layer.objects.active = head
+for name in ("greet", "nod", "present", "walk", "advance"):
+    start = last + 1
+    assert bpy.ops.lumora.append_motion(motion=name, seconds=2) == {'FINISHED'}
+    assert timeline.frame_current == 16
+    last = int(actor.animation_data.action.frame_range[1])
+    assert last == start + round(2 * timeline.render.fps / timeline.render.fps_base)
+    assert timeline.frame_end >= last
+    assert head.data.shape_keys.animation_data.action.frame_range[1] == last
+    if name == "walk":
+        timeline.frame_set(start + 12)
+        assert actor.pose.bones["thigh.L"].rotation_quaternion.angle > .1
+        assert (origin - actor.location).length < 1e-6
+        timeline.frame_set(16)
+assert pose.rotation_difference(actor.pose.bones["head"].rotation_quaternion).angle < .001
+timeline.frame_set(last)
+assert actor.location.y < origin.y - 1
+timeline.frame_set(16)
+assert (origin - actor.location).length < 1e-6
+bpy.context.view_layer.objects.active = actor
+print("PASS Editable gestures, facial synchronization, walk and forward motion")
+assert head.active_material.node_tree.nodes.get("Image Texture").image.packed_file
+entry = next(x for x in catalog.materials({}) if x["name"] == head.active_material.name)
+sample = catalog.material({"materialId": entry["id"], "id": "transport-id"})
+assert base64.b64decode(sample["png"]).startswith(b"\x89PNG")
+keys = head.data.shape_keys.key_blocks
+assert len(keys) == 7
+keys["Smile"].keyframe_insert("value", frame=1)
+keys["Smile"].value = 1
+keys["Smile"].keyframe_insert("value", frame=12)
+for obj in list(bpy.context.selected_objects):
+    obj.select_set(obj.type == "ARMATURE")
+glb = scene._glb_bytes(True)
+info = json.loads(glb[20:20 + int.from_bytes(glb[12:16], "little")])
+assert info["skins"] and info["images"] and info["animations"]
+def check_segments(doc):
+    anchors = [node["extras"]["lumoraCamera"] for node in doc["nodes"]
+               if "lumoraCamera" in node.get("extras", {})]
+    roles = {node.get("extras", {}).get("lumoraJoint") for node in doc["nodes"]}
+    assert {"thigh.L", "shin.R", "foot.L", "upper_arm.R", "forearm.L"} <= roles
+    assert any(anchor["role"] == "hips" for anchor in anchors)
+    assert any(anchor["role"] == "head" and 0 < anchor["eyeRatio"] <= .75 for anchor in anchors)
+    sections = next(a["extras"]["lumoraMotions"] for a in doc["animations"]
+                    if "lumoraMotions" in a.get("extras", {}) and a["name"].startswith("Lumora · En reposo"))
+    assert [s["id"] for s in sections] == ["idle", "greet", "nod", "present", "walk", "advance"]
+    assert abs(sections[1]["end"] - sections[1]["start"] - 2) < .0001
+    assert all(a["end"] < b["start"] for a, b in zip(sections, sections[1:]))
+    assert "_lumora_motion_frames" not in json.dumps(doc)
+
+check_segments(info)
+# A rigged family does not need an authored clip for manual navigation.
+info.pop("animations")
+for node in info["nodes"]:
+    for field in ("lumoraJoint", "lumoraCamera"):
+        node.get("extras", {}).pop(field, None)
+static = scene._json_chunk(glb, int.from_bytes(glb[12:16], "little"), info)
+static = scene._with_bim_metadata(static, selected=True)
+nodes = json.loads(static[20:20 + int.from_bytes(static[12:16], "little")])["nodes"]
+assert any(n.get("extras", {}).get("lumoraJoint") == "foot.R" for n in nodes)
+assert any(n.get("extras", {}).get("lumoraCamera", {}).get("role") == "head" for n in nodes)
+full = scene._glb_bytes()
+check_segments(json.loads(full[20:20 + int.from_bytes(full[12:16], "little")]))
+assert any(len(m["primitives"][0].get("targets", [])) == 6 for m in info["meshes"])
+assert len(bpy.context.selected_objects) == 1
+print("PASS Material, portrait, expression animation and GLB from rig root")
+
+before = set(bpy.data.objects)
+scene.import_family({"base64": base64.b64encode(glb).decode(), "name": "Reimported"})
+added = set(bpy.data.objects) - before
+face = next(o for o in added if o.type == "MESH" and o.data.shape_keys)
+assert len(face.data.shape_keys.key_blocks) == 7 and face.data.shape_keys.animation_data
+assert any(o.type == "ARMATURE" for o in added)
+assert any(o.get("lumora_generated") for o in added)
+print("PASS Reimport animated portrait family")

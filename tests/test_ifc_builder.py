@@ -97,6 +97,41 @@ except ImportError:  # pragma: no cover
 
 @unittest.skipIf(ifcopenshell is None, "IfcOpenShell is not installed")
 class BuildIfcTest(unittest.TestCase):
+    def test_mixed_export_preserves_source_and_adds_only_loose_meshes(self):
+        import ifcopenshell.geom
+        source = ib.build_ifc(scene())
+        original = source.by_type("IfcWall")[0].GlobalId
+        extra = dict(scene()["objects"][2], name="Mueble", storey="Otra colección")
+        out = ib.merge_bonsai(source, [extra])
+        self.assertEqual(len(source.by_type("IfcElement")), 3)
+        self.assertEqual(len(out.by_type("IfcElement")), 4)
+        self.assertEqual(out.by_guid(original).Name, "Muro Norte")
+        chair = out.by_type("IfcFurniture")[0]
+        self.assertEqual(eu.get_psets(chair)["Lumora_Propiedades"]["Codigo"], 7)
+        self.assertTrue(ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), chair).geometry.verts)
+
+
+    def test_edit_bonsai_copy_without_changing_source(self):
+        import ifcopenshell.geom
+        source = ib.build_ifc(scene())
+        guid = source.by_type("IfcColumn")[0].GlobalId
+        out = ib.merge_bonsai(source, [], {guid: {
+            "class": "IfcBeam", "level": "Nueva planta", "elevation": 3.,
+            "props": {"Codigo": 15, "Aprobado": True},
+        }})
+        self.assertTrue(source.by_guid(guid).is_a("IfcColumn"))
+        self.assertEqual(eu.get_container(source.by_guid(guid)).Name, "Planta alta")
+        self.assertEqual(eu.get_psets(source.by_guid(guid))["Lumora_Propiedades"]["Codigo"], 7)
+        beam = out.by_guid(guid)
+        self.assertTrue(beam.is_a("IfcBeam"))
+        self.assertEqual(eu.get_container(beam).Name, "Nueva planta")
+        self.assertEqual(eu.get_psets(beam)["Lumora_Propiedades"]["Codigo"], 15)
+        self.assertTrue(eu.get_psets(beam)["Lumora_Propiedades"]["Aprobado"])
+        settings = ifcopenshell.geom.settings()
+        settings.set("use-world-coords", True)
+        shape = ifcopenshell.geom.create_shape(settings, beam)
+        self.assertAlmostEqual(min(shape.geometry.verts[2::3]), 3.)
+
     def test_dependency_free_ifc_preserves_world_geometry_and_properties(self):
         import ifcopenshell.geom
         import ifcopenshell.validate

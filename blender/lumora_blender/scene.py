@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import base64
 import importlib
+import json
 import os
 import tempfile
 from typing import Any, Dict, List, Optional
 
 import bpy
+import mathutils
 
-from . import ifc_builder, ifc_step, model_files
+from . import bim, ifc_builder, ifc_step, model_files, lumora_scene
 from .link import LinkError
 
 
@@ -40,7 +42,7 @@ def _document() -> str:
     return os.path.basename(bpy.data.filepath) or "Sin guardar.blend"
 
 
-def collect(context=None) -> Dict[str, Any]:
+def collect(context=None, *, skip_represented=False, changes=None) -> Dict[str, Any]:
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
@@ -50,6 +52,19 @@ def collect(context=None) -> Dict[str, Any]:
     objects: List[Dict[str, Any]] = []
     for obj in scene.objects:
         if obj.type != "MESH" or not obj.visible_get():
+            continue
+        entity = None
+        if tool is not None:
+            try:
+                entity = tool.Ifc.get_entity(obj)
+            except (AttributeError, RuntimeError, KeyError):
+                pass
+        if skip_represented and entity is not None and getattr(entity, "Representation", None):
+            override = bim.edits(obj)
+            if override and changes is not None and entity.is_a("IfcElement"):
+                override["elevation"] = min((obj.matrix_world @ mathutils.Vector(v)).z
+                                            for v in obj.bound_box) * scale
+                changes[entity.GlobalId] = override
             continue
         evaluated = obj.evaluated_get(depsgraph)
         mesh = evaluated.to_mesh()
@@ -64,23 +79,8 @@ def collect(context=None) -> Dict[str, Any]:
             evaluated.to_mesh_clear()
         if not faces:
             continue
-        collection = obj.users_collection[0] if obj.users_collection else None
-        storey = None if collection is None or collection == scene.collection else collection.name
-        explicit = obj.get("ifc_class")
-        if tool is not None:
-            try:
-                entity = tool.Ifc.get_entity(obj)
-                if entity is not None:
-                    explicit = entity.is_a()
-            except Exception:
-                pass
-        props = {}
-        for key in obj.keys():
-            if key.startswith("_") or key in ("ifc_class", "cycles"):
-                continue
-            value = obj[key]
-            if isinstance(value, (str, int, float, bool)):
-                props[key] = value
+        explicit, storey = bim.metadata(obj, entity)
+        props = bim.properties(obj)
         material = obj.active_material.name if obj.active_material else None
         objects.append(
             {
@@ -106,8 +106,15 @@ def info(_message: Dict[str, Any]) -> Dict[str, Any]:
     meshes = [o for o in scene.objects if o.type == "MESH"]
     _, bonsai = _bonsai_file()
     version = _ifcopenshell_version()
+    active = bpy.context.active_object
+    preview = None
+    if active is not None and active.type == "MESH" and active.select_get():
+        category, level = bim.current(active)
+        preview = {"name": active.name, "category": category, "level": level,
+                   "properties": bim.edits(active).get("props", {})}
     return {
         "host": "Blender",
+        "bimElement": preview,
         "version": bpy.app.version_string,
         "document": _document(),
         "units": f"{scene.unit_settings.system.lower()} · escala {scene.unit_settings.scale_length:g}",
@@ -130,8 +137,23 @@ def takeoff(message: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def ifc_bytes() -> bytes:
     """IFC of the active Bonsai project, or a new IFC 4 built from the scene."""
+    from .bim_ai import restore_view
+    restore_view()
     _, bonsai = _bonsai_file()
-    if bonsai is not None:
+    # A newly created Bonsai project often contains only site/building/storey.
+    # Export the evaluated Blender meshes instead of passing that empty file to APS.
+    if bonsai is not None and any(
+        e.Representation and any(r.Items and r.RepresentationIdentifier in ("Body", "Facetation")
+                                 for r in e.Representation.Representations)
+        for e in bonsai.by_type("IfcElement")
+    ):
+        changes = {}
+        extra = collect(skip_represented=True, changes=changes)["objects"]
+        if extra or changes:
+            try:
+                bonsai = ifc_builder.merge_bonsai(bonsai, extra, changes)
+            except RuntimeError as exc:
+                raise LinkError("IFC_INVALID_GEOMETRY") from exc
         return bonsai.to_string().encode("utf-8")
     data = collect()
     if not data["objects"]:
@@ -148,8 +170,74 @@ def ifc_bytes() -> bytes:
     return f.to_string().encode("utf-8")
 
 
+def _bim_extras(obj, tool):
+    """Use the same class and collection defaults as IFC, preferring actual Bonsai data."""
+    entity = None
+    extras = {}
+    if tool is not None:
+        try:
+            entity = tool.Ifc.get_entity(obj)
+            if entity is not None:
+                if getattr(entity, "GlobalId", None):
+                    extras["GlobalId"] = entity.GlobalId
+                from ifcopenshell.util.element import get_psets
+                for group, entries in get_psets(entity).items():
+                    for key, value in entries.items():
+                        if key != "id" and ifc_builder._simple(value):
+                            extras[f"{group}.{key}"] = value
+        except (ImportError, RuntimeError, KeyError, AttributeError, TypeError, ValueError):
+            # A stale Bonsai link must not prevent exporting a regular Blender object.
+            pass
+    extras["lumoraClass"], extras["lumoraLevel"] = bim.metadata(obj, entity)
+    for key, value in bim.edits(obj).get("props", {}).items():
+        extras["Lumora_Propiedades." + key] = value
+    return extras
+
+
+def _with_bim_metadata(raw, *, selected=False):
+    # Enrich only the JSON chunk. No temporary ID properties on linked objects,
+    # no changes to the binary geometry, embedded textures, or animation tracks.
+    size = int.from_bytes(raw[12:16], "little")
+    doc = json.loads(raw[20:20 + size])
+    if doc.get("animations"):
+        from .character import export_motion_ranges
+        export_motion_ranges(doc, bpy.context.scene)
+    if doc.get("skins"):
+        from .character import export_camera_anchors
+        export_camera_anchors(doc, bpy.context.scene)
+    if selected:
+        # Family exports omit private BIM and arbitrary object properties.
+        return _json_chunk(raw, size, doc) if doc.get("animations") or doc.get("skins") else raw
+    for scene in doc.get("scenes", []):
+        scene.get("extras", {}).pop("_lumora_scene_revision", None)
+    tool, _ = _bonsai_file()
+    for node in doc.get("nodes", []):
+        if "mesh" not in node or not node.get("name"):
+            continue
+        obj = bpy.context.scene.objects.get(node["name"])
+        if obj is None:
+            continue
+        extras = node.setdefault("extras", {})
+        extras.pop("_lumora_bim", None)
+        for key in bim.edits(obj).get("props", {}):
+            extras.pop(key, None)
+        extras.update(_bim_extras(obj, tool))
+    return _json_chunk(raw, size, doc)
+
+
+def _json_chunk(raw, size, doc):
+    chunk = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    chunk += b" " * (-len(chunk) % 4)
+    total = len(raw) - size + len(chunk)
+    return b"".join((raw[:8], total.to_bytes(4, "little"), len(chunk).to_bytes(4, "little"),
+                     b"JSON", chunk, memoryview(raw)[20 + size:]))
+
+
 def _glb_bytes(selected: bool = False) -> bytes:
     """Binary glTF of the visible scene, or only of the selected objects (families)."""
+    if not selected:
+        from .bim_ai import restore_view
+        restore_view()
     if selected and not bpy.context.selected_objects:
         raise LinkError("NOTHING_SELECTED")
     with tempfile.TemporaryDirectory() as tmp:
@@ -158,11 +246,27 @@ def _glb_bytes(selected: bool = False) -> bytes:
         override = {"window": window} if window else {}
         with bpy.context.temp_override(**override):
             if selected:
-                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=True)
+                # Applying modifiers in the exporter discards shape keys.
+                selection = list(bpy.context.selected_objects)
+                added = set()
+                try:
+                    for root in selection:
+                        if root.get("lumora_generated") and root.type in ("ARMATURE", "EMPTY"):
+                            for child in root.children_recursive:
+                                if child.visible_get() and not child.select_get():
+                                    child.select_set(True)
+                                    added.add(child)
+                    morphs = any(getattr(obj.data, "shape_keys", None) for obj in selection + list(added))
+                    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
+                                              export_apply=not morphs, export_morph=True, export_skins=True)
+                finally:
+                    for child in added:
+                        child.select_set(False)
             else:
-                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True)
+                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True, export_extras=True)
         with open(path, "rb") as fh:
-            return fh.read()
+            raw = fh.read()
+            return _with_bim_metadata(raw, selected=selected)
 
 
 def export(message: Dict[str, Any]) -> Dict[str, str]:
@@ -238,6 +342,17 @@ def import_family(message: Dict[str, Any]) -> Dict[str, Any]:
     raw = model_files.decode(message.get("base64"))
     if not raw.startswith(b"glTF"):
         raise LinkError("INVALID_FILE")
+    # Animated GLBs are transferred intact. Never resolve companion paths on the host.
+    try:
+        size = int.from_bytes(raw[12:16], "little")
+        if raw[16:20] != b"JSON" or size > len(raw) - 20:
+            raise ValueError
+        doc = json.loads(raw[20:20 + size])
+        for kind in ("buffers", "images"):
+            if any("uri" in item for item in doc.get(kind, [])):
+                raise ValueError
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise LinkError("INVALID_FILE") from exc
     name = message.get("name")
     name = name.strip()[:100] if isinstance(name, str) else ""
     name = name or "Familia de Lumora"
@@ -263,14 +378,31 @@ def import_family(message: Dict[str, Any]) -> Dict[str, Any]:
                 collection = bpy.data.collections.new("Familias Lumora")
                 scene.collection.children.link(collection)
             roots = set(added)
+            anchor = None
+            if any(o.type == "ARMATURE" or getattr(o.data, "shape_keys", None) for o in added):
+                # Offset the entire hierarchy without changing animation channels.
+                from mathutils import Vector
+                context.view_layer.update()
+                bounds = [o.matrix_world @ Vector(corner) for o in added if o.type == "MESH"
+                          for corner in o.bound_box]
+                center = Vector([(min(v[i] for v in bounds) + max(v[i] for v in bounds)) / 2
+                                 for i in range(3)])
+                center.z = min(v.z for v in bounds)
+                anchor = bpy.data.objects.new(name, None)
+                collection.objects.link(anchor)
+                anchor.location = scene.cursor.location - center
+                anchor["lumora_generated"] = True
             for obj in added:
                 collection.objects.link(obj)
                 for other in list(obj.users_collection):
                     if other != collection:
                         other.objects.unlink(obj)
                 if obj.parent not in roots:
-                    obj.location += scene.cursor.location
-                    obj.name = name
+                    if anchor:
+                        obj.parent = anchor
+                    else:
+                        obj.location += scene.cursor.location
+                        obj.name = name
                 if obj.type == "MESH" and isinstance(message.get("ifcClass"), str):
                     obj["ifc_class"] = message["ifcClass"][:80]
             return {"message": f"{name} se añadió en el cursor 3D.", "objects": len(added)}
@@ -282,6 +414,7 @@ def import_family(message: Dict[str, Any]) -> Dict[str, Any]:
 
 
 HANDLERS = {
+    "lumoraScene": lumora_scene.handle,
     "info": info,
     "takeoff": takeoff,
     "export": export,

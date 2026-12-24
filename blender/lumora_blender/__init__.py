@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 8, 0),
+    "version": (0, 45, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import interior, interior_plan, model_files, scene, scene_edit, web_pane  # noqa: E402
+from . import bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -48,10 +48,10 @@ def start_link() -> LinkServer:
         server = LinkServer(
             "blender",
             "Blender",
-            {**scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
+            {**bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **scene.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS},
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
-            dispatch=lambda fn: _queue.submit(fn, timeout=3600),
+            dispatch=lambda fn: bim_blend.finish(_queue.submit(fn, timeout=3600)),
             max_body=model_files.LINK_BODY,
         )
         server.start()
@@ -63,6 +63,11 @@ def start_link() -> LinkServer:
 
 def stop_link():
     global _server
+    bim_ai.reset()
+    bim_compare.reset()
+    bim_restore.reset()
+    scene_preview.reset()
+    lumora_scene.discard_snapshot()
     _close_pane()
     if _server is not None:
         _server.stop()
@@ -74,6 +79,10 @@ def stop_link():
 def _close_pane():
     global _pane
     if _pane is not None:
+        bim_ai.restore_view()
+        bim_compare.reset()
+        bim_restore.reset()
+        scene_preview.reset()
         _pane.close()
         _pane = None
 
@@ -151,12 +160,16 @@ class LUMORA_OT_open(bpy.types.Operator):
     bl_idname = "lumora.open"
     bl_label = "Abrir Lumora"
     bl_description = "Abre LumoraNet vinculado con esta sesión de Blender"
+    scenes: BoolProperty(default=False, options={"SKIP_SAVE"})
     external: BoolProperty(default=False, options={"SKIP_SAVE"})
 
     def execute(self, context):
         try:
             server = start_link()
-            location = _open_web(context, server.panel_url(), "Lumora", self.external)
+            url = server.panel_url()
+            if self.scenes:
+                url = url.replace("#", "?view=scenes#", 1)
+            location = _open_web(context, url, "Lumora", self.external)
         except Exception as exc:  # shown in the status bar
             self.report({"ERROR"}, f"No se pudo abrir el vínculo: {exc}")
             return {"CANCELLED"}
@@ -184,13 +197,15 @@ class LUMORA_OT_open_interior(bpy.types.Operator):
 
 class LUMORA_OT_open_ai(bpy.types.Operator):
     bl_idname = "lumora.open_ai"
+    classify: BoolProperty(default=False, options={"SKIP_SAVE"})
     bl_label = "Crear y modificar con IA"
     bl_description = "Propone objetos nuevos o cambios sobre la selección y permite revisarlos antes de aplicar"
 
     def execute(self, context):
         try:
             base, fragment = start_link().panel_url().split("#", 1)
-            location = _open_web(context, base + "?view=ai#" + fragment, "Lumora · IA", False)
+            view = "bim-ai" if self.classify else "ai"
+            location = _open_web(context, base + "?view=" + view + "#" + fragment, "Lumora · IA", False)
         except Exception as exc:
             self.report({"ERROR"}, f"No se pudo abrir la edición con IA: {getattr(exc, 'code', exc)}")
             return {"CANCELLED"}
@@ -265,6 +280,25 @@ class LUMORA_OT_export_ifc(bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
 
+class LUMORA_OT_export_glb(bpy.types.Operator, ExportHelper):
+    bl_idname = "lumora.export_glb"
+    bl_label = "Crear GLB"
+    bl_description = "Exporta la escena visible con clasificación y propiedades BIM"
+    filename_ext = ".glb"
+    filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
+
+    def execute(self, context):
+        try:
+            data = scene._glb_bytes()
+            with open(self.filepath, "wb") as fh:
+                fh.write(data)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.report({"ERROR"}, f"No se pudo guardar el GLB. {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"GLB guardado en {self.filepath}")
+        return {"FINISHED"}
+
+
 class LUMORA_PT_panel(bpy.types.Panel):
     bl_label = "Lumora"
     bl_idname = "LUMORA_PT_panel"
@@ -288,6 +322,27 @@ class LUMORA_PT_panel(bpy.types.Panel):
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
+        col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
+        col.operator(LUMORA_OT_open.bl_idname, text="LumoraScene", icon="SCENE_DATA").scenes = True
+        active = context.active_object
+        if character.selected_rig(context):
+            col.operator(character.LUMORA_OT_motion.bl_idname, icon="ACTION")
+        if active:
+            for part in [active, *active.children]:
+                keys = getattr(part.data, "shape_keys", None)
+                if keys and "Blink.L" in keys.key_blocks:
+                    box = self.layout.box()
+                    box.label(text="Expresiones · I para animar")
+                    for key in keys.key_blocks[1:]:
+                        box.prop(key, "value", text=key.name, slider=True)
+                    break
+        if scene_preview.active():
+            scene_preview.draw_conflicts(col)
+            col.operator(scene_preview.LUMORA_OT_close_scene_preview.bl_idname, icon='X')
+        if bim_restore.LUMORA_OT_hide_restore_preview.poll(context):
+            col.operator(bim_restore.LUMORA_OT_hide_restore_preview.bl_idname, icon='X')
+        if bim_compare.active():
+            col.operator(bim_compare.LUMORA_OT_close_comparison.bl_idname, icon='X')
         if _server is not None:
             col.label(text=f"Vínculo activo · puerto {_server.port}", icon="LINKED")
             col.operator(LUMORA_OT_copy_code.bl_idname, icon="COPYDOWN")
@@ -298,12 +353,9 @@ class LUMORA_PT_panel(bpy.types.Panel):
             icon="SCRIPT",
         )
         col.separator()
-        col.operator(LUMORA_OT_export_ifc.bl_idname, icon="EXPORT")
-        box = self.layout.box()
-        box.label(text="Clases IFC por nombre:")
-        box.label(text="muro, losa, columna, viga, puerta,")
-        box.label(text="ventana, cubierta, escalera…")
-        box.label(text="Colecciones = niveles.")
+        row = col.row(align=True)
+        row.operator(LUMORA_OT_export_ifc.bl_idname, icon="EXPORT")
+        row.operator(LUMORA_OT_export_glb.bl_idname, icon="EXPORT")
 
 
 classes = (
@@ -311,22 +363,65 @@ classes = (
     LUMORA_OT_open,
     LUMORA_OT_open_interior,
     LUMORA_OT_open_ai,
+    studio.LUMORA_OT_studio,
+    character.LUMORA_OT_motion,
     scene_edit.LUMORA_OT_apply_ai_edits,
+    bim_ai.LUMORA_OT_apply_bim,
+    bim_ai.LUMORA_OT_restore_bim_view,
+    bim_compare.LUMORA_OT_close_comparison,
+    bim_restore.LUMORA_OT_restore_elements,
+    bim_restore.LUMORA_OT_hide_restore_preview,
+    bim_restore.LUMORA_OT_pick_restore_preview,
+    scene_preview.LUMORA_OT_close_scene_preview,
+    scene_preview.LUMORA_OT_resolve_scene,
+    scene_preview.LUMORA_OT_scene_choices,
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
     LUMORA_OT_export_ifc,
+    LUMORA_OT_export_glb,
     LUMORA_PT_panel,
+    bim.LUMORA_OT_classify,
+    bim.LUMORA_OT_property,
+    bim.LUMORA_OT_interaction,
+    bim.LUMORA_PT_bim,
 )
 
 
+def _review_handlers():
+    return (bpy.app.handlers.save_pre, bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre)
+
+
 def register():
+    bpy.app.handlers.load_pre.append(bim_draft.new_file)
+    bpy.app.handlers.load_pre.append(bim_blend.reset_recovery)
+    for handlers in _review_handlers():
+        handlers.append(bim_ai.restore_view)
+        handlers.append(bim_compare.reset)
+        handlers.append(bim_restore.reset)
+        handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    bim_restore.register_pick()
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
 
 
 def unregister():
+    bim_restore.unregister_pick()
     stop_link()
+    bim_blend.reset_recovery()
+    if bim_blend.reset_recovery in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(bim_blend.reset_recovery)
+    if bim_draft.new_file in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(bim_draft.new_file)
+    for handlers in _review_handlers():
+        if scene_preview.reset in handlers:
+            handlers.remove(scene_preview.reset)
+        if bim_restore.reset in handlers:
+            handlers.remove(bim_restore.reset)
+        if bim_compare.reset in handlers:
+            handlers.remove(bim_compare.reset)
+        if bim_ai.restore_view in handlers:
+            handlers.remove(bim_ai.restore_view)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

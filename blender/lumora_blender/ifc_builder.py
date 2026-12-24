@@ -202,10 +202,75 @@ def build_ifc(scene: Dict[str, Any]):
         storeys[name] = storey
     api.aggregate.assign_object(f, relating_object=building, products=list(storeys.values()))
 
+    return append_meshes(f, items, body, storeys)
+
+
+def merge_bonsai(source, objects, changes=None):
+    """Keep original GUIDs, relationships and property sets in a separate export copy."""
+    ifcopenshell = _api()
+    f = ifcopenshell.file.from_string(source.to_string())
+    contexts = [c for c in f.by_type("IfcGeometricRepresentationContext")
+                if c.ContextType == "Model"]
+    body = next((c for c in contexts if c.ContextIdentifier == "Body"), None)
+    storeys = {s.Name: s for s in f.by_type("IfcBuildingStorey")}
+    if not contexts:
+        raise RuntimeError("IFC_INVALID_GEOMETRY")
+    import ifcopenshell.api.type
+    import ifcopenshell.util.element as elements
+    import ifcopenshell.util.unit
+    import numpy as np
+
+    api = ifcopenshell.api
+    items = describe(objects)
+    # Create missing storeys on the copy. Do not silently assign new levels to the first floor.
+    elevations = {}
+    for name, z in ([(o["storey"] or "Nivel 0", o["min_z"]) for o in items] +
+                    [(v["level"], v["elevation"]) for v in (changes or {}).values() if v.get("level")]):
+        elevations[name] = min(elevations.get(name, z), z)
+    for name, z in elevations.items():
+        if name in storeys:
+            continue
+        parents = f.by_type("IfcBuilding") or f.by_type("IfcSite") or f.by_type("IfcProject")
+        if not parents:
+            raise RuntimeError("IFC_INVALID_GEOMETRY")
+        storey = api.root.create_entity(f, ifc_class="IfcBuildingStorey", name=name)
+        storey.Elevation = float(z) / ifcopenshell.util.unit.calculate_unit_scale(f)
+        api.aggregate.assign_object(f, relating_object=parents[0], products=[storey])
+        matrix = np.eye(4)
+        matrix[2][3] = z
+        api.geometry.edit_object_placement(f, product=storey, matrix=matrix)
+        storeys[name] = storey
+
+    for guid, change in (changes or {}).items():
+        product = f.by_guid(guid)
+        kind = change.get("class")
+        if kind and not product.is_a(kind):
+            # Reclassifying a typed occurrence would also reclassify its siblings.
+            if elements.get_type(product):
+                api.type.unassign_type(f, related_objects=[product])
+            product = api.root.reassign_class(f, product=product, ifc_class=kind)
+        if change.get("level"):
+            api.spatial.assign_container(f, relating_structure=storeys[change["level"]], products=[product])
+        if change.get("props"):
+            name = "Lumora_Propiedades"
+            existing = elements.get_pset(product, name, should_inherit=False)
+            if existing:
+                pset = f.by_id(existing["id"])
+                if len(elements.get_elements_by_pset(pset)) > 1:
+                    pset = api.pset.unshare_pset(f, products=[product], pset=pset)[0]
+            else:
+                pset = api.pset.add_pset(f, product=product, name=name)
+            api.pset.edit_pset(f, pset=pset, properties=dict(change["props"]))
+    return append_meshes(f, items, body or contexts[0], storeys)
+
+
+def append_meshes(f, items, body, storeys):
+    import numpy as np
+    api = _api().api
     materials: Dict[str, Any] = {}
     for o in items:
         element = api.root.create_entity(f, ifc_class=o["ifc_class"], name=o["name"][:255])
-        storey = storeys[o.get("storey") or "Nivel 0"]
+        storey = storeys.get(o.get("storey") or "Nivel 0") or next(iter(storeys.values()))
         api.spatial.assign_container(f, relating_structure=storey, products=[element])
         verts = o["vertices"]
         # Place the element at its lowest-left corner; the mesh keeps world shape.

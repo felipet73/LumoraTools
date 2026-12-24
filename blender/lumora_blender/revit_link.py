@@ -1,5 +1,6 @@
 """Explicit, local model transfers. Only data is accepted on the Blender main thread."""
 
+import json
 import math
 from uuid import uuid4
 
@@ -186,6 +187,8 @@ def send(message):
                 faces=faces,
                 color=color,
                 properties=dict(list(props.items())[:64]),
+                section=_section(obj, category, vertices),
+                fitting=_fitting(obj, category, scale),
             )
         )
     if not elements:
@@ -193,3 +196,108 @@ def send(message):
     result = dict(format=FORMAT, units="m", elements=elements)
     _validate(result)
     return result
+
+
+def _section(obj, category, vertices):
+    """Recover the two end sections of a straight MEP run in evaluated world metres.
+
+    Do not replace an elbow, offset, taper, distorted or incomplete ring by
+    the line between its ports. A missing descriptor retains the mesh.
+    """
+    if category not in ("IfcPipeSegment", "IfcDuctSegment", "IfcPump", "IfcValve"):
+        return None
+    equipment = category in ("IfcPump", "IfcValve")
+    if equipment and obj.get("CAD.MEP.Part") not in ("PUMP", "VALVE"):
+        return None
+    if len(vertices) > 2048 or len(vertices) < 8:
+        return None
+    pts = list(map(Vector, vertices))
+
+    def center(ring):
+        return sum(ring, Vector()) / len(ring)
+
+    if equipment:
+        if len(pts) % 16 or len(pts) < 48:
+            return None
+        start, end = center(pts[:16]), center(pts[-16:])
+        axis = (end - start).normalized()
+        profile = []
+        for i in range(0, len(pts), 16):
+            ring = pts[i : i + 16]
+            distance = (center(ring) - start).dot(axis)
+            c = start + distance * axis
+            radius = (ring[0] - c).length
+            if any(abs((p - c).length - radius) > 0.0001 or abs((p - c).dot(axis)) > 0.0001 for p in ring):
+                return None
+            profile.append([round(distance, 6), round(radius, 6)])
+        if (end - start).length < 0.005:
+            return None
+        return dict(start=list(start), end=list(end), width=profile[0][1] * 2, height=0, profile=profile)
+    # Plane normals of cap triangles also work for ordinary Blender cylinders
+    # whose vertices are interleaved instead of ordered by ring.
+    if len(pts) % 2:
+        return None
+    n = len(pts) // 2
+    if (category == "IfcPipeSegment" and n < 8) or (category == "IfcDuctSegment" and n != 4):
+        return None
+    candidates = [center(pts[n:]) - center(pts[:n])]
+    if n >= 8:
+        for i in range(min(len(pts) - 2, 8)):
+            candidates.append((pts[i + 1] - pts[i]).cross(pts[i + 2] - pts[i]))
+        # In a cylinder an axial edge can also give the axis directly.
+        candidates.extend(p - pts[0] for p in pts[1:5])
+    for axis in candidates:
+        if not axis.length:
+            continue
+        axis.normalize()
+        projected = sorted(((p - pts[0]).dot(axis), i) for i, p in enumerate(pts))
+        if (
+            projected[-1][0] - projected[0][0] < 0.005
+            or projected[n - 1][0] - projected[0][0] > 0.0001
+            or projected[-1][0] - projected[n][0] > 0.0001
+        ):
+            continue
+        lo = [pts[i] for _, i in projected[:n]]
+        hi = [pts[i] for _, i in projected[n:]]
+        a, b = center(lo), center(hi)
+        if (b - a).cross(axis).length > 0.0001:
+            continue
+        offsets = [p - a for p in lo] + [p - b for p in hi]
+        if category == "IfcPipeSegment":
+            r = offsets[0].length
+            if r < 0.0005 or any(abs(p.length - r) > 0.0001 for p in offsets):
+                continue
+            width, height = 2 * r, 0
+        else:
+            side = Vector((0, 0, 1)).cross(axis)
+            if side.length < 1e-5:
+                side = Vector((1, 0, 0))
+            side.normalize()
+            up = axis.cross(side)
+            width, height = 2 * abs(offsets[0].dot(side)), 2 * abs(offsets[0].dot(up))
+            if min(width, height) < 0.001 or any(
+                abs(2 * abs(p.dot(side)) - width) > 0.0001 or abs(2 * abs(p.dot(up)) - height) > 0.0001
+                for p in offsets
+            ):
+                continue
+        return dict(start=list(a), end=list(b), width=width, height=height)
+    return None
+
+
+def _fitting(obj, category, scale):
+    from . import cad_live, cad_live_geometry
+
+    part = obj.get("CAD.MEP.Part")
+    if (
+        category not in ("IfcPipeFitting", "IfcDuctFitting")
+        or part not in ("TEE", "BEND", "REDUCER")
+        or obj.modifiers
+    ):
+        return None
+    data = json.loads(obj.get(cad_live.SOURCE, "{}"))
+    if data.get("kind") != "block" or data.get("category") != category:
+        return None
+    result = cad_live_geometry.run(obj, data, scale)
+    if not result or len(result["ports"]) != (3 if part == "TEE" else 2):
+        return None
+    return dict(kind=part, ports=result["ports"])

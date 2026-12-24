@@ -44,7 +44,7 @@ def _number(value, low, high):
     return value
 
 
-def _graph(members, links, gravity):
+def _graph(members, links, gravity, state=None):
     """Split at actual paired taps. Crossings without port pairs stay separate."""
     contacts = defaultdict(list)
     for i, (a, b, p, q) in enumerate(links):
@@ -126,6 +126,8 @@ def _graph(members, links, gravity):
             point(uid, tuple(sum(p[i] for _, p in ports) / len(ports) for i in range(3)))
             for key, _ in ports:
                 edges.append((key, uid, uid, bores[key], 0.0, k))
+    if state is not None and not gravity:
+        state["owners"] = {root(node): node[0] for node, _, _ in boundaries}
     return (
         [(root(a), root(b), *rest) for a, b, *rest in edges],
         elevation,
@@ -196,7 +198,9 @@ def _balance(edges, boundaries, gravity, drop):
             residual = max(residual, abs(imbalance))
             if abs(imbalance) < 1e-6:
                 continue
-            hi = max(abs(flows[j]) for j, _ in loop)
+            hi = max(1e-6, max(abs(flows[j]) for j, _ in loop))
+            while (error(hi) < 0 or error(-hi) > 0) and hi < 1e5:
+                hi *= 2
             lo = -hi
             for _ in range(40):
                 mid = (lo + hi) / 2
@@ -213,7 +217,7 @@ def _balance(edges, boundaries, gravity, drop):
     return flows, order, parents, pressure
 
 
-def solve(members, links):
+def solve(members, links, *, state=None):
     pipes = [m for m in members.values() if m["category"] == "IfcPipeSegment"]
     if not pipes or any(not item.get("water") for item in pipes):
         raise ValueError("missing")
@@ -221,7 +225,7 @@ def solve(members, links):
     if len(modes) != 1 or not modes <= {"PRESSURE", "GRAVITY"}:
         raise ValueError("mixed")
     gravity = modes == {"GRAVITY"}
-    edges, z, bounds = _graph(members, links, gravity)
+    edges, z, bounds = _graph(members, links, gravity, state)
     result = {uid: dict(flow=0.0, velocity=0.0, issues=set()) for uid in members}
 
     def passive(i, q):
@@ -232,7 +236,11 @@ def solve(members, links):
     def drop(i, q):
         item = members[edges[i][2]]
         if item["category"] == "IfcPump":
-            raise ValueError("pumpLoop")
+            # Monotone continuation lets the loop solver bracket negative
+            # trial flows. Validate the final operating point below.
+            config = item["pump"]
+            shut = pump_curve(config, 0)[0]
+            return passive(i, q) - shut + (shut - config["head"]) * max(q * 1000 / config["rated"], 0) ** 2
         return passive(i, q)
 
     flows, order, parents, pressure = _balance(edges, bounds, gravity, drop)
@@ -248,6 +256,8 @@ def solve(members, links):
                 if not flows[i]:
                     result[uid]["issues"].add("noFlow")
             head[node] = head[prev] - sign * (passive(i, flows[i]) - gain)
+        if state is not None:
+            state.update(edges=edges, z=z, head=head, flows=flows, source=order[0], bounds=bounds)
     for i, (a, b, uid, d, length, k) in enumerate(edges):
         c = members[uid].get("water")
         row = result[uid]
@@ -259,7 +269,7 @@ def solve(members, links):
             # Tee arms carry different flows. Report the largest arm loss.
             h = abs(passive(i, q))
             if length:
-                # Transients require exactly one uninterrupted edge.
+                # The isolated-reach tool requires one uninterrupted edge.
                 if "inletBar" in row:
                     row["branched"] = True
                 inlet, outlet = (a, b) if flows[i] > 0 else (b, a)

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 55, 0),
+    "version": (0, 56, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -410,6 +410,7 @@ classes = (
     cad_water.LUMORA_OT_cad_pump,
     cad_water.LUMORA_OT_cad_stack,
     cad_water.LUMORA_OT_cad_surge,
+    cad_water.LUMORA_OT_cad_network_surge,
     bim_sheets.LUMORA_OT_sheet,
     bim_sheets.LUMORA_OT_sheet_svg,
     bim_sheets.LUMORA_OT_sheet_remove,

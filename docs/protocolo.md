@@ -95,3 +95,9 @@ El cliente de escritorio usa el mismo POST local autenticado. `lumora.blender.re
 ### Planos dentro de GLB
 
 `asset.extras.lumoraSheets` contiene `version: 1`, `units: "m"` y `sheets`. Cada plano tiene name, axis, at y lines. Las líneas se agrupan por node (índice original de nodo glTF) con segments de cuatro números [u1,v1,u2,v2]. Los ejes del corte en coordenadas de Blender son XY para Z, YZ para X y XZ para Y. Los planos se almacenan con los permisos y la versión del propio GLB.
+
+#### Descriptores opcionales de Blender 0.56
+
+El resultado de revitPull mantiene los triángulos de respaldo. Para tuberías y ductos rectos se añade section con start y end en metros internos, width y height. Un conducto circular usa height igual a cero. En equipos de revolución, profile contiene pares de distancia longitudinal y radio en metros. Para accesorios se añade fitting con kind igual a TEE, BEND o REDUCER y ports con las coordenadas mundiales en metros. La tercera toma de TEE es el ramal. El receptor usa solo extremos inequívocos de curvas recién importadas.
+
+El informe de cadRefresh incluye surgeMin y surgeMax en bar, surgeLowAt y surgeHighAt en segundos y surgePeak en L/s para las piezas simuladas. Las series CSV permanecen en el archivo de Blender.

@@ -147,3 +147,101 @@ class HydraulicsTest(unittest.TestCase):
         self.assertAlmostEqual(trip[-1][2], trip[0][2])
         with self.assertRaises(ValueError):
             surge(*args, 2, 1)
+
+
+network = import_module("water_addon.cad_network_surge")
+
+
+def branched():
+    a, b, c, d, e, f, g, h = [(x, 0, 0) for x in (0, 10, 11, 21, 22, 32, 33, 43)]
+    tap, end = (21, 1, 0), (21, 11, 0)
+    pieces = dict(
+        inlet=run(a, b, start=["SOURCE", 5]),
+        pump=dict(
+            category="IfcPump", ports=[b, c], k=0.2, pump=dict(rated=1, head=10, shut=14, efficiency=80)
+        ),
+        main=run(c, d),
+        tee=dict(category="IfcPipeFitting", ports=[d, e, tap], k=0.4),
+        lateral=run(tap, end, end=["FLOW", 0.4]),
+        line=run(e, f),
+        valve=dict(category="IfcValve", ports=[f, g], k=2),
+        tail=run(g, h, end=["FLOW", 0.6]),
+    )
+    links = [
+        (i, j, p, p)
+        for i, j, p in [
+            ("inlet", "pump", b),
+            ("pump", "main", c),
+            ("main", "tee", d),
+            ("line", "tee", e),
+            ("lateral", "tee", tap),
+            ("valve", "line", f),
+            ("valve", "tail", g),
+        ]
+    ]
+    return pieces, links
+
+
+class NetworkTest(unittest.TestCase):
+    def test_conservation_device_characteristics_and_delay(self):
+        parts, links = branched()
+        result = network.simulate(parts, links, {"valve": (0.02, 0)}, 1000, 0.12)
+        self.assertEqual(set(result["rows"]), set(parts))
+        rows = result["trace"]
+        for t in sorted(set(r[0] for r in rows)):
+            block = [r for r in rows if r[0] == t]
+            self.assertAlmostEqual(sum(r[7] for r in block if r[1] == "tee"), 0, 7)
+            for r in block:
+                if t < 0.02:
+                    self.assertAlmostEqual(r[3], next(x[3] for x in rows if x[2] == r[2]), 7)
+                if r[1] == "valve" and t >= 0.02:
+                    self.assertEqual(r[7], 0)
+                if r[1] == "pump":
+                    self.assertGreaterEqual(r[7], 0)
+                if r[1] == "lateral" and t < 0.03:
+                    self.assertAlmostEqual(r[7], 0.4, 7)
+        self.assertGreater(result["rows"]["lateral"]["high"] - result["rows"]["lateral"]["low"], 0.1)
+
+    def test_terminal_closure_matches_joukowsky(self):
+        p = run((0, 0, 0), (100, 0, 0), start=["SOURCE", 12], end=["FLOW", 1])
+        trace = network.simulate({"pipe": p}, [], {"pipe": (0, 0)}, 1000, 0.4)["trace"]
+        self.assertAlmostEqual(
+            trace[1][4] - trace[0][4], 998.2 * 1000 * 0.001 / (math.pi * 0.025**2) / 1e5, 6
+        )
+        self.assertAlmostEqual(trace[1][8], 0, 7)
+
+    def test_combined_events_and_limits(self):
+        parts, links = branched()
+        r = network.simulate(parts, links, {"pump": (0, 0.01), "valve": (0.1, 0.03)}, 1000, 0.2)
+        self.assertLess(r["rows"]["main"]["low"], 5)
+        self.assertTrue(all(q[7] >= 0 for q in r["trace"] if q[1] == "pump"))
+        for event in ({"main": (0, 0)}, {"valve": (0, 2)}, {}):
+            with self.assertRaisesRegex(ValueError, "event"):
+                network.simulate(parts, links, event, 1000, 0.1)
+        with self.assertRaisesRegex(ValueError, "resolution"):
+            network.simulate(parts, links, {"pump": (0, 0)}, 3000, 120)
+
+    def test_loop_and_reverse_pipe(self):
+        a, b, c = (0, 0, 0), (10, 0, 0), (20, 0, 0)
+        parts = {"a": run(a, b, start=["SOURCE", 5]), "b": run(b, a), "c": run(b, c, end=["FLOW", 1])}
+        links = [("a", "b", a, a), ("a", "b", b, b), ("a", "c", b, b)]
+        result = network.simulate(parts, links, {"c": (0, 0.04)}, 1000, 0.25)
+        self.assertAlmostEqual(result["rows"]["a"]["high"], result["rows"]["b"]["high"], 6)
+        self.assertAlmostEqual(result["trace"][1][7], -0.5, 6)
+
+    def test_pump_in_loop_redistributes_flow(self):
+        a, b, c, d = (0, 0, 0), (100, 0, 0), (101, 0, 0), (201, 0, 0)
+        parts = {
+            "p": dict(
+                category="IfcPump", ports=[b, c], k=0.5, pump=dict(rated=1, head=1, shut=2, efficiency=70)
+            ),
+            "up": run(a, b, start=["SOURCE", 8]),
+            "down": run(c, d, end=["FLOW", 1.3]),
+            "bypass": run(a, d),
+        }
+        links = [("p", "up", b, b), ("p", "down", c, c), ("up", "bypass", a, a), ("down", "bypass", d, d)]
+        result = network.simulate(parts, links, {"p": (0.1, 0.2)}, 1000, 1)
+        first = {r[1]: r[7] for r in result["trace"] if r[0] == 0}
+        self.assertAlmostEqual(first["up"] + first["bypass"], 1.3, 6)
+        self.assertGreater(result["rows"]["bypass"]["peakFlow"], first["bypass"])
+        self.assertTrue(all(r[7] >= 0 for r in result["trace"] if r[1] == "p"))

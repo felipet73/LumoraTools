@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import json
+import hashlib
 import math
 
 import bpy
@@ -34,7 +35,12 @@ MESSAGES = {
     "pump": "Define una curva válida en una bomba de presión de dos puertos",
     "pumpRange": "Caudal fuera de la curva de la bomba",
     "reversePump": "Invierte el sentido de la bomba",
-    "pumpLoop": "Bomba dentro de una malla no admitida",
+    "event": "Elige una válvula, bomba o tubería con demanda y comprueba los tiempos",
+    "deviceNode": "Separa los accesorios con tubería y coloca las demandas fuera de sus puertos",
+    "unstable": "Resultado inestable. Revisa los datos de la red",
+    "resolution": "Duración excesiva para la red. Reduce el tiempo o revisa tramos muy cortos",
+    "pressureOnly": "Requiere una red de agua a presión",
+    "outletPressure": "La presión inicial en las demandas debe ser positiva",
     "stackLimit": "Caudal superior a la serie de bajantes",
     "stackSmall": "Diámetro de bajante insuficiente",
     "missing": "Indica los datos de todas las tuberías",
@@ -61,7 +67,7 @@ MESSAGES = {
 }
 
 
-def evaluate(items, links, refs, scale):
+def evaluate(items, links, refs, scale, capture=None):
     from .cad_live import _set
 
     groups, pairs = defaultdict(dict), defaultdict(list)
@@ -88,7 +94,17 @@ def evaluate(items, links, refs, scale):
                     item["k"] = obj.get("CAD.MEP.K")
                     if item["category"] == "IfcPump":
                         item["pump"] = json.loads(obj.get(PUMP, "{}"))
-            results = cad_hydraulics.solve(members, [l for uid in members for l in pairs[uid]])
+            connections = [link for uid in members for link in pairs[uid]]
+            results = cad_hydraulics.solve(members, connections)
+            if capture is not None or any(TRANSIENT in refs[key][0] for key in members):
+                # Invalidate every member if a remote branch, curve, K, or load changes.
+                fields = ("category", "points", "ports", "water", "widthMm", "k", "pump")
+                inputs = {key: [item.get(field) for field in fields] for key, item in members.items()}
+                stamp = hashlib.sha256(json.dumps([inputs, connections], sort_keys=True).encode()).hexdigest()
+                for key in members:
+                    members[key]["hydraulicStamp"] = stamp
+                if capture is not None:
+                    capture.append((members, connections, stamp))
         except (KeyError, TypeError, ValueError, IndexError, ArithmeticError) as exc:
             code = str(exc) if str(exc) in MESSAGES else "input"
             results = {uid: dict(issues=[code]) for uid in members}
@@ -126,11 +142,24 @@ def evaluate(items, links, refs, scale):
                 attrs["RoughnessMm"] = config.get("roughness")
         if TRANSIENT in obj:
             last = json.loads(obj[TRANSIENT])
-            if (
-                row
-                and not attrs.get("Branched")
-                and last["inputs"] == [attrs.get(key) for key in SURGE_INPUTS]
-            ):
+            network = "network" in last
+            valid = (
+                last.get("network") == item.get("hydraulicStamp")
+                if network
+                else not attrs.get("Branched")
+                and last.get("inputs") == [attrs.get(key) for key in SURGE_INPUTS]
+            )
+            if row and valid:
+                if network:
+                    attrs.update(
+                        TransientStepS=last["dt"],
+                        TransientLowAtS=last["lowAt"],
+                        TransientHighAtS=last["highAt"],
+                        TransientPeakLps=last["peakFlow"],
+                    )
+                    row.update(
+                        surgeLowAt=last["lowAt"], surgeHighAt=last["highAt"], surgePeak=last["peakFlow"]
+                    )
                 attrs.update(
                     TransientMinBar=last["low"],
                     TransientMaxBar=last["high"],
@@ -379,6 +408,7 @@ def draw(box, obj):
     else:
         box.operator("lumora.cad_set_k")
     box.operator("lumora.cad_validate", icon="CHECKMARK")
+    box.operator("lumora.cad_network_surge", icon="GRAPH")
     status = obj.get(PREFIX + "Status")
     if status:
         for msg in status.split(" · "):
@@ -386,6 +416,10 @@ def draw(box, obj):
         for key, title, units in (
             ("TransientMinBar", "Mín. transitorio", "bar"),
             ("TransientMaxBar", "Máx. transitorio", "bar"),
+            ("TransientStepS", "Paso de tiempo", "s"),
+            ("TransientLowAtS", "Instante de mínima", "s"),
+            ("TransientHighAtS", "Instante de máxima", "s"),
+            ("TransientPeakLps", "Caudal máximo absoluto", "L/s"),
             ("GainM", "Altura de bomba", "m"),
             ("PowerKW", "Potencia estimada", "kW"),
             ("StackODmm", "Ø exterior propuesto", "mm"),
@@ -536,7 +570,7 @@ class LUMORA_OT_cad_stack(bpy.types.Operator):
 
 class LUMORA_OT_cad_surge(bpy.types.Operator):
     bl_idname = "lumora.cad_surge"
-    bl_label = "Transitorio hidráulico"
+    bl_label = "Transitorio · tramo aislado"
     bl_description = "Método de las características en el tramo activo. Genera una serie CSV en Textos"
     event: bpy.props.EnumProperty(
         name="Maniobra",
@@ -624,5 +658,140 @@ class LUMORA_OT_cad_surge(bpy.types.Operator):
         self.report(
             {"WARNING"} if warnings else {"INFO"},
             " · ".join([f"{low:.3f} a {high:.3f} bar", *warnings, text.name]),
+        )
+        return {"FINISHED"}
+
+
+class LUMORA_OT_cad_network_surge(bpy.types.Operator):
+    bl_idname = "lumora.cad_network_surge"
+    bl_label = "Transitorio · red completa"
+    bl_description = "Simular la propagación por todas las tuberías de la red activa y generar un CSV"
+    bl_options = {"REGISTER", "UNDO"}
+
+    selected: bpy.props.BoolProperty(name="Accionar todas las bombas y válvulas seleccionadas")
+    wave: bpy.props.FloatProperty(name="Celeridad común (m/s)", min=10, max=3000, default=1000)
+    valve_delay: bpy.props.FloatProperty(name="Inicio del cierre (s)", min=0, precision=4)
+    valve_ramp: bpy.props.FloatProperty(name="Duración del cierre (s)", min=0, default=0.05, precision=4)
+    pump_delay: bpy.props.FloatProperty(name="Inicio de la parada (s)", min=0, precision=4)
+    pump_ramp: bpy.props.FloatProperty(name="Parada de bomba (s)", min=0, default=0.15, precision=4)
+    duration: bpy.props.FloatProperty(name="Simular (s)", min=0.001, max=120, default=1, precision=3)
+    limit: bpy.props.FloatProperty(name="Límite manométrico (bar)", min=0.01, default=10)
+
+    @classmethod
+    def poll(cls, context):
+        from .cad_live import BATCH
+
+        obj = context.active_object
+        return bool(obj and obj.get(BATCH) and context.mode == "OBJECT")
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=470)
+
+    def draw(self, context):
+        ui = self.layout
+        obj = context.active_object
+        kind = bim.metadata(obj)[0]
+        ui.label(text=obj.name, icon="LINKED")
+        ui.prop(self, "selected")
+        if not self.selected:
+            ui.label(
+                text={"IfcPump": "Parada de la bomba activa", "IfcValve": "Cierre de la válvula activa"}.get(
+                    kind, "Cierre en la demanda de la tubería activa"
+                )
+            )
+        if self.selected or kind != "IfcPump":
+            ui.prop(self, "valve_delay")
+            ui.prop(self, "valve_ramp")
+        if self.selected or kind == "IfcPump":
+            ui.prop(self, "pump_delay")
+            ui.prop(self, "pump_ramp")
+        for key in ("wave", "duration", "limit"):
+            ui.prop(self, key)
+        ui.label(text="Retención ideal en bombas · descargas según presión")
+        ui.label(text="Sin cavitación ni aire · extremos por pieza y CSV en Textos", icon="INFO")
+
+    def execute(self, context):
+        from .cad_live import BATCH, SOURCE, sync, _json, _set
+        from .cad_network_surge import simulate
+
+        active = context.active_object
+        batch = active[BATCH]
+        networks = []
+        sync(context.scene, batch, hydraulic_capture=networks)
+        if not active.get(SOURCE):
+            return {"CANCELLED"}
+        key = json.loads(active[SOURCE])["id"]
+        chosen = next((x for x in networks if key in x[0]), None)
+        if not chosen:
+            self.report({"WARNING"}, active.get(PREFIX + "Status", "Completa y valida los datos hidráulicos"))
+            return {"CANCELLED"}
+        members, links, stamp = chosen
+        objects = {
+            json.loads(o[SOURCE])["id"]: o
+            for o in context.scene.objects
+            if o.get(BATCH) == batch and o.get(SOURCE) and not o.library
+        }
+        events = {}
+        if self.selected:
+            for obj in context.selected_objects:
+                if bim.metadata(obj)[0] not in ("IfcPump", "IfcValve"):
+                    continue
+                uid = json.loads(obj.get(SOURCE, "{}")).get("id")
+                if obj.get(BATCH) != batch or uid not in members:
+                    self.report({"WARNING"}, "Los equipos de la maniobra deben pertenecer a una misma red")
+                    return {"CANCELLED"}
+                events[uid] = None
+        else:
+            events[key] = None
+        for uid in events:
+            events[uid] = (
+                (self.pump_delay, self.pump_ramp)
+                if members[uid]["category"] == "IfcPump"
+                else (self.valve_delay, self.valve_ramp)
+            )
+        try:
+            result = simulate(members, links, events, self.wave, self.duration)
+        except (ValueError, ArithmeticError) as exc:
+            self.report({"WARNING"}, MESSAGES.get(str(exc), "Revisa la red de presión y la maniobra"))
+            return {"CANCELLED"}
+        text = bpy.data.texts.new("Red " + active.name[:32] + ".csv")
+
+        def line(row):
+            t, uid, i, *values = row
+            return f"{t:.9g},{uid},{i}," + ",".join(f"{v:.9g}" for v in values) + "\n"
+
+        text.write(
+            "t_s,id,tramo,a_bar,b_bar,min_bar,max_bar,qa_Ls,qb_Ls\n"
+            + "".join(line(r) for r in result["trace"])
+        )
+        count = 0
+        ramps = {ramp for _, ramp in events.values()}
+        for uid, entry in result["rows"].items():
+            warnings = []
+            if entry["low"] < 0:
+                warnings.append("Depresión · comprobar cavitación")
+            if entry["high"] > self.limit:
+                warnings.append("Sobrepresión")
+            if any((0 < ramp < result["step"] * 3) for ramp in ramps):
+                warnings.append("Maniobra corta · comprueba el paso de tiempo")
+            count += bool(warnings)
+            data = dict(
+                network=stamp,
+                event="NETWORK",
+                csv=text.name,
+                action=events.get(uid),
+                wave=self.wave,
+                duration=self.duration,
+                limit=self.limit,
+                warnings=warnings,
+                dt=result["step"],
+                stride=result["stride"],
+                **entry,
+            )
+            _set(objects[uid], TRANSIENT, _json(data))
+        sync(context.scene, batch)
+        self.report(
+            {"WARNING"} if count else {"INFO"},
+            f"{len(members)} piezas · {count} con alertas · {result['steps']} pasos · {text.name}",
         )
         return {"FINISHED"}

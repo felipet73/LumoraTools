@@ -134,7 +134,7 @@ def attributes(obj, item, ports, to_local):
         _set(obj, "_lumora_cad_ports", _json(local) if local else None)
 
 
-def _resolve(objects, batch, scene):
+def _resolve(objects, batch, scene, hydraulic_capture=None):
     scale = scene.unit_settings.scale_length or 1.
     refs, items, issues = {}, [], []
     # Use stable identities through renaming, duplication and undo. CAD.Handle
@@ -203,7 +203,7 @@ def _resolve(objects, batch, scene):
         obj = refs[item["id"]][0]
         if obj.get("CAD.MEP.Part") and item["category"] in cad_mep.FITTINGS:
             item["part"] = obj["CAD.MEP.Part"]
-    cad_water.evaluate(items,links,refs,scale)
+    cad_water.evaluate(items, links, refs, scale, hydraulic_capture)
     issues.extend(stretch_issues)
     issues = list(dict.fromkeys(issues))
     ports = paired_ports(batch, links)
@@ -249,7 +249,7 @@ _pending = {}
 _busy = False
 
 
-def sync(scene, batch=None, dirty=None):
+def sync(scene, batch=None, dirty=None, hydraulic_capture=None):
     global _busy
     if _busy:
         return {}
@@ -271,7 +271,7 @@ def sync(scene, batch=None, dirty=None):
                 groups[key].append(obj)
         for key, objects in groups.items():
             try:
-                reports[key] = _resolve(objects, key, scene)
+                reports[key] = _resolve(objects, key, scene, hydraulic_capture)
             except (KeyError, ValueError, RuntimeError, TypeError, IndexError, ArithmeticError, LinkError):
                 traceback.print_exc()
                 for obj in objects:

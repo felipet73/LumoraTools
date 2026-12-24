@@ -757,7 +757,7 @@ def package(model, cages, template, route, project, author="", notes=None):
     if "fem" in model:
         fm = model["fem"]["summary"]
         warnings.append(
-            f"MEF · {fm['outside']} fuera de límite y {fm['pending']} pendientes. Planos y acero de referencia bruta. Revisar vanos y conexiones."
+            f"MEF · {fm['outside']} fuera de límite y {fm['pending']} pendientes. Solo los detalles marcados MEF consideran los vanos. Revisar conexiones."
         )
     elif any(p.get("openings") for p in model["parts"]):
         warnings.append(
@@ -799,6 +799,9 @@ def package(model, cages, template, route, project, author="", notes=None):
         "perfil-municipal.json": exchange.encode(template),
     }
     if "fem" in model:
+        net = {k: c["spec"] for k, c in cages.items() if c.get("fem")}
+        if net:
+            files["armado-mef.json"] = exchange.encode(net)
         files["muros-mef.json"] = exchange.encode(model["fem"])
     if cages:
         files["acero.csv"] = exchange._csv(

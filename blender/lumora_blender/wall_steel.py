@@ -79,6 +79,9 @@ def layout(p, opt):
 
 
 def lines(c):
+    if c.get("fem"):
+        yield from c["paths"]
+        return
     o = c["options"]
     w, h = c["width"], c["depth"]
     for role, d, x, y in c["bars"]:

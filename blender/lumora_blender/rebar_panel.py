@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
 
-from . import bim, frame_panel, steel_checks, resize_panel, wall_panel, fem_panel
+from . import bim, frame_panel, steel_checks, resize_panel, wall_panel, fem_panel, metal_panel
 from . import reinforcement as steel
 from .steel_detail import count
 
@@ -67,6 +67,24 @@ SWITCHES = {
 
 class SteelOptions(bpy.types.PropertyGroup):
     __annotations__ = {}
+    metal_open: bpy.props.BoolProperty(default=False)
+    metal_type: bpy.props.EnumProperty(
+        items=[
+            ("BRIDGE", "Puente · Montaje animado", ""),
+            ("BEAM", "Viga I", ""),
+            ("COLUMN", "Columna I", ""),
+            ("SPLICE", "Empalme con placas y pernos", ""),
+            ("HANGER", "Péndola con horquilla", ""),
+        ]
+    )
+    metal_span: bpy.props.FloatProperty(name="Luz (m)", min=16, max=48, default=24)
+    metal_length: bpy.props.FloatProperty(name="Longitud por tramo (m)", min=0.8, max=25, default=3)
+    metal_depth: IntProperty(name="Canto (mm)", min=80, max=1800, default=460)
+    metal_width: IntProperty(name="Ancho (mm)", min=60, max=700, default=240)
+    metal_flange: IntProperty(name="Ala (mm)", min=5, max=70, default=21)
+    metal_web: IntProperty(name="Alma (mm)", min=5, max=60, default=14)
+    metal_bolt: IntProperty(name="Perno Ø (mm)", min=16, max=30, default=24)
+    metal_pin: IntProperty(name="Pasador Ø (mm)", min=32, max=54, default=46)
     for key, (label, low, high) in FIELDS.items():
         __annotations__[key] = IntProperty(name=label, default=steel.DEFAULTS[key], min=low, max=high)
     for key, label in SWITCHES.items():
@@ -172,6 +190,12 @@ def place(obj, data, basis, scale):
             item.color = (1, 0.31, 0.03, 1) if role == "Estribo" else (0.03, 0.56, 0.95, 1)
             mat_name = "Lumora · Estribos" if role == "Estribo" else "Lumora · Acero longitudinal"
             for prefix, color in [
+                ("Jamba", (0.94, 0.23, 0.45, 1)),
+                ("Acople", (1, 0.65, 0.035, 1)),
+                ("Diagonal", (0.79, 0.18, 0.98, 1)),
+                ("Antepecho", (1, 0.65, 0.035, 1)),
+                ("Estribo de jamba", (0.94, 0.23, 0.45, 1)),
+                ("Estribo de acople", (1, 0.43, 0.025, 1)),
                 ("Estribo de borde", (1, 0.31, 0.03, 1)),
                 ("Borde vertical", (0.1, 0.83, 0.44, 1)),
                 ("Arranque", (0.1, 0.83, 0.44, 1)),
@@ -217,7 +241,7 @@ def children(obj):
     return [o for o in obj.children if o.get(TAG)]
 
 
-def collect(scene, model, skip=()):
+def collect(scene, model, skip=(), *, replace_net=False):
     """Block stale, edited or partial bundles instead of printing obsolete steel."""
     cages = {}
     scale = scene.unit_settings.scale_length
@@ -232,6 +256,11 @@ def collect(scene, model, skip=()):
         if KEY not in obj:
             continue
         cage = steel.layout(p, json.loads(obj[KEY]))
+        if cage.get("fem") and not replace_net:
+            from .fem_design import source
+
+            if cage["options"]["source"] != source(model):
+                raise ValueError(obj.name + " · armado MEF desactualizado. Vuelve a dimensionar.")
         expected = bundles(cage, model["basis"])
         error = ValueError("Regenera el armado de " + obj.name + " antes de exportar")
         for item in groups.pop(obj.name, []):
@@ -494,6 +523,7 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
 def draw(ui, ctx):
     from .structural_panel import _line
 
+    metal_panel.draw(ui, ctx)
     ui.operator("lumora.steel_review", icon="VIEWZOOM")
     wall_panel.draw(ui, ctx)
     fem_panel.draw(ui, ctx)
@@ -504,7 +534,7 @@ def draw(ui, ctx):
             ui.operator("lumora.steel", text="Retirar armado del muro", icon="TRASH").action = "REMOVE"
         _line(
             ui,
-            "Usa Muros de corte para dimensionar el alma, los bordes y la zapata.",
+            "Usa Elementos finitos para armar con vanos o Muros de corte para predimensionar la sección bruta.",
             "INFO",
         )
         return
@@ -668,6 +698,8 @@ CLASSES = (
     resize_panel.LUMORA_OT_steel_resize,
     wall_panel.LUMORA_OT_wall_design,
     fem_panel.LUMORA_OT_wall_fem,
+    fem_panel.LUMORA_OT_fem_steel,
+    metal_panel.LUMORA_OT_metal,
 )
 
 

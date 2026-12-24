@@ -139,6 +139,8 @@ def cross_levels(c):
 
 
 def count(c):
+    if c.get("fem"):
+        return len(c["paths"])
     if c.get("wall"):
         return len(c["bars"]) + 2 * len(c["levels"]) + len(c["horizontal"])
     return (

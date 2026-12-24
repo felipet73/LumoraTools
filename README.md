@@ -152,6 +152,12 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros rectangulares marcados como resistentes se idealizan con barras equivalentes. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
+### Blender 0.71 · Puente de acero y armado de muros con esfuerzos MEF
+
+En **N → Lumora → Estructuras → Acero → Acero estructural · Perfiles y uniones** elige **Puente · Montaje animado** para crear una escena independiente con tres cámaras. También puedes colocar una viga, una columna, una unión con pernos o una péndola en el cursor 3D. Son detalles de presentación.
+
+Después de calcular las membranas usa **Dimensionar y previsualizar armado**. Revisa los cambios de espesor y el acero por machón, jamba y viga de acople antes de aplicarlos. Consulta el [procedimiento y sus límites](docs/expediente-estructural.md#armado-con-esfuerzos-mef).
+
 ### Blender 0.70 · Muros con vanos por elementos finitos
 
 Tras calcular el pórtico con sismo, abre **N → Lumora → Estructuras → Acero → Elementos finitos · Muros de corte**. Usa las aberturas rectangulares de los muros o ensaya otras sin cambiar la geometría. Revisa la malla, deformadas, cortantes, compresión, acoples, uniones de piso y reacciones. Activa **Comparar con paso mitad** y guarda el archivo. El [estudio de membranas](docs/expediente-estructural.md#muros-por-elementos-finitos) acompaña la referencia bruta del pórtico y requiere revisión profesional.

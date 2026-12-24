@@ -19,7 +19,7 @@ LIMITS = [
     "La losa conserva reparto tributario y diafragma del pórtico. La conexión transmite resultantes distribuidas. Revisar solapes con vigas, colectores y anclajes.",
     "Base rígida o resortes lineales de asiento y giro en el plano. La presión presupone contacto completo. Ante despegue repetir con contacto unilateral.",
     "Máximos locales sensibles al mallado en las esquinas. Verificar fisuración, capacidad, confinamiento, refuerzo en vanos y respuesta fuera del plano.",
-    "El armado y los informes de barras son del modelo de referencia. El estudio MEF no certifica cumplimiento ni autoriza construcción.",
+    "Los informes de barras usan la referencia bruta. Identificar por separado el armado MEF. El estudio MEF no certifica cumplimiento ni autoriza construcción.",
 ]
 
 
@@ -69,7 +69,16 @@ def bands(panel, forces, labels, r):
             shear = forces[mask][:, np.array(side) * 2 + 1]
             v, case = peak(shear.sum(axis=(0, 1)), labels)
             m, mc = peak((axial * offsets[:, :, None]).sum(axis=(0, 1)), labels)
-            arms.append(dict(V=v, case=case, M=m, momentCase=mc))
+            # On the left face positive horizontal force is compression.
+            sign = 1 if x == a else -1
+            actions = np.column_stack(
+                (
+                    sign * axial.sum(axis=(0, 1)),
+                    sign * (axial * offsets[:, :, None]).sum(axis=(0, 1)),
+                    sign * shear.sum(axis=(0, 1)),
+                )
+            )
+            arms.append(dict(V=v, case=case, M=m, momentCase=mc, actions=actions.tolist()))
         vu = max(end["V"] for end in arms)
         root = sqrt(panel.part["fc"]) * panel.t * depth * 1000
         cap = 0.60 * (5 / 6) * root
@@ -154,6 +163,7 @@ def piers(panel, stress, labels, r):
                     usage=float(abs(V[j]) / limit),
                     maxMoment=max_m,
                     momentCase=case_m,
+                    actions=np.column_stack((N, M, V)).tolist(),
                 )
             )
     if shared:
@@ -342,6 +352,8 @@ def run(model, holes, settings):
         totals=trial["result"]["totals"],
         factors=factors.tolist(),
         cases=labels,
+        strengthCases=[label for label in labels if label[0].isdigit()],
+        actionColumns=["N_kN_compression", "M_kNm", "V_kN"],
         drift=max((v["drift"] or 0 for v in stability), default=0),
     )
 

@@ -111,8 +111,8 @@ class LUMORA_OT_wall_design(bpy.types.Operator):
         try:
             if self.action == "CANCEL":
                 plan.clear()
-            elif ctx.mode != "OBJECT" or ui.PLAN or steel_compare.session(ctx):
-                raise ValueError("Vuelve al modo Objeto y cierra la propuesta de redimensionamiento.")
+            elif ctx.mode != "OBJECT" or ui.PLAN or ui.FEM_PLAN or steel_compare.session(ctx):
+                raise ValueError("Vuelve al modo Objeto y cierra la otra propuesta de dimensionamiento.")
             else:
                 model = frame_panel.solved(ctx)
                 cages = collect(ctx.scene, model)

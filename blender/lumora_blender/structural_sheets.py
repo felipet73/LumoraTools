@@ -425,9 +425,81 @@ def wall_views(page, c):
     )
 
 
+def fem_views(page, c):
+    s = c["spec"]
+    w, h, embed = s["width"], s["height"], s["embed"]
+    scale = ratio(w, h + embed, 193, 123)
+    x0 = 111 - w / (2 * scale)
+    z0 = 108 + (h - embed) / (2 * scale)
+    page.text(
+        15,
+        38,
+        f"MURO MEF    /    1:{scale}    ·    {w:g} × {h:g} mm    /    t {s['thickness']:g} mm",
+        11,
+        TEAL,
+        True,
+    )
+    page.box(x0, z0 - h / scale, w / scale, h / scale, SOFT, INK, 0.38)
+    for a, b, lo, hi in s["holes"]:
+        page.box(x0 + a / scale, z0 - hi / scale, (b - a) / scale, (hi - lo) / scale, WHITE, INK, 0.32)
+    drawn = set()
+    for bar_role, d, line in sorted(c["paths"], key=lambda p: p[1]):
+        path = tuple((x0 + x / scale, z0 - z / scale) for x, y, z in line)
+        if path in drawn:
+            continue
+        drawn.add(path)
+        color = (
+            ORANGE
+            if bar_role.startswith(("Diagonal", "Acople", "Antepecho"))
+            else TEAL
+            if bar_role.startswith(("Alma", "Estribo"))
+            else INK
+        )
+        page.path(path, color, max(0.09, d / scale))
+    page.text(225, 40, "ACCIONES CONCURRENTES    /    PREDISEÑO", 11, TEAL, True)
+    page.text(
+        225, 51, f"Cortante {s['Vu']:.1f} / {s['phiVn']:.1f} kN   ·   {s['shearCase']}", 10, INK, True, 174
+    )
+    page.text(
+        225,
+        60,
+        f"Doble malla Ø{s['web']} cada {s['spacing']} mm    ·    Bordes y jambas {s['edge']:g} mm",
+        10,
+        INK,
+    )
+    page.text(
+        225, 69, f"4 Ø{s['main']} por borde    ·    Estribos Ø{s['tie']} cada {s['pitch']} mm", 10, INK
+    )
+    lines = []
+    for v in s["sections"]:
+        cr = v["critical"]
+        lines.append(
+            f"Franja {v['left']:g}–{v['right']:g} mm    ·    N-M {cr['ratio']:.1%}    ·    {cr['case']}    ·    z {cr['z']:.2f}"
+        )
+    for i, b in enumerate(s["beams"], 1):
+        diag = f"   ·   2 × 4 Ø{b['diagonal']} diagonal" if b["diagonal"] else ""
+        lines.append(
+            f"Acople {i}    ·    {b['count']} Ø{b['main']} sup. e inf.    ·    Ø{b['tie']} cada {b['pitch']} mm"
+            + diag
+        )
+    for i, text in enumerate(lines[:11]):
+        page.text(225, 82 + i * 7, text, 9, INK, False, 178)
+    page.text(225, 166, "Detalle completo por zona en armado-mef.json y longitudes en acero.csv.", 9, MUTED)
+    page.text(
+        225,
+        174,
+        f"Penetración {embed:g} mm   ·   Desarrollo estimado {s['development']} mm. Revisar cimentación.",
+        9,
+        MUTED,
+    )
+
+
 def detail(page, cage, ids):
     opt = cage["options"]
-    if cage.get("wall"):
+    if cage.get("fem"):
+        fem_views(page, cage)
+        notes = "Prediseño MEF. Verificar continuidad, anclajes, interferencias y confinamiento de jambas y diagonales."
+    elif cage.get("wall"):
         wall_views(page, cage)
         notes = (
             "Prediseño de muro rectangular. Consultar verificación de bordes y cimentación."
@@ -453,12 +525,36 @@ def detail(page, cage, ids):
     page.line(10, 180, 410, 180, LIGHT)
     page.text(15, 191, "POR ANFITRIÓN    /    LONGITUDES AL EJE", 10, TEAL, True)
     rows = list(schedule(cage))
+    if len(rows) > 14:
+        groups = {}
+        for label, d, n, unit, total, kg in rows:
+            key = label, d
+            count, length, mass = groups.get(key, (0, 0, 0))
+            groups[key] = (count + n, length + total, mass + kg)
+        rows = [(label, d, n, None, l, mass) for (label, d), (n, l, mass) in groups.items()]
+        if len(rows) > 14:
+            rows = [
+                (
+                    "Total · ver acero.csv",
+                    "",
+                    sum(r[2] for r in rows),
+                    None,
+                    sum(r[4] for r in rows),
+                    sum(r[5] for r in rows),
+                )
+            ]
     dy = min(10, 43 / max(1, len(rows) - 1))
     for i, (group, d, n, unit, total, kg) in enumerate(rows):
         for j, (x, label) in enumerate(
             zip(
                 [15, 68, 98, 151, 190],
-                [group, f"{n} Ø{d}", f"{unit:.3f} m / ud", f"{total:.2f} m", f"{kg:.2f} kg"],
+                [
+                    group,
+                    f"{n} Ø{d}" if d else str(n),
+                    f"{unit:.3f} m / ud" if unit is not None else "Ver acero.csv",
+                    f"{total:.2f} m",
+                    f"{kg:.2f} kg",
+                ],
             )
         ):
             page.text(x, 201 + dy * i, label, 9, INK, not j, 50 if not j else None)

@@ -16,7 +16,11 @@ def audit(model, design, cages):
         r = steel_checks.Review(name)
         data = dict(host=name)
         try:
-            if p.get("openings"):
+            if c and c.get("fem"):
+                from .fem_design import audit as net_audit
+
+                data = net_audit(model, p, c, r)
+            elif p.get("openings"):
                 r.pending(
                     "Vanos físicos",
                     "ACI 18.10",
@@ -82,6 +86,9 @@ def audit(model, design, cages):
         maxWallPM=max((v["critical"]["ratio"] for v in records if v.get("critical")), default=None),
         maxWallShear=max((v["shear"] for v in records if "shear" in v), default=None),
     )
+    net = [v["femSteel"] for v in records if "femSteel" in v]
+    if net:
+        summary["femSteel"] = net
     return rows, records, summary
 
 

@@ -333,6 +333,22 @@ def write_bars(step, ctx, m, products):
                 )
             )
         add("IfcRelAggregates", guid(), "$", "$", "$", host, aggregate(bars))
+        if cage.get("fem"):
+            ties = sum(r.startswith("Estribo") for r, _, _ in cage["paths"])
+            step.pset(
+                host,
+                "Lumora_Armado",
+                dict(
+                    Tipo="Muro MEF preliminar",
+                    Barras=len(bars) - ties,
+                    Estribos=ties,
+                    RecubrimientoMM=cage["cover"],
+                    Acoples=len(cage["spec"]["beams"]),
+                    BordeMM=cage["spec"]["edge"],
+                ),
+            )
+            all_bars.extend(bars)
+            continue
         step.pset(
             host,
             "Lumora_Armado",

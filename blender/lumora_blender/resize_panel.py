@@ -14,6 +14,7 @@ from .steel_checks import fingerprint
 # out of both the .blend and the preview, including across undo/file changes.
 PLAN = {}
 WALL_PLAN = {}
+FEM_PLAN = {}
 LAST = {}
 BATCHES = {}
 ERRORS = (ValueError, KeyError, RuntimeError, TypeError, np.linalg.LinAlgError)
@@ -24,6 +25,7 @@ def clear(*_):
     compare.clear()
     PLAN.clear()
     WALL_PLAN.clear()
+    FEM_PLAN.clear()
     LAST.clear()
     BATCHES.clear()
 
@@ -201,6 +203,10 @@ def apply(ctx, model, cages, plan):
         if actual != plan["data"]:
             raise ValueError("Las dimensiones obtenidas no coinciden con la propuesta")
         solved = steel_resize.solve(actual, model["format"])
+        if "netSettings" in plan:
+            from . import wall_fem
+
+            solved["fem"] = wall_fem.study(solved, **plan["netSettings"])
         parts = {p["name"]: p for p in solved["parts"]}
         for name, recipe in plan["recipes"].items():
             obj = scene.objects[name]
@@ -211,7 +217,7 @@ def apply(ctx, model, cages, plan):
         rebuilt = steel_ui.collect(scene, solved, skip=set(old))
         report = steel_checks.audit(solved, rebuilt)
         summary = report["summary"]
-        if ("comparison" in plan or "wallInputs" in plan) and compare.signature(
+        if ("comparison" in plan or "wallInputs" in plan or "netSettings" in plan) and compare.signature(
             report, solved, rebuilt
         ) != plan["signature"]:
             raise ValueError("El resultado aplicado difiere del recálculo. Se revierte la operación.")
@@ -224,11 +230,16 @@ def apply(ctx, model, cages, plan):
             for key, value in summary.items()
         ):
             raise ValueError("El recálculo no coincide con la propuesta")
-        trace = {k: plan[k] for k in ("before", "history", "stop", "limits", "attempts", "unresolved")}
+        trace = (
+            {}
+            if "netSettings" in plan
+            else {k: plan[k] for k in ("before", "history", "stop", "limits", "attempts", "unresolved")}
+        )
         trace["after"] = summary
         if "comparison" in plan:
             trace["comparison"] = plan["comparison"]
-        solved["resize"] = dict(trace, source=fingerprint(solved, rebuilt))
+        if "netSettings" not in plan:
+            solved["resize"] = dict(trace, source=fingerprint(solved, rebuilt))
         frame_panel.save(ctx, solved)
     except Exception:
         steel_ui.remove(made)
@@ -261,7 +272,7 @@ def apply(ctx, model, cages, plan):
             bpy.data.meshes.remove(mesh)
     ctx.view_layer.update()
 
-    return solved["resize"]
+    return solved.get("resize")
 
 
 def active(ctx):

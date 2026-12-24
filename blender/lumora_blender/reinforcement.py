@@ -94,6 +94,10 @@ def stations(length, spec):
 
 def layout(part, options):
     if part["kind"] == "IfcWall":
+        if options.get("fem") == 1:
+            from .fem_design import layout as net_layout
+
+            return net_layout(part, options)
         if part.get("openings"):
             raise ValueError(
                 "Retira el armado macizo de "

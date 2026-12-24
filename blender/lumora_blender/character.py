@@ -135,6 +135,11 @@ def export_camera_anchors(doc, scene):
         nodes[joints["hips"]].setdefault("extras", {})["lumoraCamera"] = {"role": "hips"}
         nodes[joints["head"]].setdefault("extras", {})["lumoraCamera"] = {
             "role": "head", "eyeRatio": ratio}
+        # Joint roles survive glTF name sanitization and duplicate rig suffixes.
+        # Only emit known anatomical labels, including for private family GLBs.
+        for name in PARENTS:
+            if name in joints and "." in name:
+                nodes[joints[name]].setdefault("extras", {})["lumoraJoint"] = name
 
 
 def export_motion_ranges(doc, scene):

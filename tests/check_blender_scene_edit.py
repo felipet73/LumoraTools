@@ -270,6 +270,8 @@ assert info["skins"] and info["images"] and info["animations"]
 def check_segments(doc):
     anchors = [node["extras"]["lumoraCamera"] for node in doc["nodes"]
                if "lumoraCamera" in node.get("extras", {})]
+    roles = {node.get("extras", {}).get("lumoraJoint") for node in doc["nodes"]}
+    assert {"thigh.L", "shin.R", "foot.L", "upper_arm.R", "forearm.L"} <= roles
     assert any(anchor["role"] == "hips" for anchor in anchors)
     assert any(anchor["role"] == "head" and 0 < anchor["eyeRatio"] <= .75 for anchor in anchors)
     sections = next(a["extras"]["lumoraMotions"] for a in doc["animations"]
@@ -280,6 +282,16 @@ def check_segments(doc):
     assert "_lumora_motion_frames" not in json.dumps(doc)
 
 check_segments(info)
+# A rigged family does not need an authored clip for manual navigation.
+info.pop("animations")
+for node in info["nodes"]:
+    for field in ("lumoraJoint", "lumoraCamera"):
+        node.get("extras", {}).pop(field, None)
+static = scene._json_chunk(glb, int.from_bytes(glb[12:16], "little"), info)
+static = scene._with_bim_metadata(static, selected=True)
+nodes = json.loads(static[20:20 + int.from_bytes(static[12:16], "little")])["nodes"]
+assert any(n.get("extras", {}).get("lumoraJoint") == "foot.R" for n in nodes)
+assert any(n.get("extras", {}).get("lumoraCamera", {}).get("role") == "head" for n in nodes)
 full = scene._glb_bytes()
 check_segments(json.loads(full[20:20 + int.from_bytes(full[12:16], "little")]))
 assert any(len(m["primitives"][0].get("targets", [])) == 6 for m in info["meshes"])

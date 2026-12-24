@@ -677,6 +677,14 @@ Selecciona la armadura o una pieza y pulsa **Crear estudio para selección**.
 **Retrato** y **Neón** añaden un fondo curvo, tres luces y una cámara activa
 en una colección editable de la escena actual. Puedes deshacer la operación.
 
+Desde **0.44.0**, Lumora identifica también las articulaciones de los brazos
+y las piernas al exportar un personaje generado con esqueleto, incluso sin
+animaciones. Incluye el edificio y el personaje en el mismo GLB para recorrer
+sus espacios. En **Modelos BIM**, selecciona una pieza del personaje y pulsa
+**Controlar**. Usa WASD, Mayús para correr y arrastra el ratón para girar.
+Esc termina el recorrido. Los pasos se calculan en el visor y el archivo
+conserva la animación original.
+
 Desde **0.43.0**, el GLB de un personaje animado creado con Lumora incluye
 referencias de cadera y cabeza para la cámara de **Modelos BIM**. La altura
 de los ojos se estima a partir de las proporciones del esqueleto. Puedes

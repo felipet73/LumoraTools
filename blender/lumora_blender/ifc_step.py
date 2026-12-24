@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import math
 from uuid import uuid4
 
-from .ifc_builder import describe, _simple
+from .ifc_builder import describe, _simple, surface_groups, light_properties
 
 _ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
 
@@ -97,11 +97,14 @@ def export(scene):
         groups.setdefault(item.get("storey") or "Nivel 0", []).append(item)
     storeys = []
     materials = {}
+    styles = {}
+    levels = []
     for name, objects in sorted(groups.items(), key=lambda group: min(item["min_z"] for item in group[1])):
         elevation = min(item["min_z"] for item in objects)
         storey_place = step.placement(building_place, (0, 0, elevation))
         storey = step.add("IfcBuildingStorey", guid(), "$", label(name), "$", "$", storey_place, "$", "$", ".ELEMENT.", real(elevation))
         storeys.append(storey)
+        levels.append((elevation, storey, storey_place))
         elements = []
         for item in objects:
             vertices = item["vertices"]
@@ -109,12 +112,26 @@ def export(scene):
             place = step.placement(storey_place, (offset[0], offset[1], offset[2] - elevation))
             local = (aggregate(real(value - shift) for value, shift in zip(vertex, offset)) for vertex in vertices)
             points = step.add("IfcCartesianPointList3D", aggregate(local))
-            faces = [
-                step.add("IfcIndexedPolygonalFace", aggregate(str(index + 1) for index in face))
-                for face in item["faces"] if len(face) >= 3
-            ]
-            mesh = step.add("IfcPolygonalFaceSet", points, ".T." if item["closed"] else ".F.", aggregate(faces), "$")
-            shape = step.add("IfcShapeRepresentation", body, "'Body'", "'Tessellation'", aggregate([mesh]))
+            parts = []
+            groups = surface_groups(item)
+            for (material, rgba), group in groups.items():
+                faces = [
+                    step.add("IfcIndexedPolygonalFace", aggregate(str(index + 1) for index in face))
+                    for face in group
+                ]
+                closed = item["closed"] and len(groups) == 1
+                mesh = step.add("IfcPolygonalFaceSet", points, ".T." if closed else ".F.", aggregate(faces), "$")
+                parts.append(mesh)
+                if rgba:
+                    title = label(material) if material else "$"
+                    key = (material, rgba)
+                    if key not in styles:
+                        rgb = step.add("IfcColourRgb", "$", *map(real, rgba[:3]))
+                        shading = step.add("IfcSurfaceStyleRendering", rgb, real(1. - rgba[3]), rgb,
+                                           "$", "$", "$", "$", "$", ".NOTDEFINED.")
+                        styles[key] = step.add("IfcSurfaceStyle", title, ".BOTH.", aggregate([shading]))
+                    step.add("IfcStyledItem", mesh, aggregate([styles[key]]), title)
+            shape = step.add("IfcShapeRepresentation", body, "'Body'", "'Tessellation'", aggregate(parts))
             product = step.add("IfcProductDefinitionShape", "$", "$", aggregate([shape]))
             kind = item["ifc_class"]
             optional = ["$"] * (6 if kind in ("IfcDoor", "IfcWindow") else 2)
@@ -136,6 +153,30 @@ def export(scene):
             qto = step.add("IfcElementQuantity", guid(), "$", "'Qto_LumoraCantidades'", "$", "$", aggregate(measures))
             step.add("IfcRelDefinesByProperties", guid(), "$", "$", "$", aggregate([element]), qto)
         step.add("IfcRelContainedInSpatialStructure", guid(), "$", "$", "$", aggregate(elements), storey)
+    for light in scene.get("lights", []):
+        x, y, z = light["position"]
+        elevation, storey, parent = min(levels, key=lambda level: abs(level[0] - z))
+        placement = step.placement(parent, (x, y, z - elevation))
+        title = label(light["name"])
+        color = step.add("IfcColourRgb", "$", *map(real, light["color"]))
+        args = [title, color, "$", "1."]
+        if light["type"] in ("SUN", "SPOT"):
+            direction = step.add("IfcDirection", aggregate(map(real, light["direction"])))
+        if light["type"] == "SUN":
+            source = step.add("IfcLightSourceDirectional", *args, direction)
+        else:
+            args.extend([origin, real(light["radius"]), "1.", "0.", "1."])
+            if light["type"] == "SPOT":
+                angle = light["spread"]
+                source = step.add("IfcLightSourceSpot", *args, direction, "$", real(angle),
+                                  real(angle * (1. - light["blend"])))
+            else:
+                source = step.add("IfcLightSourcePositional", *args)
+        shape = step.add("IfcShapeRepresentation", model, "'Lighting'", "'LightSource'", aggregate([source]))
+        product = step.add("IfcProductDefinitionShape", "$", "$", aggregate([shape]))
+        fixture = step.add("IfcLightFixture", guid(), "$", title, "$", "$", placement, product, "$", "$")
+        step.add("IfcRelContainedInSpatialStructure", guid(), "$", "$", "$", aggregate([fixture]), storey)
+        step.pset(fixture, "Lumora_Iluminacion", light_properties(light))
     relate(building, storeys)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     header = ("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\n"

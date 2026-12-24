@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import bpy
 import mathutils
 
-from . import bim, ifc_builder, ifc_step, model_files, lumora_scene
+from . import appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
 from .link import LinkError
 
 
@@ -50,6 +50,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
     depsgraph = context.evaluated_depsgraph_get()
     tool, _ = _bonsai_file()
     objects: List[Dict[str, Any]] = []
+    surfaces = {}
     for obj in scene.objects:
         if obj.type != "MESH" or not obj.visible_get():
             continue
@@ -60,8 +61,13 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             except (AttributeError, RuntimeError, KeyError):
                 pass
         if skip_represented and entity is not None and getattr(entity, "Representation", None):
-            override = bim.edits(obj)
-            if override and changes is not None and entity.is_a("IfcElement"):
+            if changes is None or not entity.is_a("IfcElement"):
+                continue
+            override = dict(bim.edits(obj))
+            tint = appearance.unstyled_body(obj, entity, surfaces)
+            if tint:
+                override["surface"] = tint
+            if override:
                 override["elevation"] = min((obj.matrix_world @ mathutils.Vector(v)).z
                                             for v in obj.bound_box) * scale
                 changes[entity.GlobalId] = override
@@ -75,6 +81,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             vertices = [tuple(c * scale for c in (mw @ v.co)) for v in mesh.vertices]
             mesh.calc_loop_triangles()
             faces = [tuple(triangle.vertices) for triangle in mesh.loop_triangles]
+            indices, slots = appearance.faces_by_material(evaluated, mesh, surfaces)
             if mw.to_3x3().determinant() < 0:
                 faces = [tuple(reversed(face)) for face in faces]
         finally:
@@ -89,6 +96,8 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
                 "name": obj.name,
                 "vertices": vertices,
                 "faces": faces,
+                "face_materials": indices,
+                "surfaces": slots,
                 "storey": storey,
                 "material": material,
                 "ifc_class": explicit if isinstance(explicit, str) else None,
@@ -100,6 +109,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
         "site": scene.name,
         "building": scene.name,
         "objects": objects,
+        "lights": list(appearance.lights(scene, scale)),
     }
 
 

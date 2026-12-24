@@ -858,3 +858,11 @@ Puedes comparar con las vistas originales en cualquier momento. Solo
 estudio y muestras de las texturas disponibles. Los nodos complejos, los
 modificadores sobre mallas sustituidas y las piezas que exceden el presupuesto
 gráfico pueden verse simplificados.
+
+## Color e iluminación del IFC en la versión 0.48.1
+
+Las exportaciones nuevas guardan los colores y la transparencia por material y por cara, con o sin IfcOpenShell. En materiales con nodos se usa el color base de los sombreadores compatibles. Una imagen conectada directamente al color base y cargada en memoria se aproxima con un color medio. Para objetos sin material se usa el color del objeto. Un IFC anterior que solo contiene el nombre del material requiere una nueva exportación desde la escena con sus colores.
+
+Al generar un IFC 4 desde mallas, las luces visibles se guardan como luminarias con posición, color y potencia. Las luces de área se aproximan mediante fuentes puntuales. Los visores pueden interpretar estos datos de forma distinta. El IFC no reproduce los nodos de sombreado, el entorno ni el render de Cycles o Eevee.
+
+Para editar un IFC existente se conservan los estilos de Bonsai. En geometrías simples sin estilo se puede aplicar el color de un único material de Blender en la copia de exportación. En el flujo vinculado edita las luminarias como parte del proyecto IFC en Bonsai.

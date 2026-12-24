@@ -153,6 +153,42 @@ class BuildIfcTest(unittest.TestCase):
         self.assertAlmostEqual(min(shape.geometry.verts[2::3]), 3.0)
         self.assertAlmostEqual(max(shape.geometry.verts[2::3]), 5.7)
 
+    def test_add_missing_style_on_copy_and_preserve_authored_styles(self):
+        original = ib.build_ifc(scene())
+        guid = original.by_type("IfcSlab")[0].GlobalId
+        red = ib.merge_bonsai(original, [], {guid: {"surface": ("Terracota", (1., 0., 0., 1.))}})
+        self.assertFalse(original.by_type("IfcStyledItem"))
+        changed = ib.merge_bonsai(red, [], {guid: {"surface": ("Otro", (0., 0., 1., 1.))}})
+        self.assertEqual([s.Name for s in changed.by_type("IfcStyledItem")], ["Terracota"])
+
+    def test_material_groups_and_light_sources_in_both_writers(self):
+        import ifcopenshell.geom
+        import ifcopenshell.validate
+        data = scene()
+        wall = data["objects"][0]
+        wall["surfaces"] = {0: ("Rojo", (1., 0., 0., 0.75)), 1: ("Azul", (0., 0., 1., 1.))}
+        wall["face_materials"] = [0, 1, 1, 1, 1, 1]
+        data["lights"] = [
+            dict(name=kind, type=kind, position=(2., 1., 3.), direction=(0., 0., -1.),
+                 color=(1., .9, .8), energy=100., size=2., radius=5., spread=.5, blend=.25)
+            for kind in ("SUN", "POINT", "SPOT", "AREA")
+        ]
+        for f in (ib.build_ifc(data), ifcopenshell.file.from_string(step.export(data).decode("ascii"))):
+            log = ifcopenshell.validate.json_logger()
+            ifcopenshell.validate.validate(f, log)
+            self.assertEqual(log.statements, [])
+            self.assertEqual(len(f.by_type("IfcLightSource")), 4)
+            self.assertEqual(len(f.by_type("IfcLightFixture")), 4)
+            self.assertEqual(len(f.by_type("IfcWall")), 1)
+            result = f.by_type("IfcWall")[0]
+            parts = result.Representation.Representations[0].Items
+            self.assertEqual([len(p.Faces) for p in parts], [1, 5])
+            red, blue = [p.StyledByItem[0].Styles[0].Styles[0] for p in parts]
+            self.assertEqual(red.Transparency, .25)
+            self.assertEqual(blue.SurfaceColour.Blue, 1.)
+            shape = ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), result)
+            self.assertEqual(len(set(shape.geometry.material_ids)), 2)
+
     def test_build_and_reopen(self):
         f = ib.build_ifc(scene())
         self.assertEqual(f.schema, "IFC4")

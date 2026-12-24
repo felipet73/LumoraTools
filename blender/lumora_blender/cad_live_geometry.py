@@ -51,7 +51,7 @@ def source(item, mesh, units):
     elif category in cad_mep.DOMAINS:
         data.update(system=item["source_system"], assigned=item["system"],
                     ports=[local(p) for p in item["ports"]], count=len(mesh.vertices))
-        if item["kind"] == "block":
+        if item["kind"] == "block" and not item.get("fabricated"):
             basis = _socket_basis(mesh)
             if basis is not None:
                 inverse = basis.inverted()

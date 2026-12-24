@@ -917,3 +917,35 @@ Selecciona uno o varios tramos de tubería o ducto de una planta vinculada en mo
 - Los extremos conectados y las tomas intermedias mantienen su cota. Si las cotas impiden la pendiente solicitada, revisa el aviso y ajusta la posición de los accesorios. Los desvíos sanitarios se buscan en planta para mantener la caída. La configuración se guarda en el .blend y el trazado se recalcula al mover las piezas.
 - Revisa las clases BIM y elevaciones de las mallas que servirán de obstáculos. La prueba 3D tiene en cuenta muros con sus vanos, vigas, columnas, losas y otras instalaciones de la escena. **Seleccionar interferencias** selecciona el tramo y los obstáculos visibles. En el panel web, **Actualizar informe** muestra los tramos revisados, los codos y las interferencias. **Revisar uniones sin crear mallas** solo comprueba el plano original.
 - La búsqueda prueba un conjunto limitado de alternativas por tramo. Un aviso puede requerir ajustar la ruta, la separación o los puntos fijos. Los codos se integran por unión a inglete en la malla del tramo y conservan sus materiales e identidad BIM. En el IFC puedes consultar los ángulos, longitud, pendiente solicitada y separación en las propiedades CAD.MEP. La comprobación geométrica no certifica el cumplimiento normativo, el cálculo hidráulico ni los radios de fabricación.
+
+### Piezas independientes en Blender 0.54.0
+
+1. En una planta vinculada, termina el trazado y revisa las interferencias. Guarda una copia del .blend si deseas conservar el recorrido continuo.
+2. En modo Objeto selecciona los tramos de una misma planta. En **N → Lumora → Generar piezas MEP**, elige el tipo de accesorio. Comprueba dimensiones, sentido del trazado y coeficientes en la documentación del fabricante.
+3. Confirma para dividir los recorridos. La geometría se recorta en las caras de unión. Cada pieza tiene su propio objeto, material, propiedades BIM y tomas. Se seleccionan los accesorios nuevos. Puedes deshacer la operación con Ctrl+Z.
+4. Mueve el accesorio para reajustar los tramos vecinos. Comprueba el alineamiento de las caras tras editar las piezas. Las conexiones siguen los centros de las tomas. Si el tramo tenía trazado activo pasa a **Solo comprobar interferencias** para conservar los cortes. En las piezas curvas se comprueba el cuerpo real. En los tramos rectos también se considera la separación solicitada.
+
+| Pieza | Selección y dimensiones |
+| --- | --- |
+| Codo de tubería o ducto | Uno o varios recorridos con giros internos de 45° o 90°. Se generan arcos tangentes con secciones cada 5° o menos. |
+| Manguito o válvula | Una o varias tuberías rectas. Indica la longitud y la posición porcentual desde el inicio. |
+| Reducción concéntrica | Dos tuberías rectas colineales unidas por un extremo y de diámetros distintos. |
+| T igual | Dos tuberías rectas del mismo diámetro. El ramal debe terminar perpendicularmente en el interior de la principal. |
+
+Para los codos puedes usar **Serie LR por DN** con referencias de DN 25 a DN 300. Se comprueba el diámetro exterior con un margen de 0,5 mm. Las series 1 D, 1,5 D, 3 D y 5 D permiten indicar la dimensión nominal. El valor 0 toma la sección geométrica en el plano de giro. Para reproducir una ficha concreta usa **Ficha del fabricante** e introduce el radio al eje en milímetros. La distancia de tangencia es R × tan(ángulo / 2). Si el radio invade una toma o no deja suficiente tramo recto, corrige la geometría o selecciona otra pieza. La herramienta conserva el radio pedido.
+
+Los cuerpos son representaciones BIM macizas. Los radios y coeficientes propuestos son referencias de diseño. Confirma diámetros, espesores, tolerancias, extremos y longitud de montaje con el proveedor. Los codos, T, manguitos y reducciones se exportan como IfcPipeFitting o IfcDuctFitting y las válvulas como IfcValve. Exporta todos los elementos visibles de la red para conservar ambos lados de cada conexión.
+
+### Validar una red de tuberías
+
+- Selecciona las tuberías que comparten servicio y sección. Configura **Datos hidráulicos** por lote. Indica el diámetro interior real en milímetros, incluso cuando ya se conoce el exterior. Repite por grupo. Cambiar el servicio borra las condiciones de extremo de esas tuberías.
+- Selecciona una tubería y abre **Condiciones de los extremos**. Identifica el inicio y el fin por sus coordenadas XYZ en metros. En cada red define una alimentación a presión o una descarga sanitaria. Define el caudal en L/s en los otros terminales o marca los cierres. Mantén los extremos interiores sin asignar. Se admite una condición por nodo.
+- Para agua a presión, indica la pérdida local K de cada accesorio según su ficha técnica. El valor inicial de generación es provisional. K se refiere al diámetro interior menor en una transición y se aplica por brazo en las T. En símbolos de una sola toma que actúan como terminal sin resistencia utiliza K igual a 0. Genera los codos para incluir sus pérdidas.
+- Pulsa **Validar red hidráulica** para recalcular la planta y seleccionar las piezas visibles con avisos. El panel muestra valores por elemento, incluidos los máximos de caudal y velocidad, la presión mínima o la capacidad sanitaria. Los resultados se actualizan al mover piezas, guardar o exportar y quedan en las propiedades CAD.Hydraulic. En el panel web pulsa **Actualizar informe → Piezas MEP e hidráulica**. Las primeras 100 filas dan prioridad a los avisos.
+- Si faltan condiciones, hay puertos incompatibles o el cálculo no converge, revisa los avisos. Los resultados anteriores se retiran de las piezas afectadas.
+
+**Agua a presión.** Modelo estacionario con una alimentación por red, demandas simultáneas fijas y agua a 20 °C. Se aplica continuidad en nodos, Darcy-Weisbach en tramos y K × v²/(2g) en accesorios. La carga piezométrica incluye la elevación. El factor de Darcy usa 64/Re en régimen laminar, Swamee–Jain en turbulento e interpolación con aviso en transición. Se equilibran hasta 64 lazos independientes con correcciones iterativas de caudal. Se comprueban la presión mínima y el límite de velocidad configurados. Quedan fuera bombas, transitorios y regulación dinámica de válvulas.
+
+**Saneamiento.** Se suman aportes hacia una descarga en una red ramificada y se comprueba cada pendiente real. Manning a superficie libre calcula la capacidad de la sección circular al llenado máximo indicado y estima el tirante normal al caudal de diseño. Se revisan contrapendiente, pendiente mínima, velocidad y capacidad. Las bajantes verticales y los anillos sanitarios generan avisos. El cálculo no simula remansos, pérdidas locales de saneamiento ni flujo a presión en tuberías sobrecargadas.
+
+Los resultados sirven para revisar el modelo. Ajusta los parámetros a la normativa aplicable y valida el dimensionamiento antes de construir.

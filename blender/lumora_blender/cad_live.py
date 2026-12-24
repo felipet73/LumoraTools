@@ -9,7 +9,7 @@ import bpy
 from bpy.app.handlers import persistent
 from mathutils import Vector
 
-from . import bim, cad_live_geometry as geometry, cad_mep, cad_openings, cad_stretch, cad_routing, cad_clearance
+from . import bim, cad_live_geometry as geometry, cad_mep, cad_openings, cad_stretch, cad_routing, cad_clearance, cad_water
 from .link import LinkError
 
 BATCH = "_lumora_cad_batch"
@@ -97,7 +97,10 @@ def configure(obj, opt):
 def report(items, links, issues, networks, loose):
     hosts = [(o["id"], o["host"]) for o in items if "host" in o]
     clashes = [(item["id"], name) for item in items for name in item.get("clashes", [])]
-    return dict(checked=sum("clashes" in item for item in items),
+    return dict(hydraulics=cad_water.summary(items),
+                partNames={i["id"]:i["name"] for i in items if i.get("manufactured")},
+                parts=sum("part" in item for item in items),
+                checked=sum("clashes" in item for item in items),
                 bends=sum(len(item.get("bends", [])) for item in items),
                 clashCount=len(clashes), clashes=clashes[:100], opened=len(hosts), networks=networks, connections=len(links), free=loose,
                 issueCount=len(issues), issues=issues[:100], hosts=hosts[:100],
@@ -164,7 +167,8 @@ def _resolve(objects, batch, scene):
         if item is None:
             issues.append((uid, "shape"))
             continue
-        items.append(dict(item, id=uid, category=category))
+        items.append(dict(item, id=uid, name=obj.name, category=category,
+                          manufactured=bool(obj.get("CAD.MEP.Part"))))
 
     tolerance = min(.1, max(.001, next(iter(refs.values()))[1]["tolerance"]))
     items.sort(key=lambda item: (refs[item["id"]][1]["order"], item["id"]))
@@ -189,12 +193,17 @@ def _resolve(objects, batch, scene):
             issues.append((item["id"], "manual"))
             del item["host"]
     routing = None
-    if any("routing" in data or "knots" in data for _, data in refs.values()):
+    if any("routing" in data or "knots" in data or data.get("checkBody") for _, data in refs.values()):
         routing = cad_routing.Routing(scene, refs, scale)
     stretch_issues = cad_stretch.follow(items, refs, scale, tolerance, routing)
     links, networks, loose = cad_mep.resolve(items, tolerance, issues)
     if routing:
         routing.audit(items, issues, links)
+    for item in items:
+        obj = refs[item["id"]][0]
+        if obj.get("CAD.MEP.Part") and item["category"] in cad_mep.FITTINGS:
+            item["part"] = obj["CAD.MEP.Part"]
+    cad_water.evaluate(items,links,refs,scale)
     issues.extend(stretch_issues)
     issues = list(dict.fromkeys(issues))
     ports = paired_ports(batch, links)
@@ -219,6 +228,8 @@ def _resolve(objects, batch, scene):
                 data["signature"] = geometry.signature(obj.data)
         inverse = obj.matrix_world.inverted_safe() if ports.get(uid) else None
         attributes(obj, item, ports.get(uid, ()), lambda p: inverse @ (Vector(p)/scale))
+        if data.get("checkBody"):
+            _set(obj, "CAD.MEP.Clashes", _json(item["clashes"]) if item.get("clashes") else None)
         if "routing" in data or "CAD.MEP.Routing" in obj:
             opt = data.get("routing", {})
             _set(obj, "CAD.MEP.Routing", opt.get("mode"))
@@ -420,16 +431,20 @@ def draw(layout, obj):
         box.label(text=f'Extremos libres · {obj["CAD.MEP.OpenEnds"]}')
     if _routable(obj):
         box.operator(LUMORA_OT_cad_route.bl_idname, icon="CURVE_PATH")
+        box.operator("lumora.cad_fabricate", icon="MOD_BUILD")
         if obj.get(cad_routing.ACTIVE) and obj.get("CAD.MEP.Routing"):
             mode = obj["CAD.MEP.Routing"]
             title = "Solo comprobar" if mode == "CHECK" else f"Codos de {mode}°"
             box.label(text=f"{title} · {obj.get('CAD.MEP.LengthM',0):.2f} m")
             if obj.get("CAD.MEP.RequestedSlopePct"):
                 box.label(text=f"Pendiente solicitada · {obj['CAD.MEP.RequestedSlopePct']:g} %")
-            if obj.get("CAD.MEP.Clashes"):
-                for name in json.loads(obj["CAD.MEP.Clashes"])[:5]:
-                    box.label(text=name, icon="ERROR")
-                box.operator(LUMORA_OT_cad_clashes.bl_idname, icon="RESTRICT_SELECT_OFF")
+    if obj.get("CAD.MEP.Clashes"):
+        for name in json.loads(obj["CAD.MEP.Clashes"])[:5]:
+            box.label(text=name, icon="ERROR")
+        box.operator(LUMORA_OT_cad_clashes.bl_idname, icon="RESTRICT_SELECT_OFF")
+    if obj.get("CAD.MEP.RadiusMm"):
+        box.label(text=f'Codo {obj["CAD.MEP.Angle"]}° · R {obj["CAD.MEP.RadiusMm"]:g} mm')
+    cad_water.draw(box,obj)
     box.operator(LUMORA_OT_cad_refresh.bl_idname, icon="FILE_REFRESH")
 
 

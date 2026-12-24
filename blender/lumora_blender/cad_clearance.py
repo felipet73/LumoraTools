@@ -30,13 +30,14 @@ def profile(obj, scale):
     return size(1), size(3)
 
 
-def sweep(path, width, height, gap=0.):
+def sweep(path, width, height, gap=0., side=None):
     """Parallel transport an upright profile. Adjacent spans share one cut ring."""
     pts = list(map(Vector, path))
     axes = [(b-a).normalized() for a,b in zip(pts,pts[1:])]
     if not axes or any(not axis.length for axis in axes):
         return None
-    side = Vector((0,0,1)).cross(axes[0]).normalized()
+    if side is None:
+        side = Vector((0,0,1)).cross(axes[0]).normalized()
     if not side.length:
         side = Vector((1,0,0))
     up = axes[0].cross(side)

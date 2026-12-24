@@ -94,7 +94,11 @@ def resolve(items, tolerance, issues):
                 if other == key or other in matches or nodes[key]["domain"] != nodes[other]["domain"]:
                     continue
                 q = _closest(point, a, rest[0]) if rest else a
-                if math.dist(point, q) <= tolerance:
+                # A small manufactured bend can have two ports closer than
+                # the CAD snapping tolerance. Match its exact cut faces only.
+                precision = any(nodes[k].get("manufactured") and nodes[k]["category"] in FITTINGS
+                                for k in (key,other))
+                if math.dist(point, q) <= (.0001 if precision else tolerance):
                     matches[other] = q
                     if len(matches) > 32:
                         crowded.add(key)

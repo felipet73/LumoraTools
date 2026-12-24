@@ -189,6 +189,16 @@ class Routing:
             uid = item["id"]
             obj, data = self.refs[uid]
             opt = data.get("routing")
+            if data.get("checkBody"):
+                # Check the actual curved fitting body, excluding its mating faces.
+                other = obj.evaluated_get(self.world.graph) if obj.modifiers else obj
+                shape = ([(other.matrix_world @ v.co)*self.scale for v in other.data.vertices],
+                         [p.vertices[:] for p in other.data.polygons])
+                hits = self.world.hits(shape, {obj, *self.joints[obj]}) if shape[1] else []
+                item["clashes"] = [o.name for o in hits]
+                if hits:
+                    issues.append((uid,"clash"))
+                continue
             if not opt:
                 continue
             points = item["points"]

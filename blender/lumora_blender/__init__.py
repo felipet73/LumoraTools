@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 53, 0),
+    "version": (0, 54, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import cad_plan, cad_live, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import cad_plan, cad_live, cad_fabrication, cad_water, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -404,6 +404,11 @@ classes = (
     cad_live.LUMORA_OT_cad_refresh,
     cad_live.LUMORA_OT_cad_route,
     cad_live.LUMORA_OT_cad_clashes,
+    cad_fabrication.LUMORA_OT_cad_fabricate,
+    cad_water.LUMORA_OT_cad_water,
+    cad_water.LUMORA_OT_cad_boundary,
+    cad_water.LUMORA_OT_cad_validate,
+    cad_water.LUMORA_OT_cad_set_k,
     LUMORA_PT_panel,
     bim.LUMORA_OT_classify,
     bim.LUMORA_OT_property,

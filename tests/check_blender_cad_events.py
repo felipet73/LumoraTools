@@ -114,6 +114,23 @@ def steps():
     yield
     assert part("1").get("CAD.MEP.Bends") == "90, 90, 90, 90"
     print("PASS beam movement, automatic routing, undo and redo")
+    bpy.ops.object.select_all(action="DESELECT")
+    part("1").select_set(True)
+    bpy.context.view_layer.objects.active = part("1")
+    bpy.ops.ed.undo_push(message="Seleccionar tubería")
+    yield
+    assert bpy.ops.lumora.cad_fabricate("EXEC_DEFAULT",True,kind="BEND",series="CUSTOM",radius=120)=={"FINISHED"}
+    yield
+    def bends():
+        return [o for o in bpy.context.scene.objects if o.get("CAD.MEP.Part")=="BEND"]
+    assert len(bends())==4
+    bpy.ops.ed.undo()
+    yield
+    assert len(bends())==0 and part("1").get("CAD.MEP.Bends")=="90, 90, 90, 90"
+    bpy.ops.ed.redo()
+    yield
+    assert len(bends())==4 and all(o.get("CAD.MEP.OpenEnds")==0 for o in bends())
+    print("PASS fabrication + undo/redo and connected fittings")
     print("PASS automatic Blender event loop, transform, undo/redo, edit mode, pipe disconnect/reconnect, deletion")
 
 

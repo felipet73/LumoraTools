@@ -5,7 +5,7 @@ import json
 import bpy
 import numpy as np
 
-from . import bim, frame_panel, steel_checks, steel_resize
+from . import bim, frame_panel, steel_checks, steel_resize, steel_compare as compare
 from .steel_checks import fingerprint
 
 
@@ -19,6 +19,7 @@ ERRORS = (ValueError, KeyError, RuntimeError, TypeError, np.linalg.LinAlgError)
 
 @bpy.app.handlers.persistent
 def clear(*_):
+    compare.clear()
     PLAN.clear()
     LAST.clear()
     BATCHES.clear()
@@ -162,7 +163,10 @@ def apply(ctx, model, cages, plan):
             obj[steel_ui.KEY] = json.dumps(recipe)
         ctx.view_layer.update()
         rebuilt = steel_ui.collect(scene, solved, skip=set(old))
-        summary = steel_checks.audit(solved, rebuilt)["summary"]
+        report = steel_checks.audit(solved, rebuilt)
+        summary = report["summary"]
+        if "comparison" in plan and compare.signature(report, solved, rebuilt) != plan["signature"]:
+            raise ValueError("El resultado aplicado difiere del recálculo. Se revierte la operación.")
         # Compare counts exactly. Last-bit differences may arise when the
         # saved model was solved with a different linear algebra backend.
         if any(
@@ -174,6 +178,8 @@ def apply(ctx, model, cages, plan):
             raise ValueError("El recálculo no coincide con la propuesta")
         trace = {k: plan[k] for k in ("before", "history", "stop", "limits", "attempts", "unresolved")}
         trace["after"] = summary
+        if "comparison" in plan:
+            trace["comparison"] = plan["comparison"]
         solved["resize"] = dict(trace, source=fingerprint(solved, rebuilt))
         frame_panel.save(ctx, solved)
     except Exception:
@@ -202,6 +208,9 @@ def apply(ctx, model, cages, plan):
 
 
 def active(ctx):
+    comparison = compare.session(ctx)
+    if comparison and comparison.get("results"):
+        return compare.selected(ctx)
     state = PLAN or LAST
     if state.get("scene") == ctx.scene.as_pointer():
         return state
@@ -241,33 +250,50 @@ def draw_overlay(ctx):
     # Draw translucent boxes on the physical hosts. Never recolor materials or
     # change visibility, object display mode, selection or saved viewport styles.
     record = active(ctx)
-    if not record or not record["unresolved"] or ctx.mode != "OBJECT":
+    if not record or ctx.mode != "OBJECT":
         return
     opts = ctx.scene.lumora_steel
-    if not opts.highlight or not current_review(ctx, record):
+    proposed = opts.proposed and compare.selected(ctx) is record
+    if not (proposed or (opts.highlight and record["unresolved"])) or not current_review(ctx, record):
         return
     from mathutils import Vector
     from gpu_extras.batch import batch_for_shader
     import gpu
 
-    rows = record["unresolved"]
-    current = rows[min(len(rows), opts.issue_index) - 1]["host"]
-    visible = tuple(
-        r["host"]
-        for r in rows
-        if (obj := ctx.view_layer.objects.get(r["host"])) and obj.visible_get(viewport=ctx.space_data)
-    )
-    key = (visible, current, ctx.window.as_pointer())
+    rows = record["unresolved"] if opts.highlight else []
+    current = rows[min(len(rows), opts.issue_index) - 1]["host"] if rows else None
+
+    def visible(name):
+        obj = ctx.view_layer.objects.get(name)
+        return obj and obj.visible_get(viewport=ctx.space_data)
+
+    pending = tuple(r["host"] for r in rows if visible(r["host"]))
+    changed = tuple(n for n in record["changed"] if visible(n)) if proposed else ()
+    key = (pending, changed, current, ctx.window.as_pointer(), record.get("signature"))
     if BATCHES.get("key") != key:
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
         batches = []
-        for selected, rgb in ((False, (1, 0.035, 0.025)), (True, (1, 0.6, 0.025))):
+        from .frame_geometry import world
+
+        parts = {p["name"]: p for p in record["data"]["parts"]} if changed else {}
+        for names, rgb, proposal in (
+            (changed, (0.02, 1, 0.84), True),
+            ([n for n in pending if n != current], (1, 0.035, 0.025), False),
+            ([current] if current in pending else [], (1, 0.6, 0.025), False),
+        ):
             faces, edges = [], []
-            for name in visible:
-                if (name == current) != selected:
-                    continue
-                obj = ctx.view_layer.objects[name]
-                corners = [obj.matrix_world @ Vector(p) for p in obj.bound_box]
+            for name in names:
+                if proposal:
+                    p = parts[name]
+                    corners = [
+                        Vector(world(record["data"], [p[side][axis] for axis, side in enumerate(sides)]))
+                        / ctx.scene.unit_settings.scale_length
+                        for x in ("lo", "hi")
+                        for sides in ((x, "lo", "lo"), (x, "lo", "hi"), (x, "hi", "hi"), (x, "hi", "lo"))
+                    ]
+                else:
+                    obj = ctx.view_layer.objects[name]
+                    corners = [obj.matrix_world @ Vector(p) for p in obj.bound_box]
                 for a, b, c, d in (
                     (0, 1, 2, 3),
                     (4, 7, 6, 5),
@@ -281,7 +307,10 @@ def draw_overlay(ctx):
                     j = (i + 1) % 4
                     edges.extend(corners[k] for k in (i, j, i + 4, j + 4, i, i + 4))
             if faces:
-                for kind, coords, alpha in (("TRIS", faces, 0.24), ("LINES", edges, 1)):
+                for kind, coords, alpha in (
+                    ("TRIS", faces, 0.09 if proposal else 0.24),
+                    ("LINES", edges, 1),
+                ):
                     batches.append((batch_for_shader(shader, kind, {"pos": coords}), (*rgb, alpha)))
         BATCHES.update(key=key, shader=shader, batches=batches)
     depth, mask, blend = gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get()
@@ -321,19 +350,38 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
     bl_idname = "lumora.steel_resize"
     bl_label = "Redimensionar pórtico"
     bl_options = {"UNDO"}
+    index: bpy.props.IntProperty(default=0, min=0, max=2, options={"SKIP_SAVE"})
     action: bpy.props.EnumProperty(
-        items=[(v, v, "") for v in ("PREVIEW", "APPLY", "CANCEL", "REVIEW", "FOCUS")], options={"SKIP_SAVE"}
+        items=[
+            (v, v, "")
+            for v in (
+                "PREVIEW",
+                "APPLY",
+                "CANCEL",
+                "REVIEW",
+                "FOCUS",
+                "CLOSE",
+                "LOCAL",
+                "PICK",
+                "COMPUTE",
+                "RECHECK",
+                "ACCEPT",
+            )
+        ],
+        options={"SKIP_SAVE"},
     )
 
     def start(self, ctx):
         from .rebar_panel import collect
 
+        if self.action == "COMPUTE":
+            return compare.calculate(ctx)
         clear()
         model = frame_panel.solved(ctx)
         return prepare(ctx, model, collect(ctx.scene, model))
 
     def invoke(self, ctx, event):
-        if self.action != "PREVIEW" or bpy.app.background:
+        if self.action not in ("PREVIEW", "COMPUTE") or bpy.app.background:
             return self.execute(ctx)
         try:
             self.search = self.start(ctx)
@@ -357,12 +405,20 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
         if event.type == "TIMER":
             try:
                 iteration, attempt, label = next(self.search)
+                if self.action == "COMPUTE":
+                    ctx.workspace.status_text_set(
+                        f"Recálculo {iteration} de {attempt} · {label} · Esc para cancelar"
+                    )
+                    return {"RUNNING_MODAL"}
                 ctx.workspace.status_text_set(
                     f"Iteración {iteration} · Alternativa {attempt} · {label} · Esc para cancelar"
                 )
             except StopIteration as done:
                 self.cancel(ctx)
-                review(ctx, done.value, True)
+                if self.action == "COMPUTE":
+                    compare.show(ctx, done.value)
+                else:
+                    review(ctx, done.value, True)
                 return {"FINISHED"}
             except ERRORS as exc:
                 self.cancel(ctx)
@@ -373,6 +429,34 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
     def execute(self, ctx):
         from .rebar_panel import collect
 
+        if self.action in ("LOCAL", "CLOSE", "COMPUTE", "PICK", "RECHECK", "ACCEPT"):
+            try:
+                if self.action == "LOCAL":
+                    compare.start_local(ctx)
+                elif self.action == "CLOSE":
+                    compare.clear()
+                    BATCHES.clear()
+                elif self.action == "COMPUTE":
+                    compare.show(ctx, steel_resize.finish(self.start(ctx)))
+                elif self.action == "PICK":
+                    compare.pick(ctx, self.index)
+                elif self.action == "RECHECK":
+                    compare.recheck(ctx)
+                else:
+                    trace = compare.apply(ctx)
+                    review(ctx, trace)
+                    self.report(
+                        {"INFO"}, f"Pórtico recalculado · {trace['after']['outside']} fuera de límite"
+                    )
+                redraw(ctx)
+                return {"FINISHED"}
+            except ERRORS as exc:
+                msg = {
+                    "STEEL_EMPTY": "Sin límites excedidos corregibles en este alcance.",
+                    "STEEL_BLOCKED": "Revisa el sismo, la estabilidad y los armados del pórtico.",
+                }
+                self.report({"WARNING"}, msg.get(str(exc), str(exc)))
+                return {"CANCELLED"}
         if self.action == "CANCEL":
             clear()
             redraw(ctx)
@@ -433,6 +517,20 @@ def draw_pending(box, opts, rows):
     _line(panel, steel_resize.guidance(item["item"]))
 
 
+def draw_changes(box, opts, plan):
+    from .structural_panel import _line
+
+    names = plan["changed"]
+    box.prop(opts, "change_index", text=f"Cambio de {len(names)}")
+    name = names[min(opts.change_index, len(names)) - 1]
+    _line(box, name + " · mm")
+    for label, lines in zip(("Actual", "Propuesta"), plan["details"][name]):
+        panel = box.box()
+        panel.label(text=label)
+        for line in lines:
+            panel.label(text=line)
+
+
 def draw(ui, ctx):
     from .structural_panel import _line
 
@@ -446,6 +544,9 @@ def draw(ui, ctx):
         emboss=False,
     )
     if not opts.expand_resize:
+        return
+    if comparison := compare.session(ctx):
+        compare.draw(box, ctx, comparison)
         return
     state = active(ctx)
     if state and not current_review(ctx, state):
@@ -465,6 +566,8 @@ def draw(ui, ctx):
         box.prop(opts, "rounds")
         box.prop(opts, "neighbours")
         box.operator("lumora.steel_resize", text="Calcular propuesta", icon="VIEWZOOM").action = "PREVIEW"
+        if model and model.get("result"):
+            compare.draw_entry(box, opts)
         if model and model.get("resize"):
             box.operator(
                 "lumora.steel_resize", text="Revisar último cálculo", icon="TIME"
@@ -493,18 +596,17 @@ def draw(ui, ctx):
             for i, change in enumerate(state["history"], 1):
                 _line(box, f"{i} · {change['action']} · {change['outside']} fuera")
     _line(box, state["stop"])
+    if "comparison" in state:
+        data = state["comparison"]
+        item = data["alternatives"][data["index"]]
+        _line(box, f"Alternativa {data['index'] + 1} de {len(data['alternatives'])} · {data['origin']}")
+        _line(box, "Hipótesis · " + item["choice"]["reason"])
+    if last["outside"] and not last["unstable"]:
+        compare.draw_entry(box, opts)
     draw_pending(box, opts, state["unresolved"])
     _line(box, "Preliminar · revisar con especialista")
     if PLAN and PLAN["changed"]:
-        names = PLAN["changed"]
-        box.prop(opts, "change_index", text=f"Cambio de {len(names)}")
-        name = names[min(opts.change_index, len(names)) - 1]
-        _line(box, name + " · mm")
-        for label, lines in zip(("Actual", "Propuesta"), PLAN["details"][name]):
-            panel = box.box()
-            panel.label(text=label)
-            for line in lines:
-                panel.label(text=line)
+        draw_changes(box, opts, PLAN)
         label = "Aplicar mejora parcial" if last["outside"] else "Aplicar y recalcular"
         box.operator("lumora.steel_resize", text=label, icon="CHECKMARK").action = "APPLY"
     box.operator("lumora.steel_resize", text="Descartar" if PLAN else "Cerrar revisión").action = "CANCEL"

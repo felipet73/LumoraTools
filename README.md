@@ -152,7 +152,13 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros resistentes quedan fuera del cálculo. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
-### Blender 0.65 · Redimensionamiento iterativo y piezas pendientes
+### Blender 0.66 · Comparar alternativas para piezas pendientes
+
+En **N → Lumora → Estructuras → Acero → Redimensionar**, elige **Proponer alternativas con IA** o **Comparar opciones locales**. Puedes partir del pórtico calculado o de una propuesta sin aplicar. En Lumora lee los pendientes, indica tus preferencias y solicita las alternativas. En Blender pulsa **Calcular y comparar** para contrastar hasta tres ensayos. Selecciona uno, revisa las piezas resaltadas y pulsa **Recalcular modelo completo**. Aplicar es una acción aparte.
+
+La [guía de alternativas](docs/expediente-estructural.md#comparar-alternativas-para-piezas-pendientes) explica los datos que recibe el proveedor, el alcance del recálculo y los bloqueos. El expediente registra la comparación después de aplicar.
+
+### Redimensionamiento iterativo y piezas pendientes
 
 En **Acero → Redimensionar**, indica el paso, el aumento máximo acumulado y el límite de iteraciones. **Calcular propuesta** ensaya armados y secciones, recalcula el pórtico y muestra las mejoras antes de aplicarlas. Puedes interrumpir la búsqueda con **Esc**. Si quedan controles fuera de límite, las piezas pendientes aparecen en rojo y la pieza en revisión en ámbar. **Seleccionar y enfocar** muestra el anfitrión en la vista 3D.
 

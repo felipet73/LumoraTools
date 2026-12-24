@@ -171,17 +171,32 @@ def choose(p, options, contacts, cages):
     raise ValueError("Sin trazado viable para " + p["name"])
 
 
-def trial(model, cages, targets, increment, strengthen, beam_extra, updated=None, width_only=False):
-    if updated is None:
-        updated = (
-            solve(geometry(model, targets, increment, width_only), model["format"]) if increment else model
-        )
+def check_topology(model, updated):
     if [(b["id"], b["name"]) for b in updated["bars"]] != [(b["id"], b["name"]) for b in model["bars"]]:
         raise ValueError("Cambio de nudos o conectividad")
     if [(n["support"], n.get("footing")) for n in updated["nodes"]] != [
         (n["support"], n.get("footing")) for n in model["nodes"]
     ]:
         raise ValueError("Cambio de apoyos")
+
+
+def trial(
+    model,
+    cages,
+    targets,
+    increment,
+    strengthen,
+    beam_extra,
+    updated=None,
+    width_only=False,
+    *,
+    dense_mesh=False,
+):
+    if updated is None:
+        updated = (
+            solve(geometry(model, targets, increment, width_only), model["format"]) if increment else model
+        )
+    check_topology(model, updated)
     new = dict(cages)
     parts = updated["parts"]
     for kind in (geo.COLUMN, geo.BEAM, geo.SLAB, geo.FOOTING):
@@ -215,7 +230,16 @@ def trial(model, cages, targets, increment, strengthen, beam_extra, updated=None
                                 opts[key] = min(1500, opts[key] + round(2000 * shift))
                         new[name] = steel.layout(p, opts)
             elif name in targets and c.get("grids"):
-                new[name] = steel.layout(p, dict(c["options"], tighten=1))
+                options = dict(c["options"], tighten=1)
+                mat = steel.layout(p, options)
+                if dense_mesh:
+                    # The high alternative reduces the calculated spacing, including
+                    # cases where the demand already governs the maximum input pitch.
+                    for axis, key in enumerate(("pitch_x", "pitch_y")):
+                        spacing = min(g["pitch"] for g in mat["grids"].values() if g["axis"] == axis)
+                        options[key] = min(options[key], max(25, int(0.9 * spacing)))
+                    mat = steel.layout(p, options)
+                new[name] = mat
     if sum(count(c) for c in new.values()) > 30000:
         raise ValueError("Más de 30 000 barras")
     report = checks.audit(updated, new)

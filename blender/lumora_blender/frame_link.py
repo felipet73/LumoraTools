@@ -6,7 +6,7 @@ import sys
 
 import bpy
 
-from . import frame_exchange, frame_panel, municipal, rebar_panel, steel_checks
+from . import steel_compare, frame_exchange, frame_panel, municipal, rebar_panel, steel_checks
 from .frame_csi import TARGETS
 from .frame_geometry import identity
 from .link import LinkError
@@ -152,4 +152,4 @@ def compare(message):
     return dict(summary=comparison["summary"])
 
 
-HANDLERS = {"csiInspect": inspect, "csiPackage": package, "csiCompare": compare}
+HANDLERS = {**steel_compare.HANDLERS, "csiInspect": inspect, "csiPackage": package, "csiCompare": compare}

@@ -511,6 +511,8 @@ def review_pdf(model, report, meta):
     if "resize" in report:
         trace = report["resize"]
         limits = trace["limits"]
+        comparison = trace.get("comparison")
+        budget = "margen adicional" if comparison else "máximo acumulado"
         steps = [dict(action="Inicial", hosts=[], **trace["before"]), *trace["history"]]
         table(
             pages,
@@ -529,9 +531,60 @@ def review_pdf(model, report, meta):
                 ]
                 for i, v in enumerate(steps)
             ],
-            f"{trace['attempts']} alternativas. Paso {limits['step']} mm, máximo acumulado {limits['growth']} mm por pieza. {trace['stop']}",
+            f"{trace['attempts']} alternativas. Paso {limits['step']} mm, {budget} {limits['growth']} mm por pieza. {trace['stop']}",
             "A",
         )
+        if comparison:
+            from .steel_ideas import title as alternative_title
+
+            rows = []
+            notes = []
+            for i, case in enumerate(comparison["alternatives"]):
+                stats = case.get("stats", {})
+                quantities = case.get("amounts", {})
+                use = stats.get("maxBiaxial")
+                state = (
+                    "Aplicada"
+                    if i == comparison["index"]
+                    else "Bloqueada"
+                    if case["reason"]
+                    else "Disponible"
+                )
+                rows.append(
+                    [
+                        i + 1,
+                        alternative_title(case["choice"]),
+                        state,
+                        stats.get("outside", "-"),
+                        stats.get("pending", "-"),
+                        f"{use:.2%}" if use is not None else "-",
+                        quantities.get("steel", "-"),
+                        quantities.get("concrete", "-"),
+                    ]
+                )
+                for label, text in (("Hipótesis", case["choice"]["reason"]), ("Bloqueo", case["reason"])):
+                    for j, line in enumerate(textwrap.wrap(text, 103)):
+                        notes.append([i + 1 if not j else "", label if not j else "", line])
+            table(
+                pages,
+                meta,
+                "Acero    /    Comparación de alternativas",
+                ["N°", "VARIANTE", "ESTADO", "FUERA", "REVISAR", "USO MÁX.", "ACERO kg", "HORM. m³"],
+                [14, 63, 36, 25, 28, 34, 37, 40],
+                rows,
+                f"Origen {comparison['origin']}. Base de comparación con {comparison['before']['outside']} controles fuera de límite. Cantidades totales del modelo recalculado.",
+                "A",
+            )
+            table(
+                pages,
+                meta,
+                "Acero    /    Motivos de la comparación",
+                ["N°", "TIPO", "DETALLE"],
+                [15, 38, 224],
+                notes,
+                "Las hipótesis orientan el ensayo. Solo se aplicó la alternativa elegida tras el recálculo integral. Requiere revisión profesional.",
+                "A",
+            )
         rows = []
         for entry in trace["unresolved"]:
             for i, line in enumerate(textwrap.wrap(entry["reason"], 95)):

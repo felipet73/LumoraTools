@@ -9,8 +9,19 @@ import bpy
 from . import bim, cad_clearance, cad_live_geometry, cad_hydraulics, cad_mep
 
 CONFIG = "_lumora_cad_water"
+PUMP = "_lumora_cad_pump"
+TRANSIENT = "_lumora_cad_transient"
+SURGE_INPUTS = ("LengthM", "RiseM", "BoreMm", "SpeedMs", "InletBar", "RoughnessMm")
 PREFIX = "CAD.Hydraulic."
 FIELDS = {
+    "gain": "GainM",
+    "power": "PowerKW",
+    "stackOD": "StackODmm",
+    "stackBore": "StackBoreMm",
+    "length": "LengthM",
+    "rise": "RiseM",
+    "inletBar": "InletBar",
+    "branched": "Branched",
     "flow": "FlowLps",
     "velocity": "SpeedMs",
     "bar": "MinBar",
@@ -20,6 +31,12 @@ FIELDS = {
     "capacity": "CapacityLps",
 }
 MESSAGES = {
+    "pump": "Define una curva válida en una bomba de presión de dos puertos",
+    "pumpRange": "Caudal fuera de la curva de la bomba",
+    "reversePump": "Invierte el sentido de la bomba",
+    "pumpLoop": "Bomba dentro de una malla no admitida",
+    "stackLimit": "Caudal superior a la serie de bajantes",
+    "stackSmall": "Diámetro de bajante insuficiente",
     "missing": "Indica los datos de todas las tuberías",
     "mixed": "Se mezclaron presión y gravedad",
     "input": "Revisa diámetro interior, rugosidad y K",
@@ -69,6 +86,8 @@ def evaluate(items, links, refs, scale):
                     item["water"] = json.loads(obj[CONFIG]) if CONFIG in obj else None
                 else:
                     item["k"] = obj.get("CAD.MEP.K")
+                    if item["category"] == "IfcPump":
+                        item["pump"] = json.loads(obj.get(PUMP, "{}"))
             results = cad_hydraulics.solve(members, [l for uid in members for l in pairs[uid]])
         except (KeyError, TypeError, ValueError, IndexError, ArithmeticError) as exc:
             code = str(exc) if str(exc) in MESSAGES else "input"
@@ -105,6 +124,25 @@ def evaluate(items, links, refs, scale):
                 attrs["Manning"] = config.get("manning")
             else:
                 attrs["RoughnessMm"] = config.get("roughness")
+        if TRANSIENT in obj:
+            last = json.loads(obj[TRANSIENT])
+            if (
+                row
+                and not attrs.get("Branched")
+                and last["inputs"] == [attrs.get(key) for key in SURGE_INPUTS]
+            ):
+                attrs.update(
+                    TransientMinBar=last["low"],
+                    TransientMaxBar=last["high"],
+                    TransientEvent=last["event"],
+                    TransientCSV=last["csv"],
+                )
+                row.update(surgeMin=last["low"], surgeMax=last["high"])
+                if last["warnings"]:
+                    attrs["Status"] = " · ".join([*(MESSAGES[e] for e in row["issues"]), *last["warnings"]])
+                    row["issues"].append("surgeAlert")
+            else:
+                _set(obj, TRANSIENT, None)
         for key in list(obj.keys()):
             if key.startswith(PREFIX) and key[len(PREFIX) :] not in attrs:
                 _set(obj, key, None)
@@ -146,6 +184,8 @@ class LUMORA_OT_cad_water(bpy.types.Operator):
     roughness: bpy.props.FloatProperty(name="Rugosidad (mm)", default=0.0015, min=0, max=100, precision=5)
     max_speed: bpy.props.FloatProperty(name="Velocidad máxima (m/s)", default=3.0, min=0.01, max=100)
     min_bar: bpy.props.FloatProperty(name="Presión mínima (bar)", default=1.0, min=0, max=1000)
+    stack_pct: bpy.props.FloatProperty(name="Fracción de área en bajante (%)", default=25, min=10, max=33.33)
+    minimum_od: bpy.props.FloatProperty(name="Ø exterior mínimo bajante (mm)", default=110, min=50, max=315)
     manning: bpy.props.FloatProperty(name="Manning n", default=0.013, min=0.005, max=0.1, precision=4)
     fill: bpy.props.FloatProperty(name="Llenado máximo (%)", default=75, min=10, max=90)
     min_grade: bpy.props.FloatProperty(name="Pendiente mínima (%)", default=1.0, min=0, max=100)
@@ -157,7 +197,9 @@ class LUMORA_OT_cad_water(bpy.types.Operator):
 
     def invoke(self, context, event):
         config = json.loads(context.active_object.get(CONFIG, "{}"))
+        self.stack_pct = 100 * config.get("stackFraction", 0.25)
         for prop, key in (
+            ("minimum_od", "minimumOD"),
             ("mode", "mode"),
             ("bore", "bore"),
             ("roughness", "roughness"),
@@ -183,7 +225,7 @@ class LUMORA_OT_cad_water(bpy.types.Operator):
         props = (
             ("roughness", "min_bar")
             if self.mode == "PRESSURE"
-            else ("manning", "fill", "min_grade", "min_speed")
+            else ("manning", "fill", "min_grade", "min_speed", "stack_pct", "minimum_od")
         )
         for key in props:
             layout.prop(self, key)
@@ -207,6 +249,8 @@ class LUMORA_OT_cad_water(bpy.types.Operator):
             if config.get("mode") != self.mode:
                 config = {}
             config.update(
+                minimumOD=self.minimum_od,
+                stackFraction=self.stack_pct / 100,
                 mode=self.mode,
                 bore=self.bore,
                 roughness=self.roughness,
@@ -312,18 +356,24 @@ class LUMORA_OT_cad_validate(bpy.types.Operator):
                 )
         self.report(
             {"WARNING"} if report["warnings"] else {"INFO"},
-            f'{report["count"]} elementos calculados · {report["warnings"]} con avisos',
+            f"{report['count']} elementos calculados · {report['warnings']} con avisos",
         )
         return {"FINISHED"}
 
 
 def draw(box, obj):
-    if bim.metadata(obj)[0] not in ("IfcPipeSegment", "IfcPipeFitting", "IfcValve"):
+    if bim.metadata(obj)[0] not in ("IfcPipeSegment", "IfcPipeFitting", "IfcPump", "IfcValve"):
         return
+    if bim.metadata(obj)[0] == "IfcPump":
+        box.operator("lumora.cad_pump")
     if _pipe(obj):
         box.operator("lumora.cad_water", icon="PREFERENCES")
         if CONFIG in obj:
             box.operator("lumora.cad_boundary")
+            if json.loads(obj[CONFIG])["mode"] == "PRESSURE":
+                box.operator("lumora.cad_surge")
+            elif PREFIX + "StackODmm" in obj:
+                box.operator("lumora.cad_stack")
     elif "CAD.MEP.K" in obj:
         box.prop(obj, '["CAD.MEP.K"]', text="Pérdida local K")
     else:
@@ -334,6 +384,12 @@ def draw(box, obj):
         for msg in status.split(" · "):
             box.label(text=msg, icon="CHECKMARK" if msg == "OK" else "ERROR")
         for key, title, units in (
+            ("TransientMinBar", "Mín. transitorio", "bar"),
+            ("TransientMaxBar", "Máx. transitorio", "bar"),
+            ("GainM", "Altura de bomba", "m"),
+            ("PowerKW", "Potencia estimada", "kW"),
+            ("StackODmm", "Ø exterior propuesto", "mm"),
+            ("StackBoreMm", "Ø interior propuesto", "mm"),
             ("FlowLps", "Caudal", "L/s"),
             ("SpeedMs", "Velocidad", "m/s"),
             ("MinBar", "Presión mínima", "bar"),
@@ -343,7 +399,7 @@ def draw(box, obj):
             ("FillPct", "Llenado", "%"),
         ):
             if PREFIX + key in obj:
-                box.label(text=f"{title} · {obj[PREFIX+key]:.4g} {units}")
+                box.label(text=f"{title} · {obj[PREFIX + key]:.4g} {units}")
 
 
 class LUMORA_OT_cad_set_k(bpy.types.Operator):
@@ -359,8 +415,214 @@ class LUMORA_OT_cad_set_k(bpy.types.Operator):
         from .cad_live import refresh, BATCH
 
         obj = context.active_object
-        if not obj or not obj.get(BATCH) or bim.metadata(obj)[0] not in {"IfcPipeFitting", "IfcValve"}:
+        if (
+            not obj
+            or not obj.get(BATCH)
+            or bim.metadata(obj)[0] not in {"IfcPipeFitting", "IfcPump", "IfcValve"}
+        ):
             return {"CANCELLED"}
         obj["CAD.MEP.K"] = self.k
         refresh({"batch": obj[BATCH]})
+        return {"FINISHED"}
+
+
+class LUMORA_OT_cad_pump(bpy.types.Operator):
+    bl_idname = "lumora.cad_pump"
+    bl_label = "Curva de la bomba"
+    bl_options = {"REGISTER", "UNDO"}
+    rated: bpy.props.FloatProperty(name="Caudal nominal (L/s)", default=2, min=0.001, max=1e6)
+    head: bpy.props.FloatProperty(name="Altura nominal (m)", default=20, min=0.01, max=10000)
+    shut: bpy.props.FloatProperty(name="Altura a caudal cero (m)", default=25, min=0.01, max=10000)
+    efficiency: bpy.props.FloatProperty(name="Rendimiento (%)", default=70, min=1, max=100)
+    reverse: bpy.props.BoolProperty(name="Invertir sentido de impulsión")
+    fields = ("rated", "head", "shut", "efficiency", "reverse")
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return (
+            obj is not None
+            and obj.get("_lumora_cad_source") is not None
+            and bim.metadata(obj)[0] == "IfcPump"
+        )
+
+    def invoke(self, context, event):
+        for k, v in json.loads(context.active_object.get(PUMP, "{}")).items():
+            if k in self.fields:
+                setattr(self, k, v)
+        return context.window_manager.invoke_props_dialog(self, width=400)
+
+    def draw(self, context):
+        self.layout.label(text="Curva parabólica · velocidad fija", icon="INFO")
+        for k in self.fields:
+            self.layout.prop(self, k)
+        self.layout.label(text="Sentido inicial del trazado · confirma la ficha técnica")
+        self.layout.label(text="Si la curva ya incluye las pérdidas de la bomba usa K = 0")
+
+    def execute(self, context):
+        from .cad_live import _json, _set, refresh, BATCH
+
+        if self.shut <= self.head:
+            self.report({"WARNING"}, "La altura de cierre debe superar la nominal")
+            return {"CANCELLED"}
+        obj = context.active_object
+        if "CAD.MEP.K" not in obj:
+            _set(obj, "CAD.MEP.K", 0.0)
+        _set(obj, PUMP, _json({k: getattr(self, k) for k in self.fields}))
+        refresh({"batch": obj[BATCH]})
+        return {"FINISHED"}
+
+
+class LUMORA_OT_cad_stack(bpy.types.Operator):
+    bl_idname = "lumora.cad_stack"
+    bl_label = "Dimensionar bajantes seleccionadas"
+    bl_description = "Aplicar la serie PVC propuesta a tramos verticales rectos y sin ediciones"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @staticmethod
+    def targets(context):
+        return [o for o in context.selected_objects if _pipe(o) and PREFIX + "StackODmm" in o]
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=420)
+
+    def draw(self, context):
+        self.layout.label(text="Predimensionamiento · confirma la serie y la ventilación")
+        for o in self.targets(context)[:12]:
+            self.layout.label(text=f"{o.name} · Ø exterior {o[PREFIX + 'StackODmm']:g} mm")
+        self.layout.label(text=f"{len(self.targets(context))} bajantes · revisa uniones y reducciones")
+
+    def execute(self, context):
+        from .cad_live import _json, _set, refresh, BATCH, SOURCE
+        from .cad_fabrication import Run
+
+        scale = context.scene.unit_settings.scale_length or 1.0
+        batches = {o[BATCH] for o in context.selected_objects if _pipe(o)}
+        for batch in batches:
+            refresh({"batch": batch})
+        changes = []
+        try:
+            for obj in self.targets(context):
+                run = Run(obj, scale)
+                if len(run.path) != 2 or (run.path[0] - run.path[1]).xy.length > 1e-5:
+                    raise ValueError("Selecciona bajantes rectas independientes")
+                od = obj[PREFIX + "StackODmm"]
+                verts, faces = cad_clearance.sweep(run.path, od / 1000, None)
+                inv = obj.matrix_world.inverted()
+                changes.append((obj, run.data, od, [inv @ (v / scale) for v in verts], faces))
+        except ValueError as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        if not changes:
+            self.report({"WARNING"}, "Selecciona una bajante con caudal calculado y diámetro propuesto")
+            return {"CANCELLED"}
+        for obj, data, od, verts, faces in changes:
+            config = json.loads(obj[CONFIG])
+            config["bore"] = obj[PREFIX + "StackBoreMm"]
+            mesh = obj.data
+            mesh.clear_geometry()
+            mesh.from_pydata(verts, [], faces)
+            mesh.update()
+            data.update(signature=cad_live_geometry.signature(mesh), count=len(verts))
+            _set(obj, SOURCE, _json(data))
+            _set(obj, CONFIG, _json(config))
+            _set(obj, "CAD.MEP.WidthMm", od)
+        context.view_layer.update()
+        for batch in batches:
+            refresh({"batch": batch})
+        self.report({"INFO"}, f"{len(changes)} bajantes actualizadas · comprueba uniones y normativa")
+        return {"FINISHED"}
+
+
+class LUMORA_OT_cad_surge(bpy.types.Operator):
+    bl_idname = "lumora.cad_surge"
+    bl_label = "Transitorio hidráulico"
+    bl_description = "Método de las características en el tramo activo. Genera una serie CSV en Textos"
+    event: bpy.props.EnumProperty(
+        name="Maniobra",
+        items=[
+            ("CLOSE", "Cierre de válvula", "Caudal final nulo, carga de entrada fija"),
+            ("TRIP", "Parada de bomba", "Retirada de altura en la entrada, carga de salida fija"),
+        ],
+    )
+    head: bpy.props.FloatProperty(name="Altura que se pierde (m)", min=0.01, default=20)
+    wave: bpy.props.FloatProperty(name="Celeridad (m/s)", min=10, max=3000, default=1000)
+    ramp: bpy.props.FloatProperty(name="Tiempo de maniobra (s)", min=0, default=0.05, precision=4)
+    duration: bpy.props.FloatProperty(name="Duración (s)", min=0.001, max=120, default=1)
+    limit: bpy.props.FloatProperty(name="Límite manométrico (bar)", min=0.01, default=10)
+
+    @classmethod
+    def poll(cls, context):
+        return _pipe(context.active_object) and CONFIG in context.active_object
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=425)
+
+    def draw(self, context):
+        self.layout.label(text="Tramo único · sin cavitación ni válvula de retención")
+        self.layout.prop(self, "event")
+        if self.event == "TRIP":
+            self.layout.prop(self, "head")
+        for k in ("wave", "ramp", "duration", "limit"):
+            self.layout.prop(self, k)
+        self.layout.label(text="Serie CSV en el editor de texto de Blender", icon="INFO")
+
+    def execute(self, context):
+        from .cad_live import refresh, BATCH
+        from .cad_design import surge
+
+        obj = context.active_object
+        refresh({"batch": obj[BATCH]})
+        if PREFIX + "InletBar" not in obj or obj.get(PREFIX + "Branched"):
+            self.report({"WARNING"}, "Selecciona un tramo a presión resuelto, recto y sin tomas intermedias")
+            return {"CANCELLED"}
+        try:
+            series = surge(
+                obj[PREFIX + "LengthM"],
+                obj[PREFIX + "RiseM"],
+                obj[PREFIX + "BoreMm"] / 1000,
+                obj[PREFIX + "SpeedMs"],
+                obj[PREFIX + "InletBar"],
+                obj[PREFIX + "RoughnessMm"] / 1000,
+                self.wave,
+                self.ramp,
+                self.duration,
+                self.head if self.event == "TRIP" else 0,
+            )
+        except ValueError as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        low, high = min(r[3] for r in series), max(r[4] for r in series)
+        text = bpy.data.texts.new("Transitorio " + obj.name[:34] + ".csv")
+        text.write(
+            "t_s,entrada_bar,salida_bar,min_bar,max_bar,entrada_ms,salida_ms\n"
+            + "".join(",".join(f"{x:.9g}" for x in r) + "\n" for r in series)
+        )
+        warnings = []
+        if low < 0:
+            warnings.append("Depresión · comprobar cavitación")
+        if high > self.limit:
+            warnings.append("Sobrepresión")
+        if self.duration < 2 * obj[PREFIX + "LengthM"] / self.wave + self.ramp:
+            warnings.append("Amplía la duración")
+        obj[TRANSIENT] = json.dumps(
+            dict(
+                inputs=[obj[PREFIX + k] for k in SURGE_INPUTS],
+                event=self.event,
+                low=round(low, 6),
+                high=round(high, 6),
+                warnings=warnings,
+                csv=text.name,
+                wave=self.wave,
+                ramp=self.ramp,
+                duration=self.duration,
+                limit=self.limit,
+                head=self.head if self.event == "TRIP" else 0,
+            )
+        )
+        refresh({"batch": obj[BATCH]})
+        self.report(
+            {"WARNING"} if warnings else {"INFO"},
+            " · ".join([f"{low:.3f} a {high:.3f} bar", *warnings, text.name]),
+        )
         return {"FINISHED"}

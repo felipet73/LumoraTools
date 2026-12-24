@@ -33,7 +33,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcMember", ("perfil", "correa", "member")),
 ]
 IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy"}
-IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcValve"})
+IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcPump", "IfcValve"})
 
 
 def classify(name: str, explicit: Optional[str] = None) -> str:

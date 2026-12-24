@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 54, 0),
+    "version": (0, 55, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import cad_plan, cad_live, cad_fabrication, cad_water, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -49,6 +49,7 @@ def start_link() -> LinkServer:
             "blender",
             "Blender",
             {
+                "revitPush": revit_link.receive, "revitPull": revit_link.send,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS,
@@ -250,7 +251,7 @@ class LUMORA_OT_toggle_panel(bpy.types.Operator):
 class LUMORA_OT_copy_code(bpy.types.Operator):
     bl_idname = "lumora.copy_code"
     bl_label = "Copiar código"
-    bl_description = "Activa el vínculo y copia el código para AutoCAD o Interiorismo"
+    bl_description = "Activa el vínculo y copia el código para Revit, AutoCAD o Interiorismo"
 
     def execute(self, context):
         try:
@@ -341,7 +342,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk · SVF2", icon="EXPORT").autodesk = True
         col.operator(LUMORA_OT_open.bl_idname, text="Abrir IFC de Autodesk Docs", icon="IMPORT").docs_open = True
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk Docs", icon="FILE_FOLDER").docs = True
-        col.operator(LUMORA_OT_copy_code.bl_idname, text="Copiar código · AutoCAD", icon="COPYDOWN")
+        col.operator(LUMORA_OT_copy_code.bl_idname, text="Copiar código · Revit / AutoCAD", icon="COPYDOWN")
+        bim_sheets.draw(col, context.scene)
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
         col.operator(LUMORA_OT_open.bl_idname, text="LumoraScene", icon="SCENE_DATA").scenes = True
@@ -405,6 +407,12 @@ classes = (
     cad_live.LUMORA_OT_cad_route,
     cad_live.LUMORA_OT_cad_clashes,
     cad_fabrication.LUMORA_OT_cad_fabricate,
+    cad_water.LUMORA_OT_cad_pump,
+    cad_water.LUMORA_OT_cad_stack,
+    cad_water.LUMORA_OT_cad_surge,
+    bim_sheets.LUMORA_OT_sheet,
+    bim_sheets.LUMORA_OT_sheet_svg,
+    bim_sheets.LUMORA_OT_sheet_remove,
     cad_water.LUMORA_OT_cad_water,
     cad_water.LUMORA_OT_cad_boundary,
     cad_water.LUMORA_OT_cad_validate,

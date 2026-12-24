@@ -17,6 +17,7 @@ LABEL = {
     "TEE": "T",
     "SLEEVE": "Manguito",
     "VALVE": "Válvula",
+    "PUMP": "Bomba",
     "REDUCER": "Reducción",
     "STRAIGHT": "Tramo",
 }
@@ -81,7 +82,30 @@ def _body(a, b, dia, other, kind):
     """Axially symmetric sleeves, valve bodies and concentric transitions."""
     axis = (b - a).normalized()
     r = dia / 2
-    if kind == "REDUCER":
+    if kind == "PUMP":
+        rings = [
+            (t, r * f)
+            for t, f in [
+                (0, 1),
+                (0.08, 1),
+                (0.08, 1.55),
+                (0.14, 1.55),
+                (0.14, 1),
+                (0.23, 1),
+                (0.26, 2.4),
+                (0.32, 2.6),
+                (0.49, 2.6),
+                (0.55, 1.6),
+                (0.78, 1.6),
+                (0.8, 1),
+                (0.86, 1),
+                (0.86, 1.55),
+                (0.92, 1.55),
+                (0.92, 1),
+                (1, 1),
+            ]
+        ]
+    elif kind == "REDUCER":
         rings = [(0, r), (0.15, r), (0.85, other / 2), (1, other / 2)]
     else:
         body = 1.5 if kind == "VALVE" else 1.12
@@ -208,7 +232,7 @@ class Run:
                 raise ValueError("El radio al eje debe superar la mitad de la sección en el giro")
             curve, angle, length = arc(a, p, b, radius)
             if (curve[0] - start).dot(u) <= self.tolerance or (b - curve[-1]).dot(v) <= self.tolerance:
-                raise ValueError(f"{self.obj.name} · No cabe R {radius*1000:g} mm. Amplía los tramos")
+                raise ValueError(f"{self.obj.name} · No cabe R {radius * 1000:g} mm. Amplía los tramos")
             if any((q - p).length < (curve[0] - p).length + self.tolerance for q in self.taps):
                 raise ValueError("Hay una toma dentro del codo. Separa la derivación del giro")
             self.straight(start, curve[0])
@@ -312,10 +336,18 @@ def _write(run, scale, k):
         category = (
             data["category"]
             if straight
-            else ("IfcValve" if kind == "VALVE" else "IfcDuctFitting" if run.height else "IfcPipeFitting")
+            else (
+                "IfcPump"
+                if kind == "PUMP"
+                else "IfcValve"
+                if kind == "VALVE"
+                else "IfcDuctFitting"
+                if run.height
+                else "IfcPipeFitting"
+            )
         )
         uid = data["id"] if i == 0 else data["id"].split("~")[0] + "~" + str(uuid4().int)
-        name = f"{LABEL[kind]} · {src['CAD.Handle']} · {i+1:02}"
+        name = f"{LABEL[kind]} · {src['CAD.Handle']} · {i + 1:02}"
         mesh = bpy.data.meshes.new(name)
         if i == 0:
             obj = src
@@ -379,9 +411,7 @@ def _write(run, scale, k):
                     obj, dict(mode="CHECK", clearanceMm=data["routing"]["clearanceMm"], slope=0)
                 )
             else:
-                obj[cad_live.SOURCE] = cad_live._json(
-                    dict(json.loads(obj[cad_live.SOURCE]), checkBody=True)
-                )
+                obj[cad_live.SOURCE] = cad_live._json(dict(json.loads(obj[cad_live.SOURCE]), checkBody=True))
                 obj["_lumora_cad_routing"] = True
         obj["CAD.MEP.System"] = data["assigned"]
         obj["CAD.MEP.Network"] = ""
@@ -434,6 +464,7 @@ class LUMORA_OT_cad_fabricate(bpy.types.Operator):
         items=[
             ("BEND", "Codos de 45° y 90°", "Separar los giros del recorrido"),
             ("SLEEVE", "Manguito", "Intercalar en una tubería recta"),
+            ("PUMP", "Bomba en línea", "Configura su curva después de insertar"),
             ("VALVE", "Válvula", "Intercalar en una tubería recta"),
             ("REDUCER", "Reducción concéntrica", "Dos tuberías colineales de diámetros distintos"),
             ("TEE", "T igual", "Tramo principal y ramal perpendicular"),
@@ -487,7 +518,7 @@ class LUMORA_OT_cad_fabricate(bpy.types.Operator):
                 layout.label(text="D = 0 usa el ancho de la sección en el giro.")
         else:
             layout.prop(self, "length")
-            if self.kind in ("SLEEVE", "VALVE"):
+            if self.kind in ("SLEEVE", "VALVE", "PUMP"):
                 layout.prop(self, "position")
             else:
                 layout.label(text="Selecciona los dos tramos conectados.")

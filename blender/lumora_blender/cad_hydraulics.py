@@ -3,6 +3,7 @@
 from collections import defaultdict
 from math import acos, copysign, dist, isfinite, log10, pi, sin, sqrt
 
+from .cad_design import pump_curve, stack_capacity, stack_size
 from .cad_mep import _closest
 
 G = 9.80665
@@ -103,6 +104,16 @@ def _graph(members, links, gravity):
         ports = contacts[uid]
         if not ports or len(ports) < len(item["ports"]) or any(i not in bores for i, _ in ports):
             raise ValueError("ports")
+        if item["category"] == "IfcPump":
+            if gravity or len(ports) != 2 or len(item["ports"]) != 2:
+                raise ValueError("pump")
+            if not isinstance(item.get("pump"), dict):
+                raise ValueError("pump")
+            ports.sort(key=lambda pair: dist(pair[1], item["ports"][0]))
+            if dist(ports[0][1], ports[1][1]) < 1e-5:
+                raise ValueError("ports")
+            if (item.get("pump") or {}).get("reverse"):
+                ports.reverse()
         k = 0 if gravity else _number(item.get("k"), 0, 10000)
         if len(ports) == 1:
             if k:
@@ -213,17 +224,30 @@ def solve(members, links):
     edges, z, bounds = _graph(members, links, gravity)
     result = {uid: dict(flow=0.0, velocity=0.0, issues=set()) for uid in members}
 
-    def drop(i, q):
+    def passive(i, q):
         _, _, uid, d, length, k = edges[i]
         rough = _number(members[uid]["water"]["roughness"], 0, d * 100) / 1000 if length else 0.0
         return loss(q, d, length, rough, k)
+
+    def drop(i, q):
+        item = members[edges[i][2]]
+        if item["category"] == "IfcPump":
+            raise ValueError("pumpLoop")
+        return passive(i, q)
 
     flows, order, parents, pressure = _balance(edges, bounds, gravity, drop)
     head = {order[0]: pressure * BAR + z[order[0]]}
     if not gravity:
         for node in order[1:]:
             prev, i, sign = parents[node]
-            head[node] = head[prev] - sign * drop(i, flows[i])
+            uid = edges[i][2]
+            gain = 0
+            if members[uid]["category"] == "IfcPump":
+                gain, power = pump_curve(members[uid].get("pump"), flows[i] * 1000)
+                result[uid].update(gain=gain, power=power)
+                if not flows[i]:
+                    result[uid]["issues"].add("noFlow")
+            head[node] = head[prev] - sign * (passive(i, flows[i]) - gain)
     for i, (a, b, uid, d, length, k) in enumerate(edges):
         c = members[uid].get("water")
         row = result[uid]
@@ -233,7 +257,13 @@ def solve(members, links):
             v = q * 4 / (pi * d * d)
             row["velocity"] = max(row["velocity"], v)
             # Tee arms carry different flows. Report the largest arm loss.
-            h = abs(drop(i, q))
+            h = abs(passive(i, q))
+            if length:
+                # Transients require exactly one uninterrupted edge.
+                if "inletBar" in row:
+                    row["branched"] = True
+                inlet, outlet = (a, b) if flows[i] > 0 else (b, a)
+                row.update(inletBar=(head[inlet] - z[inlet]) / BAR, rise=z[outlet] - z[inlet], length=length)
             row["loss"] = row.get("loss", 0.0) + h if length else max(h, row.get("loss", 0.0))
             row["bar"] = min(row.get("bar", float("inf")), (head[a] - z[a]) / BAR, (head[b] - z[b]) / BAR)
             if row["bar"] < (c["minimumBar"] if length else 0.0):
@@ -252,8 +282,24 @@ def solve(members, links):
                 row["issues"].add("uphill")
             continue
         horizontal = sqrt(max(0.0, length**2 - fall**2))
-        if horizontal <= 1e-5 or fall <= 0:
-            row["issues"].add("vertical" if horizontal <= 1e-5 else "uphill")
+        if fall <= 0:
+            row["issues"].add("uphill")
+            continue
+        if horizontal <= 1e-5:
+            if any(dist(p[:2], members[uid]["points"][0][:2]) > 1e-5 for p in members[uid]["points"]):
+                row["issues"].add("vertical")
+                continue
+            fraction = c.get("stackFraction", 0.25)
+            try:
+                od, bore = stack_size(row["flow"], fraction, c.get("minimumOD", 110))
+                row.update(stackOD=od, stackBore=bore)
+            except ValueError as exc:
+                row["issues"].add(str(exc))
+                row.pop("stackOD", None)
+                row.pop("stackBore", None)
+            row["capacity"] = stack_capacity(d * 1000, fraction)
+            if row["capacity"] < row["flow"] or members[uid]["widthMm"] + 0.01 < c.get("minimumOD", 110):
+                row["issues"].add("stackSmall")
             continue
         slope = fall / horizontal
         n = _number(c["manning"], 0.005, 0.1)

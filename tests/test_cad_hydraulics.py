@@ -96,3 +96,54 @@ class HydraulicsTest(unittest.TestCase):
         self.assertIn("capacity", hydro.solve({"P": p}, [])["P"]["issues"])
         p["points"].reverse()
         self.assertIn("uphill", hydro.solve({"P": p}, [])["P"]["issues"])
+
+    def test_pump_curve_orientation_and_pressure(self):
+        a, b, c, d = [(i, 0, 0) for i in range(4)]
+        parts = {
+            "a": run(a, b, start=["SOURCE", 2]),
+            "b": run(c, d, end=["FLOW", 2]),
+            "p": dict(
+                category="IfcPump", k=0, ports=[b, c], pump=dict(rated=2, head=20, shut=25, efficiency=70)
+            ),
+        }
+        links = [("b", "p", c, c), ("p", "a", b, b)]
+        rows = hydro.solve(parts, links)
+        self.assertAlmostEqual(rows["p"]["gain"], 20)
+        self.assertAlmostEqual(rows["p"]["power"], 998.2 * 9.80665 * 0.002 * 20 / 700)
+        self.assertAlmostEqual(rows["b"]["inletBar"], rows["a"]["bar"] + 20 / hydro.BAR)
+        parts["p"]["pump"]["reverse"] = True
+        with self.assertRaisesRegex(ValueError, "reversePump"):
+            hydro.solve(parts, links)
+        parts["p"]["pump"]["reverse"] = False
+        parts["b"]["water"]["end"][1] = 6
+        with self.assertRaisesRegex(ValueError, "pumpRange"):
+            hydro.solve(parts, links)
+
+    def test_bajante_accumulates_branches_and_reports_limit(self):
+        a, b, c, d = (0, 0, 9), (0, 0, 6), (0, 0, 0), (10, 0, 6.2)
+        opts = dict(mode="GRAVITY", manning=0.013, fill=75, minSpeed=0.6, minimumGrade=1)
+        stack = run(a, c, **opts, start=["FLOW", 3], end=["OUTLET", 0])
+        branch = run(d, b, **opts, start=["FLOW", 6])
+
+        def row():
+            return hydro.solve({"s": stack, "b": branch}, [("s", "b", b, b)])["s"]
+
+        self.assertAlmostEqual(row()["flow"], 9)
+        self.assertEqual(row()["stackOD"], 125)
+        self.assertIn("stackSmall", row()["issues"])
+        branch["water"]["start"][1] = 500
+        self.assertIn("stackLimit", row()["issues"])
+        self.assertNotIn("stackOD", row())
+
+    def test_joukowsky_and_downsurge(self):
+        surge = import_module("water_addon.cad_design").surge
+        args = [100, 0, 0.1, 1, 20, 0.00001, 1000]
+        fast = surge(*args, 0, 0.5)
+        self.assertAlmostEqual(fast[1][2] - fast[0][2], 998.2 * 1000 * 1 / 1e5)
+        slow = surge(*args, 2, 3)
+        self.assertLess(max(r[4] for r in slow), max(r[4] for r in fast))
+        trip = surge(*args, 0.1, 0.5, 20)
+        self.assertAlmostEqual(trip[-1][1], 20 - 20 / hydro.BAR)
+        self.assertAlmostEqual(trip[-1][2], trip[0][2])
+        with self.assertRaises(ValueError):
+            surge(*args, 2, 1)

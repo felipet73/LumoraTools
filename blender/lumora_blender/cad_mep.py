@@ -4,9 +4,9 @@ import math
 
 from .cad_spatial import Index, edges
 
-DOMAINS = {"IfcPipeSegment": "PIPE", "IfcPipeFitting": "PIPE", "IfcValve": "PIPE",
+DOMAINS = {"IfcPipeSegment": "PIPE", "IfcPipeFitting": "PIPE", "IfcPump": "PIPE", "IfcValve": "PIPE",
            "IfcDuctSegment": "DUCT", "IfcDuctFitting": "DUCT"}
-FITTINGS = {"IfcPipeFitting", "IfcDuctFitting", "IfcValve"}
+FITTINGS = {"IfcPipeFitting", "IfcDuctFitting", "IfcPump", "IfcValve"}
 
 
 def _axis(item, point):

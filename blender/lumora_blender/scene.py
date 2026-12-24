@@ -226,6 +226,8 @@ def _with_bim_metadata(raw, *, selected=False):
     if selected:
         # Family exports omit private BIM and arbitrary object properties.
         return _json_chunk(raw, size, doc) if doc.get("animations") or doc.get("skins") else raw
+    from . import bim_sheets
+    bim_sheets.embed(doc, bpy.context)
     for scene in doc.get("scenes", []):
         scene.get("extras", {}).pop("_lumora_scene_revision", None)
     tool, _ = _bonsai_file()
@@ -237,6 +239,7 @@ def _with_bim_metadata(raw, *, selected=False):
             continue
         extras = node.setdefault("extras", {})
         extras.pop("_lumora_bim", None)
+        extras.pop("_lumora_revit_id", None)
         for key in tuple(extras):
             if key.startswith("_lumora_cad_"):
                 del extras[key]

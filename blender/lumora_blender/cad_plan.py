@@ -9,7 +9,7 @@ from mathutils import Vector, Matrix
 from .link import LinkError
 from . import cad_openings, cad_mep, cad_live, cad_live_geometry, cad_routing
 
-ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcValve"}
+ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcPump", "IfcValve"}
 RUN = ROUND | {"IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment"}
 SOLID = {"IfcWall", "IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn", "IfcBuildingElementProxy",
          "IfcDoor", "IfcWindow", "IfcOutlet", "IfcSwitchingDevice", "IfcElectricDistributionBoard",

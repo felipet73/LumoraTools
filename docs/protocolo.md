@@ -87,3 +87,11 @@ El panel traduce cada código a un mensaje en español (`toolError` en `tool-hos
 2. Abre `https://<lumoranet>/tools/<programa>/#link=<puerto>&token=<token>`.
 3. El panel guarda el vínculo para esa pestaña y lo borra de la barra de direcciones.
 4. Cada petición pasa por la verificación previa CORS (`OPTIONS`), que responde con `Access-Control-Allow-Private-Network: true` solo para el origen configurado.
+
+### Intercambio con Revit
+
+El cliente de escritorio usa el mismo POST local autenticado. `lumora.blender.revitPush` añade al mensaje los campos `format: "lumora-mesh/1"`, `units: "m"` y `elements`. Devuelve `count` y `collection`. `lumora.blender.revitPull` exige `selected` booleano y devuelve el mismo formato de mallas. Cada elemento contiene id, name, category (IFC), level, color RGB de 8 bits, properties de texto, vertices XYZ en metros y faces como tripletas de índices desde cero. Límites por intercambio de 5 000 elementos, 300 000 vértices, 500 000 triángulos y 48 MiB en el cliente. Envía selecciones más pequeñas para modelos grandes.
+
+### Planos dentro de GLB
+
+`asset.extras.lumoraSheets` contiene `version: 1`, `units: "m"` y `sheets`. Cada plano tiene name, axis, at y lines. Las líneas se agrupan por node (índice original de nodo glTF) con segments de cuatro números [u1,v1,u2,v2]. Los ejes del corte en coordenadas de Blender son XY para Z, YZ para X y XZ para Y. Los planos se almacenan con los permisos y la versión del propio GLB.

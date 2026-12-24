@@ -33,6 +33,8 @@ class PackageTest(unittest.TestCase):
         self.assertIn("lumora_blender/cad_live.py", names)
         self.assertIn("lumora_blender/cad_live_geometry.py", names)
         self.assertIn("lumora_blender/cad_stretch.py", names)
+        for module in ("cad_route", "cad_routing", "cad_clearance"):
+            self.assertIn(f"lumora_blender/{module}.py", names)
         self.assertIn("lumora_blender/bim_resources.py", names)
         self.assertIn("lumora_blender/bim_relink.py", names)
         self.assertIn("lumora_blender/bim_preview_area.py", names)

@@ -151,13 +151,13 @@ def run(obj, data, scale):
         ports = [tuple((mw @ Vector(p))*scale) for p in data["ports"]]
     else:
         n = 16 if category == "IfcPipeSegment" else 4
-        if len(verts) != data["count"] or len(verts) % (2*n):
+        if len(verts) != data["count"] or len(verts) % (n if data.get("knots") else 2*n):
             return None
         ports, points = [], []
         for k in range(0, len(verts), n):
             center = sum((verts[i].co for i in range(k,k+n)), Vector())/n
             pt = tuple((mw @ center) * scale)
-            if k % (2*n) == 0 and points:
+            if not data.get("knots") and k % (2*n) == 0 and points:
                 if math.dist(points[-1], pt) > .0001:
                     return None  # Never invent a bridge across a broken polyline.
             else:

@@ -9,7 +9,7 @@ import bpy
 from bpy.app.handlers import persistent
 from mathutils import Vector
 
-from . import bim, cad_live_geometry as geometry, cad_mep, cad_openings, cad_stretch
+from . import bim, cad_live_geometry as geometry, cad_mep, cad_openings, cad_stretch, cad_routing, cad_clearance
 from .link import LinkError
 
 BATCH = "_lumora_cad_batch"
@@ -22,6 +22,9 @@ _LABELS = {
     "isolated": "Sin conexión", "ports": "Accesorio con tomas libres",
     "manual": "Muro protegido por edición manual",
     "shape": "Revisar geometría o clase BIM",
+    "clash": "Interferencia o separación insuficiente",
+    "routeConflict": "Falta espacio para el codo o la sección",
+    "slopeConflict": "Pendiente incompatible con las tomas",
     "stretchProtected": "Tramo protegido · revisar unión",
     "stretchConflict": "Tramo nulo o tomas incompatibles",
 }
@@ -70,13 +73,33 @@ def bind(obj, item, batch, message, units, ports=(), origin=(0., 0., 0.)):
         cad_stretch.remember(data, item, ports, origin)
     elif category in cad_mep.DOMAINS:
         data["signature"] = geometry.signature(obj.data)
+    if item.get("routing"):
+        data["routing"] = item["routing"]
+        obj[cad_routing.ACTIVE] = True
     obj[BATCH] = batch
     obj[SOURCE] = _json(data)
 
 
+def configure(obj, opt):
+    data = json.loads(obj[SOURCE])
+    previous = data.get("routing", {})
+    data.pop("levelFrom", None)
+    if opt:
+        if previous.get("slope") and not opt["slope"] and opt["mode"] != "CHECK":
+            data["levelFrom"] = -1 if previous["reverse"] else 0
+        data["routing"] = cad_routing.options(dict(data, routing=opt))
+    else:
+        data.pop("routing", None)
+    _set(obj, cad_routing.ACTIVE, True if opt else None)
+    _set(obj, SOURCE, _json(data))
+
+
 def report(items, links, issues, networks, loose):
     hosts = [(o["id"], o["host"]) for o in items if "host" in o]
-    return dict(opened=len(hosts), networks=networks, connections=len(links), free=loose,
+    clashes = [(item["id"], name) for item in items for name in item.get("clashes", [])]
+    return dict(checked=sum("clashes" in item for item in items),
+                bends=sum(len(item.get("bends", [])) for item in items),
+                clashCount=len(clashes), clashes=clashes[:100], opened=len(hosts), networks=networks, connections=len(links), free=loose,
                 issueCount=len(issues), issues=issues[:100], hosts=hosts[:100],
                 links=[(a, b) for a, b, _, _ in links[:100]])
 
@@ -136,6 +159,7 @@ def _resolve(objects, batch, scene):
                 system = obj.get("CAD.MEP.System", "")
                 if isinstance(system, str) and system != data["assigned"]:
                     data["system"] = system[:100]
+                cad_routing.restore_topology(obj, data)
                 item = geometry.run(obj, data, scale)
         if item is None:
             issues.append((uid, "shape"))
@@ -164,9 +188,15 @@ def _resolve(objects, batch, scene):
         if item.get("host") in blocked:
             issues.append((item["id"], "manual"))
             del item["host"]
-    stretch_issues = cad_stretch.follow(items, refs, scale, tolerance)
+    routing = None
+    if any("routing" in data or "knots" in data for _, data in refs.values()):
+        routing = cad_routing.Routing(scene, refs, scale)
+    stretch_issues = cad_stretch.follow(items, refs, scale, tolerance, routing)
     links, networks, loose = cad_mep.resolve(items, tolerance, issues)
+    if routing:
+        routing.audit(items, issues, links)
     issues.extend(stretch_issues)
+    issues = list(dict.fromkeys(issues))
     ports = paired_ports(batch, links)
     by_id = {item["id"]: item for item in items}
     warnings = dict(issues)
@@ -189,6 +219,15 @@ def _resolve(objects, batch, scene):
                 data["signature"] = geometry.signature(obj.data)
         inverse = obj.matrix_world.inverted_safe() if ports.get(uid) else None
         attributes(obj, item, ports.get(uid, ()), lambda p: inverse @ (Vector(p)/scale))
+        if "routing" in data or "CAD.MEP.Routing" in obj:
+            opt = data.get("routing", {})
+            _set(obj, "CAD.MEP.Routing", opt.get("mode"))
+            _set(obj, "CAD.MEP.ClearanceMm", opt.get("clearanceMm"))
+            _set(obj, "CAD.MEP.RequestedSlopePct", opt.get("slope"))
+            _set(obj, "CAD.MEP.Reverse", opt.get("reverse"))
+            _set(obj, "CAD.MEP.Bends", ", ".join(map(str,item.get("bends",[]))) or None)
+            _set(obj, "CAD.MEP.LengthM", item.get("length"))
+            _set(obj, "CAD.MEP.Clashes", _json(item["clashes"]) if item.get("clashes") else None)
         _set(obj, SOURCE, _json(data))
     return report(items, links, issues, networks, loose)
 
@@ -274,6 +313,7 @@ def _changed(scene, graph):
     if _busy or graph.mode != "VIEWPORT":
         return
     dirty = set()
+    obstacles = False
     for update in graph.updates:
         obj = update.id
         if isinstance(obj, bpy.types.Collection):
@@ -282,8 +322,12 @@ def _changed(scene, graph):
             return
         if isinstance(obj, bpy.types.Object) and (update.is_updated_transform or update.is_updated_geometry):
             key = obj.get(BATCH)
+            if not obstacles and (isinstance(key, str) or cad_clearance.obstacle(obj)):
+                obstacles = True
             if isinstance(key, str):
                 dirty.add((key, "CAD.MEP.Network" in obj))
+    if obstacles:
+        dirty.update((o.get(BATCH), True) for o in scene.objects if o.get(cad_routing.ACTIVE))
     if dirty:
         _schedule(scene, dirty)
 
@@ -374,4 +418,99 @@ def draw(layout, obj):
         box.label(text=obj["CAD.MEP.Network"] or "Sin red")
         box.label(text="Conectado a · " + (obj["CAD.MEP.Neighbors"] or "—"))
         box.label(text=f'Extremos libres · {obj["CAD.MEP.OpenEnds"]}')
+    if _routable(obj):
+        box.operator(LUMORA_OT_cad_route.bl_idname, icon="CURVE_PATH")
+        if obj.get(cad_routing.ACTIVE) and obj.get("CAD.MEP.Routing"):
+            mode = obj["CAD.MEP.Routing"]
+            title = "Solo comprobar" if mode == "CHECK" else f"Codos de {mode}°"
+            box.label(text=f"{title} · {obj.get('CAD.MEP.LengthM',0):.2f} m")
+            if obj.get("CAD.MEP.RequestedSlopePct"):
+                box.label(text=f"Pendiente solicitada · {obj['CAD.MEP.RequestedSlopePct']:g} %")
+            if obj.get("CAD.MEP.Clashes"):
+                for name in json.loads(obj["CAD.MEP.Clashes"])[:5]:
+                    box.label(text=name, icon="ERROR")
+                box.operator(LUMORA_OT_cad_clashes.bl_idname, icon="RESTRICT_SELECT_OFF")
     box.operator(LUMORA_OT_cad_refresh.bl_idname, icon="FILE_REFRESH")
+
+
+def _routable(obj):
+    if not obj or not obj.get(BATCH) or not obj.get(SOURCE):
+        return False
+    data = json.loads(obj[SOURCE])
+    return data.get("category") in cad_routing.RUNS and data.get("kind") == "path"
+
+
+class LUMORA_OT_cad_route(bpy.types.Operator):
+    bl_idname = "lumora.cad_route"
+    bl_label = "Trazado MEP"
+    bl_description = "Configurar las tuberías y ductos vinculados de la selección"
+    bl_options = {"REGISTER", "UNDO"}
+
+    mode: bpy.props.EnumProperty(name="Recorrido", items=[
+        ("90", "Ortogonal · 90°", "Probar órdenes de ejes y desvíos"),
+        ("45", "Ortogonal · 45°", "Resolver cada giro con dos codos de 45°"),
+        ("CHECK", "Solo comprobar interferencias", "Mantener el trazado"),
+        ("FREE", "Libre", "Desactivar el trazado y conservar la forma actual")])
+    gap: bpy.props.FloatProperty(name="Separación (mm)", min=0, max=1000, default=20)
+    slope: bpy.props.FloatProperty(name="Pendiente sanitaria (%)", min=0, max=20, default=0)
+    reverse: bpy.props.BoolProperty(name="Invertir sentido de caída", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and _routable(context.active_object)
+
+    def invoke(self, context, event):
+        opt = json.loads(context.active_object[SOURCE]).get("routing")
+        if opt:
+            self.mode, self.gap = opt["mode"], opt["clearanceMm"]
+            self.slope, self.reverse = opt["slope"], opt["reverse"]
+        return context.window_manager.invoke_props_dialog(self, width=360)
+
+    def draw(self, context):
+        layout = self.layout
+        selection = [o for o in context.selected_objects if _routable(o)]
+        layout.label(text=f"Tramos seleccionados · {len(selection)}")
+        layout.prop(self, "mode")
+        if self.mode != "FREE":
+            layout.prop(self, "gap")
+        if self.mode in ("45", "90") and any(bim.metadata(o)[0] == "IfcPipeSegment" for o in selection):
+            layout.label(text="Solo tuberías · 1 % equivale a 1 cm por metro")
+            layout.prop(self, "slope")
+            if self.slope:
+                layout.prop(self, "reverse")
+                layout.label(text="Las tomas conectadas mantienen su cota.")
+
+    def execute(self, context):
+        batches = set()
+        for obj in context.selected_objects:
+            if not _routable(obj) or obj.library:
+                continue
+            pipe = json.loads(obj[SOURCE])["category"] == "IfcPipeSegment"
+            slope = self.slope if pipe and self.mode in ("45","90") else 0
+            configure(obj, None if self.mode == "FREE" else dict(
+                mode=self.mode, clearanceMm=self.gap, slope=slope, reverse=bool(slope and self.reverse)))
+            batches.add(obj[BATCH])
+        if not batches:
+            return {"CANCELLED"}
+        for batch in batches:
+            result = refresh({"batch":batch})
+            self.report({"WARNING"} if result["issueCount"] else {"INFO"},
+                        f'{result["checked"]} tramos revisados · {result["bends"]} codos · '
+                        f'{result["clashCount"]} interferencias · {result["issueCount"]} avisos')
+        return {"FINISHED"}
+
+
+class LUMORA_OT_cad_clashes(bpy.types.Operator):
+    bl_idname = "lumora.cad_clashes"
+    bl_label = "Seleccionar interferencias"
+    bl_options = {"UNDO"}
+
+    def execute(self, context):
+        obj = context.active_object
+        if not obj or not obj.get(BATCH):
+            return {"CANCELLED"}
+        refresh({"batch":obj[BATCH]})
+        names = set(json.loads(obj.get("CAD.MEP.Clashes", "[]")))
+        for other in context.visible_objects:
+            other.select_set(other == obj or other.name in names)
+        return {"FINISHED"}

@@ -100,3 +100,51 @@ class ConnectionsTest(unittest.TestCase):
             for p in ports:
                 from ifcopenshell.util.placement import get_local_placement
                 self.assertLess(math.dist(get_local_placement(p.ObjectPlacement)[:3,3],(1.,0.,.05)),1e-6)
+
+
+routing = importlib.import_module("cad_test_addon.cad_route")
+
+
+class RoutingTest(unittest.TestCase):
+    def setUp(self):
+        self.settings = dict(mode="90",slope=0,reverse=False,clearanceMm=25)
+
+    def test_free_axis_order_and_bounded_detour(self):
+        start, end = (0,0,0), (5,2,1)
+        calls = []
+
+        def avoid(path):
+            calls.append(path)
+            return [((1,-1,-1),(2,3,1))] if all(-1 <= p[1] <= 3 and -1 <= p[2] <= 1 for p in path) else []
+
+        path, knots, issue = routing.plan([start,end], set(), self.settings,.1,avoid)
+        self.assertIsNone(issue)
+        self.assertEqual([path[k] for k in knots],[start,end])
+        self.assertLessEqual(len(calls),30)
+        for a,b in zip(path,path[1:]):
+            self.assertEqual(sum(x!=y for x,y in zip(a,b)),1)
+
+    def test_reverse_grade_with_internal_tap(self):
+        opts = dict(self.settings,mode="45",reverse=True,slope=2)
+        tap = (2,1,3)
+        path, knots, warning = routing.plan([(0,0,1),tap,(4,3,0)],{1},opts,.08,lambda path:[])
+        self.assertIsNone(warning)
+        self.assertEqual(path[knots[1]],tap)
+        for a,b in zip(path,path[1:]):
+            self.assertAlmostEqual(b[2]-a[2],.02*math.dist(a[:2],b[:2]))
+
+    def test_only_one_fixed_downstream_endpoint(self):
+        path,_,issue = routing.plan([(0,0,0),(4,0,0)],{1},dict(self.settings,slope=1.5),.08,lambda path:[])
+        self.assertIsNone(issue)
+        self.assertAlmostEqual(path[0][2],.06)
+        self.assertEqual(path[-1][2],0)
+
+    def test_incompatible_grade_and_no_solution(self):
+        pts = [(0,0,0),(4,0,0)]
+        self.assertEqual(routing.plan(pts,{0,1},dict(self.settings,slope=2),.05,lambda path:[])[2],
+                         "slopeConflict")
+        def blocked(path):
+            return [((-1,-1,-1),(5,1,1))]
+        path,_,issue = routing.plan(pts,set(),self.settings,.05,blocked)
+        self.assertEqual(issue,"clash")
+        self.assertEqual(pts,path)

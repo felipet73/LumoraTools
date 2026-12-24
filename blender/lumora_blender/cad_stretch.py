@@ -75,7 +75,7 @@ def route(points, contacts, tolerance):
     return result, sections
 
 
-def follow(items, refs, scale, tolerance):
+def follow(items, refs, scale, tolerance, routing=None):
     """Use only last frame's paired port ids, never the nearest unrelated run."""
     from . import cad_live_geometry as geometry
 
@@ -90,7 +90,7 @@ def follow(items, refs, scale, tolerance):
         for key, (i, before) in data.get("ties", {}).items():
             if 0 <= i < len(sockets) and math.dist(before, sockets[i]) > EPS:
                 targets[key] = (fitting, before, sockets[i])
-    if not targets:
+    if not targets and not routing:
         return []
 
     issues = []
@@ -112,6 +112,11 @@ def follow(items, refs, scale, tolerance):
                     dest = target
                     drivers.add(fitting["id"])
             contacts.append((point, dest))
+        if routing and ("routing" in data or "knots" in data):
+            issue = routing.adjust(run, contacts, bool(drivers), tolerance)
+            if issue and issue != "clash":
+                issues.append((run["id"], issue))
+            continue
         if not drivers:
             continue
         proposal = route(run["points"], contacts, tolerance)

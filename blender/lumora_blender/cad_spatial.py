@@ -34,3 +34,14 @@ class Index:
                 if all(min(x, y)-pad-tolerance <= p <= max(x, y)+pad+tolerance
                        for x, y, p in zip(a, b, point)):
                     yield data
+
+    def intersect(self, lo, hi):
+        if self.rows == [] or any(y < u or x > v for x, y, (u,v) in zip(lo,hi,self.bounds)):
+            return
+        if self.rows is None:
+            for child in self.children:
+                yield from child.intersect(lo, hi)
+        else:
+            for a, b, pad, data in self.rows:
+                if all(max(p,q)+pad >= x and min(p,q)-pad <= y for p,q,x,y in zip(a,b,lo,hi)):
+                    yield data

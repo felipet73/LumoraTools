@@ -7,7 +7,7 @@ import bpy
 from mathutils import Vector, Matrix
 
 from .link import LinkError
-from . import cad_openings, cad_mep, cad_live, cad_live_geometry
+from . import cad_openings, cad_mep, cad_live, cad_live_geometry, cad_routing
 
 ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcValve"}
 RUN = ROUND | {"IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment"}
@@ -79,6 +79,7 @@ def _reviewed(item):
                block=_label(item.get("block", "")), dynamic=bool(item.get("dynamic")),
                centered=bool(item.get("centered")), ports=[_point(p) for p in ports],
                system=_label(item.get("system", "")))
+    out["routing"] = cad_routing.options(item)
     return out
 
 
@@ -91,6 +92,9 @@ def _prepare(message):
             raise LinkError("CAD_INVALID")
         items = [_reviewed(o) for o in raw]
         if len({o["id"] for o in items}) != len(items):
+            raise LinkError("CAD_INVALID")
+        if any(item["routing"] for item in items) and not (
+                message.get("connectMep", True) and message.get("autoUpdate", True)):
             raise LinkError("CAD_INVALID")
         tolerance = _number(message.get("toleranceMm", 20), 1, 100) / 1000
         issues = []
@@ -270,6 +274,8 @@ def build(message):
         bpy.data.collections.remove(root)
         raise LinkError("CAD_INVALID") from exc
     bpy.context.view_layer.update()
+    if any(item["routing"] for item in items):
+        report = cad_live.refresh({"batch": batch})
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Lumora · Levantar plano AutoCAD")
     return {"count": len(created), "collection": root.name, "batch": batch if linked else None,
@@ -321,7 +327,13 @@ def relink(message):
         raise LinkError("CAD_PLAN_MISMATCH")
     batch = uuid4().hex
     for obj, item in targets:
-        cad_live.bind(obj, item, batch, message, units)
+        cad_live.bind(obj, dict(item, routing=None), batch, message, units)
+    # Discover actual sockets after any object-level moves before routing.
+    if any(item["routing"] for obj,item in targets):
+        cad_live.refresh({"batch": batch})
+        for obj, item in targets:
+            if item["routing"]:
+                cad_live.configure(obj, item["routing"])
     result = cad_live.refresh({"batch": batch})
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Lumora · Vincular planta AutoCAD")

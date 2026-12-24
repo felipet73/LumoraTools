@@ -89,6 +89,31 @@ def steps():
     assert (end("3",1)-before-delta).length < .00001
     assert part("4")["CAD.MEP.Neighbors"] == "3, 5"
     print("PASS automatic fitting move + undo and redo")
+    # A beam is not part of the linked topology. Moving it must still
+    # invalidate active routing, including undo and redo in the actual UI.
+    beam = dict(wall, id="B", category="IfcBeam", points=[[1,5,0],[1,6,0]],height=.5,offset=-.2)
+    addon.cad_plan.build(dict(items=[beam]))
+    bpy.ops.object.select_all(action='DESELECT')
+    part("1").select_set(True)
+    bpy.context.view_layer.objects.active = part("1")
+    bpy.ops.lumora.cad_route(mode="90",gap=10)
+    yield
+    assert not part("1").get("CAD.MEP.Bends")
+    bpy.ops.object.select_all(action='DESELECT')
+    part("B").select_set(True)
+    bpy.context.view_layer.objects.active = part("B")
+    bpy.ops.ed.undo_push(message="Seleccionar viga")
+    yield
+    bpy.ops.transform.translate('EXEC_DEFAULT', True, value=(0,-3.5,0))
+    yield
+    assert part("1").get("CAD.MEP.Bends") == "90, 90, 90, 90",part("1").get("CAD.MEP.Bends")
+    bpy.ops.ed.undo()
+    yield
+    assert not part("1").get("CAD.MEP.Bends")
+    bpy.ops.ed.redo()
+    yield
+    assert part("1").get("CAD.MEP.Bends") == "90, 90, 90, 90"
+    print("PASS beam movement, automatic routing, undo and redo")
     print("PASS automatic Blender event loop, transform, undo/redo, edit mode, pipe disconnect/reconnect, deletion")
 
 

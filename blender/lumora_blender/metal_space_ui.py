@@ -10,6 +10,7 @@ from . import (
     metal_space_report as report,
     metal_space_scene,
 )
+from .metal_warp import MODES
 from .frame_geometry import identity
 from .frame_exchange import encode
 from .metal_scene import Kit
@@ -18,9 +19,46 @@ KEY = "_lumora_space_steel"
 ERRORS = planar.ERRORS
 
 
+WARP = [(key, title, "") for key, title in MODES.items()]
+
+
+class EndOptions(bpy.types.PropertyGroup):
+    mode: bpy.props.EnumProperty(name="Alabeo", items=[("DEFAULT", "Usar ajuste global", ""), *WARP])
+    web: bpy.props.EnumProperty(
+        name="Unión al alma",
+        items=[
+            ("DEFAULT", "Usar ajuste global", ""),
+            ("PIN", "Simple", ""),
+            ("RIGID", "Rígida por revisar", ""),
+        ],
+    )
+
+
 class SpaceOptions(bpy.types.PropertyGroup):
     expanded: bpy.props.BoolProperty()
     data: bpy.props.BoolProperty(name="Cargas, estabilidad y pedestal")
+    simpleWeb: bpy.props.BoolProperty(
+        name="Articular vigas al alma",
+        description="Solo secundarios con arriostramiento torsional independiente",
+    )
+    beamWarp: bpy.props.EnumProperty(name="Alabeo · vigas", items=WARP)
+    columnWarp: bpy.props.EnumProperty(name="Alabeo · columnas", items=WARP)
+    twistLimit: bpy.props.FloatProperty(
+        name="Giro admisible D+L (°)",
+        description="Criterio de servicio del proyecto",
+        default=1.0,
+        min=0.01,
+        max=15,
+    )
+    arm: bpy.props.FloatProperty(
+        name="Brazo en vigas sin rótula (mm)",
+        description="Excentricidad en y local de las cargas de gravedad, salvo peso propio",
+        default=0,
+        min=-1000,
+        max=1000,
+    )
+    showWarp: bpy.props.BoolProperty(name="Torsión y alabeo por perfil")
+    showEnds: bpy.props.BoolProperty(name="Ajustar perfil activo")
     windY: bpy.props.FloatProperty(name="WY (kN)", default=6, min=0, max=10000)
     quakeY: bpy.props.FloatProperty(name="EY (kN)", default=12, min=0, max=10000)
     rx: bpy.props.FloatProperty(name="R en X", default=3, min=1, max=8)
@@ -53,12 +91,20 @@ def read(scene, names):
         normal = row.pop("normal")
         if abs(normal.z) > 1e-5 or max(abs(normal.x), abs(normal.y)) < 0.999999:
             raise ValueError(name + " · Alinea el alma con X o Y")
+        settings = obj.lumora_steel_ends
+        if settings.mode != "DEFAULT":
+            row["warp"] = settings.mode
+        if row["kind"] == "BEAM" and settings.web != "DEFAULT":
+            row["simpleWeb"] = settings.web == "PIN"
         bars.append(dict(**row, a=a, b=b, web=0 if abs(normal.y) > 0.99 else 1))
     o = planar.options(scene)
     for key in ("diameter", "rows", "plate", "weld", "station", "prying"):
         o[key] = space.OPTIONS[key]
     for key in ("windY", "quakeY", "rx", "ry", "fc", "depth", "pedestal", "lb"):
         o[key] = round(getattr(scene.lumora_space, key), 5)
+    for key in ("simpleWeb", "beamWarp", "columnWarp", "twistLimit", "arm"):
+        value = getattr(scene.lumora_space, key)
+        o[key] = round(value, 5) if isinstance(value, float) else value
     if not o.get("site"):
         o["storage"] = False
     else:
@@ -70,7 +116,7 @@ def read(scene, names):
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/1", encode(bars), encode(o)) != record["source"]:
+    if identity("space/2", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
         return space.calculate(bars, o)
@@ -82,8 +128,10 @@ def example(ctx):
     kit = Kit(s, s.cursor.location)
     for x in (0, 6):
         for y in (0, 4.5):
-            kit.profile((x, y, 0), (x, y, 3.2), 0.42, 0.22, 0.018, 0.012, kit.dark, "IfcColumn")
-        kit.profile((x, 0, 3.2), (x, 4.5, 3.2), 0.26, 0.15, 0.012, 0.009, kit.paint)
+            col = kit.profile((x, y, 0), (x, y, 3.2), 0.42, 0.22, 0.018, 0.012, kit.dark, "IfcColumn")
+            col.lumora_steel_ends.mode = "I"
+        secondary = kit.profile((x, 0, 3.2), (x, 4.5, 3.2), 0.26, 0.15, 0.012, 0.009, kit.paint)
+        secondary.lumora_steel_ends.web = "PIN"
     for y in (0, 4.5):
         beam = kit.profile((0, y, 3.2), (6, y, 3.2), 0.30, 0.16, 0.014, 0.010, kit.paint)
     ctx.view_layer.update()
@@ -130,7 +178,10 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 raise ValueError("Usa la escena original en modo Objeto")
             if self.action == "EXAMPLE":
                 example(ctx)
-                self.report({"INFO"}, "Ejemplo · confirma las cargas y el arriostramiento lateral supuesto")
+                self.report(
+                    {"INFO"},
+                    "Ejemplo · vigas Y simples, alabeo fijo al pie. Confirma cargas y arriostramiento.",
+                )
             elif self.action == "CLEAR":
                 scene.pop(KEY, None)
             elif self.action == "PREVIEW":
@@ -142,13 +193,11 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/1", encode(bars), encode(o)),
+                        source=identity("space/2", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
-                self.report(
-                    {"INFO"}, f"{len(bars)} perfiles · {result['pending']} piezas o nudos pendientes"
-                )
+                self.report({"INFO"}, f"{len(bars)} perfiles · Revisiones pendientes · {result['pending']}")
             return {"FINISHED"}
         except ERRORS as exc:
             self.report({"WARNING"}, str(exc))
@@ -178,7 +227,7 @@ def draw(ui, ctx):
     box = ui.box()
     if scene.get("lumora_space_view"):
         box.label(text="Revisión " + scene["lumora_space_view"])
-        for i, title in enumerate(("Conjunto", "Recorte CVSR", "Placa base"), 1):
+        for i, title in enumerate(("Conjunto", "Recorte CVSR", "Placa base", "Unión al alma"), 1):
             if any(x.get("lumora_bridge_camera") == i for x in scene.objects if x.type == "CAMERA"):
                 box.operator("lumora.metal", text=title, icon="CAMERA_DATA").view = i
         box.prop(props, "visible", toggle=True)
@@ -195,7 +244,7 @@ def draw(ui, ctx):
     box.prop(
         props,
         "expanded",
-        text="Pórtico 3D · CVSR y bases",
+        text="Pórtico 3D · Uniones y torsión",
         icon="TRIA_DOWN" if props.expanded else "TRIA_RIGHT",
         emboss=False,
     )
@@ -214,6 +263,28 @@ def draw(ui, ctx):
     )
     box.prop(m, "grade", text="Acero")
     box.prop(props, "lb")
+    box.prop(props, "simpleWeb")
+    box.prop(props, "beamWarp")
+    box.prop(props, "columnWarp")
+    box.prop(props, "arm")
+    box.prop(props, "twistLimit")
+    if ctx.object and ctx.object.type == "MESH":
+        box.prop(props, "showEnds", toggle=True)
+        if props.showEnds:
+            ends = ctx.object.lumora_steel_ends
+            box.label(text=ctx.object.name)
+            box.prop(ends, "mode")
+            box.prop(ends, "web")
+            _line(
+                box,
+                "El ajuste individual prevalece. El extremo i es el de menor coordenada. La unión al alma solo afecta a vigas.",
+                "INFO",
+            )
+    _line(
+        box,
+        "La articulación libera el alabeo. Confirma el arriostramiento independiente y el sistema sísmico en ambos ejes.",
+        "INFO",
+    )
     box.prop(props, "data", toggle=True)
     if props.data:
         for key in ("dead", "live", "roof", "rain", "hail", "deflection", "kx", "ky"):
@@ -256,7 +327,7 @@ def draw(ui, ctx):
         button(box, "CLEAR", "Quitar estudio", "TRASH")
         return
     box.label(text=f"{s['bars']} perfiles · {s['nodes']} nudos · {s['cases']} casos")
-    box.label(text=f"Deriva máx. {s['drift']:.2%} · {s['pending']} pendientes")
+    box.label(text=f"Deriva máx. {s['drift']:.2%} · Pendientes {s['pending']}")
     _line(
         box,
         "Prediseño. Revisa la precalificación, las soldaduras críticas y los anclajes antes de fabricar.",
@@ -264,7 +335,29 @@ def draw(ui, ctx):
     )
     button(box, "PREVIEW", "Ver detalles y deformada", "CAMERA_DATA")
     box.operator("lumora.space_pdf", text="Memoria 3D · PDF", icon="FILE_TICK")
+    for reason in s["reviews"]:
+        _line(box, reason, "ERROR")
+    box.prop(props, "showWarp", toggle=True)
+    if props.showWarp:
+        for w in s["torsion"]:
+            item = box.box()
+            _line(item, w["name"] + " · " + w["condition"], "ERROR" if w["peak"] > 1 else "INFO")
+            _line(
+                item,
+                f"T {w['torque'] / 1e6:.4f} kN·m · B {w['bimoment'] / 1e9:.4f} kN·m² · Giro {w['twist']:.4f}°",
+            )
+            _line(
+                item, f"Alabeo σ {w['sigmaW']:.2f} MPa · τ {w['tauW']:.2f} MPa · τ SV {w['tauSV']:.2f} MPa"
+            )
+            _line(item, f"{w['critical']} · {w['peak']:.2%} · {w['case']}")
     for j in s["joints"]:
+        if j.get("kind") == "WEB" and "error" not in j:
+            _line(
+                box,
+                f"{j['name']} · Alma simple en i y j · Placa {j['width']}×{j['height']}×{j['plate']} mm · {j['rows']} M{j['diameter']} · Filetes {j['weld']} mm · {j['critical']} {j['peak']:.1%}",
+                "INFO",
+            )
+            continue
         _line(
             box,
             j["name"]

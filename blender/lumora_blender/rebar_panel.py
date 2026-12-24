@@ -707,6 +707,7 @@ CLASSES = (
     fem_panel.LUMORA_OT_fem_steel,
     metal_panel.LUMORA_OT_metal,
     metal_analysis.MetalOptions,
+    metal_space_ui.EndOptions,
     metal_space_ui.SpaceOptions,
     metal_space_ui.LUMORA_OT_space_steel,
     metal_space_ui.LUMORA_OT_space_pdf,
@@ -723,8 +724,10 @@ def install(enabled):
         elif resize_panel.clear in handlers:
             handlers.remove(resize_panel.clear)
     if enabled:
+        bpy.types.Object.lumora_steel_ends = PointerProperty(type=metal_space_ui.EndOptions)
         bpy.types.Scene.lumora_space = PointerProperty(type=metal_space_ui.SpaceOptions)
         bpy.types.Scene.lumora_metal = PointerProperty(type=metal_analysis.MetalOptions)
         bpy.types.Scene.lumora_steel = PointerProperty(type=SteelOptions)
     else:
+        del bpy.types.Object.lumora_steel_ends
         del bpy.types.Scene.lumora_space, bpy.types.Scene.lumora_steel, bpy.types.Scene.lumora_metal

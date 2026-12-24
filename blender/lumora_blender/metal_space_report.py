@@ -4,6 +4,7 @@ from .sheet_pdf import Page, pdf, INK, TEAL, MUTED, WHITE, ORANGE, SOFT
 from .frame_exchange import encode
 from .frame_geometry import identity
 from .metal_report import label
+from . import metal_warp
 
 
 def summary(r):
@@ -11,7 +12,7 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/1", encode(r)),
+        revision=identity("space/2", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],
@@ -24,6 +25,15 @@ def summary(r):
             axis: eq["directions"][axis]["base"] if eq else o[k]
             for axis, k in (("x", "quake"), ("y", "quakeY"))
         },
+        reviews=r["reviews"],
+        torsion=[
+            dict(name=m["name"] + suffix, **m[k])
+            for m in r["members"]
+            for k, suffix in (("warping", ""), ("reducedWarp", " · CVSR"))
+            if k in m
+        ],
+        twistLimit=o["twistLimit"],
+        arm=o["arm"],
         joints=r["joints"],
         panels=r["panels"],
         bases=r["bases"],
@@ -68,7 +78,7 @@ def document(r):
     text(
         p,
         37,
-        f"{s['grade']}   ·   {s['nodes']} nudos   ·   {s['bars']} perfiles   ·   {s['kg']:.1f} kg sin uniones   ·   {s['cases']} casos   ·   {s['pending']} piezas o nudos pendientes",
+        f"{s['grade']}   ·   {s['nodes']} nudos   ·   {s['bars']} perfiles   ·   {s['kg']:.1f} kg sin uniones   ·   {s['cases']} casos   ·   Pendientes {s['pending']}",
         TEAL,
     )
     text(
@@ -106,11 +116,11 @@ def document(r):
     text(p, 86, "Hipótesis y verificaciones del especialista", TEAL)
     for i, line in enumerate(
         [
-            "Seis grados de libertad por nudo, ejes ortogonales, conexiones rígidas y bases empotradas. Torsión de Saint-Venant y P-Delta global por cuerda.",
-            "Inercia bruta, sin diafragma rígido. Revisar estabilidad, imperfecciones, segundo orden local, alabeo e interacción por torsión H3.",
+            "Seis grados de libertad por nudo, ejes ortogonales, bases empotradas. Torsión de Vlasov y P-Delta global por cuerda.",
+            "Inercia bruta, sin diafragma rígido. Revisar estabilidad, imperfecciones, segundo orden local, restricciones de giro y de alabeo.",
             "NEC-SE-CG 1 a 7. Sismo en ambos sentidos y 100/30 con excentricidades de ±5 % de la dimensión transversal de cada nivel.",
             "Justificar el sistema resistente, R, arriostramientos, regularidad, masas, espectro, análisis modal y acción vertical según proyecto.",
-            "CVSR a ambas alas de columna según NEC-SE-AC 9.4. Los recortes son candidatos. Las uniones al alma requieren diseño independiente.",
+            "CVSR a ambas alas de columna según NEC-SE-AC 9.4. Los recortes son candidatos. Al alma solo se proponen placas simples de gravedad.",
             "Verificar equivalencia a perfiles rolados, tenacidad, SRPC de demanda crítica, accesos, zona protegida, tolerancias e inspección.",
             "Las placas de continuidad y refuerzo requieren verificación local J10 y de sus soldaduras. Confirmar el arriostramiento de alas.",
             "Base rígida sobre resortes unilaterales. Sin fricción ni confinamiento. Comprobar rigidez real, grout, flexión de barras y soldadura de pie.",
@@ -144,7 +154,7 @@ def document(r):
             ]
             for m in r["members"]
         ],
-        "H1 usa solicitaciones biaxiales concurrentes. T es la demanda máxima absoluta de torsión. Validar su resistencia por separado.",
+        "H1 usa solicitaciones biaxiales concurrentes. T es la demanda máxima absoluta de torsión. Ver el control H3.3 y las hipótesis de alabeo.",
     )
     table(
         "Esfuerzos simultáneos    /    Control de interacción H1",
@@ -201,7 +211,193 @@ def document(r):
         ],
         "Fuerzas aplicadas y suma de reacciones en kN. EX y EY aislados controlan derivas. Las etiquetas ex y ey indican el signo de excentricidad.",
     )
-    for start in range(0, len(r["joints"]), 3):
+    table(
+        "Sistema lateral    /    Revisión necesaria",
+        [(13, "OBSERVACIÓN")],
+        [[reason] for reason in s["reviews"]],
+        "La estabilidad numérica del modelo con apoyos empotrados no demuestra la aptitud sísmica. Verificar también sistemas y rigideces en los demás niveles.",
+    )
+    rows = s["torsion"]
+    table(
+        "Torsión y alabeo    /    Perfiles I · Vlasov",
+        [
+            (13, "PIEZA"),
+            (66, "ALABEO"),
+            (102, "T máx."),
+            (123, "T SV"),
+            (145, "T alb."),
+            (167, "B máx."),
+            (191, "Giro D+L"),
+            (218, "Giro LRFD"),
+            (251, "k torsión"),
+        ],
+        [
+            [
+                w["name"],
+                w["condition"],
+                *[f"{w[k] / 1e6:.4f}" for k in ("torque", "sv", "tw")],
+                f"{w['bimoment'] / 1e9:.5f}",
+                f"{w['twist']:.4f}°",
+                f"{w['ultimate']:.4f}°",
+                f"{w['k'] / 1e6:.3f}",
+            ]
+            for w in rows
+        ],
+        "Máximos absolutos independientes. T en kN m, B en kN m² y k en kN m/rad. i corresponde al extremo de menor coordenada. Giro relativo a i.",
+    )
+    table(
+        "Tensiones combinadas    /    AISC 360 H3.3 y controles adicionales",
+        [
+            (13, "PIEZA"),
+            (62, "s alb."),
+            (80, "t alb."),
+            (98, "t SV"),
+            (116, "s máx."),
+            (135, "t máx."),
+            (154, "USO"),
+            (173, "CONTROL"),
+            (225, "CASO · x/L"),
+        ],
+        [
+            [
+                w["name"],
+                *[f"{w[k]:.2f}" for k in ("sigmaW", "tauW", "tauSV", "normal", "shear")],
+                f"{w['peak']:.2%}",
+                w["critical"],
+                w["case"],
+            ]
+            for w in rows
+        ],
+        "MPa. s normal y t cortante. Las envolventes independientes no se suman. La utilización se calcula por combinación y tramo.",
+    )
+    table(
+        "Resistencia y servicio    /    Relaciones demanda - capacidad",
+        [
+            (13, "PIEZA"),
+            (71, "H3 · NORMAL"),
+            (104, "H3 · CORTE"),
+            (136, "ALA"),
+            (158, "ALMA"),
+            (185, "VON MISES"),
+            (217, "ESTABILIDAD"),
+            (253, "GIRO"),
+        ],
+        [
+            [
+                w["name"],
+                *[
+                    f"{w['checks'][key]:.2%}"
+                    for key in (
+                        "H3.3 · normal",
+                        "H3.3 · cortante",
+                        "Pandeo local · ala libre",
+                        "Alma · corte combinado",
+                        "Interacción elástica · von Mises",
+                        "Alabeo · estabilidad",
+                    )
+                ],
+                f"{w['twist'] / s['twistLimit']:.2%}" if "load" in w else "–",
+            ]
+            for w in rows
+        ],
+        "Máximos por control. El giro corresponde a la barra completa. El recorte utiliza las celdas que cruzan la zona de ancho reducido.",
+    )
+    # Display one signed, compatible case per member, never a sum of maxima.
+    graphs = sorted((m for m in r["members"] if m["torsion"] > 1e-6), key=lambda m: -m["torsion"])
+    for start in range(0, len(graphs), 3):
+        p = page("Diagramas    /    Torsión y bimomento")
+        text(
+            p,
+            35,
+            "Caso de mayor |T| por perfil. Desde i hasta j. Cada gráfico indica el máximo absoluto de su propia escala. Ordenadas positivas hacia arriba.",
+            MUTED,
+        )
+        for row, m in enumerate(graphs[start : start + 3]):
+            y = 45 + 49 * row
+            w = m["warping"]
+            case, ti, tj = w["load"]
+            L = m["length"]
+            params = metal_warp.stiffness(m["cap"], L, w["mode"])
+            vals = metal_warp.fields(params, L, [L * k / 64 for k in range(65)], ti, tj)
+            text(
+                p,
+                y,
+                f"{m['name']}    /    {case}    ·    Alabeo {w['condition'].lower()}    ·    L {L / 1000:.3f} m    ·    T en i / j {ti / 1e6:.4f} / {tj / 1e6:.4f} kN m",
+                TEAL,
+            )
+            for col, (title, values) in enumerate(
+                zip(("Saint-Venant · kN m", "Alabeo · kN m", "Bimomento · kN m²"), vals)
+            ):
+                x = 12 + 92 * col
+                scale = max(abs(values))
+                p.box(x, y + 4, 87, 38, SOFT, SOFT)
+                p.text(x + 3, y + 10, title, 9, INK, True)
+                p.text(x + 63, y + 10, f"{scale / (1e9 if col == 2 else 1e6):.5f}", 9, TEAL, True, 22)
+                p.line(x + 3, y + 26, x + 84, y + 26, MUTED)
+                if scale > 1e-6:
+                    p.path(
+                        [(x + 3 + 81 * k / 64, y + 26 - 12 * v / scale) for k, v in enumerate(values)],
+                        ORANGE if col == 2 else TEAL,
+                        0.55,
+                    )
+    p = page("Hipótesis    /    Torsión y conexiones al alma")
+    for i, line in enumerate(
+        [
+            f"Brazo local y de cargas de gravedad {s['arm']:g} mm, solo en vigas sin rótulas. Peso propio centrado. Límite de giro de proyecto D+L {s['twistLimit']:g}°.",
+            "Alabeo libre implica B = 0. Fijo implica derivada del giro nula. Se requiere justificar cada restricción y su transferencia de bimomento.",
+            "Beta² = GJ / (E Cw). T = Tsv + Tw. B' = Tw. Barras prismáticas con torsor lineal. No se comparte el alabeo entre barras.",
+            "64 intervalos por barra. Tensión normal por axial, doble flexión y B. Cortante de ambos ejes, Saint-Venant y alabeo.",
+            "Límites elásticos H3.3 con 0,90 Fy y 0,90 × 0,60 Fy. Se añaden von Mises, pandeo de ala y una interacción conservadora con Fcr.",
+            "Revisar inestabilidad por torsión y detalles locales. En CVSR se usa el ancho mínimo en los recortes y acciones de la sección bruta.",
+            "La unión simple libera giros en ambos planos y torsión. Requiere arriostramiento independiente contra vuelco y revisión de capacidad de rotación.",
+            "No usar la placa simple como conexión sísmica a momento. Verificar el sistema lateral y R en cada dirección después de las liberaciones.",
+            "Pernos A325M pretensados, agujeros estándar, superficies clase A, una interfaz. Doble filete E70. Revisar palanca, deslizamiento y J10.",
+            "Verificar transferencia del refuerzo al alma, excentricidad fuera del plano, soldaduras, tolerancias y zonas protegidas antes de detallar.",
+        ]
+    ):
+        text(p, 40 + i * 14, line)
+    tabs = [g for g in s["joints"] if g.get("kind") == "WEB"]
+    for start in range(0, len(tabs), 2):
+        p = page("Vigas secundarias    /    Placa simple al alma de columna")
+        text(
+            p,
+            36,
+            "Dimensiones en mm. Un juego por extremo. Fuerzas en kN. El detalle queda sujeto a revisión del soporte y del arriostramiento.",
+            MUTED,
+        )
+        for i, g in enumerate(tabs[start : start + 2]):
+            y = 47 + 74 * i
+            text(
+                p,
+                y,
+                g["name"]
+                + "    ·    Extremos articulados "
+                + ", ".join(k for k, active in zip(("i", "j"), g["releases"]) if active),
+                TEAL,
+            )
+            if "error" in g:
+                text(p, y + 10, g["error"], ORANGE)
+                continue
+            text(
+                p,
+                y + 9,
+                f"Placa {g['width']} × {g['height']} × {g['plate']}    Filetes {g['weld']}    Soporte mín. {g['support']:g}    Holgura {g['gap']}    Excentricidad {g['e']}    Borde {g['edge']}",
+            )
+            text(
+                p,
+                y + 18,
+                f"{g['rows']} M{g['diameter']}    Agujero {g['hole']}    Paso {g['pitch']}    Pretensión {g['pretension']} kN    Demanda máx. por perno {g['bolt'] / 1000:.2f} kN    Flujo máx. {g['flow']:.1f} N/mm",
+            )
+            text(
+                p,
+                y + 27,
+                f"{g['critical']}    {g['peak']:.2%}    Caso {g['case']}    Extremo {'ij'[g['end']]}    |N| {g['forces'][0] / 1000:.2f}    |V| {g['forces'][1] / 1000:.2f}",
+                TEAL,
+            )
+            for j, (key, value) in enumerate(g["checks"].items()):
+                p.text(12 + 135 * (j % 2), y + 35 + 7 * (j // 2), key + f"    {value:.2%}", 9, INK)
+    rigid = [g for g in s["joints"] if g.get("kind") != "WEB"]
+    for start in range(0, len(rigid), 3):
         p = page("Conexiones sísmicas   /   CVSR · NEC-SE-AC 9.4")
         text(
             p,
@@ -209,7 +405,7 @@ def document(r):
             "Un recorte en cada extremo. Dimensiones en mm, fuerzas en kN, momentos en kN m. Confirmar la precalificación y la soldadura de penetración completa.",
             MUTED,
         )
-        for i, g in enumerate(r["joints"][start : start + 3]):
+        for i, g in enumerate(rigid[start : start + 3]):
             y = 47 + 48 * i
             text(p, y, g["name"], TEAL)
             if "error" in g:

@@ -5,13 +5,26 @@ from math import hypot
 
 import numpy as np
 
-from . import frame_solver as solver, metal_member as member
+from . import frame_solver as solver, metal_member as member, metal_warp, metal_web
 from .metal_frame import DEFAULTS, validate
 from .structural_loads import checked, seismic
 
 BASIS = "NEC-SE-CG/DS/AC 2015 · AISC 360-10 / 358-10 · Prediseño 3D"
 OPTIONS = dict(
-    DEFAULTS, rx=3.0, ry=3.0, windY=6.0, quakeY=12.0, fc=28.0, pedestal=1200.0, depth=600.0, storage=False
+    DEFAULTS,
+    rx=3.0,
+    ry=3.0,
+    windY=6.0,
+    quakeY=12.0,
+    fc=28.0,
+    pedestal=1200.0,
+    depth=600.0,
+    storage=False,
+    simpleWeb=False,
+    beamWarp="FREE",
+    columnWarp="FREE",
+    twistLimit=1.0,
+    arm=0.0,
 )
 
 
@@ -61,6 +74,9 @@ def assemble(bars, nodes, o):
     F = np.zeros((size, len(solver.CASES)))
     weights = np.zeros((len(nodes), 2))
     entries = []
+    supports = metal_web.supports(bars)
+    checked(o["twistLimit"], "giro en grados", 0.01, 15)
+    checked(o["arm"], "brazo en mm", -1000, 1000)
     for r in bars:
         i, j = (nodes.index(tuple(r[k])) for k in ("a", "b"))
         col = r["kind"] == "COLUMN"
@@ -71,12 +87,20 @@ def assemble(bars, nodes, o):
             local = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
         T = np.kron(np.eye(4), local)
         p = member.properties(r["section"])
-        k = solver.local_stiffness(L, member.E, member.E * p["A"], member.G * p["J"], p["Ix"], p["Iy"])
+        releases = metal_web.hinges(r, supports, o)
+        mode = r.get("warp") or o["columnWarp" if col else "beamWarp"]
+        if mode not in metal_warp.MODES:
+            raise ValueError("Condición de alabeo desconocida")
+        if any(releases):
+            # An articulated web end cannot impose warping fixity.
+            mode = metal_web.free_warp(mode, releases)
+        warp = metal_warp.stiffness(p, L, mode)
+        k = solver.local_stiffness(L, member.E, member.E * p["A"], warp["k"] * L, p["Ix"], p["Iy"])
         ids = np.r_[i * 6 : i * 6 + 6, j * 6 : j * 6 + 6]
-        K[np.ix_(ids, ids)] += T.T @ k @ T
         q = np.zeros(F.shape[1])
         if not col:
             q[:5] = [o[key] for key in ("dead", "live", "roof", "hail", "rain")]
+        distributed = -q * (0 if any(releases) else o["arm"])
         q[0] += p["kgm"] * 9.80665 / 1000
         weights[[i, j]] += q[:2] * L / 2000
         f = np.zeros((12, len(q)))
@@ -86,10 +110,31 @@ def assemble(bars, nodes, o):
             f[[2, 8]] = -L * q / 2
             f[4] = L * L * q / 12
             f[10] = -f[4]
+        if np.any(distributed):
+            f[3] = metal_warp.load_arm(warp, L) * distributed
+            f[9] = L * distributed - f[3]
+        k, f, recover = metal_web.condense(k, f, releases)
+        K[np.ix_(ids, ids)] += T.T @ k @ T
         F[ids] += T.T @ f
         chord = T[1:3] - T[7:9]
         entries.append(
-            dict(i=i, j=j, bar=r, col=col, L=L, T=T, k=k, ids=ids, f=f, q=q, geo=chord.T @ chord / L)
+            dict(
+                i=i,
+                j=j,
+                bar=r,
+                releases=releases,
+                recover=recover,
+                warp=warp,
+                ultimate=0.0,
+                col=col,
+                L=L,
+                T=T,
+                k=k,
+                ids=ids,
+                f=f,
+                q=q,
+                geo=chord.T @ chord / L,
+            )
         )
     return K, F, entries, weights
 
@@ -223,6 +268,9 @@ def solve(bars, o):
         )
         for e in entries:
             L, s, v = e["L"], e["s"], e["u"]
+            if e["recover"] is not None:
+                dofs, rot, loads = e["recover"]
+                v[dofs] = loads @ coef - rot @ v
             q = e["q"] @ coef
             if drift:
                 if e["col"]:
@@ -233,7 +281,11 @@ def solve(bars, o):
                     if ratio > e["drift"]:
                         e.update(drift=ratio, driftCase=label)
                 continue
+            rotation = metal_warp.twist(
+                e["warp"], L, member.properties(e["bar"]["section"]), float(s[3]), float(-s[9])
+            )
             if not strength:
+                e["twist"] = rotation
                 if not e["col"]:
                     t = np.linspace(0, 1, 65)
                     rel = (3 * t * t - 2 * t**3 - t) * (v[8] - v[2]) + L * t * (1 - t) * (
@@ -248,6 +300,7 @@ def solve(bars, o):
                     )
                     e["service"] = float(max(abs(rel)))
                 continue
+            e["ultimate"] = max(e["ultimate"], rotation)
             stations = {0.0, 1.0}
             if not e["col"] and q and 0 < s[2] / q < L:
                 stations.add(float(s[2] / q / L))
@@ -265,7 +318,7 @@ def solve(bars, o):
                         float(-s[5] + s[1] * x),
                         float(s[2] - qz * x),
                         float(s[1]),
-                        float(s[3]),
+                        float((1 - t) * s[3] - t * s[9]),
                     )
                 )
     return dict(nodes=nodes, fixed=fixed, cases=results, eq=eq), entries
@@ -304,6 +357,9 @@ def check_member(e, o):
             if key not in checks or value > checks[key]:
                 checks[key] = value
                 cases[key] = f"{label} · {x:.2f} L"
+    warping = metal_warp.verify(e, cap, o)
+    checks.update(warping["checks"])
+    cases.update(warping["cases"])
     critical = max(checks, key=checks.get) if max(checks.values()) > 1 else max(cases, key=checks.get)
     return dict(
         **r,
@@ -312,6 +368,7 @@ def check_member(e, o):
         length=L,
         compression=e["compression"],
         cap=cap,
+        warping=warping,
         torsion=max(abs(a[-1]) for a in e["actions"]),
         weak=weak,
         kg=cap["kgm"] * L / 1000,
@@ -335,6 +392,34 @@ def calculate(bars, o):
     model, entries = solve(bars, o)
     members = [check_member(e, o) for e in entries]
     joints, panels = metal_rbs.design(members, entries, o)
+    metal_web.design(members, entries, joints, panels, o)
+    for g in joints:
+        if "error" in g or "c" not in g:
+            continue
+        # Additional reduced-width envelope. Keep gross stiffness for global equilibrium.
+        idx = next(i for i, m in enumerate(members) if m["name"] == g["name"])
+        m = members[idx]
+        d, b, w, t = m["section"]
+        reduced = (d, b - 2 * g["c"], w, t)
+        cap = member.capacities(reduced, m["length"], o)
+        limit = metal_warp.verify(entries[idx], cap, o, g)
+        m["reducedWarp"] = limit
+        m["checks"].update({"CVSR · " + k: v for k, v in limit["checks"].items()})
+        if limit["peak"] > m["peak"]:
+            m.update(peak=limit["peak"], critical="CVSR · " + limit["critical"], case=limit["case"])
+    # Flag directions where releasing secondary beams removed every moment beam at a level.
+    # Cantilevers can still carry shear numerically, which alone cannot justify the chosen R.
+    reviews = []
+    for axis, letter in enumerate("XY"):
+        if not (model["eq"] or o[("quake", "quakeY")[axis]] or o[("wind", "windY")[axis]]):
+            continue
+        line = [e for e in entries if not e["col"] and e["bar"]["web"] == axis]
+        released = {e["bar"]["a"][2] for e in line if any(e["releases"])}
+        rigid = {e["bar"]["a"][2] for e in line if not any(e["releases"])}
+        for level in sorted(released - rigid):
+            reviews.append(
+                f"Eje {letter} · Z {level / 1000:g} m sin vigas rígidas tras articular. Justificar sistema lateral y R."
+            )
     bases = []
     for idx, node in enumerate(model["fixed"]):
         col = next(m for m in members if m["i"] == node and m["kind"] == "COLUMN")
@@ -361,6 +446,7 @@ def calculate(bars, o):
         joints=joints,
         panels=panels,
         bases=bases,
-        pending=pending,
+        pending=pending + len(reviews),
+        reviews=reviews,
         kg=sum(m["kg"] for m in members),
     )

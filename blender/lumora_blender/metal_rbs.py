@@ -173,6 +173,7 @@ def design(members, entries, o):
         panels.append(
             dict(
                 node=node,
+                depth=depth,
                 beams=[m["name"] for m, g in items],
                 column=group[0]["name"],
                 demand=demand,

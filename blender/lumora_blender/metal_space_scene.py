@@ -5,7 +5,7 @@ import json
 import bpy
 from mathutils import Matrix, Vector
 from .metal_scene import Kit, X, Y, Z, axes, material
-from .metal_finish import fastener, perforated
+from .metal_finish import fastener, perforated, bead
 
 
 def cut(kit, m, g, a, b):
@@ -50,6 +50,68 @@ def cut(kit, m, g, a, b):
         )
 
 
+def tab(kit, m, g, a, b, steel):
+    u = (b - a).normalized()
+    n = Z.cross(u)
+    d, bf, w, tf = [x / 1000 for x in m["section"]]
+    t, H, W, hole, leg, dia = [
+        g[key] / 1000 for key in ("plate", "height", "width", "hole", "weld", "diameter")
+    ]
+    i = a + u * g["faces"][0] / 1000
+    j = b - u * g["faces"][1] / 1000
+    length = (j - i).length - 2 * g["gap"] / 1000
+    mid = (i + j) / 2
+    R = Matrix((-n, u, Z)).transposed()
+    zs = [z / 1000 for z in g["zs"]]
+    offset = length / 2 - g["edge"] / 1000
+    web = perforated(
+        kit,
+        "Alma perforada · " + m["name"],
+        mid,
+        R,
+        length,
+        d - 2 * tf,
+        w,
+        [-offset, offset],
+        zs,
+        hole,
+        kit.dark,
+    )
+    web["ifc_class"] = "IfcBeam"
+    for side in (-1, 1):
+        kit.box(
+            "Ala · " + m["name"],
+            mid + Z * side * (d - tf) / 2,
+            (length, bf, tf),
+            kit.paint,
+            "IfcBeam",
+            axes(u),
+        )
+    for face, sign in ((i, 1), (j, -1)):
+        start = face + n * (w + t) / 2
+        plate = perforated(
+            kit,
+            "Placa simple · " + m["name"],
+            start + u * sign * W / 2,
+            R,
+            W,
+            H,
+            t,
+            [sign * (g["e"] / 1000 - W / 2)],
+            zs,
+            hole,
+            steel,
+        )
+        plate["Viga"] = m["name"]
+        plate["Control"] = g["critical"]
+        plate["Demanda_capacidad"] = g["peak"]
+        for z in zs:
+            fastener(kit, face + sign * u * g["e"] / 1000 + n * t / 2 + Z * z, n, dia, w + t)
+        for side in (-1, 1):
+            bead(kit, start + n * side * t / 2 - Z * H / 2, Z, n * side, u * sign, H, leg)
+    return i + u * g["e"] / 1000 + n * (w / 2 + t), u, n, d
+
+
 def build(scene, r):
     kit = Kit(scene, (0, 0, 0))
     nodes = [Vector(n) / 1000 for n in r["model"]["nodes"]]
@@ -57,6 +119,7 @@ def build(scene, r):
     nodes = [p - target for p in nodes]
     steel = material("Placa · óxido rojo", (0.38, 0.077, 0.02), 0.53, 0.35, 0.00016, 680)
     pending = material("Pendiente de revisión", (0.84, 0.31, 0.035), 0.48, 0.36)
+    tab_view = None
     joints = {g["name"]: g for g in r["joints"]}
     columns = {m["name"]: m for m in r["members"] if m["kind"] == "COLUMN"}
     top = {m["j"] for m in columns.values()} - {m["i"] for m in columns.values()}
@@ -72,7 +135,12 @@ def build(scene, r):
         if m["kind"] == "BEAM":
             g = joints[m["name"]]
             if "error" not in g:
-                cut(kit, m, g, a, b)
+                if g.get("kind") == "WEB":
+                    view = tab(kit, m, g, a, b, steel)
+                    if tab_view is None:
+                        tab_view = view
+                else:
+                    cut(kit, m, g, a, b)
             else:
                 # Keep unresolved connections as axes, not intersecting solids.
                 kit.rod("Sin detalle · " + m["name"], a, b, 0.019, pending, 16, "IfcBeam")
@@ -212,6 +280,17 @@ def build(scene, r):
             v = -v
         size = max(col["section"][0], beam["section"][0]) / 1000
         kit.camera("02 · CVSR", p + (v * 2.5 - Z.cross(v) * 3 + Z * 1.6) * size, p + v * size, 48)
+    if tab_view:
+        p, u, n, d = tab_view
+        eye = p + (1.65 * n + 1.9 * u + 0.45 * Z) * d
+        kit.camera("04 · Unión al alma", eye, p, 57)
+        lamp = bpy.data.lights.new("Relleno de unión", "AREA")
+        lamp.size = 1.8 * d
+        lamp.energy = 42 * d * d
+        obj = bpy.data.objects.new("Relleno de unión", lamp)
+        scene.collection.objects.link(obj)
+        obj.location = eye + Z * d * 0.6
+        obj.rotation_euler = (p - obj.location).to_track_quat("-Z", "Y").to_euler()
     if anchor_view is not None:
         p = anchor_view
         kit.camera("03 · Placa base", p + Vector((0.86, -0.97, 0.67)), p, 56)

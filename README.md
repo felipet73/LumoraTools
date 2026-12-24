@@ -152,9 +152,11 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros rectangulares marcados como resistentes se idealizan con barras equivalentes. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
-### Blender 0.73 · Acero espacial, conexiones CVSR y anclajes
+### Blender 0.74 · Acero espacial, uniones al alma, CVSR y anclajes
 
-En **N → Lumora → Estructuras → Acero → Pórtico 3D · CVSR y bases** selecciona perfiles I ortogonales de Lumora o inserta el ejemplo. Revisa las cargas, los arriostramientos y el pedestal. **Analizar y dimensionar** calcula las acciones simultáneas de cada apoyo y propone detalles para los extremos de las vigas compatibles. **Ver detalles y deformada** abre una escena de revisión independiente. La memoria PDF también se puede descargar desde el vínculo de Lumora.
+En **N → Lumora → Estructuras → Acero → Pórtico 3D · Uniones y torsión** selecciona perfiles I ortogonales de Lumora o inserta el ejemplo. Revisa las cargas, los arriostramientos y el pedestal. **Analizar y dimensionar** calcula las acciones simultáneas de cada apoyo y propone detalles para los extremos de las vigas compatibles. **Ver detalles y deformada** abre una escena de revisión independiente. La memoria PDF también se puede descargar desde el vínculo de Lumora.
+
+Usa **Articular vigas al alma** para secundarias con arriostramiento independiente. **Ajustar perfil activo** permite cambiar esa decisión y el alabeo por barra. El ejemplo deja una revisión del sistema lateral en Y. **Torsión y alabeo por perfil** muestra el giro, el bimomento y las tensiones. El PDF incluye diagramas y controles de placas, pernos y filetes. Recalcula los estudios anteriores.
 
 Consulta la [guía de análisis 3D y condiciones de precalificación](docs/acero-espacial.md). La herramienta cubre un subconjunto del diseño y requiere verificación profesional de cada conexión, anclaje y cimentación.
 

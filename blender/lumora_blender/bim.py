@@ -68,7 +68,7 @@ def metadata(obj, entity=None):
 def properties(obj):
     props = {}
     for key in obj.keys():
-        if key.startswith("_") or key in ("ifc_class", "ifc_storey", "cycles", "lumoraLevel", "lumoraClass"):
+        if key.startswith("_") or key in ("ifc_class", "ifc_storey", "cycles", "lumoraLevel", "lumoraClass", "lumoraInteraction", "lumoraStops"):
             continue
         value = obj[key]
         if _scalar(value):
@@ -244,6 +244,74 @@ def linked_entity(obj, tool):
         return None
 
 
+_INTERACTIONS = [
+    ("auto", "Automático", "Usar la clase BIM y el nombre del elemento"),
+    ("fixed", "Fijo", "Desactivar la interacción automática"),
+    ("hinge-left", "Puerta · bisagra izquierda", ""),
+    ("hinge-right", "Puerta · bisagra derecha", ""),
+    ("slide-left", "Puerta · corredera izquierda", ""),
+    ("slide-right", "Puerta · corredera derecha", ""),
+    ("lift", "Ascensor · cabina", "Incluye la plataforma y sus hijos"),
+    ("stairs", "Escalera", "Recorrer la geometría de los peldaños"),
+]
+
+
+def lift_stops(text):
+    values = sorted({float(v.strip()) for v in text.split(",")})
+    if (not 2 <= len(values) <= 128 or 0 not in values
+            or any(not math.isfinite(v) or abs(v) > 10000 for v in values)):
+        raise ValueError
+    return ",".join(str(value) for value in values)
+
+
+class LUMORA_OT_interaction(bpy.types.Operator):
+    bl_idname = "lumora.bim_interaction"
+    bl_label = "Interacción en Modelos BIM"
+    bl_options = {"REGISTER", "UNDO"}
+
+    kind: EnumProperty(name="Recorrido", items=_INTERACTIONS, options={"SKIP_SAVE"})
+    stops: StringProperty(name="Paradas (m)", default="0,3,6", options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return (context.mode == "OBJECT" and obj is not None and obj.select_get()
+                and obj.type in ("MESH", "EMPTY") and obj.is_editable and not obj.library)
+
+    def invoke(self, context, event):
+        obj = context.active_object
+        kind = obj.get("lumoraInteraction")
+        self.kind = kind if kind in {item[0] for item in _INTERACTIONS} else "auto"
+        self.stops = str(obj.get("lumoraStops", "0,3,6"))
+        return context.window_manager.invoke_props_dialog(self, width=390)
+
+    def draw(self, context):
+        self.layout.label(text=context.active_object.name, icon="OBJECT_DATA")
+        self.layout.prop(self, "kind")
+        if self.kind == "lift":
+            self.layout.prop(self, "stops")
+            self.layout.label(text="Alturas desde la cabina. Ejemplo -3, 0, 3.5, 7")
+        elif self.kind.startswith(("slide", "hinge")):
+            self.layout.label(text="Selecciona solo la hoja cerrada, sin el marco.")
+
+    def execute(self, context):
+        obj = context.active_object
+        if self.kind == "lift":
+            try:
+                obj["lumoraStops"] = lift_stops(self.stops)
+            except ValueError:
+                self.report({"ERROR"}, "Incluye el 0 y otra altura en metros. Separa las alturas con comas.")
+                return {"CANCELLED"}
+        elif "lumoraStops" in obj:
+            del obj["lumoraStops"]
+        if self.kind == "auto":
+            if "lumoraInteraction" in obj:
+                del obj["lumoraInteraction"]
+        else:
+            obj["lumoraInteraction"] = self.kind
+        return {"FINISHED"}
+
+
 class LUMORA_PT_bim(bpy.types.Panel):
     bl_label = "Datos BIM · IFC y GLB"
     bl_idname = "LUMORA_PT_bim"
@@ -257,6 +325,7 @@ class LUMORA_PT_bim(bpy.types.Panel):
         layout.operator("lumora.open_ai", text="Clasificar con IA", icon="MODIFIER").classify = True
         if bpy.ops.lumora.restore_bim_view.poll():
             layout.operator("lumora.restore_bim_view", icon="HIDE_OFF")
+        layout.operator("lumora.bim_interaction", icon="TRACKING")
         if not LUMORA_OT_classify.poll(context):
             layout.label(text="Selecciona una malla en modo Objeto.", icon="INFO")
             return

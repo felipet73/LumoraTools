@@ -677,12 +677,22 @@ Selecciona la armadura o una pieza y pulsa **Crear estudio para selección**.
 **Retrato** y **Neón** añaden un fondo curvo, tres luces y una cámara activa
 en una colección editable de la escena actual. Puedes deshacer la operación.
 
+En **0.45.0**, usa **Datos BIM → Interacción en Modelos BIM** en una malla
+o un objeto vacío con hijos. Elige la hoja de la puerta cerrada sin el marco
+y configura la bisagra o el sentido de deslizamiento. Para el ascensor,
+selecciona la cabina con su piso, sin el hueco ni la estructura fija. Indica
+las alturas en metros respecto al piso inicial de la cabina, por ejemplo
+`-3,0,3.5,7`. Deja libre el hueco en cada losa. Las escaleras requieren
+peldaños modelados. Exporta todo junto con el personaje en el mismo GLB.
+En el recorrido pulsa **E** junto a una puerta o para llamar al ascensor.
+Desde la cabina elige el destino. La escena puede seguir reproduciéndose.
+
 Desde **0.44.0**, Lumora identifica también las articulaciones de los brazos
 y las piernas al exportar un personaje generado con esqueleto, incluso sin
 animaciones. Incluye el edificio y el personaje en el mismo GLB para recorrer
 sus espacios. En **Modelos BIM**, selecciona una pieza del personaje y pulsa
 **Controlar**. Usa WASD, Mayús para correr y arrastra el ratón para girar.
-Esc termina el recorrido. Los pasos se calculan en el visor y el archivo
+Esc termina el recorrido manual. Los pasos se calculan en el visor y el archivo
 conserva la animación original.
 
 Desde **0.43.0**, el GLB de un personaje animado creado con Lumora incluye

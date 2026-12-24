@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 44, 0),
+    "version": (0, 45, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -383,6 +383,7 @@ classes = (
     LUMORA_PT_panel,
     bim.LUMORA_OT_classify,
     bim.LUMORA_OT_property,
+    bim.LUMORA_OT_interaction,
     bim.LUMORA_PT_bim,
 )
 

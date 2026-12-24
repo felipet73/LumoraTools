@@ -267,6 +267,17 @@ for obj in list(bpy.context.selected_objects):
 glb = scene._glb_bytes(True)
 info = json.loads(glb[20:20 + int.from_bytes(glb[12:16], "little")])
 assert info["skins"] and info["images"] and info["animations"]
+def check_segments(doc):
+    sections = next(a["extras"]["lumoraMotions"] for a in doc["animations"]
+                    if "lumoraMotions" in a.get("extras", {}) and a["name"].startswith("Lumora · En reposo"))
+    assert [s["id"] for s in sections] == ["idle", "greet", "nod", "present", "walk", "advance"]
+    assert abs(sections[1]["end"] - sections[1]["start"] - 2) < .0001
+    assert all(a["end"] < b["start"] for a, b in zip(sections, sections[1:]))
+    assert "_lumora_motion_frames" not in json.dumps(doc)
+
+check_segments(info)
+full = scene._glb_bytes()
+check_segments(json.loads(full[20:20 + int.from_bytes(full[12:16], "little")]))
 assert any(len(m["primitives"][0].get("targets", [])) == 6 for m in info["meshes"])
 assert len(bpy.context.selected_objects) == 1
 print("PASS Material, portrait, expression animation and GLB from rig root")

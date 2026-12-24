@@ -194,11 +194,17 @@ def _bim_extras(obj, tool):
     return extras
 
 
-def _with_bim_metadata(raw):
+def _with_bim_metadata(raw, *, selected=False):
     # Enrich only the JSON chunk. No temporary ID properties on linked objects,
     # no changes to the binary geometry, embedded textures, or animation tracks.
     size = int.from_bytes(raw[12:16], "little")
     doc = json.loads(raw[20:20 + size])
+    if doc.get("animations"):
+        from .character import export_motion_ranges
+        export_motion_ranges(doc, bpy.context.scene)
+    if selected:
+        # Family exports omit private BIM and arbitrary object properties.
+        return _json_chunk(raw, size, doc) if doc.get("animations") else raw
     for scene in doc.get("scenes", []):
         scene.get("extras", {}).pop("_lumora_scene_revision", None)
     tool, _ = _bonsai_file()
@@ -213,6 +219,10 @@ def _with_bim_metadata(raw):
         for key in bim.edits(obj).get("props", {}):
             extras.pop(key, None)
         extras.update(_bim_extras(obj, tool))
+    return _json_chunk(raw, size, doc)
+
+
+def _json_chunk(raw, size, doc):
     chunk = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     chunk += b" " * (-len(chunk) % 4)
     total = len(raw) - size + len(chunk)
@@ -253,7 +263,7 @@ def _glb_bytes(selected: bool = False) -> bytes:
                 bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True, export_extras=True)
         with open(path, "rb") as fh:
             raw = fh.read()
-            return raw if selected else _with_bim_metadata(raw)
+            return _with_bim_metadata(raw, selected=selected)
 
 
 def export(message: Dict[str, Any]) -> Dict[str, str]:

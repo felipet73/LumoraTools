@@ -1,4 +1,5 @@
 """Character geometry and FK rig. All coordinates are local to the generated model."""
+import json
 from math import ceil, cos, exp, pi, radians, sin
 
 import bpy
@@ -93,6 +94,36 @@ MOTIONS = {
 }
 
 
+_RANGES = "_lumora_motion_frames"
+
+
+def _ranges(action):
+    try:
+        rows = json.loads(action.get(_RANGES, "[]"))
+    except (ValueError, TypeError, RecursionError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, list) and len(row) == 3
+            and isinstance(row[0], str) and row[0] in MOTIONS
+            and type(row[1]) is int and type(row[2]) is int
+            and -1048574 <= row[1] < row[2] <= 1048574]
+
+
+def export_motion_ranges(doc, scene):
+    """Store sections of each body action in source seconds. Leave the keys intact."""
+    fps = scene.render.fps / scene.render.fps_base
+    for clip in doc.get("animations", []):
+        clip.get("extras", {}).pop(_RANGES, None)
+        action = bpy.data.actions.get(clip.get("name", ""))
+        if action is None or _RANGES not in action:
+            continue
+        segments = [{"id": kind, "start": start / fps, "end": end / fps}
+                    for kind, start, end in _ranges(action)]
+        if segments:
+            clip.setdefault("extras", {})["lumoraMotions"] = segments
+
+
 def _walk(rig, rotate, frame, seconds, advance):
     """Alternating stance/swing phases, in the generated character's local -Y direction."""
     cycles = max(1, round(seconds / 1.15))
@@ -183,6 +214,11 @@ def animate(context, rig, parts, motion, seconds=4.0, start_frame=None):
     label = "Lumora · " + ("En reposo" if motion == "idle" else MOTIONS[motion])
     if new_action:
         rig.animation_data.action.name = label
+    # The whole sequence stays editable as one action. Record frame ranges
+    # on that action so duplication, undo and FPS changes remain independent.
+    action = rig.animation_data.action
+    sections = [row for row in _ranges(action) if row[2] < first]
+    action[_RANGES] = json.dumps([*sections, [motion, first, frame(4)]])
     for role, obj in parts:
         keys = getattr(obj.data, "shape_keys", None)
         if role != "head" or not keys:

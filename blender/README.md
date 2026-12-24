@@ -666,6 +666,13 @@ Se requieren huesos en cuaterniones y acciones locales independientes sin pistas
 NLA ni controladores. Abre el GLB en LumoraScene y pulsa **Movimientos** en la
 línea de tiempo para ajustar el inicio y la velocidad de la toma completa.
 
+Desde **0.42.0**, los movimientos que añadas con Lumora conservan sus intervalos
+en el GLB al exportar el modelo, una familia o una escena. En **Modelos BIM**
+puedes reproducir la secuencia completa o elegir un gesto en **Movimiento**.
+El selector también reconoce las tomas de otros GLB. Una animación antigua sin
+marcas se reproduce como una toma completa. Las marcas identifican los fotogramas
+generados y no se desplazan si reorganizas manualmente las claves en Blender.
+
 Selecciona la armadura o una pieza y pulsa **Crear estudio para selección**.
 **Retrato** y **Neón** añaden un fondo curvo, tres luces y una cámara activa
 en una colección editable de la escena actual. Puedes deshacer la operación.

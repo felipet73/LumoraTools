@@ -152,7 +152,9 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros resistentes quedan fuera del cálculo. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
-### Blender 0.63 · Armado, capacidad y expediente municipal
+### Blender 0.64 · Flexocompresión, P-Delta y redimensionamiento
+
+Con el pórtico calculado, **Acero → Redimensionar** propone cambios de sección y armado para los controles fuera de límite. Revisa cada cambio y pulsa **Aplicar y recalcular** o **Descartar**. La verificación incluye P–Mx–My por extremo, diagramas de interacción y estabilidad por piso. El cálculo de segundo orden es aproximado. Consulta las [hipótesis y límites](docs/expediente-estructural.md#flexocompresión-biaxial-y-estabilidad).
 
 [Guía de acero, láminas y memorias](docs/expediente-estructural.md). Desde Estructuras se modelan armaduras por anfitrión y se generan expedientes preliminares en PDF o PDF con IFC4. Los perfiles JSON comparten requisitos con LumoraNet.
 

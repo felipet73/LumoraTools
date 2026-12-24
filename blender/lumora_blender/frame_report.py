@@ -2,12 +2,14 @@
 
 import json
 
+from .frame_stability import stories
+
 
 def render(model):
     # The data island must remain inert for arbitrary object names and imported labels.
-    payload = json.dumps(model, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace(
-        "<", "\\u003c"
-    )
+    payload = json.dumps(
+        dict(model, stability=stories(model)), ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).replace("<", "\\u003c")
     return PAGE.replace("FRAME_PAYLOAD", payload)
 
 
@@ -54,7 +56,10 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <section><nav><h2>Resultados por caso</h2><select id="case" aria-label="Caso"></select></nav>
 <p id="ends"></p><div id="actions" class="scroll"></div>
 <h3>Reacciones en apoyos</h3><div id="reactions" class="scroll"></div></section>
-<section id="levels"><h2>Pisos y respuesta estática</h2><p id="site"></p><div id="stories" class="scroll"></div></section>
+<section id="levels"><h2>Pisos y respuesta estática</h2><p id="site"></p><div id="stories" class="scroll"></div>
+<h3>P-Delta · estabilidad por piso</h3>
+<p>Deriva media amplificada para sismo. El diseño usa el mayor factor por acción lateral. Los esfuerzos para comparar con otros programas son de primer orden.</p>
+<div id="stability" class="scroll"></div></section>
 <section><h2>Barras y tributación</h2><div id="bars" class="scroll"></div>
 <details><summary>Coordenadas de los nudos</summary><div id="joints" class="scroll"></div></details>
 <details><summary>Acciones de losa</summary><div id="slabs" class="scroll"></div></details>
@@ -113,6 +118,8 @@ table('joints',['Nudo','X m','Y m','Z m','Apoyo','Piezas'],nodes.map((n,i)=>['N'
 table('slabs',['Losa','m²','D kPa','L kPa','Lr kPa','S kPa','R kPa'],Object.entries(m.slabs).map(([k,s])=>[k,fmt(s.area),...s.loads.map(v=>fmt(v))]));
 $('site').textContent=r.seismic?'Cortante basal · X '+fmt(r.seismic.directions.x.base)+' kN · Y '+fmt(r.seismic.directions.y.base)+' kN':'Sin sismo · revisar cargas aplicadas';
 table('stories',['Cota m','W kN','Fx kN','Fy kN','δx mm','δy mm','Deriva X %','Deriva Y %'],r.floors.map((f,i)=>[fmt(f.z),fmt(f.dead+f.storageWeight),...['x','y'].map(k=>fmt(r.seismic?.directions[k].rows[i].force)),...['x','y'].map(k=>f[k]?fmt(f[k].displacement*1000):'—'),...['x','y'].map(k=>f[k]?fmt(f[k].drift*100,3):'—')]));
+table('stability',['Piso','Acción','h m','P kN','Pu kN','Caso Pu','V kN','Δ mm','Qi NEC','Q ACI','Factor','Deriva %'],m.stability.map(s=>[s.level,s.action,fmt(s.height),fmt(s.P),fmt(s.Pu),s.case,fmt(s.V),fmt(s.delta*1000,3),fmt(s.Qi,5),fmt(s.Qaci,5),s.factor?fmt(s.factor,4):'Fuera del método',s.drift==null?'—':fmt(s.drift*100,4)]));
+if(m.stability.some(s=>s.factor==null))el('aside',$('warnings'),'Verificación de capacidad suspendida. Revisar estabilidad y cortantes de piso.');
 $('method').textContent='Inercias relativas · vigas '+fmt(r.beamFactor)+' · columnas '+fmt(r.columnFactor)+' · '+(r.rigid?'Diafragma rígido por cota':'Sin diafragma rígido')+' · giro '+fmt(Math.atan2(m.basis[1],m.basis[0])*180/Math.PI)+'°';
 m.warnings.forEach(w=>el('aside',$('warnings'),w));
 table('factors',['Caso',...r.basis],Object.entries(r.cases).map(([k,v])=>[k,...v]));

@@ -1,4 +1,4 @@
-"""Uniaxial capacity checks for regular special RC frames (NEC-SE-HM / ACI 318S-14).
+"""Capacity checks for regular special RC frames (NEC-SE-HM / ACI 318S-14).
 
 Local section dimensions in mm, forces in kN, moments in kN m. Only the applied
 longitudinal layout participates. Cut lengths and lap duplicates never add As.
@@ -10,6 +10,7 @@ from math import pi, sqrt
 
 import numpy as np
 
+from . import steel_biaxial
 from .structural_concrete import ES, FY, beta1
 
 BEAM = "NEC 5.2.1 · ACI 18.6"
@@ -247,7 +248,7 @@ def check_beams(model, parts, cages, cols, combos, reports):
     return strengths, faces
 
 
-def column_sections(model, parts, cages, beams, combos, reports):
+def column_sections(model, parts, cages, beams, combos, reports, sections):
     axes = {}
     # Axial force, moment and shear at both clear column ends in the SAME combination.
     for b in model["bars"]:
@@ -265,6 +266,7 @@ def column_sections(model, parts, cages, beams, combos, reports):
         for end, x in (("i", 0.0), ("j", length)):
             f = section(b, x)
             loads = {label: float(-f[0] @ v) for label, v in combos.items()}
+            sections[b[end], end] = dict(length=length, f=f, loads=loads, minimum=[0.0, 0.0])
             for k in (0, 1):
                 table = column_strengths(c, k, b["fc"], loads)
                 if not table:
@@ -425,7 +427,7 @@ def check_joints(parts, beams, cols, strengths, faces, axes, combos, reports):
     return results, factors
 
 
-def check_columns(model, cages, axes, factors, combos, site, reports):
+def check_columns(model, cages, axes, factors, combos, site, reports, sections):
     nodes = model["nodes"]
     base = min(n["xyz"][2] for n in nodes)
     height = max(n["xyz"][2] for n in nodes) - base
@@ -463,6 +465,7 @@ def check_columns(model, cages, axes, factors, combos, site, reports):
                 if nodes[n]["support"]:
                     ampl = 1.0
                 scp = ampl * fo * abs(s["f"][m, 5 + k])
+                sections[n, end]["minimum"][k] = float(scp)
                 ratio, case, design = max(
                     (
                         max(abs(s["f"][m] @ case), scp if case[5 + k] else 0) / s["table"][key][2],
@@ -497,6 +500,58 @@ def check_columns(model, cages, axes, factors, combos, site, reports):
             )
 
 
+def biaxial_checks(model, cages, sections, combos, reports):
+    results = []
+    for b in model["bars"]:
+        if b["axis"] != 2 or b["name"] not in cages:
+            continue
+        host = b["name"]
+        for end in ("i", "j"):
+            n = b[end]
+            s = sections.get((n, end))
+            if not s:
+                continue
+            loads = {}
+            for key, case in combos.items():
+                # Local y = grid Y, local z = -X. Sway in X sets the
+                # minimum My. Preserve the other demand and the concurrent Pu.
+                mx, my = float(-s["f"][5] @ case), float(s["f"][4] @ case)
+                if case[5]:
+                    my = max(abs(my), s["minimum"][0]) * (-1 if my < 0 else 1)
+                if case[6]:
+                    mx = max(abs(mx), s["minimum"][1]) * (-1 if mx < 0 else 1)
+                loads[key] = (s["loads"][key], mx, my)
+            critical, failed = steel_biaxial.evaluate(cages[host], b["fc"], s["length"], loads)
+            title = f"N{n + 1} · biaxial {end}"
+            record = dict(
+                host=host,
+                node=n + 1,
+                end=end,
+                span=[b["i"] + 1, b["j"] + 1],
+                length=s["length"],
+                cases=len(loads),
+            )
+            if failed:
+                pu, x, y = loads[failed]
+                record.update(case=failed, Pu=pu, Mx=x, My=y, ratio=None)
+                reports[host].check(
+                    title,
+                    steel_biaxial.REF,
+                    False,
+                    f"{failed}. Fuera del dominio de interacción o estabilidad local. Pu {pu:.1f} kN. Revisar sección.",
+                )
+            else:
+                record.update(critical)
+                reports[host].check(
+                    title,
+                    steel_biaxial.REF,
+                    critical["ratio"] <= 1,
+                    f"{critical['case']} · Pu {critical['Pu']:.1f} kN. Mx {critical['designX']:.2f}, My {critical['designY']:.2f} kN m. Uso {critical['ratio']:.4f} / 1. Factores locales X {critical['deltaX']:.3f}, Y {critical['deltaY']:.3f}.",
+                )
+            results.append(record)
+    return results
+
+
 def check(model, cages, review):
     """Emit findings against physical hosts and numeric records for each joint sense."""
     parts = {p["name"]: p for p in model["parts"]}
@@ -510,8 +565,8 @@ def check(model, cages, review):
             reports[p["name"]].pending(
                 "Diseño por capacidad", MOMENT, "Genera y calcula el pórtico con sismo en ambos ejes."
             )
-    if not model.get("result", {}).get("seismic"):
-        return [row for r in reports.values() for row in r.rows], []
+    if not model.get("result"):
+        return [row for r in reports.values() for row in r.rows], [], []
     combos = {k: np.asarray(v) for k, v in model["result"]["cases"].items() if k[0].isdigit()}
     site = model.get("input", {}).get("site") or {}
     cols = defaultdict(list)
@@ -520,8 +575,12 @@ def check(model, cages, review):
         for end in ("i", "j"):
             (cols if b["axis"] == 2 else beams)[b[end]].append((b, end))
 
-    strengths, faces = check_beams(model, parts, cages, cols, combos, reports)
-    axes = column_sections(model, parts, cages, beams, combos, reports)
-    results, factors = check_joints(parts, beams, cols, strengths, faces, axes, combos, reports)
-    check_columns(model, cages, axes, factors, combos, site, reports)
-    return [row for r in reports.values() for row in r.rows], results
+    sections = {}
+    axes = column_sections(model, parts, cages, beams, combos, reports, sections)
+    results = []
+    if model["result"]["seismic"]:
+        strengths, faces = check_beams(model, parts, cages, cols, combos, reports)
+        results, factors = check_joints(parts, beams, cols, strengths, faces, axes, combos, reports)
+        check_columns(model, cages, axes, factors, combos, site, reports, sections)
+    biaxial = biaxial_checks(model, cages, sections, combos, reports)
+    return [row for r in reports.values() for row in r.rows], results, biaxial

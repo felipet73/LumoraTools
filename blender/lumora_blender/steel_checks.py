@@ -6,7 +6,7 @@ Distances here are mm, stress MPa and steel areas mm² (per m for mats).
 
 from math import dist, pi, sqrt
 
-from . import steel_capacity
+from . import steel_capacity, frame_stability
 from .steel_detail import cross_levels, longitudinal
 from .steel_shapes import hooked_end
 from .structural_concrete import FY, beta1
@@ -16,9 +16,12 @@ LIMITS = [
     "Hormigón normal, acero corrugado sin epoxi, fy = fyt = 420 MPa. Revisar exposición y materiales.",
     "Hipótesis de pórtico especial en vigas y columnas. Verificar sistema sísmico y zonas de rótula.",
     "Solo se miden traslapes físicos. Revisar interferencias, continuidad, tolerancias y longitudes de corte.",
-    "DBF, sección rectangular y flexión por eje. Confirmar efectos biaxiales, torsión, losa participante y segundo orden.",
+    "DBF y sección rectangular simétrica. Verificar torsión, losa participante, rigidez efectiva y efectos no lineales.",
     "Cortante de piezas con Vc = 0, dos ramas y factor 0.75. Confirmar cierre y anclaje del acero transversal.",
     "Nudos con factor 0.85. Cota conservadora Tpr + |Vcol| con Vcol del análisis. Revisar equilibrio plástico y confinamiento.",
+    "NEC-SE-DS 6.3.8–9. Deriva media. Para esfuerzos se usa el mayor factor de cada acción lateral en todos los pisos.",
+    "ACI 6.6.4. K y Cm de curvatura local iguales a 1, EI = 0.2 Ec Ig. Confirmar restricción y longitud libre en cada eje.",
+    "P-Mx-My por combinación y extremo. Verificar torsión accidental, simultaneidad sísmica, derivas de borde y máximos interiores.",
     "Sin certificación. Revisar punzonamiento, suelo y validación profesional de la edición y del proyecto.",
 ]
 
@@ -154,6 +157,19 @@ def mats(r, c, fc, columns):
         )
 
 
+def required_lap(c, fc):
+    col = c["kind"] == "Columna"
+    ds = [b[1] for b in c["bars"]]
+    lengths = []
+    for group, d, x, y in c["bars"]:
+        half_pitch = min(dist((x, y), other[2:]) / 2 for other in c["bars"] if other[2:] != (x, y))
+        cb = min(x, c["width"] - x, y, c["depth"] - y, half_pitch)
+        if c["splices"]:
+            cb = min(cb, (c["clearance"] + min(ds)) / 2)
+        lengths.append(development(d, fc, cb, not col and y - d / 2 > 300))
+    return max(300, 1.3 * max(lengths))
+
+
 def lap_checks(r, c, fc, clear_spans, depth, pitch_limit):
     o = c["options"]
     lap = o["lap"]
@@ -191,14 +207,7 @@ def lap_checks(r, c, fc, clear_spans, depth, pitch_limit):
         )
     else:
         r.pending("Alternancia", ref, "Verificar el segundo grupo o la continuidad del acero restante.")
-    lengths = []
-    for group, d, x, y in c["bars"]:
-        half_pitch = min(dist((x, y), other[2:]) / 2 for other in c["bars"] if other[2:] != (x, y))
-        cb = min(x, c["width"] - x, y, c["depth"] - y, half_pitch)
-        if c["splices"]:
-            cb = min(cb, (c["clearance"] + min(ds)) / 2)
-        lengths.append(development(d, fc, cb, not col and y - d / 2 > 300))
-    r.bound("Traslape B a tracción", "ACI 25.5.2", lap, max(300, 1.3 * max(lengths)), minimum=True)
+    r.bound("Traslape B a tracción", "ACI 25.5.2", lap, required_lap(c, fc), minimum=True)
     for i, pos in enumerate(positions, 1):
         inside = False
         for a, b in clear_spans:
@@ -484,7 +493,7 @@ def member(r, p, c, adjacent, cages, fc):
         r.pending(
             "Nudos y arranques",
             "ACI 18.7 y 18.8",
-            "Revisar axial biaxial, enganche, cruces y continuidad de arranques.",
+            "Revisar enganche, cruces y continuidad de arranques.",
         )
     else:
         by_face = {}
@@ -572,7 +581,38 @@ def audit(model, cages):
                 if c["kind"] == "Columna":
                     foundation(r, p, c, model["parts"], cages)
         rows.extend(r.rows)
-    capacity, joints = steel_capacity.check(model, cages, Review)
+    stability = frame_stability.stories(model)
+    design = frame_stability.design_model(model, stability)
+    if design is not None:
+        capacity, joints, biaxial = steel_capacity.check(design, cages, Review)
+    else:
+        capacity, joints, biaxial = [], [], []
+    for level in stability:
+        z = level["z"]
+        col = next((b for b in model["bars"] if b["axis"] == 2 and b["start"][2] < z <= b["end"][2]), None)
+        r = Review(col["name"] if col else model["bars"][0]["name"])
+        title = f"Piso {level['level']} {level['action']}"
+        factor = level["factor"]
+        ref = "NEC-DS 6.3.8 · ACI 6.6.4"
+        if factor is None:
+            r.check(
+                title + " · P-Delta",
+                ref,
+                False,
+                "Inestabilidad potencial o corte nulo. Revisar rigidez antes del cálculo simplificado.",
+            )
+        else:
+            r.check(
+                title + " · P-Delta",
+                ref,
+                True,
+                f"Q NEC {level['Qi']:.4f}, Q ACI {level['Qaci']:.4f}, factor {factor:.4f}"
+                if level["Qi"] is not None
+                else f"Q ACI {level['Qaci']:.4f}, factor {factor:.4f}",
+            )
+            if level["drift"] is not None:
+                r.bound(title + " · deriva", "NEC-DS 6.3.9", level["drift"] * 100, 2, "%")
+        capacity.extend(r.rows)
     for row in capacity:
         row["category"] = "capacity"
     rows.extend(capacity)
@@ -582,6 +622,12 @@ def audit(model, cages):
             len(c["bars"]) for c in cages.values() if c["kind"] == "Columna" and c["options"]["starters"]
         ),
         crossTies=sum(len(c.get("crosses", [])) * len(c["stations"]) for c in cages.values()),
+        biaxialEnds=len(biaxial),
+        biaxialOutside=sum(1 for b in biaxial if b["ratio"] is None or b["ratio"] > 1),
+        maxBiaxial=max((b["ratio"] for b in biaxial if b["ratio"] is not None), default=None),
+        maxQi=max((f["Qi"] for f in stability if f["Qi"] is not None), default=None),
+        maxFactor=max((f["factor"] for f in stability), default=None) if design is not None else None,
+        unstable=design is None,
         joints=len({j["node"] for j in joints}),
         jointCases=len(joints),
         capacityOutside=sum(i["state"] == "FUERA" for i in capacity),
@@ -593,5 +639,12 @@ def audit(model, cages):
         total=len(rows),
     )
     return dict(
-        schema="lumora-acero/1", basis=BASIS, limits=LIMITS, summary=summary, rows=rows, joints=joints
+        schema="lumora-acero/1",
+        basis=BASIS,
+        limits=LIMITS,
+        summary=summary,
+        rows=rows,
+        joints=joints,
+        biaxial=biaxial,
+        stability=stability,
     )

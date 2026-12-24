@@ -148,7 +148,7 @@ def memory(m, cages, meta):
         ),
         (
             "Límites",
-            "No se analizan muros, efectos P-Delta ni servicio del armado. Verificar combinaciones y criterios de sitio.",
+            "Primer orden. Ver P-Delta y flexocompresión en verificacion-acero.pdf. Revisar muros y servicio.",
         ),
         (
             "Armado",
@@ -289,6 +289,75 @@ def memory(m, cages, meta):
     return pdf(pages)
 
 
+def interaction_sheets(pages, meta, keys, records):
+    """Draw the actual reduced resistance contour at each host's critical axial force."""
+    worst = {}
+    for r in records:
+        if r["host"] not in worst or (
+            r["ratio"] is None
+            or (worst[r["host"]]["ratio"] is not None and r["ratio"] > worst[r["host"]]["ratio"])
+        ):
+            worst[r["host"]] = r
+    hosts = sorted(worst, key=keys.get)
+    for base in range(0, len(hosts), 6):
+        page = Page(297, 210)
+        pages.append(page)
+        sheets.heading(page, meta, "Columnas    /    Interacción a Pu crítico", f"A-{len(pages):03}")
+        page.text(
+            11,
+            33,
+            "Contorno de resistencia reducida a Pu constante. El punto corresponde a la demanda amplificada en el extremo crítico de cada pieza. Momentos absolutos en kN m.",
+            9,
+            MUTED,
+        )
+        for i, name in enumerate(hosts[base : base + 6]):
+            r = worst[name]
+            x, y = 10 + 94 * (i % 3), 39 + 75 * (i // 3)
+            page.box(x, y, 89, 71)
+            page.box(x, y, 89, 11, SOFT, SOFT)
+            page.text(
+                x + 4,
+                y + 7,
+                f"{keys[name]}    /    N{r['node']} {r['end']}    /    {r['case']}",
+                10,
+                INK,
+                True,
+                56,
+            )
+            page.text(x + 4, y + 18, f"Pu {r['Pu']:.1f} kN     ·     Luz {r['length']:.2f} m", 9, MUTED)
+            ratio = r["ratio"]
+            if ratio is None:
+                page.text(x + 4, y + 32, "Fuera del dominio de cálculo", 10, ORANGE, True)
+                page.text(x + 4, y + 40, "Revisar carga axial y esbeltez.", 9, MUTED)
+                continue
+            ink = ORANGE if ratio > 1 else TEAL
+            page.text(x + 64, y + 7, f"{ratio:.1%}", 11, ink, True, 22)
+            mx, my = r["designX"], r["designY"]
+            scale = 33 / max(mx, my, *[max(p) for p in r["contour"]])
+            ox, oy = x + 10, y + 60
+            page.path(
+                [(ox, oy)] + [(ox + u * scale, oy - v * scale) for u, v in r["contour"]],
+                TEAL,
+                0.42,
+                SOFT,
+                True,
+            )
+            page.path([(ox, oy - 36), (ox, oy), (ox + 36, oy)], INK, 0.32)
+            page.text(ox - 8, oy - 34, "My", 8, MUTED)
+            page.text(ox + 32, oy + 5, "Mx", 8, MUTED)
+            page.text(ox - 3, oy + 4, "0", 8, MUTED)
+            px, py = ox + mx * scale, oy - my * scale
+            page.line(ox, oy, px, py, ink, 0.45)
+            page.circle(px, py, 1.15, ink, ink)
+            page.text(x + 51, y + 29, "DEMANDA", 8, MUTED, True)
+            page.text(x + 51, y + 35, f"Mx    {mx:.2f}", 10, ink, True, 35)
+            page.text(x + 51, y + 41, f"My    {my:.2f}", 10, ink, True, 35)
+            page.text(x + 51, y + 51, "LÍMITE EN EL RAYO", 8, MUTED, True)
+            if ratio > 0:
+                page.text(x + 51, y + 57, f"Mx    {mx / ratio:.2f}", 9, INK, False, 35)
+                page.text(x + 51, y + 63, f"My    {my / ratio:.2f}", 9, INK, False, 35)
+
+
 def review_pdf(model, report, meta):
     keys = sheets.marks(model)
     pages = []
@@ -306,7 +375,7 @@ def review_pdf(model, report, meta):
         ),
         (
             "Alcance",
-            "Detalle y capacidad uniaxial de pórticos. Revisar el sistema completo y los datos de proyecto con un especialista.",
+            "Detalle y capacidad de pórticos, flexocompresión biaxial y estabilidad simplificada. Requiere revisión profesional.",
         ),
         (
             "Despiece",
@@ -369,6 +438,76 @@ def review_pdf(model, report, meta):
         "Mnc y Mnb sumados en kN m, razón mínima 1.20. Aj en mm². Cortante en kN por equilibrio y cota conservadora frente a resistencia reducida.",
         "A",
     )
+
+    def num(x, n=2):
+        return "—" if x is None else f"{x:.{n}f}"
+
+    table(
+        pages,
+        meta,
+        "Estabilidad    /    P-Delta por piso y acción",
+        [
+            "PISO",
+            "EJE",
+            "h m",
+            "P kN",
+            "Pu kN",
+            "CASO",
+            "V kN",
+            "d mm",
+            "Qi NEC",
+            "Q ACI",
+            "FACTOR",
+            "DERIVA %",
+        ],
+        [16, 15, 17, 26, 26, 29, 25, 23, 24, 24, 24, 28],
+        [
+            [
+                s["level"],
+                s["action"],
+                num(s["height"]),
+                num(s["P"]),
+                num(s["Pu"]),
+                s["case"],
+                num(s["V"]),
+                num(s["delta"] * 1000, 3),
+                num(s["Qi"], 5),
+                num(s["Qaci"], 5),
+                num(s["factor"], 4) if s["factor"] else "FUERA",
+                num(100 * s["drift"], 4) if s["drift"] is not None else "—",
+            ]
+            for s in report["stability"]
+        ],
+        "d elástico en centro de masas. Deriva media amplificada. FUERA suspende capacidad por estabilidad o corte nulo. Revisar en ambos ejes.",
+        "A",
+    )
+    table(
+        pages,
+        meta,
+        "Columnas    /    Flexocompresión biaxial por extremo",
+        ["MARCA", "NUDO", "CASO", "Pu kN", "Mx", "My", "dx", "dy", "Md,x", "Md,y", "USO", "ESTADO"],
+        [21, 19, 27, 25, 23, 23, 20, 20, 24, 24, 23, 24],
+        [
+            [
+                keys[e["host"]],
+                f"N{e['node']} {e['end']}",
+                e["case"],
+                num(e.get("Pu")),
+                num(e.get("Mx")),
+                num(e.get("My")),
+                num(e.get("deltaX"), 3),
+                num(e.get("deltaY"), 3),
+                num(e.get("designX")),
+                num(e.get("designY")),
+                num(e["ratio"], 4),
+                "OK" if e["ratio"] is not None and e["ratio"] <= 1 else "FUERA",
+            ]
+            for e in report["biaxial"]
+        ],
+        "Momentos en kN m con P-Delta y mínimos por capacidad. Md incluye excentricidad y factores locales dx y dy. Uso límite 1. Sin valor si falla el dominio.",
+        "A",
+    )
+    interaction_sheets(pages, meta, keys, report["biaxial"])
     by_host = {}
     for row in report["rows"]:
         group = by_host.setdefault(row["host"], dict(OK=0, FUERA=0, REVISAR=0))

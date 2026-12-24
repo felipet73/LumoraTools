@@ -15,7 +15,7 @@ from bpy.props import (
 )
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import bim, frame_solver
+from . import bim, frame_solver, frame_stability
 from . import frame_geometry as geo
 
 KEY = "_lumora_frame"
@@ -259,7 +259,9 @@ class LUMORA_OT_frame_generate(bpy.types.Operator):
             ctx.scene.lumora_frame.overlay = True
             self.report(
                 {"INFO"},
-                "Revisa resultados preliminares" if self.solve else "Revisa apoyos y áreas antes de calcular",
+                "Revisa resultados preliminares"
+                if self.solve
+                else "Revisa apoyos y áreas antes de calcular",
             )
             return {"FINISHED"}
         except (ValueError, np.linalg.LinAlgError) as exc:
@@ -445,7 +447,9 @@ def draw(ui, ctx):
     )
     ui.prop(opts, "overlay")
     if opts.overlay:
-        _line(ui, "Turquesa · ejes. Amarillo · nudos. Naranja · apoyos. Azul y violeta · áreas tributarias.")
+        _line(
+            ui, "Turquesa · ejes. Amarillo · nudos. Naranja · apoyos. Azul y violeta · áreas tributarias."
+        )
     for w in m["warnings"][:8]:
         _line(ui, w, "ERROR")
     if len(m["warnings"]) > 8:
@@ -454,10 +458,23 @@ def draw(ui, ctx):
     res = m.get("result")
     if res:
         ui.label(text=f"D {res['totals'][0]:.1f} kN · L {res['totals'][1]:.1f} kN")
+        if "stability" not in CACHE:
+            CACHE["stability"] = frame_stability.stories(m)
+        stability = CACHE["stability"]
+        if any(f["factor"] is None for f in stability):
+            ui.label(text="P-Delta fuera del método", icon="ERROR")
         if res["seismic"]:
             for key, d in res["seismic"]["directions"].items():
-                drift = max(f[key]["drift"] for f in res["floors"])
-                ui.label(text=f"{key.upper()} · V {d['base']:.1f} kN · deriva media máx. {drift * 100:.3f} %")
+                levels = [f for f in stability if f["action"] == "E" + key.upper()]
+                ui.label(
+                    text=f"{key.upper()} · V {d['base']:.1f} kN · Qi máx. {max((f['Qi'] or 0 for f in levels), default=0):.4f}"
+                )
+                if levels and all(f["factor"] for f in levels):
+                    drift = max(f["drift"] for f in levels)
+                    ui.label(
+                        text=f"Deriva media con P-Delta {drift:.3%}",
+                        icon="ERROR" if drift > 0.02 else "INFO",
+                    )
         if opts.overlay:
             ui.prop(opts, "view")
             if opts.view != "NONE":
@@ -503,7 +520,13 @@ def draw(ui, ctx):
                 _line(ui, line)
 
 
-CLASSES = (FrameOptions, FramePart, LUMORA_OT_frame_generate, LUMORA_OT_frame_export, LUMORA_OT_frame_compare)
+CLASSES = (
+    FrameOptions,
+    FramePart,
+    LUMORA_OT_frame_generate,
+    LUMORA_OT_frame_export,
+    LUMORA_OT_frame_compare,
+)
 
 
 def install(enabled):

@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
 
-from . import bim, frame_panel, steel_checks
+from . import bim, frame_panel, steel_checks, resize_panel
 from . import reinforcement as steel
 from .steel_detail import count
 
@@ -74,6 +74,14 @@ class SteelOptions(bpy.types.PropertyGroup):
             name=label, default=bool(steel.DEFAULTS[key]) or key == "hooked"
         )
     del key, label, low, high
+    expand_resize: bpy.props.BoolProperty()
+    increment: IntProperty(name="Incremento", min=10, max=100, default=50)
+    growth: IntProperty(name="Aumento máximo", min=0, max=500, default=150)
+    selected_only: bpy.props.BoolProperty(
+        name="Solo fallos de la selección",
+        description="También ajusta caras de vigas contiguas al ensanchar columnas",
+    )
+    change_index: IntProperty(name="Pieza", min=1, default=1)
 
 
 def proposal(opts):
@@ -169,13 +177,13 @@ def children(obj):
     return [o for o in obj.children if o.get(TAG)]
 
 
-def collect(scene, model):
+def collect(scene, model, skip=()):
     """Block stale, edited or partial bundles instead of printing obsolete steel."""
     cages = {}
     scale = scene.unit_settings.scale_length
     groups = {}
     for item in scene.objects:
-        if item.get(TAG):
+        if item.get(TAG) and item not in skip:
             if not item.parent or KEY not in item.parent:
                 raise ValueError("Acero sin anfitrión · " + item.name)
             groups.setdefault(item.parent.name, []).append(item)
@@ -389,6 +397,12 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
         ui.label(
             text=f"{summary['splices']} empalmes · {summary['starters']} arranques · {summary['crossTies']} amarres · {summary['joints']} nudos con cálculo"
         )
+        if summary["unstable"]:
+            ui.label(text="Estabilidad fuera del método simplificado · capacidad suspendida", icon="ERROR")
+        else:
+            ui.label(
+                text=f"Biaxial · {summary['biaxialOutside']} de {summary['biaxialEnds']} extremos fuera de límite"
+            )
         name = self.names[min(self.index, len(self.names)) - 1]
         ui.label(text=name, icon="MOD_ARRAY")
         shown = [
@@ -441,6 +455,7 @@ def draw(ui, ctx):
     from .structural_panel import _line
 
     ui.operator("lumora.steel_review", icon="VIEWZOOM")
+    resize_panel.draw(ui, ctx)
     obj = host(ctx.active_object)
     if not obj or bim.current(obj)[0] not in steel.ROLE:
         _line(
@@ -595,10 +610,16 @@ def draw(ui, ctx):
     )
 
 
-CLASSES = (SteelOptions, LUMORA_OT_steel, LUMORA_OT_steel_review)
+CLASSES = (SteelOptions, LUMORA_OT_steel, LUMORA_OT_steel_review, resize_panel.LUMORA_OT_steel_resize)
 
 
 def install(enabled):
+    resize_panel.clear()
+    for handlers in (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre):
+        if enabled:
+            handlers.append(resize_panel.clear)
+        elif resize_panel.clear in handlers:
+            handlers.remove(resize_panel.clear)
     if enabled:
         bpy.types.Scene.lumora_steel = PointerProperty(type=SteelOptions)
     else:

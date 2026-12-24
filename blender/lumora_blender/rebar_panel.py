@@ -9,6 +9,7 @@ from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
 
 from . import bim, frame_panel, steel_checks, resize_panel, wall_panel, fem_panel, metal_panel
+from . import metal_analysis
 from . import reinforcement as steel
 from .steel_detail import count
 
@@ -523,6 +524,7 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
 def draw(ui, ctx):
     from .structural_panel import _line
 
+    metal_analysis.draw(ui, ctx)
     metal_panel.draw(ui, ctx)
     ui.operator("lumora.steel_review", icon="VIEWZOOM")
     wall_panel.draw(ui, ctx)
@@ -700,6 +702,9 @@ CLASSES = (
     fem_panel.LUMORA_OT_wall_fem,
     fem_panel.LUMORA_OT_fem_steel,
     metal_panel.LUMORA_OT_metal,
+    metal_analysis.MetalOptions,
+    metal_analysis.LUMORA_OT_metal_frame,
+    metal_analysis.LUMORA_OT_metal_pdf,
 )
 
 
@@ -711,6 +716,7 @@ def install(enabled):
         elif resize_panel.clear in handlers:
             handlers.remove(resize_panel.clear)
     if enabled:
+        bpy.types.Scene.lumora_metal = PointerProperty(type=metal_analysis.MetalOptions)
         bpy.types.Scene.lumora_steel = PointerProperty(type=SteelOptions)
     else:
-        del bpy.types.Scene.lumora_steel
+        del bpy.types.Scene.lumora_steel, bpy.types.Scene.lumora_metal

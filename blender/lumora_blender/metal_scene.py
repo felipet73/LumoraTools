@@ -1,4 +1,4 @@
-"""Editable conceptual steel assemblies. Coordinates in metres. No connection design."""
+"""Editable profiles, hardware and conceptual bridge. Coordinates in metres."""
 
 from math import atan2, cos, sin, pi, tan
 from random import Random
@@ -51,8 +51,8 @@ class Kit:
         self.group = self.root
         self.animate = animate
         self.phase = 0
-        self.dark = material("Perfil grafito", (0.046, 0.062, 0.086), 0.68, 0.31)
-        self.satin = material("Inox satinado", (0.52, 0.57, 0.62), 0.94, 0.23)
+        self.dark = material("Perfil grafito", (0.052, 0.085, 0.118), 0.69, 0.32, 0.00016, 760)
+        self.satin = material("Inox satinado", (0.52, 0.57, 0.62), 0.94, 0.235, 0.000045, 1200)
         self.polish = material("Inox pulido", (0.70, 0.76, 0.82), 0.98, 0.15)
         self.paint = material("Pintura marfil", (0.86, 0.825, 0.72), 0.26, 0.29)
         self.seal = material("Neopreno", (0.012, 0.018, 0.026), 0.12, 0.52)
@@ -161,29 +161,42 @@ class Kit:
         return obj
 
     def bolt(self, center, direction, d, grip):
-        p, v = Vector(center), Vector(direction)
+        from .metal_finish import fastener
 
-        def disc(name, a, b, r, n=32, mat=None):
-            return self.rod(name, p + v * a, p + v * b, r, mat or self.satin, n, bevel=0.00055)
-
-        for sign in (-1, 1):
-            x = sign * grip / 2
-            disc("Arandela", x, x + sign * 0.16 * d, d, 32, self.polish)
-            disc("Tuerca" if sign > 0 else "Cabeza", x + sign * 0.16 * d, x + sign * 0.89 * d, 0.85 * d, 6)
-        obj = disc("Perno", -0.5 * grip, 0.5 * grip + 1.25 * d, 0.5 * d)
-        obj["Diametro_mm"] = round(1000 * d)
-        for i in range(3):
-            x = grip / 2 + (0.93 + i * 0.103) * d
-            disc("Rosca", x, x + 0.052 * d, 0.522 * d, 24, self.dark)
+        fastener(self, center, direction, d, grip)
 
     def splice(self, p, rotation, d):
+        from .metal_finish import bead, perforated
+
         p = Vector(p)
         v = rotation @ X
+        ys = (-0.094, 0.094)
+        zs = (-0.278, -0.112, 0.112, 0.278)
+        hole = d + (0.003 if d >= 0.024 else 0.002)
         for sign in (-1, 1):
-            self.box(
-                "Placa de extremo", p + sign * 0.014 * v, (0.027, 0.32, 0.60), self.paint, rot=rotation
+            perforated(
+                self,
+                "Placa de extremo",
+                p + sign * 0.014 * v,
+                rotation,
+                0.32,
+                0.65,
+                0.027,
+                ys,
+                zs,
+                hole,
+                self.paint,
             )
             for side in (-1, 1):
+                bead(
+                    self,
+                    p + rotation @ Vector((sign * 0.0275, -0.12, side * 0.23)),
+                    rotation @ Y,
+                    sign * v,
+                    rotation @ (side * Z),
+                    0.24,
+                    0.007,
+                )
                 r = Matrix((Y, X, -Z)).transposed()
                 self.extrude(
                     "Cartela",
@@ -198,9 +211,9 @@ class Kit:
                     "IfcPlate",
                     rotation @ r,
                 )
-        self.box("Junta", p, (0.001, 0.316, 0.596), self.dark, rot=rotation, bevel=0)
-        for y in (-0.094, 0.094):
-            for z in (-0.26, -0.112, 0.112, 0.26):
+        perforated(self, "Junta", p, rotation, 0.316, 0.646, 0.001, ys, zs, hole, self.dark)
+        for y in ys:
+            for z in zs:
                 self.bolt(p + rotation @ Vector((0, y, z)), v, d, 0.055)
 
     def eye(self, name, center, thickness, outline, rot, pin, z):
@@ -222,9 +235,24 @@ class Kit:
 
     def hanger(self, base, height, pin, bolt):
         p = Vector(base)
-        self.box("Placa base", p + Z * 0.012, (0.34, 0.36, 0.024), self.satin)
+        from .metal_finish import bead, perforated
+
+        perforated(
+            self,
+            "Placa base",
+            p + Z * 0.012,
+            axes(Z),
+            0.36,
+            0.34,
+            0.024,
+            (-0.133, 0.133),
+            (-0.128, 0.128),
+            bolt + (0.003 if bolt >= 0.024 else 0.002),
+            self.satin,
+        )
         for i in (-1, 1):
             for j in (-1, 1):
+                bead(self, p + 0.01 * i * X + 0.021 * j * Y + 0.024 * Z, i * X, j * Y, Z, 0.104, 0.007)
                 self.bolt(p + Vector((i * 0.128, j * 0.133, 0.002)), Z, bolt, 0.044)
         # Tapered lug and two outer fork plates, with a machined pin.
         r = Matrix((Y, -X, Z)).transposed()

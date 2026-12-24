@@ -422,7 +422,9 @@ class LUMORA_OT_member_calc(bpy.types.Operator):
                     name, minimum, point = nec.USES[data["usage"]]
                     result["usage"] = dict(name=name, minimum=minimum, concentrated=point)
                     if point:
-                        result["warnings"].append(f"Verificar carga concentrada de {point:g} kN por separado")
+                        result["warnings"].append(
+                            f"Verificar carga concentrada de {point:g} kN por separado"
+                        )
                     if data["usage"] in ("LIGHT", "HEAVY"):
                         result["warnings"].append("Bodega · comprobar la mayor carga prevista")
                 if "link" in data:
@@ -717,7 +719,7 @@ def _member(ui, ctx):
 
 
 class LUMORA_PT_structures(bpy.types.Panel):
-    bl_label = "Estructuras · NEC y ACI"
+    bl_label = "Estructuras · NEC, ACI y AISC"
     bl_idname = "LUMORA_PT_structures"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -727,7 +729,7 @@ class LUMORA_PT_structures(bpy.types.Panel):
 
     def draw(self, ctx):
         layout = self.layout
-        layout.label(text="NEC 2015 · ACI 318S-14")
+        layout.label(text="NEC 2015 · ACI 318S-14 · AISC 360-10/16")
         _line(layout, "Estudio preliminar. Requiere revisión profesional.", "INFO")
         layout.prop(ctx.scene, "lumora_struct_view", expand=True)
         if ctx.scene.lumora_struct_view == "STEEL":

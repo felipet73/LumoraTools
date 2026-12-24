@@ -124,6 +124,16 @@ def draw(ui, ctx):
     )
     if not o.metal_open:
         return
+    if ctx.scene.get("lumora_detail"):
+        box.label(text="Detalle · " + ctx.scene["lumora_detail"])
+        for i, title in enumerate(("Unión completa", "Rosca y filete", "Placas de extremo"), 1):
+            box.operator("lumora.metal", text=title, icon="CAMERA_DATA").view = i
+        _line(
+            box,
+            "Vista independiente del empalme. Usa F12 para renderizar y el selector de escenas para volver al pórtico.",
+            "INFO",
+        )
+        return
     box.prop(o, "metal_type", text="")
     bridge = o.metal_type == "BRIDGE"
     box.prop(o, "metal_span" if bridge else "metal_length")
@@ -158,6 +168,6 @@ def draw(ui, ctx):
         row.operator("screen.frame_jump", text="Final", icon="FF").end = True
     _line(
         box,
-        "Estudio visual. Perfiles y herrajes excluidos del cálculo del pórtico. Verificar conexiones y fabricación.",
+        "El puente es conceptual. Para analizar perfiles I independientes usa Cálculo de acero.",
         "INFO",
     )

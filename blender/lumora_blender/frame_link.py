@@ -44,6 +44,13 @@ def detail_revision(model, cages):
 def inspect(message):
     choice = product(message)
     info = dict(product=choice, api=installed(choice), frame=None)
+    from . import metal_analysis as steel
+
+    if steel.KEY in bpy.context.scene:
+        try:
+            info["metal"] = steel.report.summary(steel.verified(bpy.context.scene))
+        except steel.ERRORS:
+            info["metalStale"] = True
     try:
         model = frame_panel.solved(bpy.context)
     except ValueError:
@@ -87,6 +94,22 @@ def current(message):
 
 
 def package(message):
+    if message.get("format") == "metal":
+        from . import metal_analysis as steel
+
+        product(message)
+        try:
+            study = steel.verified(bpy.context.scene)
+            revision = steel.report.summary(study)["revision"]
+        except steel.ERRORS as exc:
+            raise LinkError("CSI_STALE") from exc
+        if message.get("revision") != revision:
+            raise LinkError("CSI_STALE")
+        return dict(
+            name=f"Lumora-Acero-{revision[:8]}.pdf",
+            mime="application/pdf",
+            base64=base64.b64encode(steel.report.document(study)).decode("ascii"),
+        )
     model = current(message)
     mode = message.get("format", "zip")
     formats = {"zip": "application/zip", "ifc": "application/x-step", "html": "text/html"}

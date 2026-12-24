@@ -152,6 +152,12 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros rectangulares marcados como resistentes se idealizan con barras equivalentes. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
+### Blender 0.72 · Prediseño de pórticos de acero y conexiones
+
+En **N → Lumora → Estructuras → Acero → Cálculo de acero · NEC / AISC** usa **Insertar pórtico de ejemplo** o selecciona vigas y columnas I rectas de Lumora. Activa el perfil del empalme, revisa cargas y estabilidad y pulsa **Dimensionar**. Compara las secciones, abre **Ver unión en otra escena** y vuelve a la escena original para **Aplicar y recalcular**. Puedes guardar la memoria PDF desde Blender o descargarla mediante el vínculo de Lumora.
+
+Consulta los [controles, hipótesis y límites](docs/acero-estructural.md). Es un prediseño plano y parcial. Requiere revisión del ingeniero estructural antes de preparar planos de taller o de construcción.
+
 ### Blender 0.71 · Puente de acero y armado de muros con esfuerzos MEF
 
 En **N → Lumora → Estructuras → Acero → Acero estructural · Perfiles y uniones** elige **Puente · Montaje animado** para crear una escena independiente con tres cámaras. También puedes colocar una viga, una columna, una unión con pernos o una péndola en el cursor 3D. Son detalles de presentación.

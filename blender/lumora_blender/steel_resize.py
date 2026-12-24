@@ -18,7 +18,7 @@ def solve(data, version):
     return frame_solver.solve(m, data["site"], data["beam"], data["column"], data["rigid"])
 
 
-def geometry(model, targets, increment, width_only=False):
+def geometry(model, targets, increment, width_only=False, *, dimensions=None):
     """Hold column centre lines and beam tops. Follow previously flush support faces."""
     data = deepcopy(model["input"])
     new = {p["name"]: p for p in data["parts"]}
@@ -27,10 +27,15 @@ def geometry(model, targets, increment, width_only=False):
         p = new[name]
         if p["kind"] not in (geo.COLUMN, geo.BEAM):
             continue
+        width, depth = (
+            dimensions[name]
+            if dimensions is not None
+            else (increment, 0 if width_only and p["kind"] == geo.BEAM else increment)
+        )
         for j in range(3):
-            if j == old[name]["axis"] or (width_only and p["kind"] == geo.BEAM and j == 2):
+            if j == old[name]["axis"]:
                 continue
-            delta = increment / 1000
+            delta = (depth if j == 2 else width) / 1000
             p["lo"][j] = round(p["lo"][j] - delta / (1 if j == 2 else 2), 5)
             if j != 2:
                 p["hi"][j] = round(p["hi"][j] + delta / 2, 5)
@@ -191,6 +196,7 @@ def trial(
     width_only=False,
     *,
     dense_mesh=False,
+    boosts=None,
 ):
     if updated is None:
         updated = (
@@ -205,6 +211,10 @@ def trial(
             if kind != p["kind"] or name not in cages:
                 continue
             c = cages[name]
+            if boosts is not None:
+                beam_extra = boosts.get(name, 0)
+                strengthen = (1, 1.5, 2.8)[beam_extra]
+                dense_mesh = beam_extra == 2
             if kind == geo.COLUMN and name in targets:
                 beams = [q for q in parts if q["kind"] == geo.BEAM and checks.contact(p, q)]
                 new[name] = choose(p, column_options(c, p, strengthen), beams, new)

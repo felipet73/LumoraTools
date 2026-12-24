@@ -366,6 +366,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
                 "COMPUTE",
                 "RECHECK",
                 "ACCEPT",
+                "FINISH",
             )
         ],
         options={"SKIP_SAVE"},
@@ -429,10 +430,12 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
     def execute(self, ctx):
         from .rebar_panel import collect
 
-        if self.action in ("LOCAL", "CLOSE", "COMPUTE", "PICK", "RECHECK", "ACCEPT"):
+        if self.action in ("LOCAL", "CLOSE", "COMPUTE", "PICK", "RECHECK", "ACCEPT", "FINISH"):
             try:
                 if self.action == "LOCAL":
                     compare.start_local(ctx)
+                elif self.action == "FINISH":
+                    compare.finalize(ctx)
                 elif self.action == "CLOSE":
                     compare.clear()
                     BATCHES.clear()

@@ -1,9 +1,18 @@
 """Transient alternatives on top of either a live frame or an unapplied local preview."""
 
+from uuid import uuid4
+
 import bpy
 import numpy as np
 
-from . import frame_exchange, frame_panel, steel_checks, steel_ideas as ideas, steel_resize as resize
+from . import (
+    frame_exchange,
+    frame_panel,
+    steel_checks,
+    steel_ideas as ideas,
+    steel_resize as resize,
+    steel_mix as mix,
+)
 from .frame_geometry import identity
 from .link import LinkError
 
@@ -25,7 +34,20 @@ def selected(ctx):
         return state["results"][state["index"]].get("plan")
 
 
-def snapshot(ctx):
+def selection_names(ctx):
+    from . import rebar_panel
+
+    opts = ctx.scene.lumora_steel
+    return (
+        sorted(
+            {h.name for obj in ctx.view_layer.objects if obj.select_get() and (h := rebar_panel.host(obj))}
+        )
+        if opts.selected_only
+        else None
+    )
+
+
+def snapshot(ctx, optimizing=False):
     from . import resize_panel as ui, rebar_panel
 
     model = frame_panel.solved(ctx)
@@ -35,13 +57,7 @@ def snapshot(ctx):
     if preview and preview["source"] != source:
         raise ValueError("STEEL_STALE")
     opts = ctx.scene.lumora_steel
-    selection = (
-        sorted(
-            {h.name for obj in ctx.view_layer.objects if obj.select_get() and (h := rebar_panel.host(obj))}
-        )
-        if opts.selected_only
-        else None
-    )
+    selection = selection_names(ctx)
     locked, fixed = ui.restrictions(ctx.scene, cages)
     base, steel, report = ideas.rebuild(model, cages, preview)
     if preview and report["summary"] != preview["after"]:
@@ -54,9 +70,12 @@ def snapshot(ctx):
         steel_checks.fingerprint(base, steel),
         frame_exchange.encode([scope["brief"], selection, locked, fixed, opts.neighbours, bool(preview)]),
     )
-    return dict(
+    data = dict(
         ticket=ticket, scene=ctx.scene.as_pointer(), preview=bool(preview), source=source, scope=scope
     )
+    if optimizing:
+        data.update(baseline=(base, steel, report), selection=selection)
+    return data
 
 
 def exchange(message, send=False):
@@ -86,7 +105,171 @@ def exchange(message, send=False):
         ) from exc
 
 
-HANDLERS = {"steelBrief": exchange, "steelIdeas": lambda message: exchange(message, True)}
+def optimization_start(message):
+    """Create a local, ephemeral run. An API response can never invoke apply()."""
+    from . import resize_panel as ui
+
+    ctx = bpy.context
+    if session(ctx):
+        raise LinkError("STEEL_BUSY")
+    data = snapshot(ctx, optimizing=True)
+    if data["ticket"] != message.get("ticket"):
+        raise LinkError("STEEL_STALE")
+    base = data.pop("baseline")
+    run = mix.start(
+        base,
+        data["scope"],
+        data["selection"],
+        ctx.scene.lumora_steel.neighbours,
+        message.get("priority"),
+        message.get("limit"),
+    )
+    clear()
+    SESSION.update(
+        data,
+        origin="IA",
+        run=run,
+        run_id=uuid4().hex,
+        turn=uuid4().hex,
+        before=base[2]["summary"],
+        quantities=run["initial"],
+        choices=[],
+    )
+    ctx.scene.lumora_struct_view = "STEEL"
+    ctx.scene.lumora_steel.expand_resize = True
+    ui.redraw(ctx)
+    return progress(SESSION)
+
+
+def progress(state):
+    run = state["run"]
+    stats = run["base"][2]["summary"]
+    return dict(
+        runId=state["run_id"],
+        turn=state["turn"],
+        completed=len(run["history"]),
+        outside=stats["outside"],
+        pending=stats["pending"],
+        peak=stats["maxBiaxial"],
+        amounts=run["amounts"],
+        initial=run["initial"],
+        stop=run["stop"],
+        improved=any(row["winner"] is not None for row in run["history"]),
+        packet=None if run["stop"] else mix.packet(run),
+    )
+
+
+def finalize(ctx):
+    from . import resize_panel as ui
+
+    state = session(ctx)
+    if not state or "run" not in state:
+        raise ValueError(STALE)
+    run = state["run"]
+    if not run["stop"]:
+        run["stop"] = "Detenido por el usuario o por interrupción del vínculo."
+    if not run["history"]:
+        clear()
+    ui.redraw(ctx)
+
+
+def optimization_step(message):
+    from . import resize_panel as ui
+
+    ctx = bpy.context
+    state = session(ctx)
+    if not state or state.get("run_id") != message.get("runId") or "run" not in state:
+        raise LinkError("STEEL_STALE")
+    if message.get("finish") is True:
+        finalize(ctx)
+        return dict(closed=True)
+    if state["turn"] != message.get("turn") or state["run"]["stop"]:
+        raise LinkError("STEEL_STALE")
+    model, cages = fresh(ctx)
+    opts = ctx.scene.lumora_steel
+    if (
+        opts.neighbours != state["run"]["neighbours"]
+        or opts.extra_growth != state["scope"]["brief"]["maxGrowth"]
+        or selection_names(ctx) != state["selection"]
+    ):
+        raise LinkError("STEEL_STALE")
+    run, trials, best = mix.advance(state["run"], message.get("proposals"))
+    # Each case is a complete path from the common base, even on later rounds.
+    preview = ui.PLAN if state["preview"] else None
+    trace = list(preview["history"]) if preview else []
+    for row in run["history"][:-1]:
+        if row["winner"] is not None:
+            chosen = row["cases"][row["winner"]]
+            metrics = chosen["metrics"]
+            trace.append(
+                dict(
+                    action=f"IA · Ronda {row['index']}",
+                    hosts=chosen["hosts"],
+                    outside=metrics["errors"],
+                    pending=metrics["pending"],
+                    maxBiaxial=metrics["peak"],
+                )
+            )
+    total_attempts = sum(len(row["cases"]) for row in run["history"])
+    # Retain the winning combination from a prior round if no better one survived.
+    options = []
+    if best is None and state.get("results") and not state["results"][0]["reason"]:
+        options.append((state["choices"][0], state["results"][0]))
+    for i in sorted(range(len(trials)), key=lambda j: (j != best, bool(trials[j]["block"]), j)):
+        c = trials[i]
+        choice = dict(
+            strategy="mix",
+            round=len(run["history"]),
+            actions=c["codes"],
+            reason=c["reason"],
+            local=c["local"],
+        )
+        result = dict(reason=c["block"])
+        if "result" in c:
+            result = review_case(
+                state,
+                preview,
+                cages,
+                state["before"],
+                choice,
+                *c["result"],
+                c["hosts"],
+                c["block"],
+                total_attempts,
+                trace,
+            )
+            result["plan"]["limits"]["rounds"] = run["limit"]
+            result["hosts"] = sorted(
+                set(c["hosts"]).union(
+                    *(v["hosts"] for v in trace[len(preview["history"]) if preview else 0 :])
+                )
+            )
+        options.append((choice, result))
+    state.update(run=run, turn=uuid4().hex, choices=[item[0] for item in options[:3]])
+    show(ctx, dict(results=[item[1] for item in options[:3]]))
+    return progress(state)
+
+
+def optimization(message, start=False):
+    from . import resize_panel as ui
+
+    try:
+        return optimization_start(message) if start else optimization_step(message)
+    except LinkError:
+        raise
+    except ui.ERRORS as e:
+        key = str(e)
+        raise LinkError(
+            key if key in ("STEEL_EMPTY", "STEEL_BLOCKED", "STEEL_INVALID") else "STEEL_STALE"
+        ) from e
+
+
+HANDLERS = {
+    "steelBrief": exchange,
+    "steelIdeas": lambda message: exchange(message, True),
+    "steelOptimizeStart": lambda m: optimization(m, True),
+    "steelOptimizeStep": optimization,
+}
 
 
 def start_local(ctx):
@@ -123,6 +306,57 @@ def signature(report, model, cages):
     )
 
 
+def review_case(
+    state, preview, cages, before, choice, solved, new, audit, changes, why, attempts, previous
+):
+    from . import resize_panel as ui
+
+    stats = audit["summary"]
+    pending = resize.problems(solved, audit)
+    unresolved = [
+        dict(host=n, checks=v, reason=why or "El control sigue fuera de límite tras el recálculo.")
+        for n, v in sorted(pending.items())
+    ]
+    history = list(previous)
+    history.append(
+        dict(
+            action=state["origin"] + " · " + ideas.title(choice),
+            hosts=changes,
+            outside=stats["outside"],
+            pending=stats["pending"],
+            maxBiaxial=stats["maxBiaxial"],
+        )
+    )
+    total = sorted(n for n in new if new[n] != cages[n])
+    plan = dict(
+        scene=state["scene"],
+        source=state["source"],
+        data=solved["input"],
+        changed=total,
+        recipes={n: new[n]["options"] for n in total},
+        details={n: (ui.describe(cages[n]), ui.describe(new[n])) for n in total},
+        before=preview["before"] if preview else before,
+        after=stats,
+        history=history,
+        attempts=(preview["attempts"] if preview else 0) + attempts,
+        limits=dict(
+            step=10,
+            growth=state["scope"]["brief"]["maxGrowth"],
+            rounds=1,
+            neighbours=bool(state["scope"]["connected"]),
+        ),
+        stop=why
+        or (
+            "Mejora parcial. Revisa las piezas pendientes."
+            if stats["outside"]
+            else "Sin límites calculados excedidos."
+        ),
+        unresolved=unresolved,
+        signature=signature(audit, solved, new),
+    )
+    return dict(plan=plan, reason=why, stats=stats, amounts=ideas.quantities(solved, new), hosts=changes)
+
+
 def calculate(ctx):
     from . import resize_panel as ui
 
@@ -137,52 +371,20 @@ def calculate(ctx):
         yield i, len(state["choices"]), ideas.title(choice)
         try:
             solved, new, audit, changes, why = ideas.evaluate(base, steel, report, state["scope"], choice)
-            stats = audit["summary"]
-            pending = resize.problems(solved, audit)
-            unresolved = [
-                dict(host=n, checks=v, reason=why or "El control sigue fuera de límite tras el recálculo.")
-                for n, v in sorted(pending.items())
-            ]
-            history = list(preview["history"]) if preview else []
-            history.append(
-                dict(
-                    action=state["origin"] + " · " + ideas.title(choice),
-                    hosts=changes,
-                    outside=stats["outside"],
-                    pending=stats["pending"],
-                    maxBiaxial=stats["maxBiaxial"],
-                )
-            )
-            total = sorted(n for n in new if new[n] != cages[n])
-            plan = dict(
-                scene=state["scene"],
-                source=state["source"],
-                data=solved["input"],
-                changed=total,
-                recipes={n: new[n]["options"] for n in total},
-                details={n: (ui.describe(cages[n]), ui.describe(new[n])) for n in total},
-                before=preview["before"] if preview else before,
-                after=stats,
-                history=history,
-                attempts=(preview["attempts"] if preview else 0) + len(state["choices"]),
-                limits=dict(
-                    step=10,
-                    growth=state["scope"]["brief"]["maxGrowth"],
-                    rounds=1,
-                    neighbours=bool(state["scope"]["connected"]),
-                ),
-                stop=why
-                or (
-                    "Mejora parcial. Revisa las piezas pendientes."
-                    if stats["outside"]
-                    else "Sin límites calculados excedidos."
-                ),
-                unresolved=unresolved,
-                signature=signature(audit, solved, new),
-            )
             results.append(
-                dict(
-                    plan=plan, reason=why, stats=stats, amounts=ideas.quantities(solved, new), hosts=changes
+                review_case(
+                    state,
+                    preview,
+                    cages,
+                    before,
+                    choice,
+                    solved,
+                    new,
+                    audit,
+                    changes,
+                    why,
+                    len(state["choices"]),
+                    preview["history"] if preview else [],
                 )
             )
         except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
@@ -215,6 +417,8 @@ def recheck(ctx):
     model, cages = fresh(ctx)
     state = session(ctx)
     state["verified"] = False
+    if "run" in state and not state["run"]["stop"]:
+        raise ValueError("Finaliza las rondas antes de recalcular la elección.")
     plan = selected(ctx)
     if not plan or state["results"][state["index"]]["reason"]:
         raise ValueError("Alternativa bloqueada. Revisa el motivo.")
@@ -246,6 +450,12 @@ def apply(ctx):
             for c, r in zip(state["choices"], state["results"])
         ],
     )
+    if "run" in state:
+        run = state["run"]
+        plan["comparison"]["optimization"] = {k: run[k] for k in ("history", "priority", "limit", "stop")}
+        plan["attempts"] = sum(len(v["cases"]) for v in run["history"]) + (
+            ui.PLAN.get("attempts", 0) if state["preview"] else 0
+        )
     return ui.apply(ctx, model, cages, plan)
 
 
@@ -261,7 +471,10 @@ def draw_entry(box, opts):
     panel = box.box()
     panel.label(text="Alternativas para pendientes", icon="LIGHT")
     panel.prop(opts, "extra_growth")
-    _line(panel, "Margen adicional por alternativa, en mm. Usa 0 para conservar secciones.")
+    _line(
+        panel,
+        "En la optimización el margen se acumula por pieza entre rondas. Usa 0 para conservar secciones.",
+    )
     panel.operator("lumora.open_ai", text="Proponer alternativas con IA", icon="URL").structural = True
     operator(panel, "LOCAL", "Comparar opciones locales")
 
@@ -277,6 +490,26 @@ def draw(box, ctx, state):
     if not ui.current_review(ctx, state):
         _line(box, STALE, "ERROR")
         return
+    if "run" in state:
+        run = state["run"]
+        _line(box, f"Rondas {len(run['history'])} de {run['limit']} · {mix.PRIORITIES[run['priority']]}")
+        if not run["stop"]:
+            _line(box, "Optimizando por pieza. El modelo permanece intacto.", "TIME")
+            if run["history"]:
+                operator(box, "FINISH", "Detener y revisar")
+            _line(box, f"{run['base'][2]['summary']['outside']} fuera de límite")
+            return
+        _line(box, run["stop"], "INFO")
+        for row in run["history"]:
+            index = row["winner"]
+            if index is None:
+                _line(box, f"Ronda {row['index']} · Sin mejora")
+            else:
+                stats = row["cases"][index]["metrics"]
+                _line(
+                    box,
+                    f"Ronda {row['index']} · {stats['errors']} fuera · {stats['amounts']['steel']:.1f} kg · {stats['amounts']['concrete']:.3f} m³",
+                )
     if "results" not in state:
         for i, c in enumerate(state["choices"], 1):
             _line(box, f"{i} · {ideas.title(c)}")
@@ -310,6 +543,22 @@ def draw(box, ctx, state):
             _line(panel, "Bloqueada · " + r["reason"], "ERROR")
     active = state["results"][state["index"]]
     _line(box, "Hipótesis · " + state["choices"][state["index"]]["reason"], "INFO")
+    if "run" in state:
+        choice = state["choices"][state["index"]]
+        _line(box, "Ajuste local" if choice["local"] else "Propuesta de IA")
+        for row in run["history"]:
+            number = row["index"]
+            if number > choice["round"]:
+                break
+            if number == choice["round"]:
+                actions = choice["actions"]
+            elif row["winner"] is not None:
+                actions = row["cases"][row["winner"]]["actions"]
+            else:
+                continue
+            _line(box, f"Ronda {number} · Cambios por pieza")
+            for name, code in sorted(actions.items()):
+                _line(box, f"{name} · {ideas.title(mix.action(code))}")
     plan = active.get("plan")
     if not plan:
         return

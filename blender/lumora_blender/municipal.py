@@ -537,6 +537,56 @@ def review_pdf(model, report, meta):
         if comparison:
             from .steel_ideas import title as alternative_title
 
+            if run := comparison.get("optimization"):
+                from .steel_mix import PRIORITIES, action
+
+                evolution = []
+                assignments = []
+                choice = comparison["alternatives"][comparison["index"]]["choice"]
+                for row in run["history"]:
+                    for j, case in enumerate(row["cases"]):
+                        stats = case["metrics"] or {}
+                        amounts = stats.get("amounts", {})
+                        applied = (
+                            row["index"] == choice["round"] and choice["actions"] == case["actions"]
+                        ) or (row["index"] < choice["round"] and j == row["winner"])
+                        label = "Aplicada" if applied else "Bloqueada" if case["block"] else "Alternativa"
+                        key = f"{row['index']}.{j + 1}"
+                        evolution.append(
+                            [
+                                key,
+                                "Local" if case["local"] else "IA",
+                                label,
+                                len(case["actions"]),
+                                stats.get("errors", "-"),
+                                stats.get("pending", "-"),
+                                amounts.get("steel", "-"),
+                                amounts.get("concrete", "-"),
+                            ]
+                        )
+                        if applied:
+                            for name, code in sorted(case["actions"].items()):
+                                assignments.append([key, name, alternative_title(action(code))])
+                table(
+                    pages,
+                    meta,
+                    "Acero    /    Optimización por pieza",
+                    ["RONDA", "ORIGEN", "ESTADO", "PIEZAS", "FUERA", "REVISAR", "ACERO kg", "HORM. m³"],
+                    [23, 25, 46, 24, 25, 28, 40, 40],
+                    evolution,
+                    f"{PRIORITIES[run['priority']]} · {len(run['history'])} de {run['limit']} rondas. {run['stop']}",
+                    "A",
+                )
+                table(
+                    pages,
+                    meta,
+                    "Acero    /    Combinación aplicada",
+                    ["RONDA", "ANFITRIÓN", "INTERVENCIÓN PROPUESTA"],
+                    [22, 118, 137],
+                    assignments,
+                    "Cambios por ronda respecto al paso anterior. Los ajustes asociados de anclajes y empalmes se reflejan en el despiece.",
+                    "A",
+                )
             rows = []
             notes = []
             for i, case in enumerate(comparison["alternatives"]):

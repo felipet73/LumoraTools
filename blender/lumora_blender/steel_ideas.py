@@ -16,6 +16,8 @@ LABELS = {
 
 
 def title(choice):
+    if choice["strategy"] == "mix":
+        return f"Ronda {choice['round']} · {len(choice['actions'])} piezas"
     label = LABELS[choice["strategy"]]
     if choice["mm"]:
         label += f" +{choice['mm']} mm"
@@ -183,11 +185,15 @@ def deepen(model, cages, scope, mm):
         if p["name"] in scope["connected"]:
             p["lo"][2] = round(p["lo"][2] - mm / 1000, 5)
     updated = resize.solve(data, model["format"])
-    beams = [p for p in model["parts"] if p["name"] in scope["connected"]]
+    return updated, splice_recipes(model, cages, scope["allowed"], {n: mm for n in scope["connected"]})
+
+
+def splice_recipes(model, cages, allowed, depths):
+    beams = [p for p in model["parts"] if p["name"] in depths]
     recipes = {}
     for p in model["parts"]:
         n = p["name"]
-        if p["kind"] != geo.COLUMN or n not in scope["allowed"]:
+        if p["kind"] != geo.COLUMN or n not in allowed:
             continue
         o = cages[n]["options"]
         if not (o["lap"] and o["physical"]):
@@ -199,13 +205,18 @@ def deepen(model, cages, scope, mm):
                 if q["kind"] == geo.BEAM and checks.contact(p, q)
             }
         )
-        changed = {round((q["lo"][2] - p["lo"][2]) * 1000) for q in beams if checks.contact(p, q)}
+        changed = {}
+        for q in beams:
+            if checks.contact(p, q):
+                z = round((q["lo"][2] - p["lo"][2]) * 1000)
+                changed[z] = max(changed.get(z, 0), depths[q["name"]])
         opts = o.copy()
         for key in ("lap_at", "lap_next"):
-            if o[key] and next((z for z in spans if z >= o[key] + o["lap"]), None) in changed:
-                opts[key] -= mm // 2
+            top = next((z for z in spans if z >= o[key] + o["lap"]), None)
+            if o[key] and top in changed:
+                opts[key] -= changed[top] // 2
         recipes[n] = opts
-    return updated, recipes
+    return recipes
 
 
 def evaluate(model, cages, base, scope, choice):

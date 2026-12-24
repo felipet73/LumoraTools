@@ -148,7 +148,7 @@ def mats(r, c, fc, columns):
             r.pending(
                 "Anclaje en zapata",
                 "ACI 13 y 25.4",
-                "Se requiere una sola columna en contacto con la zapata.",
+                "Se requiere un único apoyo en contacto con la zapata.",
             )
         if c["width"] != c["depth"]:
             r.pending(
@@ -569,11 +569,7 @@ def audit(model, cages):
         r = Review(p["name"])
         c = cages.get(r.name)
         if p["kind"] == "IfcWall":
-            r.pending(
-                "Muro equivalente",
-                "Prediseño",
-                "Verificar cortante, flexocompresión, bordes, conexiones y armado del muro. Revisar cimentación, diafragma y factores sísmicos.",
-            )
+            continue
         if not c:
             r.pending("Sin armado", "Inventario", "Modelar la armadura del anfitrión.")
         else:
@@ -586,6 +582,8 @@ def audit(model, cages):
             )
             contacts = [q for q in (beams if p["kind"] == "IfcColumn" else columns) if contact(p, q)]
             fc = p.get("fc", 28)
+            if p["kind"] == "IfcFooting":
+                contacts.extend(q for q in model["parts"] if q["kind"] == "IfcWall" and contact(p, q))
             if c.get("grids"):
                 mats(r, c, fc, contacts)
             else:
@@ -630,6 +628,10 @@ def audit(model, cages):
     for row in capacity:
         row["category"] = "capacity"
     rows.extend(capacity)
+    from . import wall_design
+
+    wall_rows, walls, wall_summary = wall_design.audit(model, design, cages)
+    rows.extend(wall_rows)
     summary = dict(
         splices=sum(c.get("splices", 0) for c in cages.values()),
         starters=sum(
@@ -662,6 +664,9 @@ def audit(model, cages):
         biaxial=biaxial,
         stability=stability,
     )
+    if walls:
+        report["walls"] = walls
+        summary.update(wall_summary)
     trace = model.get("resize")
     if trace and trace["source"] == fingerprint(model, cages) and trace["after"] == summary:
         report["resize"] = trace

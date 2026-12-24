@@ -313,7 +313,7 @@ def write_bars(step, ctx, m, products):
                     real(d / 1000),
                     real(pi * (d / 2000) ** 2),
                     real(length),
-                    ".LIGATURE." if role == "Estribo" or role.startswith("Amarre") else ".MAIN.",
+                    ".LIGATURE." if role.startswith(("Estribo", "Amarre")) else ".MAIN.",
                     "$",
                 )
             )
@@ -323,9 +323,9 @@ def write_bars(step, ctx, m, products):
             "Lumora_Armado",
             {
                 "RecubrimientoMM": cage["cover"],
-                "Estribos": len(cage["stations"]),
+                "Estribos": len(cage["stations"]) + 2 * len(cage.get("levels", [])),
                 "Tipo": cage["kind"],
-                "Barras": len(cage["bars"]) + cage.get("splices", 0),
+                "Barras": len(cage["bars"]) + cage.get("splices", 0) + len(cage.get("horizontal", [])),
                 "Empalmes": cage.get("splices", 0),
                 "Amarres": len(cage.get("crosses", [])) * len(cage["stations"]),
                 "Arranques": len(cage["bars"])

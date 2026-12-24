@@ -508,6 +508,47 @@ def review_pdf(model, report, meta):
         "A",
     )
     interaction_sheets(pages, meta, keys, report["biaxial"])
+    if report.get("walls"):
+        rows = []
+        for v in report["walls"]:
+            pressure = v.get("pressure", {})
+            rows.append(
+                [
+                    keys[v["host"]],
+                    num(v.get("thickness"), 0),
+                    num(v.get("boundary"), 0),
+                    num(v.get("c"), 1),
+                    num((v.get("critical") or {}).get("ratio"), 3),
+                    num(v.get("Vu"), 1),
+                    num(v.get("phiVn"), 1),
+                    keys.get(v.get("footing"), "-"),
+                    num(v.get("soil") or None),
+                    num(pressure.get("service")),
+                    num(pressure.get("minimum")),
+                ]
+            )
+        table(
+            pages,
+            meta,
+            "Muros de corte    /    Prediseño y contacto de zapatas",
+            [
+                "MURO",
+                "t",
+                "BORDE",
+                "c",
+                "USO P-M",
+                "Vu",
+                "RESIST.",
+                "ZAPATA",
+                "q ADM.",
+                "q SERV.",
+                "q MÍN.",
+            ],
+            [20, 18, 22, 22, 28, 24, 27, 24, 28, 32, 32],
+            rows,
+            "Sección en mm, corte en kN y presión en kPa. q mínima incluye combinaciones últimas. Revisar cortante por capacidad, colectores y geotecnia.",
+            "A",
+        )
     if "resize" in report:
         trace = report["resize"]
         limits = trace["limits"]

@@ -7,6 +7,7 @@ import re
 from math import ceil, dist, isfinite, pi
 
 from .frame_geometry import world
+from . import wall_steel
 from .steel_detail import cross_levels, longitudinal, prepare
 from .steel_shapes import centrelength, hoop, mesh_layout
 
@@ -92,6 +93,8 @@ def stations(length, spec):
 
 
 def layout(part, options):
+    if part["kind"] == "IfcWall":
+        return wall_steel.layout(part, options)
     kind = role(part)
     opt = {**DEFAULTS, **options}
     if set(opt) != set(DEFAULTS):
@@ -202,6 +205,10 @@ def paths(cage, basis):
             xyz[cage[k]] += t / 1000
         return world({"basis": basis}, xyz)
 
+    if cage.get("wall"):
+        for group, d, line in wall_steel.lines(cage):
+            yield group, d, [point(*v) for v in line]
+        return
     opt = cage["options"]
     for group, d, line in longitudinal(cage):
         yield group, d, [point(*v) for v in line]
@@ -251,7 +258,7 @@ def schedule(cage):
             counts[key] = [0, mm]
         counts[key][0] += n
 
-    for group, d, line in longitudinal(cage):
+    for group, d, line in wall_steel.lines(cage) if cage.get("wall") else longitudinal(cage):
         add(group, d, line)
     if cage["stations"]:
         ring = cage["ring"]

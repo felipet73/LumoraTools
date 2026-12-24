@@ -472,6 +472,7 @@ def search(
     locked = locked or {}
     fixed = {**(fixed or {}), **locked}
     allowed = (set(cages) if selection is None else set(cages) & selection) - locked.keys()
+    allowed -= {n for n, c in cages.items() if c.get("wall")}
     current, steel_now = model, cages
     report = checks.audit(model, cages)
     before = report["summary"]

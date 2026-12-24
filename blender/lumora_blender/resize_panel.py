@@ -13,6 +13,7 @@ from .steel_checks import fingerprint
 # Only one outstanding preview. Keep Blender objects and computed matrices
 # out of both the .blend and the preview, including across undo/file changes.
 PLAN = {}
+WALL_PLAN = {}
 LAST = {}
 BATCHES = {}
 ERRORS = (ValueError, KeyError, RuntimeError, TypeError, np.linalg.LinAlgError)
@@ -22,6 +23,7 @@ ERRORS = (ValueError, KeyError, RuntimeError, TypeError, np.linalg.LinAlgError)
 def clear(*_):
     compare.clear()
     PLAN.clear()
+    WALL_PLAN.clear()
     LAST.clear()
     BATCHES.clear()
 
@@ -161,7 +163,12 @@ def apply(ctx, model, cages, plan):
     scale = scene.unit_settings.scale_length
     old_parts = {p["name"]: p for p in model["input"]["parts"]}
     added = {p["name"]: p for p in plan["data"]["parts"] if p["name"] not in old_parts}
-    if set(added) != set(plan.get("additions", ())) or added and "comparison" not in plan:
+    if (
+        set(added) != set(plan.get("additions", ()))
+        or added
+        and "comparison" not in plan
+        and "wallInputs" not in plan
+    ):
         raise ValueError("Elementos nuevos fuera de la comparación")
     shapes = {
         p["name"]: p for p in plan["data"]["parts"] if p["name"] in old_parts and p != old_parts[p["name"]]
@@ -179,7 +186,7 @@ def apply(ctx, model, cages, plan):
         obj = scene.objects[name]
         items = steel_ui.children(obj)
         old.extend(items)
-        originals[obj] = (obj.data, obj[steel_ui.KEY])
+        originals[obj] = (obj.data, obj.get(steel_ui.KEY))
     raw = scene[frame_panel.KEY]
     made, created = [], []
     try:
@@ -204,7 +211,9 @@ def apply(ctx, model, cages, plan):
         rebuilt = steel_ui.collect(scene, solved, skip=set(old))
         report = steel_checks.audit(solved, rebuilt)
         summary = report["summary"]
-        if "comparison" in plan and compare.signature(report, solved, rebuilt) != plan["signature"]:
+        if ("comparison" in plan or "wallInputs" in plan) and compare.signature(
+            report, solved, rebuilt
+        ) != plan["signature"]:
             raise ValueError("El resultado aplicado difiere del recálculo. Se revierte la operación.")
         # Compare counts exactly. Last-bit differences may arise when the
         # saved model was solved with a different linear algebra backend.
@@ -229,7 +238,11 @@ def apply(ctx, model, cages, plan):
             if not mesh.users:
                 bpy.data.meshes.remove(mesh)
         for obj, (mesh, recipe) in originals.items():
-            obj[steel_ui.KEY] = recipe
+            if recipe is None:
+                if steel_ui.KEY in obj:
+                    del obj[steel_ui.KEY]
+            else:
+                obj[steel_ui.KEY] = recipe
             if obj.data != mesh:
                 changed = obj.data
                 obj.data = mesh
@@ -294,10 +307,14 @@ def draw_overlay(ctx):
     # Draw translucent boxes on the physical hosts. Never recolor materials or
     # change visibility, object display mode, selection or saved viewport styles.
     record = active(ctx)
+    if WALL_PLAN.get("scene") == ctx.scene.as_pointer() and not compare.session(ctx):
+        from .wall_panel import inputs
+
+        record = WALL_PLAN if WALL_PLAN["wallInputs"] == inputs(ctx) else None
     if not record or ctx.mode != "OBJECT":
         return
     opts = ctx.scene.lumora_steel
-    proposed = opts.proposed and compare.selected(ctx) is record
+    proposed = opts.proposed and (record is WALL_PLAN or compare.selected(ctx) is record)
     if not (proposed or (opts.highlight and record["unresolved"])) or not current_review(ctx, record):
         return
     from mathutils import Vector

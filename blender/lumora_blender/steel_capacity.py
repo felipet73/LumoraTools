@@ -31,7 +31,9 @@ def layers(c, axis):
 
 
 @lru_cache(maxsize=8192)
-def strength(width, depth, steel, fc, axial=0.0, probable=False, reduced=False, expected=False):
+def strength(
+    width, depth, steel, fc, axial=0.0, probable=False, reduced=False, expected=False, neutral=False
+):
     """Solve P(c) = Pu, using phi Pn when checking factored column resistance.
 
     Positive axial compression. Compression face at zero. Returns None outside
@@ -70,7 +72,7 @@ def strength(width, depth, steel, fc, axial=0.0, probable=False, reduced=False, 
             high = c
     if abs(force * phi / 1000 - axial) > 1e-4 or moment <= 0:
         return None
-    return phi * moment / 1e6
+    return c if neutral else phi * moment / 1e6
 
 
 def beam_strength(c, fc):
@@ -275,7 +277,7 @@ def column_sections(model, parts, cages, beams, combos, reports, sections):
     axes = {}
     # Axial force, moment and shear at both clear column ends in the SAME combination.
     for b in model["bars"]:
-        if b["axis"] != 2 or b["name"] not in cages:
+        if b["axis"] != 2 or b.get("wall") or b["name"] not in cages:
             continue
         name = b["name"]
         c = cages[name]
@@ -467,7 +469,7 @@ def check_columns(model, cages, axes, factors, combos, site, reports, sections):
         if b["axis"] == 2 and nodes[b["i"]]["support"]:
             bases[tuple(b["start"][:2])].append(b)
     for b in model["bars"]:
-        if b["axis"] != 2 or b["name"] not in cages:
+        if b["axis"] != 2 or b.get("wall") or b["name"] not in cages:
             continue
         c = cages[b["name"]]
         r = reports[b["name"]]
@@ -536,7 +538,7 @@ def check_columns(model, cages, axes, factors, combos, site, reports, sections):
 def biaxial_checks(model, cages, sections, combos, reports):
     results = []
     for b in model["bars"]:
-        if b["axis"] != 2 or b["name"] not in cages:
+        if b["axis"] != 2 or b.get("wall") or b["name"] not in cages:
             continue
         host = b["name"]
         for end in ("i", "j"):

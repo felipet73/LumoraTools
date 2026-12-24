@@ -81,6 +81,7 @@ def scope(model, cages, report, selection, locked, fixed, neighbours, max_growth
         raise ValueError("STEEL_BLOCKED")
     issues = resize.problems(model, report)
     allowed = (set(cages) if selection is None else set(cages) & selection) - locked.keys()
+    allowed -= {n for n, c in cages.items() if c.get("wall")}
     targets = issues.keys() & allowed
     if not targets:
         raise ValueError("STEEL_EMPTY")

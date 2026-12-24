@@ -350,9 +350,91 @@ def member_views(page, cage):
     )
 
 
+def wall_views(page, c):
+    w, h, H = c["width"], c["depth"], c["length"]
+    o = c["options"]
+    b = o["edge"]
+    scale = ratio(w, h, 217, 62)
+    cx = 126 - w / (2 * scale)
+    cy = 84 + h / (2 * scale)
+    page.text(15, 38, f"SECCIÓN   /   1:{scale}    ·    {w:g} × {h:g} mm", 11, TEAL, True)
+    page.box(cx, cy - h / scale, w / scale, h / scale, SOFT, INK, 0.4)
+    for x in (0, w - b):
+        page.box(cx + x / scale, cy - h / scale, b / scale, h / scale, "d1e9ed", TEAL, 0.25)
+        page.path(
+            [(cx + (x + u) / scale, cy - v / scale) for u, v in c["edgeRing"][0]], TEAL, o["tie"] / scale
+        )
+    for _, d, x, y in c["bars"]:
+        page.circle(cx + x / scale, cy - y / scale, d / (2 * scale), ORANGE, ORANGE, 0.1)
+    page.text(
+        15,
+        127,
+        f"Bordes de {b:g} mm    /    4 Ø{o['main']} por extremo    /    estribos Ø{o['tie']} cada {o['pitch']} mm",
+        11,
+        INK,
+        True,
+    )
+    page.text(
+        15,
+        139,
+        f"Alma en dos caras    /    vertical Ø{o['web']} cada {c['verticalStep']:.1f} mm    /    horizontal Ø{o['web']} cada {o['spacing']} mm",
+        10,
+        INK,
+    )
+    page.text(
+        15,
+        151,
+        f"Recubrimiento {c['cover']} mm    /    luz libre mínima {c['clearance']:.1f} mm    /    anclaje inferior {o['embed']} mm",
+        10,
+        INK,
+    )
+    page.text(
+        15,
+        163,
+        "Cierre alterno en los bordes. Juntas limpias con rugosidad mínima de 6 mm. Verificar los anclajes.",
+        9,
+        MUTED,
+    )
+    page.line(240, 35, 240, 172, LIGHT)
+    r = ratio(w, H + o["embed"], 146, 118)
+    left = 325 - w / (2 * r)
+    base = 46 + H / r
+    page.text(250, 38, f"ELEVACIÓN   /   1:{r}    ·    altura {H:g} mm", 11, TEAL, True)
+    page.box(left, 46, w / r, H / r, SOFT, INK, 0.3)
+    if o["embed"]:
+        page.box(left - 4, base, w / r + 8, o["embed"] / r, "d1e9ed", TEAL)
+    for z in c["horizontal"]:
+        page.line(
+            left + c["cover"] / r, base - z / r, left + (w - c["cover"]) / r, base - z / r, MUTED, 0.15
+        )
+    for x in (0, w - b):
+        for z in c["levels"]:
+            page.line(
+                left + (x + c["cover"]) / r,
+                base - z / r,
+                left + (x + b - c["cover"]) / r,
+                base - z / r,
+                TEAL,
+                0.22,
+            )
+    for _, d, x, y in c["bars"]:
+        if y < h / 2:
+            page.line(left + x / r, 46 + c["cover"] / r, left + x / r, base + o["embed"] / r, ORANGE, d / r)
+    page.text(
+        250, 173, "Proyección del acero. El sombreado inferior indica penetración en la zapata.", 9, MUTED
+    )
+
+
 def detail(page, cage, ids):
     opt = cage["options"]
-    if cage.get("grids"):
+    if cage.get("wall"):
+        wall_views(page, cage)
+        notes = (
+            "Prediseño de muro rectangular. Consultar verificación de bordes y cimentación."
+            if opt["embed"]
+            else "Sin anclaje de base. Dimensionar la cimentación antes de usar el detalle."
+        )
+    elif cage.get("grids"):
         mat_views(page, cage)
         notes = f"Espesor {cage['length']:g} mm    /    Recubrimiento {cage['cover']} mm    /    Acero X exterior. Verificar apoyos y punzonamiento."
     else:
@@ -457,7 +539,16 @@ def drawings(m, cages, meta):
     groups = {}
     for name, c in cages.items():
         groups.setdefault(
-            (c["kind"], c["axis"], c["length"], c["width"], c["depth"], tuple(c["options"].items())), []
+            (
+                c["kind"],
+                c["axis"],
+                c["u"],
+                c["length"],
+                c["width"],
+                c["depth"],
+                tuple(c["options"].items()),
+            ),
+            [],
         ).append(name)
     for names in groups.values():
         c = cages[names[0]]

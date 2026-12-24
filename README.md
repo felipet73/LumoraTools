@@ -150,7 +150,11 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 3. Usa **2 · Calcular edificio**. Selecciona una pieza para consultar sus tramos, esfuerzos y combinaciones. Guarda el .blend y exporta la memoria interactiva. Regenera tras editar geometría o cargas.
 4. Para colaborar puedes exportar **IFC4 físico y analítico** o el ZIP para ETABS, SAP2000 y OpenSees. **Comparar resultados externos** contrasta reacciones y desplazamientos de la misma revisión.
 
-Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros resistentes quedan fuera del cálculo. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
+Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros rectangulares marcados como resistentes se idealizan con barras equivalentes. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
+
+### Blender 0.69 · Muros de corte y cimentaciones
+
+En **Estructuras → Acero → Muros de corte** calcula el espesor, las dos mallas, los bordes confinados y el anclaje de muros rectangulares continuos. Para generar zapatas aisladas ingresa la presión admisible bruta del estudio geotécnico. Revisa la propuesta en el visor y los controles parciales antes de usar **Aplicar y recalcular**. Consulta el [alcance del prediseño](docs/expediente-estructural.md#dimensionar-muros-de-corte).
 
 ### Blender 0.68 · Ensayar muros de corte, columnas o vigas
 

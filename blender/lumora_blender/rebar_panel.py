@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
 
-from . import bim, frame_panel, steel_checks, resize_panel
+from . import bim, frame_panel, steel_checks, resize_panel, wall_panel
 from . import reinforcement as steel
 from .steel_detail import count
 
@@ -74,6 +74,11 @@ class SteelOptions(bpy.types.PropertyGroup):
             name=label, default=bool(steel.DEFAULTS[key]) or key == "hooked"
         )
     del key, label, low, high
+    expand_walls: bpy.props.BoolProperty()
+    wall_selected: bpy.props.BoolProperty(name="Solo muros seleccionados")
+    wall_index: IntProperty(name="Muro", min=1, max=800, default=1)
+    wall_max: IntProperty(name="Espesor límite (mm)", min=300, max=600, default=450, step=50)
+    soil_kpa: bpy.props.FloatProperty(name="q adm. bruta (kPa)", min=0, max=10000, default=0, precision=1)
     expand_resize: bpy.props.BoolProperty()
     increment: IntProperty(name="Incremento", min=10, max=100, default=50)
     growth: IntProperty(name="Aumento máximo", min=0, max=500, default=150)
@@ -148,6 +153,8 @@ def place(obj, data, basis, scale):
             item.color = (1, 0.31, 0.03, 1) if role == "Estribo" else (0.03, 0.56, 0.95, 1)
             mat_name = "Lumora · Estribos" if role == "Estribo" else "Lumora · Acero longitudinal"
             for prefix, color in [
+                ("Estribo de borde", (1, 0.31, 0.03, 1)),
+                ("Borde vertical", (0.1, 0.83, 0.44, 1)),
                 ("Arranque", (0.1, 0.83, 0.44, 1)),
                 ("Empalme", (0.81, 0.2, 0.69, 1)),
                 ("Amarre", (1, 0.78, 0.07, 1)),
@@ -423,7 +430,7 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
             r
             for r in self.review["rows"]
             if r["host"] == name
-            and (not self.capacity or r.get("category") == "capacity")
+            and (not self.capacity or r.get("category") in ("capacity", "wall"))
             and (not self.issues or r["state"] != "OK")
         ]
         if not shown:
@@ -469,12 +476,13 @@ def draw(ui, ctx):
     from .structural_panel import _line
 
     ui.operator("lumora.steel_review", icon="VIEWZOOM")
+    wall_panel.draw(ui, ctx)
     resize_panel.draw(ui, ctx)
     obj = host(ctx.active_object)
     if obj and obj.lumora_frame.shear_wall and bim.current(obj)[0] == "IfcWall":
         _line(
             ui,
-            "Muro equivalente. El armado, los bordes y las uniones requieren diseño independiente.",
+            "Usa Muros de corte para dimensionar el alma, los bordes y la zapata.",
             "INFO",
         )
         return
@@ -631,7 +639,13 @@ def draw(ui, ctx):
     )
 
 
-CLASSES = (SteelOptions, LUMORA_OT_steel, LUMORA_OT_steel_review, resize_panel.LUMORA_OT_steel_resize)
+CLASSES = (
+    SteelOptions,
+    LUMORA_OT_steel,
+    LUMORA_OT_steel_review,
+    resize_panel.LUMORA_OT_steel_resize,
+    wall_panel.LUMORA_OT_wall_design,
+)
 
 
 def install(enabled):

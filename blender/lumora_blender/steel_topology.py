@@ -298,6 +298,6 @@ def notice(layout):
     if layout["kind"] == "wall":
         return (
             text
-            + "Muro equivalente centrado. Acero pendiente. Revisar bordes, conexiones, torsión y factores sísmicos."
+            + "Muro equivalente centrado. Al aplicarlo, usa Acero → Muros de corte. Revisar conexiones, torsión y factores sísmicos."
         )
     return text + "Armado inicial estimado. Revisar anclajes, uniones y transferencia de cargas."

@@ -245,3 +245,80 @@ class NetworkTest(unittest.TestCase):
         self.assertAlmostEqual(first["up"] + first["bypass"], 1.3, 6)
         self.assertGreater(result["rows"]["bypass"]["peakFlow"], first["bypass"])
         self.assertTrue(all(r[7] >= 0 for r in result["trace"] if r[1] == "p"))
+
+
+class SupplyAndCavitationTests(unittest.TestCase):
+    def test_equal_total_head_different_elevations_and_three_supplies(self):
+        hub = (0, 0, 0)
+        pieces = {"load": run(hub, (0, 10, 0), end=["FLOW", 3])}
+        links = []
+        for n, point in enumerate(((10, 0, 0), (-10, 0, 0), (0, -8, 6))):
+            key = str(n)
+            pieces[key] = run(point, hub, start=["SOURCE", 3 - point[2] / hydro.BAR])
+            links.append(("load", key, hub, hub))
+        state = {}
+        rows = hydro.solve(pieces, links, state=state)
+        for i in range(3):
+            self.assertAlmostEqual(rows[str(i)]["flow"], 1, 4)
+        self.assertEqual(len(state["sources"]), 3)
+        r = network.simulate(pieces, links, {"load": (0.02, 0)}, 1000, 0.08)
+        self.assertEqual(r["sourceCount"], 3)
+        for t, uid, _, a, *_ in r["trace"]:
+            if uid != "load":
+                self.assertAlmostEqual(a, pieces[uid]["water"]["start"][1], 9)
+
+    def test_backfed_pump_closes_and_unconnected_sources_fail(self):
+        pieces, links = branched()
+        pieces["lateral"]["water"]["end"] = ["SOURCE", 7]
+        r = network.simulate(pieces, links, {"pump": (0, 0)}, 1000, 0.05)
+        self.assertEqual(r["rows"]["pump"]["peakFlow"], 0)
+        self.assertAlmostEqual(r["rows"]["lateral"]["peakFlow"], 0.6, 5)
+        pieces["other"] = run((5, 7, 0), (7, 12, 0), start=["SOURCE", 9], end=["FLOW", 1])
+        with self.assertRaisesRegex(ValueError, "ports"):
+            hydro.solve(pieces, links)
+
+    def test_gravity_rejects_second_discharge(self):
+        pipe = run((0, 0, 1), (10, 0, 0), mode="GRAVITY", start=["OUTLET", 0], end=["OUTLET", 0])
+        with self.assertRaisesRegex(ValueError, "source"):
+            hydro.solve({"a": pipe}, [])
+
+    def test_absolute_threshold_and_void_balance_until_rejoining(self):
+        a, b, c, d = (0, 0, 0), (10, 0, 0), (11, 0, 0), (21, 0, 0)
+        parts = {
+            "a": run(a, b, start=["SOURCE", 1.01]),
+            "v": dict(category="IfcValve", ports=[b, c], k=0.5),
+            "b": run(c, d, end=["SOURCE", 1]),
+        }
+        links = [("a", "v", b, b), ("b", "v", c, c)]
+        r = network.simulate(
+            parts, links, {"v": (0.01, 0)}, 1000, 0.12, samples=10000, atmosphere=72, vapor_pressure=2.4
+        )
+        self.assertEqual(r["stride"], 1)
+        self.assertAlmostEqual(r["vaporBar"], -0.696)
+        self.assertGreater(r["rows"]["v"]["collapses"], 0)
+        self.assertGreater(r["rows"]["v"]["high"], 1.01)
+        self.assertTrue(all(x["low"] >= -0.69600001 for x in r["rows"].values()))
+        # Device pocket in litres must equal the time integral of the
+        # downstream minus upstream liquid flux (including the collapse step).
+        balance = 0
+        for i in range(0, len(r["trace"]), 3):
+            left, right, valve = r["trace"][i : i + 3]
+            balance += (right[7] - left[8]) * r["step"]
+            self.assertAlmostEqual(valve[9], balance, 9)
+            if valve[9] > 1e-10:
+                self.assertAlmostEqual(min(valve[3:5]), -0.696)
+        self.assertAlmostEqual(valve[9], r["rows"]["v"]["vaporEndL"])
+        self.assertEqual(valve[10], r["rows"]["v"]["collapses"])
+
+    def test_negative_gauge_alone_does_not_form_vapor(self):
+        p = run((0, 0, 0), (10, 0, 0), start=["SOURCE", 0.3], end=["FLOW", 0.15])
+        r = network.simulate({"a": p}, [], {"a": (0, 0)}, 1000, 0.07)
+        self.assertLess(r["rows"]["a"]["low"], 0)
+        self.assertEqual(r["rows"]["a"]["vaporPeakL"], 0)
+        self.assertEqual(r["rows"]["a"]["collapses"], 0)
+        for pressure in (float("nan"), 0, 101.325):
+            with self.assertRaisesRegex(ValueError, "absolute"):
+                network.simulate({"a": p}, [], {"a": (0, 0)}, 1000, 0.07, vapor_pressure=pressure)
+        p["points"].insert(1, (5, 0, 20))
+        with self.assertRaisesRegex(ValueError, "initialVapor"):
+            network.simulate({"a": p}, [], {"a": (0, 0)}, 1000, 0.07)

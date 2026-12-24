@@ -71,7 +71,10 @@ def _reviewed(item):
     scale = _point(item.get("scale", [1, 1, 1]))
     depth = .08 if out["category"] in cad_openings.OPENINGS else width
     if out["kind"] == "block" and item.get("useDynamic"):
-        width = _distance(item, ("ancho", "width", "diametro", "diameter", "longitud", "length"), scale[0], width)
+        names = ("ancho", "width", "diametro", "diameter", "longitud", "length")
+        if out["category"] in ("IfcPump", "IfcValve"):
+            names = ("diametro", "diameter", "dn")
+        width = _distance(item, names, scale[0], width)
         height = _distance(item, ("alto", "altura", "height"), scale[2], height)
         depth = _distance(item, ("fondo", "profundidad", "espesor", "depth", "thickness"), scale[1], depth)
     out.update(points=points, width=width, height=height, depth=depth, scale=scale,
@@ -149,7 +152,15 @@ def _geometry(item, origin, units):
                     for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         prism(ring, delta)
 
-    if kind == "block":
+    if (kind == "block" and category in {"IfcPump", "IfcValve"} and len(item["ports"]) == 2
+            and math.dist(*item["ports"]) >= .005):
+        # Use ordered CAD sockets instead of a vertical proxy at the insertion point.
+        from .cad_fabrication import _body
+
+        ends = [Vector([c - anchor[i] for i, c in enumerate(p)]) for p in item["ports"]]
+        item["inline"] = "PUMP" if category == "IfcPump" else "VALVE"
+        verts, faces = _body(*ends, width, width, item["inline"])
+    elif kind == "block":
         scale = item["scale"]
         rotation = Matrix.Rotation(item["rotation"], 3, 'Z')
         depth = item["depth"]
@@ -233,6 +244,8 @@ def build(message):
             obj["ifc_class"] = category
             obj["ifc_storey"] = level or f"Z {round(item['points'][0][2], 3):g} m"
             obj["CAD.Handle"], obj["CAD.Layer"], obj["CAD.Block"] = ident, layer, block
+            if item.get("inline"):
+                obj["CAD.MEP.Inline"] = item["inline"]
             obj["CAD.Drawing"] = _label(message.get("drawingId", ""))
             obj["CAD.Dynamic"] = bool(item.get("dynamic"))
             obj["CAD.OriginM"] = ", ".join(str(v) for v in origin)

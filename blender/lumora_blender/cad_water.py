@@ -31,7 +31,22 @@ FIELDS = {
     "fill": "FillPct",
     "capacity": "CapacityLps",
 }
+VAPOR_FIELDS = {
+    "sourceCount": "Supplies",
+    "vaporBar": "VaporThresholdBar",
+    "atmosphere": "AtmosphereKPa",
+    "vaporPressure": "VaporPressureKPa",
+    "vaporPeakL": "PeakCavityL",
+    "vaporStart": "FirstCavityS",
+    "vaporPeakAt": "PeakCavityS",
+    "vaporEndL": "RemainingCavityL",
+    "collapses": "CavityCollapses",
+    "lastCollapseAt": "LastCollapseS",
+    "voidFraction": "MaxVoidFraction",
+}
 MESSAGES = {
+    "absolute": "La presión absoluta de vapor debe ser positiva e inferior a la atmosférica",
+    "initialVapor": "El estado inicial ya alcanza la presión de vapor. Revisa cotas y alimentaciones",
     "pump": "Define una curva válida en una bomba de presión de dos puertos",
     "pumpRange": "Caudal fuera de la curva de la bomba",
     "reversePump": "Invierte el sentido de la bomba",
@@ -47,7 +62,7 @@ MESSAGES = {
     "mixed": "Se mezclaron presión y gravedad",
     "input": "Revisa diámetro interior, rugosidad y K",
     "geometry": "Geometría de tubería incompatible",
-    "source": "Define una alimentación o descarga por red",
+    "source": "Define una o más alimentaciones a presión o una descarga por gravedad",
     "boundary": "Condiciones de extremo incompatibles",
     "ports": "Revisa los puertos de los accesorios",
     "open": "Faltan condiciones en extremos libres",
@@ -151,6 +166,9 @@ def evaluate(items, links, refs, scale, capture=None):
             )
             if row and valid:
                 if network:
+                    for field, name in VAPOR_FIELDS.items():
+                        if field in last:
+                            attrs[name] = row[field] = last[field]
                     attrs.update(
                         TransientStepS=last["dt"],
                         TransientLowAtS=last["lowAt"],
@@ -310,8 +328,8 @@ class LUMORA_OT_cad_boundary(bpy.types.Operator):
     ]
     start: bpy.props.EnumProperty(name="Inicio", items=choices)
     end: bpy.props.EnumProperty(name="Fin", items=choices)
-    start_value: bpy.props.FloatProperty(name="Inicio", default=1, min=0.00001, max=1000, precision=4)
-    end_value: bpy.props.FloatProperty(name="Fin", default=1, min=0.00001, max=1000, precision=4)
+    start_value: bpy.props.FloatProperty(name="Inicio", default=1, min=0, max=1000, precision=4)
+    end_value: bpy.props.FloatProperty(name="Fin", default=1, min=0, max=1000, precision=4)
 
     @classmethod
     def poll(cls, context):
@@ -322,7 +340,7 @@ class LUMORA_OT_cad_boundary(bpy.types.Operator):
         for side in ("start", "end"):
             kind, value = config.get(side, ("NONE", 1))
             setattr(self, side, "ROOT" if kind in ("SOURCE", "OUTLET") else kind)
-            setattr(self, side + "_value", value or 1)
+            setattr(self, side + "_value", value if kind == "SOURCE" else value or 1)
         return context.window_manager.invoke_props_dialog(self, width=390)
 
     def draw(self, context):
@@ -332,7 +350,7 @@ class LUMORA_OT_cad_boundary(bpy.types.Operator):
         gravity = json.loads(obj[CONFIG])["mode"] == "GRAVITY"
         path = cad_live_geometry.run(obj, json.loads(obj[SOURCE]), context.scene.unit_settings.scale_length)
         self.layout.label(text=obj.name)
-        self.layout.label(text="Una descarga por red" if gravity else "Una alimentación por red")
+        self.layout.label(text="Una descarga por red" if gravity else "Una o más alimentaciones por red")
         for i, side in ((0, "start"), (-1, "end")):
             box = self.layout.box()
             if path:
@@ -420,6 +438,14 @@ def draw(box, obj):
             ("TransientLowAtS", "Instante de mínima", "s"),
             ("TransientHighAtS", "Instante de máxima", "s"),
             ("TransientPeakLps", "Caudal máximo absoluto", "L/s"),
+            ("Supplies", "Alimentaciones", ""),
+            ("VaporThresholdBar", "Umbral de vapor", "bar man."),
+            ("PeakCavityL", "Volumen máx. de vapor", "L"),
+            ("FirstCavityS", "Primera cavidad", "s"),
+            ("PeakCavityS", "Instante del máximo", "s"),
+            ("RemainingCavityL", "Vapor al terminar", "L"),
+            ("CavityCollapses", "Colapsos locales", ""),
+            ("LastCollapseS", "Último colapso", "s"),
             ("GainM", "Altura de bomba", "m"),
             ("PowerKW", "Potencia estimada", "kW"),
             ("StackODmm", "Ø exterior propuesto", "mm"),
@@ -668,6 +694,22 @@ class LUMORA_OT_cad_network_surge(bpy.types.Operator):
     bl_description = "Simular la propagación por todas las tuberías de la red activa y generar un CSV"
     bl_options = {"REGISTER", "UNDO"}
 
+    atmosphere: bpy.props.FloatProperty(
+        name="Presión atmosférica local (kPa abs.)",
+        default=101.325,
+        min=1,
+        max=200,
+        precision=3,
+        description="Ajusta según la altitud y las condiciones del sitio",
+    )
+    vapor: bpy.props.FloatProperty(
+        name="Presión de vapor (kPa abs.)",
+        default=2.339,
+        min=0.001,
+        max=200,
+        precision=3,
+        description="Agua a 20 °C por defecto. Usa la presión de saturación a la temperatura del agua",
+    )
     selected: bpy.props.BoolProperty(name="Accionar todas las bombas y válvulas seleccionadas")
     wave: bpy.props.FloatProperty(name="Celeridad común (m/s)", min=10, max=3000, default=1000)
     valve_delay: bpy.props.FloatProperty(name="Inicio del cierre (s)", min=0, precision=4)
@@ -708,7 +750,16 @@ class LUMORA_OT_cad_network_surge(bpy.types.Operator):
         for key in ("wave", "duration", "limit"):
             ui.prop(self, key)
         ui.label(text="Retención ideal en bombas · descargas según presión")
-        ui.label(text="Sin cavitación ni aire · extremos por pieza y CSV en Textos", icon="INFO")
+        box = ui.box()
+        box.label(text="Cavitación y separación de columna · DVCM")
+        box.prop(self, "atmosphere")
+        box.prop(self, "vapor")
+        if self.atmosphere <= self.vapor:
+            box.label(text=MESSAGES["absolute"], icon="ERROR")
+        else:
+            box.label(text=f"Umbral manométrico · {(self.vapor - self.atmosphere) / 100:.4f} bar")
+        box.label(text="Ajusta la presión local según la altitud", icon="INFO")
+        ui.label(text="Resultados preliminares · CSV en Textos")
 
     def execute(self, context):
         from .cad_live import BATCH, SOURCE, sync, _json, _set
@@ -750,7 +801,15 @@ class LUMORA_OT_cad_network_surge(bpy.types.Operator):
                 else (self.valve_delay, self.valve_ramp)
             )
         try:
-            result = simulate(members, links, events, self.wave, self.duration)
+            result = simulate(
+                members,
+                links,
+                events,
+                self.wave,
+                self.duration,
+                atmosphere=self.atmosphere,
+                vapor_pressure=self.vapor,
+            )
         except (ValueError, ArithmeticError) as exc:
             self.report({"WARNING"}, MESSAGES.get(str(exc), "Revisa la red de presión y la maniobra"))
             return {"CANCELLED"}
@@ -761,15 +820,23 @@ class LUMORA_OT_cad_network_surge(bpy.types.Operator):
             return f"{t:.9g},{uid},{i}," + ",".join(f"{v:.9g}" for v in values) + "\n"
 
         text.write(
-            "t_s,id,tramo,a_bar,b_bar,min_bar,max_bar,qa_Ls,qb_Ls\n"
+            "t_s,id,tramo,a_bar,b_bar,min_bar,max_bar,qa_Ls,qb_Ls,vapor_L,colapsos_acum\n"
             + "".join(line(r) for r in result["trace"])
         )
         count = 0
         ramps = {ramp for _, ramp in events.values()}
         for uid, entry in result["rows"].items():
             warnings = []
-            if entry["low"] < 0:
-                warnings.append("Depresión · comprobar cavitación")
+            if entry["vaporPeakL"] > 0:
+                warnings.append("Separación de columna por cavitación")
+                if entry["collapses"]:
+                    warnings.append("Colapso de cavidad")
+                if entry["voidFraction"] > 0.1:
+                    warnings.append("Cavidad grande frente a la celda, revisa la discretización")
+            elif entry["low"] <= result["vaporBar"] + 1e-7:
+                warnings.append("Presión de vapor en puerto compartido")
+            elif entry["low"] < 0:
+                warnings.append("Depresión por encima del umbral de vapor")
             if entry["high"] > self.limit:
                 warnings.append("Sobrepresión")
             if any((0 < ramp < result["step"] * 3) for ramp in ramps):
@@ -786,6 +853,10 @@ class LUMORA_OT_cad_network_surge(bpy.types.Operator):
                 warnings=warnings,
                 dt=result["step"],
                 stride=result["stride"],
+                atmosphere=self.atmosphere,
+                vaporPressure=self.vapor,
+                sourceCount=result["sourceCount"],
+                vaporBar=result["vaporBar"],
                 **entry,
             )
             _set(objects[uid], TRANSIENT, _json(data))

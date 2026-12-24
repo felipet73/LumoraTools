@@ -101,3 +101,9 @@ El cliente de escritorio usa el mismo POST local autenticado. `lumora.blender.re
 El resultado de revitPull mantiene los triángulos de respaldo. Para tuberías y ductos rectos se añade section con start y end en metros internos, width y height. Un conducto circular usa height igual a cero. En equipos de revolución, profile contiene pares de distancia longitudinal y radio en metros. Para accesorios se añade fitting con kind igual a TEE, BEND o REDUCER y ports con las coordenadas mundiales en metros. La tercera toma de TEE es el ramal. El receptor usa solo extremos inequívocos de curvas recién importadas.
 
 El informe de cadRefresh incluye surgeMin y surgeMax en bar, surgeLowAt y surgeHighAt en segundos y surgePeak en L/s para las piezas simuladas. Las series CSV permanecen en el archivo de Blender.
+
+#### Conexiones MEP y cavidades de vapor en Blender 0.57
+
+En bombas y válvulas, los extremos de `section.profile` dan el radio de cada toma. `section.reverse` es opcional y vale falso por defecto. Si es verdadero la aspiración de la bomba está en `end`. El resumen de clasificación CAD puede incluir `minPortSpanM`, separación mínima tridimensional en metros del grupo de bloques de dos tomas. Las coordenadas se mantienen fuera de la solicitud de IA.
+
+En `cadRefresh`, `sourceCount` cuenta las cargas fijas, `atmosphere` y `vaporPressure` están en kPa absolutos y `vaporBar` en bar manométricos. `vaporPeakL` y `vaporEndL` son litros de vapor por pieza. `vaporStart`, `vaporPeakAt` y `lastCollapseAt` están en segundos y se omiten si el evento no ocurrió. `collapses` cuenta cierres locales y `voidFraction` es el máximo cociente de volumen de cavidad a volumen de celda. El CSV añade `vapor_L` y `colapsos_acum` por tramo sin mover las primeras nueve columnas.

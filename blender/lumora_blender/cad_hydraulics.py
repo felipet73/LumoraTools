@@ -79,7 +79,10 @@ def _graph(members, links, gravity, state=None):
             raise ValueError("geometry")
         taps = defaultdict(list)
         for key, p in contacts[uid]:
-            i = min(range(len(path) - 1), key=lambda j: dist(p, _closest(p, path[j], path[j + 1])))
+            i = min(
+                range(len(path) - 1),
+                key=lambda j: dist(p, _closest(p, path[j], path[j + 1])),
+            )
             taps[i].append(p)
             bores[key] = d
         nodes = []
@@ -135,10 +138,12 @@ def _graph(members, links, gravity, state=None):
     )
 
 
-def _balance(edges, boundaries, gravity, drop):
+def _balance(edges, boundaries, gravity, drop, z, blocked):
     """Accumulate demands on a spanning tree, then balance fundamental loops."""
     graph = defaultdict(list)
     for i, (a, b, *_) in enumerate(edges):
+        if i in blocked:
+            continue
         graph[a].append((b, i, 1))
         graph[b].append((a, i, -1))
     loads = defaultdict(float)
@@ -153,14 +158,26 @@ def _balance(edges, boundaries, gravity, drop):
             loads[node] += _number(value, 0.000001, 1e6) * 0.001
         elif kind != "CLOSED":
             raise ValueError("boundary")
-    if len(sources) != 1:
+    if not sources or (gravity and len(sources) != 1):
         raise ValueError("source")
-    if any(len(adj) == 1 and node not in assigned for node, adj in graph.items()):
+    if not blocked and any(len(adj) == 1 and node not in assigned for node, adj in graph.items()):
         raise ValueError("open")
-    if not loads:
+    if not loads and len(sources) == 1:
         raise ValueError("flow")
-    source, pressure = sources[0]
-    order, parents, tree = [source], {source: None}, set()
+    # A forest rooted at fixed piezometric heads. A chord joining two
+    # different trees imposes the head difference between their reservoirs.
+    fixed = {node: p * BAR + z[node] for node, p in sources}
+    order, parents, tree = list(fixed), dict.fromkeys(fixed), set()
+    if len(fixed) > 1 and not blocked:
+        seen = {order[0]}
+        pending = list(seen)
+        for node in pending:
+            for nxt, *_ in graph[node]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    pending.append(nxt)
+        if len(seen) != len(graph):
+            raise ValueError("ports")
     for node in order:
         for nxt, i, sign in graph[node]:
             if nxt not in parents:
@@ -170,29 +187,31 @@ def _balance(edges, boundaries, gravity, drop):
     if len(order) != len(graph):
         raise ValueError("ports")
     flows = [0.0] * len(edges)
-    for node in reversed(order[1:]):
+    for node in reversed(order[len(fixed) :]):
         prev, i, sign = parents[node]
         flows[i] = sign * loads[node] * (-1 if gravity else 1)
         loads[prev] += loads[node]
 
     cycles = []
     for i, (a, b, *_) in enumerate(edges):
-        if i in tree:
+        if i in tree or i in blocked:
             continue
         if gravity or len(cycles) >= 64:
             raise ValueError("loop")
         cycle = {i: 1}
+        target = 0.0
         for node, orient in ((a, 1), (b, -1)):
             while parents[node]:
                 node, j, sign = parents[node]
                 cycle[j] = cycle.get(j, 0) + orient * sign
-        cycles.append([(j, s) for j, s in cycle.items() if s])
+            target += orient * fixed[node]
+        cycles.append(([(j, s) for j, s in cycle.items() if s], target))
     for _ in range(80):
         residual = 0.0
-        for loop in cycles:
+        for loop, target in cycles:
 
-            def error(delta):
-                return sum(s * drop(j, flows[j] + s * delta) for j, s in loop)
+            def error(delta, loop=loop, target=target):
+                return sum(s * drop(j, flows[j] + s * delta) for j, s in loop) - target
 
             imbalance = error(0.0)
             residual = max(residual, abs(imbalance))
@@ -214,7 +233,7 @@ def _balance(edges, boundaries, gravity, drop):
             break
     else:
         raise ValueError("convergence")
-    return flows, order, parents, pressure
+    return flows, order, parents, fixed
 
 
 def solve(members, links, *, state=None):
@@ -243,21 +262,43 @@ def solve(members, links, *, state=None):
             return passive(i, q) - shut + (shut - config["head"]) * max(q * 1000 / config["rated"], 0) ** 2
         return passive(i, q)
 
-    flows, order, parents, pressure = _balance(edges, bounds, gravity, drop)
-    head = {order[0]: pressure * BAR + z[order[0]]}
-    if not gravity:
-        for node in order[1:]:
+    pumps = [i for i, e in enumerate(edges) if members[e[2]]["category"] == "IfcPump"]
+    blocked = set()
+    for _ in range(2 * len(pumps) + 2):
+        flows, order, parents, fixed = _balance(edges, bounds, gravity, drop, z, blocked)
+        head = dict(fixed)
+        if gravity:
+            break
+        for node in order[len(fixed) :]:
             prev, i, sign = parents[node]
+            head[node] = head[prev] - sign * drop(i, flows[i])
+        # Close the ideal check valve on a back-fed pump. Recheck the
+        # blocked pumps after redistribution, including pumps on chords.
+        reverse = [i for i in pumps if flows[i] < -1e-11]
+        if reverse:
+            if len(fixed) == 1:
+                raise ValueError("reversePump")
+            blocked.add(reverse[0])
+            continue
+        reopen = next(
+            (i for i in blocked if head[edges[i][0]] - drop(i, 0) > head[edges[i][1]] + 1e-6),
+            None,
+        )
+        if reopen is None:
+            break
+        blocked.remove(reopen)
+    else:
+        raise ValueError("convergence")
+    if not gravity:
+        for i in pumps:
             uid = edges[i][2]
-            gain = 0
-            if members[uid]["category"] == "IfcPump":
-                gain, power = pump_curve(members[uid].get("pump"), flows[i] * 1000)
-                result[uid].update(gain=gain, power=power)
-                if not flows[i]:
-                    result[uid]["issues"].add("noFlow")
-            head[node] = head[prev] - sign * (passive(i, flows[i]) - gain)
+            flows[i] = max(0.0, flows[i])
+            gain, power = pump_curve(members[uid].get("pump"), flows[i] * 1000)
+            result[uid].update(gain=gain, power=power)
+            if not flows[i]:
+                result[uid]["issues"].add("noFlow")
         if state is not None:
-            state.update(edges=edges, z=z, head=head, flows=flows, source=order[0], bounds=bounds)
+            state.update(edges=edges, z=z, head=head, flows=flows, sources=fixed, bounds=bounds)
     for i, (a, b, uid, d, length, k) in enumerate(edges):
         c = members[uid].get("water")
         row = result[uid]
@@ -273,9 +314,17 @@ def solve(members, links, *, state=None):
                 if "inletBar" in row:
                     row["branched"] = True
                 inlet, outlet = (a, b) if flows[i] > 0 else (b, a)
-                row.update(inletBar=(head[inlet] - z[inlet]) / BAR, rise=z[outlet] - z[inlet], length=length)
+                row.update(
+                    inletBar=(head[inlet] - z[inlet]) / BAR,
+                    rise=z[outlet] - z[inlet],
+                    length=length,
+                )
             row["loss"] = row.get("loss", 0.0) + h if length else max(h, row.get("loss", 0.0))
-            row["bar"] = min(row.get("bar", float("inf")), (head[a] - z[a]) / BAR, (head[b] - z[b]) / BAR)
+            row["bar"] = min(
+                row.get("bar", float("inf")),
+                (head[a] - z[a]) / BAR,
+                (head[b] - z[b]) / BAR,
+            )
             if row["bar"] < (c["minimumBar"] if length else 0.0):
                 row["issues"].add("pressure")
             if length and v > c["maxSpeed"]:

@@ -73,5 +73,56 @@ assert all("surgeMin" not in r for r in cad_live.refresh(batch)["hydraulics"]["r
 assert not any("CAD.Hydraulic.TransientCSV" in o for o in ctx.scene.objects)
 assert bpy.ops.lumora.cad_network_surge(duration=0.3) == {"FINISHED"}
 assert branch["CAD.Hydraulic.TransientMaxBar"] > branch["CAD.Hydraulic.TransientMinBar"]
+# Feed the same demand from the pump and the other branch at the same time.
+ctx.view_layer.objects.active = branch
+assert bpy.ops.lumora.cad_boundary(end="ROOT", end_value=1.74) == {"FINISHED"}
+inlet = next(o for o in ctx.scene.objects if "start" in json.loads(o.get(cad_water.CONFIG, "{}")))
+ctx.view_layer.objects.active = inlet
+assert bpy.ops.lumora.cad_boundary(start="ROOT", start_value=0.45) == {"FINISHED"}
+ctx.view_layer.objects.active = valve
+assert bpy.ops.lumora.cad_network_surge(
+    selected=True,
+    atmosphere=72,
+    vapor=2.339,
+    valve_delay=0.03,
+    valve_ramp=0.002,
+    pump_delay=0.15,
+    pump_ramp=0.05,
+    duration=0.5,
+) == {"FINISHED"}
+rows = cad_live.refresh(batch)["hydraulics"]["rows"]
+assert len(rows) == 8 and all(r["sourceCount"] == 2 and r["surgeMin"] > -0.69662 for r in rows)
+assert valve["CAD.Hydraulic.PeakCavityL"] > 0 and valve["CAD.Hydraulic.CavityCollapses"] > 0
+assert "vapor_L,colapsos_acum" in bpy.data.texts[valve["CAD.Hydraulic.TransientCSV"]].as_string()
+assert abs(branch["CAD.Hydraulic.FlowLps"] + inlet["CAD.Hydraulic.FlowLps"] - 0.6) < 0.0001
+tee["CAD.MEP.K"] = 0.4
+cad_live.refresh(batch)
+assert "CAD.Hydraulic.PeakCavityL" not in valve
+
+# Ordered, sloping AutoCAD ports become the actual end faces of the family.
+for category in ("IfcValve", "IfcPump"):
+    item = dict(
+        pipe,
+        id="X",
+        category=category,
+        kind="block",
+        points=[[1, 2, 0]],
+        ports=[[1, 2, 0], [1.3, 2, 0.4]],
+        useDynamic=True,
+        distancesM={"Longitud": 0.5, "Diámetro": 0.06},
+    )
+    result = cad_plan.build(dict(items=[item]))
+    obj = next(o for o in ctx.scene.objects if o.get(cad_live.BATCH) == result["batch"])
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    ctx.view_layer.objects.active = obj
+    if category == "IfcPump":
+        assert bpy.ops.lumora.cad_pump(reverse=True) == {"FINISHED"}
+    ctx.view_layer.update()
+    part = revit_link.send(dict(selected=True))["elements"][0]["section"]
+    assert part["reverse"] == (category == "IfcPump")
+    assert abs(part["width"] - 0.06) < 1e-6
+    assert all(abs(x - y) < 1e-5 for x, y in zip(part["end"], [1.3, 2, 1.4]))
+
 addon.unregister()
 print("PASS network events, linked changes, CSV and native Revit sections")

@@ -139,7 +139,13 @@ def run(obj, data, scale):
     if not verts or abs(mw.to_3x3().determinant()) < 1e-12:
         return None
     category = data["category"]
-    if "sockets" in data:
+    if (category in ("IfcPump", "IfcValve") and obj.get("CAD.MEP.Inline", obj.get("CAD.MEP.Part")) in ("VALVE", "PUMP")
+            and len(verts) >= 48 and len(verts) == data["count"]):
+        # Read both caps after object transforms or changes of origin.
+        ports = [tuple((mw @ (sum((verts[j].co for j in range(i, i+16)), Vector()) / 16))*scale)
+                 for i in (0, len(verts)-16)]
+        points = [ports[0]]
+    elif "sockets" in data:
         basis = _socket_basis(obj.data)
         if basis is None or len(verts) != data["count"]:
             return None

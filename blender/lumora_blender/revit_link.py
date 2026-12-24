@@ -207,7 +207,7 @@ def _section(obj, category, vertices):
     if category not in ("IfcPipeSegment", "IfcDuctSegment", "IfcPump", "IfcValve"):
         return None
     equipment = category in ("IfcPump", "IfcValve")
-    if equipment and obj.get("CAD.MEP.Part") not in ("PUMP", "VALVE"):
+    if equipment and obj.get("CAD.MEP.Inline", obj.get("CAD.MEP.Part")) not in ("PUMP", "VALVE"):
         return None
     if len(vertices) > 2048 or len(vertices) < 8:
         return None
@@ -232,7 +232,17 @@ def _section(obj, category, vertices):
             profile.append([round(distance, 6), round(radius, 6)])
         if (end - start).length < 0.005:
             return None
-        return dict(start=list(start), end=list(end), width=profile[0][1] * 2, height=0, profile=profile)
+        from .cad_water import PUMP
+
+        reverse = category == "IfcPump" and json.loads(obj.get(PUMP, "{}")).get("reverse") is True
+        return dict(
+            start=list(start),
+            end=list(end),
+            width=profile[0][1] * 2,
+            height=0,
+            profile=profile,
+            reverse=reverse,
+        )
     # Plane normals of cap triangles also work for ordinary Blender cylinders
     # whose vertices are interleaved instead of ordered by ring.
     if len(pts) % 2:

@@ -99,16 +99,17 @@ def case_row(t, factor):
                 "strutFailures",
                 "angleFailures",
                 "strutPending",
+                "strutPeak",
                 "residualKN",
             )
         },
     )
 
 
-def size(args, depth, offsets):
+def size(args, depth, offsets, drop=None):
     r = args[0]
     g = r["layout"]
-    same = co.solve(*args, depth, offsets=offsets)
+    same = co.solve(*args, depth, drop=drop, offsets=offsets)
     ring = [(ix, v) for ix, v in enumerate(same["links"]) if v["role"] == "RING"]
     # Normalize the common primary EA by the smallest tributary longitudinal
     # area per collector. Explicitly retain the former uniform-EA field too.
@@ -128,7 +129,8 @@ def size(args, depth, offsets):
     fy = r["assumptions"]["fyMPa"]
     for iteration in range(4):
         fields = [
-            co.solve(*args, depth, offsets=offsets, sections=sections, primary=ES * base * f) for f in FACTORS
+            co.solve(*args, depth, drop=drop, offsets=offsets, sections=sections, primary=ES * base * f)
+            for f in FACTORS
         ]
         t = fields[0]
         updated = {}

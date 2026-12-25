@@ -553,6 +553,9 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertFalse(cage["summary"]["approved"])
         self.assertEqual(cage["summary"]["pending"], len(path["piles"]))
         self.assertTrue(all(v["nodePile"] and v["nodeDC"] > 0 for v in info["checks"]))
+        self.assertTrue(
+            all(v["concurrent"]["active"] > 0 and 0 <= v["concurrent"]["deg"] <= 90 for v in info["checks"])
+        )
         self.assertEqual(set(cage["details"]), {i for row in path["piles"] for i in row["ids"]})
         self.assertEqual(len(cage["supports"]), len(g["supports"]))
         self.assertTrue(all(v["legs"] == v["expected"] for v in cage["supports"]))
@@ -562,7 +565,23 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertEqual(
             {frozenset((v["a"], v["b"])) for v in clash.audit(assembled, *clash.obstacles(r))}, seats
         )
-        self.assertTrue(all(b["zone"] in ("NODE", "SHAFT", "RESTRAINT") for b in cage["bars"]))
+        self.assertTrue(all(b["zone"] in ("NODE", "SHAFT", "RESTRAINT", "INTERIOR") for b in cage["bars"]))
+        self.assertFalse(q["angular"]["approved"])
+        self.assertEqual(q["angular"]["after"], q["angleFailures"])
+        self.assertLess(q["angleFailures"], q["angular"]["before"])
+        cross = cage["summary"]["interior"]
+        self.assertEqual(cross["crown"] + cross["captured"] + cross["loose"], len(cage["details"]))
+        self.assertGreater(cross["captured"], 0)
+        self.assertGreater(cross["closures"], 0)
+        self.assertEqual(cross["hooks"], 2 * sum("hooks" in v for v in cage["bars"]))
+        for v in cage["bars"]:
+            if "hooks" in v:
+                self.assertTrue(v["openEnds"])
+                self.assertTrue(v["hooks"]["engaged"] and v["hooks"]["tangent"])
+                self.assertTrue(set(v["wraps"]) <= cage["details"].keys())
+                self.assertLessEqual(v["hooks"]["ratio"], 1)
+                self.assertGreaterEqual(v["hooks"]["angleDeg"], 134.999)
+                self.assertGreaterEqual(v["hooks"]["tailMM"], 74.999)
         json.dumps(path, allow_nan=False)
 
     def test_tuning_rejects_geometry_stiffness_and_approval_from_ai(self):

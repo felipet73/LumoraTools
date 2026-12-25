@@ -47,6 +47,11 @@ def sweep(kit, bar, title, mat, virtual=False):
 
 def shaft_info(ob, detail):
     ob["Continuidad_virtual"] = True
+    if "tiePlayMM" in detail:
+        ob["Holgura_traba_mm"] = detail["tiePlayMM"]
+    if detail["lateralGapMM"] > 1e-6 and "tiePlayMM" not in detail and not detail.get("returnSeat"):
+        ob["Sujeción_pendiente"] = True
+        ob.data.materials[0] = material("Sujeción pendiente", (0.97, 0.13, 0.04))
     ob["Z_extremo_mm"] = detail["endZ"]
     ob["Holgura_lateral_mm"] = detail["lateralGapMM"]
     ob["Desarrollo_fuste_mm"] = detail["ldMM"]
@@ -315,8 +320,19 @@ def draw(box, scene):
                 op = row.operator("lumora.layout_pair", text=f"Fuste {j + 1}")
                 op.action = "STAGE"
                 op.stage = len(stages) - len(shaft["rows"]) + j
+            for idx, v in enumerate(stages):
+                if v["name"].startswith("Sin traba"):
+                    op = box.operator("lumora.layout_pair", text=v["name"] + " · " + str(len(v["ids"])))
+                    op.action = "STAGE"
+                    op.stage = idx
     if "layout_collectors" in scene:
         t = json.loads(scene["layout_collectors"])
+        if angular := t.get("angular"):
+            _line(
+                box, f"Nudos bajo 25° · {angular['before']} → {angular['after']} · rojos en transferencia 3D"
+            )
+            for reason in angular["rejected"]:
+                _line(box, reason)
         if fit := t.get("fitStudy"):
             _line(
                 box,
@@ -444,6 +460,7 @@ def direct_field(kit, direct, red, blue):
     nodes = direct["nodes"]
     pts = [Vector(n["xyz"]) * 0.001 for n in nodes]
     amber = material("Transferencia por verificar", (1, 0.53, 0.06))
+    warning = material("Ángulo inferior a 25°", (1.0, 0.025, 0.05))
     kit.collection("Transferencia 3D · " + info["case"])
     for i, n in enumerate(nodes):
         if n["kind"] == "Peso":
@@ -455,7 +472,7 @@ def direct_field(kit, direct, red, blue):
             pos - delta,
             pos + delta,
             0.085 if n["kind"] == "Colector" else 0.044,
-            amber,
+            warning if n.get("angle", {}).get("deg", 90) < 25 - 1e-7 else amber,
             12,
             "IfcVirtualElement",
             0,
@@ -475,9 +492,11 @@ def direct_field(kit, direct, red, blue):
         if "angle" in n:
             o["Ángulo_mínimo"] = n["angle"]["deg"]
             o["Caso_ángulo"] = n["angle"]["case"]
+            o["Biela_crítica"] = n["angle"]["strut"] + 1
+            o["Tirante_crítico"] = n["angle"]["tie"] + 1
     for direct_only in (False,) if "levels" in info else (True, False):
         kit.collection("Anclajes y llaves a pilotes" if direct_only else "Equilibrio del conjunto")
-        for v in direct["links"]:
+        for number, v in enumerate(direct["links"], 1):
             if v["direct"] != direct_only or abs(v["kN"]) < 1e-7:
                 continue
             i, j = v["i"], v["j"]
@@ -501,6 +520,7 @@ def direct_field(kit, direct, red, blue):
             )
             o["lumora_stm"] = True
             o["Directa"] = direct_only
+            o["Número_enlace"] = number
             if "role" in v:
                 o["Tramo"] = v["role"]
                 if "stiffnessKNmm" in v:
@@ -659,9 +679,14 @@ def path_label(box, info):
             f"{cage['bars']} barras prolongadas · {cage['rings']} cercos de ensayo · {cage['failed']} zonas excedidas",
         )
         _line(box, "Verde · fuste. Ámbar · transición. Sin crédito de cierre ni continuidad.")
+        if ties := cage.get("interior"):
+            _line(box, f"Azul · {ties['crossTies']} trabas. Rosa · {ties['closures']} cierres de corona.")
+            _line(box, f"{ties['hooks']} retornos de 135° · {ties['loose']} barras pendientes de sujeción")
         for v in cage["rows"]:
             label = "del modelo" if v["known"] else "provisional"
-            if "touched" in v:
+            if "captured" in v:
+                _line(box, f"{v['crown']} de corona · {v['captured']} con traba · {v['loose']} pendientes")
+            elif "touched" in v:
                 _line(
                     box,
                     f"{v['touched']}/{v['bars']} en contacto · {v['restraint']} cercos auxiliares sin crédito",
@@ -726,6 +751,22 @@ def reinforced_path(kit, path):
     if cage:
         amber = material("Cercos de transición", (1.0, 0.52, 0.05))
         lime = material("Cercos de fuste", (0.25, 0.86, 0.32))
+        blue = material("Traba de fuste", (0.07, 0.31, 1.0))
+        pink = material("Retorno de 135°", (1, 0.12, 0.48))
+        for row in cage["rows"]:
+            ids = [v["id"] for v in cage["bars"] if v["owner"] == row["name"] and "hooks" in v]
+            loose = [
+                uid
+                for uid in row["ids"]
+                if (d := cage["details"].get(uid))
+                and d["lateralGapMM"] > 1e-6
+                and "tiePlayMM" not in d
+                and not d.get("returnSeat")
+            ]
+            if loose:
+                stage(dict(row, name="Sin traba · " + row["name"]), loose)
+            if ids:
+                stage(dict(row, name="Trabas y cierres · " + row["name"]), ids)
         for row in cage["supports"]:
             stage(dict(row, name="Nudo · " + row["name"]))
         for row in cage["rows"]:
@@ -735,23 +776,37 @@ def reinforced_path(kit, path):
                 if b["owner"] != row["name"]:
                     continue
                 node = b["zone"] == "NODE"
-                ob = sweep(
-                    kit, b, f"{row['name']} · {b['id']} Ø{b['db']}", amber if node else lime, virtual=True
-                )
+                tie = b["zone"] == "INTERIOR"
+                mat = blue if tie else pink if "hooks" in b else amber if node else lime
+                ob = sweep(kit, b, f"{row['name']} · {b['id']} Ø{b['db']}", mat, virtual=True)
                 ob["layout_id"] = b["id"]
-                ob["Cerco_virtual"] = True
+                if tie:
+                    ob["Traba_virtual"] = True
+                else:
+                    ob["Cerco_virtual"] = True
                 ob["Apoyo"] = row["name"]
                 ob["Zona"] = (
                     "Transición" if node else ("Apoyo radial" if b["zone"] == "RESTRAINT" else "Fuste")
                 )
                 ob["Diámetro_mm"] = b["db"]
                 ob["Paso_máximo_mm"] = row["bridgeMM"] if node else row["pitchMM"]
-                if b["zone"] == "RESTRAINT":
+                if tie:
+                    ob["Zona"] = "Traba interior"
+                    ob["Alcance"] = "Sujeción geométrica sin aporte resistente"
+                elif b["zone"] == "RESTRAINT":
                     ob["Alcance"] = "Apoyo de la corona sin aporte resistente"
                 else:
                     ob["DC_cerco"] = row["bridgeDC"] if node else row["shaftDC"]
                 ob["DC_nudo"] = row["faceDC"]
-                ob["Cierre"] = "Anillo cerrado idealizado. Calificar unión y confinamiento sísmico."
+                if h := b.get("hooks"):
+                    ob["Cierre"] = "Dos ganchos de ensayo. Verificar tolerancias y respuesta cíclica."
+                    ob["Retorno_grados"] = h["angleDeg"]
+                    ob["Cola_mm"] = h["tailMM"]
+                    ob["Diámetro_interior_mm"] = h["insideMM"]
+                    ob["Barras_abrazadas"] = ", ".join(b["wraps"])
+                    ob["Holgura_mm"] = b["playMM"]
+                else:
+                    ob["Cierre"] = "Anillo cerrado idealizado. Calificar unión y confinamiento sísmico."
     scene["layout_path"] = json.dumps(dict(summary=path["summary"], stages=stages), ensure_ascii=False)
     scene["layout_stage"] = 0
     scene["Estado"] = "Trayectoria de ensayo sin acreditar · cantidades del modelo original"

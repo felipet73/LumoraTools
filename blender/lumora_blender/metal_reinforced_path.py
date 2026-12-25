@@ -426,6 +426,11 @@ def check_development(r, existing, added):
 
 
 def validate(g):
+    if "angleGoal" in g:
+        from .metal_collector_angles import TARGETS
+
+        if g["angleGoal"] not in tuple(TARGETS):
+            raise ValueError("Objetivo angular inválido.")
     if "shaft" in g:
         shaft.validate(g)
     plans = g.get("pathway")
@@ -650,7 +655,10 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         return {k: v[k] for k in keys.split() if k in v}
 
     tag = set(g["pathway"])
+    from . import metal_collector_angles
+
     trace = trace_references(r, supports, field, piles, cases)
+    metal_collector_angles.trace(trace, trial, P)
     for item in trace:
         if "state" in item:
             index = item["state"]

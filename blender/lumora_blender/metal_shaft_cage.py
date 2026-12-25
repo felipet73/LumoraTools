@@ -5,6 +5,7 @@ A closed centreline is a fabrication assumption, never proof of seismic closure.
 from math import ceil, cos, pi, sqrt
 import numpy as np
 
+from . import metal_shaft_ties as ties
 from . import metal_layout_steel as steel, metal_layout_clash as clash
 
 GOALS = {"LIGHT": "Menor masa", "FEWER": "Menos cercos", "DENSE": "Menor separación"}
@@ -262,7 +263,17 @@ def design(r, piles, bars, reactions, cases):
             clearance = contact_radius - np.linalg.norm(np.subtract(b["points"][0][:2], xy)) - b["db"] / 2
             details[b["id"]]["lateralGapMM"] = max(0.0, float(clearance))
             touched += int(abs(clearance) <= 1e-6)
-        rings.extend(restraint)
+        interior = ties.design(rods, details, xy, head, pitch, n, (restraint or rings)[0], mode)
+        returns = ties.closures(restraint, rings[0], rods, interior, pitch)
+        if returns:
+            for b in rods:
+                detail = details[b["id"]]
+                detail["returnSeat"] = detail["lateralGapMM"] <= 1e-6
+                detail["lateralGapMM"] += returns[0]["playMM"]
+        captured = sum("tiePlayMM" in details[b["id"]] for b in rods)
+        unrestrained = len(rods) - touched - captured
+        rings.extend(returns or restraint)
+        rings.extend(interior)
         upper = [b for b in bars if b["owner"] == owner and b.get("nodeBand") == "PILE"]
         if not upper:
             raise ValueError(owner + " · falta la jaula nodal en el encepado.")
@@ -319,8 +330,12 @@ def design(r, piles, bars, reactions, cases):
             issues.append("Revisar armado bajo la zona de cabeza")
         if available + max(b["capMM"] for b in schedule) > 12000:
             issues.append("Verificar suministro continuo o proyectar empalmes")
-        if touched < len(rods):
-            issues.append(f"{len(rods) - touched} barras sin contacto directo con los cercos del fuste")
+        if unrestrained:
+            issues.append(f"{unrestrained} barras sin sujeción geométrica directa en el fuste")
+        if returns:
+            issues.append("Verificar holgura de 0,6 mm en los retornos de la corona")
+        if interior:
+            issues.append("Confirmar ajuste de las trabas, tolerancias y secuencia de montaje")
         issues.append("Validar cierre de cercos, apoyo lateral y ciclos")
         link_dc = max(dc, bridge_dc, max(b["bandDC"] for b in upper))
         peak = max(link_dc, dev, face, zone / span, row["dc"])
@@ -343,7 +358,14 @@ def design(r, piles, bars, reactions, cases):
                 count=n,
                 restraint=len(restraint),
                 restraintDb=restraint_db if restraint else None,
-                touched=touched,
+                touched=0 if returns else touched,
+                crown=touched,
+                captured=captured,
+                loose=unrestrained,
+                crossTies=len(interior),
+                closures=len(returns),
+                hooks=2 * (len(interior) + len(returns)),
+                crossKg=sum(b["kg"] for b in interior),
                 pitchMM=pitch,
                 bridge=len(bridge),
                 bridgeMM=gap,
@@ -392,7 +414,11 @@ def design(r, piles, bars, reactions, cases):
         supports=[{k: v for k, v in row.items() if k != "ids"} for row in supports],
         rows=[{k: v for k, v in row.items() if k != "ids"} for row in rows],
         bars=len(details),
-        rings=len(links),
+        rings=len(links) - sum(v["crossTies"] for v in rows),
+        interior={
+            key: sum(v[key] for v in rows)
+            for key in ("crown", "captured", "loose", "crossTies", "closures", "hooks", "crossKg")
+        },
         failed=sum(v["dc"] > 1 or v.get("blocked", False) for v in rows + supports),
         pending=len(rows),
         kg=sum(v["extraKg"] + v["ringKg"] for v in rows),

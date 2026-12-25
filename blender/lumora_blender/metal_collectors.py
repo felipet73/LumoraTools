@@ -137,8 +137,11 @@ def solve(
     offsets=None,
     sections=None,
     primary=None,
+    drop=None,
 ):
     nodes, xyz, pairs, groups = network(r, base, blocks, bottom, gravity, depth, spread, offsets)
+    if drop:
+        pairs = np.asarray([v for v in pairs if tuple(v) not in drop])
     ext = np.pad(P, ((0, 0), (0, len(nodes) - len(base)), (0, 0)))
     ea = None
     if sections is not None:
@@ -419,18 +422,9 @@ def design(r, base, blocks, bottom, gravity, P, cases, pick, reference):
     tuned = "tuning" in g
     if tuned:
         from . import metal_collector_fit as fit
-    for ratio, step in [(0.55, 0), (0.55, 5), (0.60, 10)] if tuned else [(0.55, 0), (0.63, 0)]:
-        depth = round((head + ratio * (g["cap"][4] - head)) / 5) * 5
-        try:
-            args = (r, base, blocks, bottom, gravity, P, cases, pick)
-            t = solve(*args, depth)
-            if tuned:
-                offsets = fit.position(r, t, step)
-                t = fit.size(args, depth, offsets)
-                t["summary"]["fitStudy"]["step"] = step
-        except (ValueError, np.linalg.LinAlgError) as exc:
-            failures.append(str(exc))
-            continue
+
+    def describe(t):
+        """Refresh active feeds from the actual forces of this topology."""
         q = t["summary"]
         modes = set(g["collectors"].values())
         q.update(
@@ -455,6 +449,20 @@ def design(r, base, blocks, bottom, gravity, P, cases, pick, reference):
                 directKN=max((v["tensionKN"] for v in old), default=0.0),
             )
         q["missing"] = sum(v["missing"] for v in q["rows"].values())
+
+    for ratio, step in [(0.55, 0), (0.55, 5), (0.60, 10)] if tuned else [(0.55, 0), (0.63, 0)]:
+        depth = round((head + ratio * (g["cap"][4] - head)) / 5) * 5
+        try:
+            args = (r, base, blocks, bottom, gravity, P, cases, pick)
+            t = solve(*args, depth)
+            if tuned:
+                offsets = fit.position(r, t, step)
+                t = fit.size(args, depth, offsets)
+                t["summary"]["fitStudy"]["step"] = step
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            failures.append(str(exc))
+            continue
+        describe(t)
         if not tuned:
             route(r, t)
         options.append(t)
@@ -472,6 +480,20 @@ def design(r, base, blocks, bottom, gravity, P, cases, pick, reference):
             raise ValueError("Sin propuesta de ajuste libre de interferencias.")
     else:
         best = min(options, key=lambda v: rank(v["summary"]))
+    if tuned and "pathway" in g:
+        from . import metal_collector_angles
+
+        optimized = metal_collector_angles.refine(args, best)
+        if optimized is not best:
+            describe(optimized)
+            q = optimized["summary"]
+            if q["missing"] <= best["summary"]["missing"]:
+                best = optimized
+            else:
+                best["summary"]["angular"].update(
+                    after=best["summary"]["angleFailures"], removed=0, used=None
+                )
+                best["summary"]["angular"]["rejected"].append("Pérdida de una vía de alimentación")
     best["summary"]["levels"] = [
         {
             k: t["summary"][k]

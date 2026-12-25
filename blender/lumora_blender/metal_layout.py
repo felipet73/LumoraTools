@@ -87,6 +87,7 @@ def validate(layout, ref, o):
         "seismicClosures",
         "coordination",
         "edgeDesign",
+        "directFan",
         "breakout",
     } != {
         "supports",
@@ -190,6 +191,10 @@ def validate(layout, ref, o):
             ):
                 raise ValueError(name + " · revisar cajeados, bordes y separación de llaves y anclajes")
             prior.append((center, pocket))
+    if "directFan" in layout:
+        from . import metal_direct_stm
+
+        metal_direct_stm.validate(layout)
     if (
         layout.get("breakout", {}).get("mode") == "CAP"
         and len(piles) + 4 * len(ref) + 1 + sum(len(s["anchors"]) for s in supports.values()) > 240
@@ -364,6 +369,9 @@ def support(F, labels, s, layout, o, section, path=None, origin=None):
     upper = 0.70 * 0.75 * 0.9 * 3.7 * sqrt(fc) * (o["pedestalLimit"] / 2) ** 1.5
     j = int(interaction.argmax())
     transfer = dict(
+        keyResultantsKN=[
+            envelope(np.linalg.norm(v, axis=1) / 1000, labels, "value") for v in V.transpose(1, 0, 2)
+        ],
         case=labels[j],
         tensionRatio=float(axial[j]),
         edgeRatio=float(edge_ratio[j]),
@@ -386,6 +394,8 @@ def support(F, labels, s, layout, o, section, path=None, origin=None):
         path["lateral"] = breakout.layer_demand(V, S)
         if "edgeDesign" in layout:
             path["edgeForces"] = V
+            if "directFan" in layout:
+                path["contact"] = compression
         if embedded:
             if origin is None:
                 raise ValueError("Falta la ubicación del apoyo respecto al encepado.")
@@ -685,4 +695,10 @@ def calculate(bars, o, layout, *, reinforce=False):
             )
         if (review["geotech"]["peak"] or 0) > 1 or review["nodes"]["failed"]:
             warnings.append("Revisar excesos del expediente geotécnico y nodal.")
+    if reinforce and "directFan" in layout:
+        from . import metal_direct_stm
+
+        result["direct"] = metal_direct_stm.design(
+            result, paths, local_actions, reactions[:nd], labels[:nd], gamma[:nd], wrench
+        )
     return result

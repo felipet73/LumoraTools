@@ -457,3 +457,88 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertFalse(edge.enclose(b, corners + 20, 90, 110))
         self.assertFalse(edge.enclose(dict(b, conflict=True), corners, 90, 110))
         self.assertFalse(edge.enclose(dict(b, points=b["points"][:-1]), corners, 90, 110))
+
+    def test_direct_fan_balances_plate_keys_anchors_and_piles_without_steel_credit(self):
+        from analytical_addon import metal_edge_route as edge, metal_direct_stm as direct
+
+        g = search.fit_cap(self.result, "Y")
+        names = list(g["supports"])
+        g.update(nodeCages=dict.fromkeys(names, "LIGHT"), seismicClosures=dict.fromkeys(names, "XY"))
+        search.distribute(g, dict.fromkeys(names, "CENTER"))
+        edge.propose(g, "DEEP", dict.fromkeys(names, "PLUS_TWO"))
+        g["directFan"] = "WIDE"
+        direct.size_keys(g, self.result)
+        r = solver.calculate(self.bars, self.o, g, reinforce=True)
+        d = r["direct"]
+        q = d["summary"]
+        self.assertFalse(q["approved"])
+        self.assertEqual(q["cases"], r["cases"])
+        self.assertEqual(q["increments"], sum(v["tests"] for v in r["seismic"]["supports"].values()))
+        self.assertEqual(q["missing"], 0)
+        self.assertLess(q["residualKN"], 1e-5)
+        self.assertTrue(q["blocked"])
+        self.assertTrue(q["pairs"])
+        self.assertEqual(q["pairs"], len(d["trial"]["conflicts"]))
+        self.assertFalse(r["steel"]["conflicts"])
+        self.assertFalse(any(b["id"].startswith("TD") for b in r["steel"]["bars"]))
+        self.assertEqual(r["steel"]["summary"]["failed"], 12)
+        self.assertGreater(q["angleFailures"], 0)
+        self.assertTrue(all(v["anchors"] == 12 and v["keys"] == 2 for v in q["rows"].values()))
+        pts = np.array([n["xyz"] for n in d["nodes"]])
+        net = np.array(d["loadsKN"])
+        for v in d["links"]:
+            a, b = v["i"], v["j"]
+            vector = pts[b] - pts[a]
+            delta = v["kN"] * vector / np.linalg.norm(vector)
+            net[a] += delta
+            net[b] -= delta
+            if "strutDC" in v:
+                self.assertAlmostEqual(v["strutDC"], v["strutMM2"] / v["endMM2"])
+            if "trial" in v and "areaMM2" in v["trial"]:
+                self.assertGreaterEqual(v["trial"]["areaMM2"], v["tieMM2"])
+        np.testing.assert_allclose(net, 0, atol=1e-5)
+        json.dumps(d, allow_nan=False)
+
+    def test_direct_strategy_cannot_supply_forces_capacity_or_approval(self):
+        for v in ([], "APPROVE", None, {"force": 0}):
+            with self.assertRaises(ValueError):
+                solver.validate(dict(self.layout, directFan=v), self.result["ref"], self.o)
+        for v in (True, 1, "WIDE"):
+            with self.assertRaises(ValueError):
+                search.optimize(self.bars, self.o, self.layout, self.result, direct=v)
+        names = list(self.layout["supports"])
+        step = dict(
+            cages=["LIGHT"] * len(names),
+            closures=["XY"] * len(names),
+            coordination=["CENTER"] * len(names),
+            head="DEEP",
+            collars=["PLUS_TWO"] * len(names),
+            fan="WIDE",
+        )
+        for patch in (dict(fan=[]), dict(fan="APPROVE"), dict(approved=True), dict(capacity=500)):
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars,
+                    self.o,
+                    self.layout,
+                    self.result,
+                    nodes=True,
+                    closures=True,
+                    coordination=True,
+                    edges=True,
+                    direct=True,
+                    order=names,
+                    steps=[dict(step, **patch)],
+                )
+
+    def test_strut_tie_angle_is_checked_only_for_opposite_signs_in_same_case(self):
+        from analytical_addon import metal_direct_stm as direct
+
+        pairs = np.array([[0, 1], [0, 2]])
+        dirs = np.array([[1, 0, 0], [0.99, np.sqrt(1 - 0.99**2), 0]])
+        nodes = [{} for _ in range(3)]
+        cases = ["A", "B"]
+        self.assertEqual(direct.acute_angles(pairs, np.array([[10, 0], [0, -2]]), dirs, cases, nodes), 0)
+        self.assertEqual(direct.acute_angles(pairs, np.array([[10, 4], [3, -2]]), dirs, cases, nodes), 1)
+        self.assertEqual(nodes[0]["angle"]["case"], "B")
+        self.assertLess(nodes[0]["angle"]["deg"], 25)

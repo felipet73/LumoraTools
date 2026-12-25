@@ -295,3 +295,72 @@ def faces(kit, r):
             obj["DC_transferencia"] = q["ratio"]
             obj["Esfuerzo_MPa"] = q["stressMPa"]
         obj["Fuente"] = "Biela " + str(q["neighbour"]) if q["neighbour"] else "Resultante"
+
+
+def direct_field(kit, direct, red, blue):
+    """One simultaneous case only. Rejected trial bars never become IFC steel."""
+    info = direct["summary"]
+    nodes = direct["nodes"]
+    pts = [Vector(n["xyz"]) * 0.001 for n in nodes]
+    amber = material("Transferencia por verificar", (1, 0.53, 0.06))
+    kit.collection("Transferencia 3D · " + info["case"])
+    for i, n in enumerate(nodes):
+        if n["kind"] == "Peso":
+            continue
+        pos = pts[i]
+        delta = Vector((0, 0, 0.022))
+        o = kit.rod(
+            n["kind"] + " · " + n["owner"] + f" · {n['index']}",
+            pos - delta,
+            pos + delta,
+            0.044,
+            amber,
+            12,
+            "IfcVirtualElement",
+            0,
+        )
+        o["lumora_stm"] = True
+        o["Nudo"] = i + 1
+        o["Residual_kN"] = n["balance"]["residualKN"]
+        if n["section"]["dc"] is not None:
+            o["DC_cara_preliminar"] = n["section"]["dc"]
+            o["Caso_cara"] = n["section"]["case"]
+        if "angle" in n:
+            o["Ángulo_mínimo"] = n["angle"]["deg"]
+            o["Caso_ángulo"] = n["angle"]["case"]
+    for direct_only in (True, False):
+        kit.collection("Anclajes y llaves a pilotes" if direct_only else "Equilibrio del conjunto")
+        for v in direct["links"]:
+            if v["direct"] != direct_only or abs(v["kN"]) < 1e-7:
+                continue
+            i, j = v["i"], v["j"]
+            t = v["kN"] > 0
+            title = ("Tirante" if t else "Biela") + f" {i + 1}–{j + 1}"
+            if direct_only:
+                title += f" · {nodes[i]['kind']} {nodes[i]['index']} → P{nodes[j]['index']}"
+            o = kit.rod(
+                title,
+                pts[i],
+                pts[j],
+                0.016 if direct_only else 0.003,
+                blue if t else red,
+                8,
+                "IfcVirtualElement",
+                0,
+            )
+            o["lumora_stm"] = True
+            o["Directa"] = direct_only
+            o["Caso"] = info["case"]
+            o["Axial_kN"] = v["kN"]
+            o["As_requerida_mm2"] = v["tieMM2"]
+            o["Ac_requerida_mm2"] = v["strutMM2"]
+            if "strutDC" in v:
+                o["DC_extremo_biela"] = v["strutDC"]
+            o["Caso_tracción"] = v["tensionCase"] or "—"
+            o["Caso_compresión"] = v["compressionCase"] or "—"
+            if trial := v.get("trial"):
+                o["Ensayo_sin_instalar"] = (
+                    trial.get("reason") or f"{trial['count']} Ø{trial['db']} · ld {trial['developmentMM']} mm"
+                )
+                o["Conflictos_del_ensayo"] = trial.get("hits", 0)
+                o["Desarrollo_cabe"] = trial.get("fit", False)

@@ -6,7 +6,7 @@ import numpy as np
 from . import metal_node_cage as cages, metal_hoop_detail as hooks
 from . import metal_layout as solver, metal_layout_breakout as breakout
 from .metal_anchor_transfer import RODS
-from . import metal_edge_route as edge
+from . import metal_edge_route as edge, metal_direct_stm as direct_stm
 
 MOVES = ("ALIGN", "INSET_X", "INSET_Y", "SPREAD", "KEEP")
 LABEL = dict(ALIGN="Alinear", INSET_X="Acercar X", INSET_Y="Acercar Y", SPREAD="Separar", KEEP="Mantener")
@@ -553,7 +553,7 @@ def changes(g, trial, route, base):
     )
 
 
-def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False, edges=False):
+def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False, edges=False, direct=False):
     g = baseline["layout"]
     names = list(baseline["ref"])
     if g.get("breakout", {}).get("mode") != "CAP" or not baseline.get("seismic", {}).get("proof"):
@@ -575,10 +575,13 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
     )
     if edges:
         expected |= {"head", "collars"}
+    if direct:
+        expected.add("fan")
     for step in steps:
         if (
             not isinstance(step, dict)
             or set(step) != expected
+            or (direct and step["fan"] not in tuple(direct_stm.FANS))
             or (
                 edges
                 and (
@@ -616,6 +619,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
                 tuple(step.get("coordination", [])),
                 step.get("head"),
                 tuple(step.get("collars", [])),
+                step.get("fan"),
             )
         )
     before = summarize(baseline)
@@ -646,10 +650,11 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
                         tuple(ref["nodeCages"][n] for n in names),
                         tuple(ref["seismicClosures"][n] for n in names),
                         uniform,
-                        h,
+                        "DEEP" if direct else h,
                         ("PLUS_ONE" if h == "SEAT" else "PLUS_TWO",) * len(names),
+                        h if direct else None,
                     )
-                    for h in edge.OPTIONS
+                    for h in (direct_stm.FANS if direct else edge.OPTIONS)
                 ],
             ]
         )
@@ -664,7 +669,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
             [
                 *assignments,
                 *[
-                    (("LIGHT",) * len(names), ("XY",) * len(names), (method,) * len(names), None, ())
+                    (("LIGHT",) * len(names), ("XY",) * len(names), (method,) * len(names), None, (), None)
                     for method in hooks.ROUTING
                 ],
             ]
@@ -680,6 +685,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
                         (),
                         None,
                         (),
+                        None,
                     )
                     for i, mode in enumerate(cages.MODES)
                 ],
@@ -688,7 +694,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
     options = []
     reasons = []
     for proposal in proposals:
-        combo, axes, strategies, head, collars = proposal
+        combo, axes, strategies, head, collars, fan = proposal
         trial = deepcopy(g)
         trial["nodeCages"] = dict(zip(names, combo))
         if closures:
@@ -700,6 +706,9 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
                 reasons.append("El armado ya está coordinado. Conserva las posiciones de los anclajes.")
                 continue
             edge.propose(trial, head, dict(zip(names, collars)))
+            if direct:
+                trial["directFan"] = fan
+                direct_stm.size_keys(trial, reference)
         source = "IA" if proposal in assignments else "Local"
         title = cages.MODES[combo[0]] if len(set(combo)) == 1 else "Combinación por apoyo"
         if edges:
@@ -739,6 +748,9 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
             if edges:
                 summary["edge"] = edge.summary(result)
                 edge.screen(reference, result, stats)
+            if direct:
+                summary["direct"] = result["direct"]["summary"]
+                title += " · " + summary["direct"]["mode"]
         except (ValueError, np.linalg.LinAlgError) as exc:
             reasons.append(title + " · " + str(exc)[:180])
             continue
@@ -767,6 +779,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
             v["previewOnly"],
             v["summary"]["clashes"],
             v["summary"]["failed"],
+            direct_stm.rank(v["summary"]["direct"]) if direct else (),
             v["summary"]["edge"]["peak"] if edges else 0,
             v["summary"]["capPeak"] if edges else 0,
             v["summary"]["steelKg"],
@@ -789,9 +802,12 @@ def optimize(
     closures=False,
     coordination=False,
     edges=False,
+    direct=False,
     order=None,
 ):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(direct) is not bool or (direct and edges is not True):
+        raise ValueError("La transferencia directa requiere verificar los bordes.")
     if type(edges) is not bool or (edges and coordination is not True):
         raise ValueError("Activa la coordinación antes de rediseñar los bordes.")
     if type(coordination) is not bool or (coordination and closures is not True):
@@ -802,7 +818,7 @@ def optimize(
         raise ValueError("El diseño de nudos no se combina con otros cambios.")
     if nodes:
         return compare_nodes(
-            bars, o, baseline, [] if steps is None else steps, order, closures, coordination, edges
+            bars, o, baseline, [] if steps is None else steps, order, closures, coordination, edges, direct
         )
     if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
         raise ValueError("No combinar el estudio del encepado con otros cambios.")
@@ -862,9 +878,7 @@ def optimize(
 
     for (move, pct, shift, source), base in queue:
         l = deepcopy(layout)
-        diameter = (
-            before if fixed or pct == 100 else min(2000, max(before, round(before * pct / 5000) * 50))
-        )
+        diameter = before if fixed or pct == 100 else min(2000, max(before, round(before * pct / 5000) * 50))
         l["pileDiameter"] = diameter
         l["piles"] = move_piles(layout["piles"], ref, before, move, shift)
         try:

@@ -87,6 +87,7 @@ def review(scene, msg, project, pid):
             canClosures=True,
             canCoordinate=True,
             canEdgeDesign=True,
+            canDirect=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -137,6 +138,8 @@ def review(scene, msg, project, pid):
         # Physical centrelines remain in Blender and the local export.
         steel = result["steel"]
         del steel["bars"]
+        if "direct" in result:
+            result["direct"] = result["direct"]["summary"]
         steel["conflicts"] = steel["conflicts"][:50]
         if "seismic" in result:
             result["proofTemplate"] = proof.template(layout, result["ref"], o, pid)
@@ -158,6 +161,7 @@ def review(scene, msg, project, pid):
                 closures=msg.get("closures", False),
                 coordination=msg.get("coordination", False),
                 edges=msg.get("edges", False),
+                direct=msg.get("direct", False),
                 order=msg.get("order"),
             )
         )
@@ -212,9 +216,14 @@ def preview(ctx, r, reinforced=False):
         cx, cy, w, l, h = g["cap"]
         kit.collection("Encepado · " + r["graph"]["case"])
         box("Encepado", cx, cy, -h / 2, w, l, h, kit.concrete, "IfcFooting")["lumora_cover"] = True
-        field(Vector((cx, cy, -h)) * 0.001, r["graph"])
+        if direct := r.get("direct"):
+            metal_layout_scene.direct_field(kit, direct, red, blue)
+            s["Caso_de_transferencia"] = direct["summary"]["case"]
+            s["Estado"] = "Transferencia preliminar · tirantes virtuales sin acreditar"
+        else:
+            field(Vector((cx, cy, -h)) * 0.001, r["graph"])
         audit = r.get("seismic")
-        if audit and not reinforced:
+        if audit and not reinforced and not direct:
             metal_layout_scene.faces(kit, r)
             s["Caso_de_transferencia"] = r["graph"]["case"]
             s["Estado"] = "Prediseño sísmico. Los perímetros muestran sus propias envolventes."
@@ -411,6 +420,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 "HOOKS",
                 "JOINT",
                 "EDGE",
+                "DIRECT",
                 "FACES",
                 "STUDY",
                 "VIEW",
@@ -451,7 +461,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
             if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
                 raise ValueError("Trabaja en modo Objeto en la escena de origen")
             names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
-            if self.action in ("OPTIMIZE", "FIT", "NODES", "HOOKS", "JOINT", "EDGE"):
+            if self.action in ("OPTIMIZE", "FIT", "NODES", "HOOKS", "JOINT", "EDGE", "DIRECT"):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
                     bars,
@@ -461,10 +471,11 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     hardware=self.hardware,
                     routes=self.hardware and self.routes,
                     fit=self.action == "FIT",
-                    nodes=self.action in ("NODES", "HOOKS", "JOINT", "EDGE"),
-                    closures=self.action in ("HOOKS", "JOINT", "EDGE"),
-                    coordination=self.action in ("JOINT", "EDGE"),
-                    edges=self.action == "EDGE",
+                    nodes=self.action in ("NODES", "HOOKS", "JOINT", "EDGE", "DIRECT"),
+                    closures=self.action in ("HOOKS", "JOINT", "EDGE", "DIRECT"),
+                    coordination=self.action in ("JOINT", "EDGE", "DIRECT"),
+                    edges=self.action in ("EDGE", "DIRECT"),
+                    direct=self.action == "DIRECT",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
@@ -747,6 +758,10 @@ def draw(box, ctx):
         ).action = "EDGE"
         _line(col, "Compara el armado centrado. Conserva las referencias de hormigón sin refuerzo.")
         _line(col, "Con IA · Fichas y ensayos → Rediseñar bordes con IA")
+        col.operator(
+            "lumora.support_layout", text="Transferencia directa a pilotes 3D", icon="MOD_WIREFRAME"
+        ).action = "DIRECT"
+        _line(col, "Con IA · Fichas y ensayos → Diseñar transferencia con IA")
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
         if proof.KEY in scene:
@@ -966,6 +981,35 @@ def draw(box, ctx):
                         f"{edge['reference']} excesos sin refuerzo · {edge['pending']} apoyos sin aprobar. Revisar cierres y transferencia.",
                         "ERROR",
                     )
+                if dt := d.get("direct"):
+                    _line(
+                        card,
+                        f"{dt['mode']} · {dt['nodes']} nudos · {dt['cases']} casos + {dt['increments']} pruebas independientes",
+                    )
+                    _line(
+                        card, f"Residual {dt['residualKN']:.2e} kN · {dt['missing']} orígenes sin vía directa"
+                    )
+                    for host, t in dt["rows"].items():
+                        _line(
+                            card,
+                            f"{host} · {t['anchors']} anclajes · {t['keys']} llaves · pilotes {t['piles']}",
+                        )
+                        _line(
+                            card, f"Máximos por tramo · As {t['tieMM2']:.0f} mm² · Ac {t['strutMM2']:.0f} mm²"
+                        )
+                    _line(
+                        card,
+                        f"Revisar {dt['nodeFailures']} secciones y {dt['angleFailures']} nudos por ángulo",
+                    )
+                    _line(
+                        card,
+                        f"Bielas · {dt['strutFailures']} excedidas · {dt['strutPending']} sin sección de extremo",
+                    )
+                    _line(
+                        card,
+                        f"Ensayo sin instalar · {dt['blocked']}/{dt['tieCount']} tirantes bloqueados · {dt['pairs']} conflictos",
+                        "ERROR",
+                    )
                 if hooks := d.get("closures"):
                     transfer = d["transferFaces"]
                     _line(
@@ -1039,7 +1083,7 @@ def draw(box, ctx):
                 row = card.row(align=True)
                 for action, title in (
                     ("COMPARE", "Ver en 3D"),
-                    ("FACES", "Caras nodales"),
+                    ("FACES", "Bielas y tirantes" if d.get("direct") else "Caras nodales"),
                     ("ACCEPT", "Usar en estudio"),
                 ):
                     if action == "FACES" and not d.get("closures"):

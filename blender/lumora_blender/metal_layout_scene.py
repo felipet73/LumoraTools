@@ -57,6 +57,15 @@ def build(kit, r):
         "MY": (0.54, 0.66, 0.74),
     }
     palette = {key: material(design["labels"][key], color, 0.48, 0.36) for key, color in colors.items()}
+    bands = (
+        {
+            "CORE": ("Confinamiento de nudo", material("Núcleo de nudo", (0.04, 0.64, 0.92))),
+            "SPLIT": ("Hendimiento de cabezas", material("Hendimiento de cabezas", (0.98, 0.29, 0.08))),
+            "PILE": ("Cerco de arranques", material("Cerco de arranques", (0.68, 0.91, 0.15))),
+        }
+        if "nodeCages" in r["layout"]
+        else {}
+    )
     alert = material("Revisar interferencia", (1, 0.04, 0.015), 0.22)
     affected = {p["b"] for p in design["conflicts"]}
     for ob in list(s.objects):
@@ -68,9 +77,9 @@ def build(kit, r):
         if last != host:
             kit.collection("Armado · " + host)
             last = host
-        label = design["labels"][kind]
+        label, finish = bands.get(bar.get("nodeBand"), (design["labels"][kind], palette[kind]))
         title = f"{bar['id']} · {label} Ø{bar['db']}"
-        ob = sweep(kit, bar, title, alert if bar["conflict"] else palette[kind])
+        ob = sweep(kit, bar, title, alert if bar["conflict"] else finish)
         ob["layout_id"] = bar["id"]
         ob["Apoyo"] = host
         ob["Tipo_armadura"] = label
@@ -82,6 +91,17 @@ def build(kit, r):
         if bar.get("capTie"):
             ob["Zona"] = "Confinamiento en encepado"
             ob["Ktr_propuesto_mm"] = design["supports"][host]["confinement"]["ktrMM"]
+        if "nodeBand" in bar:
+            ob["Zona"] = label
+            ob["DC_zona_preliminar"] = bar["bandDC"]
+            ob["Cierre"] = "Verificar detalle sísmico"
+        if "cut" in bar:
+            cut = bar["cut"]
+            ob["Cruce_cono_mm"] = cut["cutMM"]
+            ob["Cruce_grupo_mm"] = cut["groupCutMM"]
+            ob["Ramas_par"] = cut["legs"]
+            ob["DC_acero_par"] = cut["steelDC"]
+            ob["DC_geometría_par"] = cut["geometryDC"]
         if "key" in bar:
             ob["Llave"] = bar["key"]
         if "anchor" in bar:

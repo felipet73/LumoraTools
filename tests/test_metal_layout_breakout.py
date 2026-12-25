@@ -48,7 +48,13 @@ class ReinforcedTransfer(unittest.TestCase):
 
     def test_fit_requires_full_recalculation_and_preserves_site(self):
         r = self.result
-        for bad in ([{"fit": "BOTH", "pileT": 999}], [{"fit": "X"}] * 2, [{"fit": "Z"}], [{"fit": []}], {}):
+        for bad in (
+            [{"fit": "BOTH", "pileT": 999}],
+            [{"fit": "X"}] * 2,
+            [{"fit": "Z"}],
+            [{"fit": []}],
+            {},
+        ):
             self.assertRaises(
                 ValueError, search.optimize, self.bars, self.o, self.layout, r, fit=True, steps=bad
             )
@@ -77,7 +83,8 @@ class ReinforcedTransfer(unittest.TestCase):
         g["supports"]["1"].update(size=[1550, 1100], offset=[140, -85])
         first = solver.calculate(cls.bars, cls.o, g)
         g.update(
-            pileDiameter=1050, piles=search.move_piles(g["piles"], first["ref"], cls.o["pileD"], "ALIGN", 0)
+            pileDiameter=1050,
+            piles=search.move_piles(g["piles"], first["ref"], cls.o["pileD"], "ALIGN", 0),
         )
         search.transfer_candidate(g, first, cls.o, "PERIMETER", 12, "BALANCED")
         cls.before = deepcopy(g)
@@ -194,3 +201,57 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertRaises(
             ValueError, detail.rings, {"keys": [[0, 0, 150, 150, 50]]}, 1250, 60, 25, 14, demand, 420
         )
+
+    def test_direct_head_cages_keep_reference_checks_and_project_gates(self):
+        from analytical_addon import metal_node_cage as cages
+
+        g = search.fit_cap(self.result, "Y")
+        r = solver.calculate(self.bars, self.o, g, reinforce=True)
+        names = list(reversed(r["ref"]))
+        combo = ["LIGHT", "DENSE", "RESERVE", "LIGHT"]
+
+        def solve(steps, order=names):
+            return search.optimize(self.bars, self.o, g, r, nodes=True, steps=steps, order=order)
+
+        for bad in [[], [1] * 4, ["unknown"] * 4, ["LIGHT"] * 3]:
+            self.assertRaises(ValueError, solve, [dict(cages=bad)])
+        steps = [dict(cages=combo)]
+        self.assertRaises(ValueError, solve, steps, [names[0]] * 4)
+        self.assertRaises(ValueError, solve, [dict(cages=combo, approved=True)])
+        self.assertRaises(ValueError, solve, steps * 2)
+        batch = solve(steps)
+        json.dumps(batch, allow_nan=False)
+        self.assertEqual(len(batch["options"]), 4, batch["reasons"])
+        ai = next(x for x in batch["options"] if x["source"] == "IA")
+        self.assertEqual(ai["layout"]["nodeCages"], dict(zip(names, combo)))
+        self.assertNotIn("nodeCages", g)
+        for x in batch["options"]:
+            self.assertFalse(x["previewOnly"])
+            self.assertEqual(x["summary"]["clashes"], 0)
+            a = x["summary"]["nodes"]
+            self.assertEqual(a["reference"], 12)
+            self.assertEqual(a["legs"], 192)
+            self.assertFalse(a["blocked"])
+        self.assertLess(
+            batch["options"][-1]["summary"]["nodes"]["pileDC"],
+            batch["options"][0]["summary"]["nodes"]["pileDC"],
+        )
+        calc = solver.calculate(self.bars, self.o, ai["layout"], reinforce=True)
+        for band in calc["steel"]["route"]["nodePiles"]:
+            self.assertEqual(band["mode"], ai["layout"]["nodeCages"][band["nearest"]])
+        json.dumps(calc, allow_nan=False)
+        self.assertFalse(calc["seismic"]["proof"]["attached"])
+        self.assertEqual(calc["seismic"]["proof"]["cyclicPending"], 4)
+        plan = calc["steel"]["bars"]
+        self.assertEqual({b.get("nodeBand") for b in plan if b.get("nodeBand")}, {"CORE", "SPLIT", "PILE"})
+        q = calc["steel"]["supports"][names[0]]["nodeCage"]
+        self.assertAlmostEqual(q["splitKN"], q["groupKN"] / 4)
+        self.assertGreater(q["inner"]["reserve"], 0)
+        self.assertTrue(all(row["groupCutMM"] >= row["cutMM"] - 1e-7 for row in q["pins"]))
+        pin = next(b for b in plan if b["kind"] == "PIN" and b["owner"] == names[0])
+        pin["developmentMM"] = 1e5
+        F = np.zeros((1, 12, 3))
+        checks = cages.audit_pins(calc, names[0], plan, F, ["control"])
+        self.assertEqual(sum(c["legs"] for c in checks), 46)
+        plan.remove(pin)
+        self.assertRaises(ValueError, cages.audit_pins, calc, names[0], plan, F, ["control"])

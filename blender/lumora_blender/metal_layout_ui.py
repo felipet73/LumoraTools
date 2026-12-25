@@ -8,6 +8,7 @@ from mathutils import Vector
 from . import (
     metal_layout as solver,
     metal_layout_proof as proof,
+    metal_node_cage as cages,
     metal_space_ui as ui,
     metal_layout_scene,
     metal_layout_breakout as breakout,
@@ -48,6 +49,7 @@ def store(scene, names, layout, pid, project, result=None):
             warnings=result["warnings"],
             source=result["source"],
             reinforcement=result["steel"]["summary"],
+            nodes=cages.stats(result),
             breakout=result["steel"]["breakout"],
             mass=result["steel"]["mass"],
             transfer={name: v["transfer"] for name, v in result["supports"].items()},
@@ -80,6 +82,7 @@ def review(scene, msg, project, pid):
             pileD=layout.get("pileDiameter", o["pileD"]),
             canOptimize=True,
             canBreakout=True,
+            canNodeCages=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -145,6 +148,8 @@ def review(scene, msg, project, pid):
                 hardware=msg.get("hardware", False),
                 routes=msg.get("routes", False),
                 fit=msg.get("fit", False),
+                nodes=msg.get("nodes", False),
+                order=msg.get("order"),
             )
         )
     if op in ("layoutView", "layoutRebar"):
@@ -381,7 +386,8 @@ class LUMORA_OT_layout(bpy.types.Operator):
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[
-            (x, x, "") for x in ("NEW", "STUDY", "VIEW", "REBAR", "OPTIMIZE", "FIT", "COMPARE", "ACCEPT")
+            (x, x, "")
+            for x in ("NEW", "NODES", "STUDY", "VIEW", "REBAR", "OPTIMIZE", "FIT", "COMPARE", "ACCEPT")
         ]
     )
     hardware: bpy.props.BoolProperty(
@@ -413,7 +419,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
             if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
                 raise ValueError("Trabaja en modo Objeto en la escena de origen")
             names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
-            if self.action in ("OPTIMIZE", "FIT"):
+            if self.action in ("OPTIMIZE", "FIT", "NODES"):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
                     bars,
@@ -423,6 +429,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     hardware=self.hardware,
                     routes=self.hardware and self.routes,
                     fit=self.action == "FIT",
+                    nodes=self.action == "NODES",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
@@ -641,7 +648,9 @@ class LUMORA_OT_layout_export(bpy.types.Operator, ExportHelper):
             if self.dossier:
                 if not o.get("layoutProof"):
                     raise ValueError("La escena no tiene expediente.")
-                data = proof.validate(o["layoutProof"], g, solver.reference(bars), o, saved.get("projectId"))
+                data = proof.validate(
+                    o["layoutProof"], g, solver.reference(bars), o, saved.get("projectId")
+                )
             elif self.blank:
                 data = proof.template(g, solver.reference(bars), o, saved.get("projectId"))
             else:
@@ -684,6 +693,12 @@ def draw(box, ctx):
             "lumora.support_layout", text="Comparar encepados por punzonamiento", icon="MOD_ARRAY"
         ).action = "FIT"
         row = col.row(align=True)
+        col.operator(
+            "lumora.support_layout",
+            text="Diseñar confinamiento y refuerzo de rotura",
+            icon="MOD_WIREFRAME",
+        ).action = "NODES"
+        _line(col, "Con IA · Fichas y ensayos → Diseñar nudos con IA")
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
         if proof.KEY in scene:
@@ -781,6 +796,16 @@ def draw(box, ctx):
                         panel, f"Tracción {starter['tensionKN']:.1f} kN · acero D/C {starter['ratio']:.3f}"
                     )
             _line(panel, "Por verificar · " + ", ".join(audit["conditions"]), "ERROR")
+        if stats := record.get("nodes"):
+            _line(
+                col,
+                f"Nudos · {stats['legs']}/{stats['expected']} ramas · {stats['reference']} excesos de referencia sin refuerzo",
+            )
+            for name, t in stats["supports"].items():
+                _line(col, f"{name} · núcleo {t['core']} · hendimiento {t['split']} · D/C {t['peak']:.3f}")
+            _line(
+                col, f"Cercos de pilote · D/C {stats['pileDC']:.3f}. Revisar anclajes y cierres.", "ERROR"
+            )
         steel = record["reinforcement"]
         col.label(text=f"{steel['bars']} barras · {steel['kg']:.1f} kg")
         _line(
@@ -819,8 +844,12 @@ def draw(box, ctx):
             _line(col, issue, "ERROR")
         if TRIALS in scene:
             batch = json.loads(scene[TRIALS])
+            for reason in batch["reasons"][:3]:
+                _line(col, reason, "ERROR")
             _line(col, f"{batch['tried']} alternativas ensayadas · prediseño")
-            if batch["fixed"]:
+            if batch.get("options") and batch["options"][0].get("nodeStudy"):
+                _line(col, "Se mantienen pilotes y anclajes. Revalida el expediente al cambiar de armado.")
+            elif batch["fixed"]:
                 _line(col, "Diámetro fijo por datos geotécnicos del proyecto.")
             if not batch["options"]:
                 _line(col, "Sin mejora admisible. " + " ".join(batch["reasons"][:1]))
@@ -831,6 +860,17 @@ def draw(box, ctx):
                     card,
                     f"{i + 1} · {option['move']} · Ø{d['pileD']:g} mm · {option['shifted']} desplazados hasta {option['displacement']:.0f} mm",
                 )
+                if stats := d.get("nodes"):
+                    _line(
+                        card,
+                        f"Núcleo D/C {stats['coreDC']:.3f} · hendimiento {stats['splitDC']:.3f} · pilotes {stats['pileDC']:.3f}",
+                    )
+                    _line(
+                        card,
+                        f"Horquillas · {stats['legs']}/{stats['expected']} ramas con desarrollo geométrico",
+                    )
+                    if option["previewOnly"]:
+                        _line(card, "Solo inspección. Revisa el detalle y las interferencias.", "ERROR")
                 if option.get("fit"):
                     cap = option["layout"]["cap"]
                     _line(

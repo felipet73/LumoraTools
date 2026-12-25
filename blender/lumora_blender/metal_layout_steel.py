@@ -6,6 +6,7 @@ from collections import Counter
 from math import ceil, floor, pi, sqrt
 import numpy as np
 
+from . import metal_node_cage as cages
 from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
 from . import metal_collective_rc as rc, metal_layout_clash as clash
 
@@ -247,7 +248,9 @@ def pedestal(s, F, labels, r, vertical, path=None):
     if path:
         spec["activeLinks"] = breakout.rings(s, H, c, spec["link"], spec["levels"], path["lateral"], fy)[0]
         for name, val in path["checks"].items():
-            check(tests, name, val, labels, "NEC-SE-HM / SE-AC · ACI 17 · AISC 360 J · hipótesis de cabeza")
+            check(
+                tests, name, val, labels, "NEC-SE-HM / SE-AC · ACI 17 · AISC 360 J · hipótesis de cabeza"
+            )
     spec["checks"] = tests
     return spec, xy
 
@@ -337,7 +340,8 @@ def mesh(r, actions, labels, plan):
         selected = None
         for cost, db, n, steel in sorted(choices):
             if n > 2000 or (
-                selected is not None and (cost[0] > 1 or steel > (1.25 if "breakout" in g else 1.05) * base)
+                selected is not None
+                and (cost[0] > 1 or steel > (1.25 if "breakout" in g else 1.05) * base)
             ):
                 continue
             depth = cover + db / 2 + (mats[0]["db"] + 2 if k else 0)
@@ -517,7 +521,7 @@ def paired_pins(name, r, plan, spec, start, anchors, center, origin, room):
         )
 
 
-def confinement(plan, start, center, name, spec, r):
+def confinement(plan, start, center, name, spec, r, path, labels):
     """Detail a confined development zone entirely between the two mats.
 
     Conservative geometric trial. Ignore the first and last strips in the
@@ -554,7 +558,30 @@ def confinement(plan, start, center, name, spec, r):
     available = g["cap"][4] - margin
     detail = dict(cbMM=float(cb), plainMM=plain, ktrMM=0, levels=0)
     ld = plain
-    if options and min(options)[0] <= max(1, plain / max(1, available)):
+    if "nodeCages" in g:
+        face = max(len(np.unique(pts[:n, k])) for k in (0, 1))
+        row = cages.design(r, name, spec, center, cb, face, path["loads"], labels)
+        spec["nodeCage"] = row
+        inner, outer = row["inner"], row["outer"]
+        for kind, tie, span, low, high in (
+            ("CORE", inner, spec["core"], row["start"], row["end"]),
+            ("SPLIT", outer, outer["span"], row["splitStart"], row["splitEnd"]),
+        ):
+            for z in np.linspace(-low, -high, tie["levels"]):
+                bar = add(
+                    plan, "LINK", name, tie["link"], loop(center, span, z, tie["radius"]), tie["radius"]
+                )
+                bar.update(nodeBand=kind, bandDC=tie["ratio"])
+                if kind == "CORE":
+                    bar["capTie"] = True
+        available = row["end"] - row["start"]
+        end = row["end"]
+        credited = min(row["ktr"], 40 * max(0, inner["provided"] - max(inner["ash"])) / face)
+        ld = development(db, fy, fc, cb + credited)
+        detail.update(
+            ktrMM=credited, levels=inner["levels"], link=inner["link"], pitch=inner["pitch"], faceBars=face
+        )
+    elif options and min(options)[0] <= max(1, plain / max(1, available)):
         _, _, lk, intervals, pitch, ktr, ld = min(options)
         bend = (4.5 if lk > 25 else 3.5) * lk
         for z in np.linspace(-margin, -margin - room, intervals + 1):
@@ -580,7 +607,7 @@ def confinement(plan, start, center, name, spec, r):
     )
 
 
-def local_bars(name, spec, xy, r, plan, issues):
+def local_bars(name, spec, xy, r, plan, issues, path=None, labels=None):
     g = r["layout"]
     s = g["supports"][name]
     origin = np.array(r["ref"][name]["xy"])
@@ -658,7 +685,9 @@ def local_bars(name, spec, xy, r, plan, issues):
         anchors = []
     for i, p in enumerate(anchors):
         force = steel["anchors"][i]["tensionKN"]
-        db = next((d for d in (12, 16, 20, 22, 25) if 2 * area(d) * 0.75 * fy >= force["value"] * 1000), 25)
+        db = next(
+            (d for d in (12, 16, 20, 22, 25) if 2 * area(d) * 0.75 * fy >= force["value"] * 1000), 25
+        )
         radius = 3.5 * db
         ld = development(db, fy, fc, min(radius, (max(40, 1.5 * db) + db) / 2))
         directions = np.arange(16) * pi / 8
@@ -690,10 +719,12 @@ def local_bars(name, spec, xy, r, plan, issues):
             basis="ACI 17, 23, 25 · área y anclaje recto",
         )
     if "breakout" in g:
-        confinement(plan, start, center, name, spec, r)
+        confinement(plan, start, center, name, spec, r, path, labels)
     for b in plan[start:]:
         p = np.array(b["points"])
-        if (abs(p[:, :2] - center) + b["db"] / 2 > np.array(s["size"]) / 2 - c + 0.001).any():
+        # Only the portion inside the pedestal has the pedestal footprint.
+        above = p[p[:, 2] + b["db"] / 2 >= 0]
+        if (abs(above[:, :2] - center) + b["db"] / 2 > np.array(s["size"]) / 2 - c + 0.001).any():
             issues.append(f"{name} · recubrimiento insuficiente en {b['id']}.")
         if (p[:, 2] < 0).any() and (
             abs(p[:, :2] - g["cap"][:2]) + b["db"] / 2 > np.array(g["cap"][2:4]) / 2 - max(75, c) + 0.001
@@ -787,6 +818,18 @@ def finish_pins(r, plan, supports):
     room = g["cap"][4] - max(c, 75) - 40
     start = min(0, g["depth"] - breakout.depth(g) - g["diameter"])
     legs = verticals(plan)
+    if "nodeCages" in g:
+        # A neighbouring pedestal or pile starter may lower cb. Keep the
+        # original Ktr reservation and flag an insufficient built length.
+        for name, spec in supports.items():
+            xy = verticals([b for b in plan if b["kind"] == "LONG" and b["owner"] == name])[:, :2]
+            delta = xy[:, None] - legs[None, :, :2]
+            neighbour = sqrt(float(np.partition(np.sum(delta**2, axis=2), 1, axis=1)[:, 1].min())) / 2
+            info = spec["confinement"]
+            cb = max(1, min(neighbour, info["cbMM"]))
+            info.update(cbMM=cb, plainMM=development(spec["db"], fy, fc, cb))
+            spec["ld"] = development(spec["db"], fy, fc, cb + info["ktrMM"])
+            spec["checks"]["Desarrollo en encepado"]["ratio"] = spec["ld"] / info["availableMM"]
     pairs = {}
     for b in plan:
         if b["kind"] == "PIN":
@@ -845,7 +888,11 @@ def inner_starters(starter, other, diameter, demand, o, h, center):
         ld = development(bar, o["cageFy"], o["fc"], cb)
         if ld <= h - 180:
             candidates.append(
-                (area(bar) * count * (ld + 500), dict(count=count, db=bar, radius=float(radius), ld=ld), xy)
+                (
+                    area(bar) * count * (ld + 500),
+                    dict(count=count, db=bar, radius=float(radius), ld=ld),
+                    xy,
+                )
             )
     if candidates:
         return min(candidates, key=lambda x: x[0])[1:]
@@ -1037,7 +1084,7 @@ def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
             issues.append(f"{name} · {exc}")
             continue
         supports[name] = spec
-        local_bars(name, spec, xy, r, plan, issues)
+        local_bars(name, spec, xy, r, plan, issues, path, names)
     actions = cap_actions(r, F, gamma, reactions, labels, discrete)
     tests = {}
     if discrete is not None:
@@ -1045,6 +1092,12 @@ def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
     else:
         punching(r, F, reactions, labels, tests, issues)
     mats, route = cap_bars(r, actions, reactions, labels, o, plan, tests, issues, supports)
+    if "nodeCages" in r["layout"]:
+        route["nodePiles"] = cages.pile_links(r, plan, add, tests)
+        for name, spec in supports.items():
+            cages.finish(r, name, plan, spec, paths[name]["loads"], local[name][1])
+            if spec["nodeCage"]["blocked"]:
+                issues.append(name + " · horquillas sin cruce o desarrollo suficiente.")
     conflicts = clash.audit(plan, *clash.obstacles(r))
     affected = {c[tag] for c in conflicts for tag in ("a", "b")}
     schedule = Counter()
@@ -1080,7 +1133,9 @@ def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
         breakout=breakout.diagnostics(r, supports, controls),
         conflicts=conflicts,
         issues=issues,
-        pending=PENDING + (breakout.PENDING if "breakout" in r["layout"] else []),
+        pending=PENDING
+        + (cages.PENDING if "nodeCages" in r["layout"] else [])
+        + (breakout.PENDING if "breakout" in r["layout"] else []),
         status="REVISAR" if blockers else "PENDIENTE",
         basis=BASIS,
         bars=plan,

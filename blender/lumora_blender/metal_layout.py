@@ -5,6 +5,7 @@ or detailing approvals of the automatic, symmetric pedestal search.
 
 from math import pi, sqrt
 import numpy as np
+from . import metal_node_cage
 from . import metal_base as plate, metal_collective as group, metal_pile_stm as truss
 from . import metal_space as space, metal_peac, metal_member
 from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
@@ -82,6 +83,7 @@ def validate(layout, ref, o):
         "pileDiameter",
         "denseRings",
         "pairedPins",
+        "nodeCages",
         "breakout",
     } != {
         "supports",
@@ -113,6 +115,7 @@ def validate(layout, ref, o):
     cap = vector(layout["cap"], 5, "Encepado")
     checked(layout["cap"][4], "Espesor del encepado", 300, o["footMaxH"])
     breakout.validate(layout, o)
+    metal_node_cage.validate(layout)
     if np.any(cap[2:4] <= 0):
         raise ValueError("Dimensiones de encepado no positivas")
     D = checked(layout.get("pileDiameter", o["pileD"]), "Diámetro de pilote", 350, 2000)

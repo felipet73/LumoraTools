@@ -156,6 +156,12 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.97 · Armado por coordenadas
+
+En **Acero espacial → Cimentación por coordenadas**, prepara los apoyos desde la selección o abre el estudio guardado. Revisa cargas y geometría, pulsa **Calcular** y **Generar armado 3D**. Se crea otra escena con barras editables para cada pedestal, llave, perno, malla y cabeza de pilote. **Anterior** y **Siguiente** aíslan pares en conflicto. **Conjunto** recupera la vista general.
+
+El [detalle del cálculo](docs/acero-espacial.md#armado-por-coordenadas-en-blender-097) explica los supuestos, el metrado y las verificaciones pendientes. Recalcula los estudios anteriores. El resultado es un prediseño sujeto a revisión estructural y geotécnica.
+
 ### Blender 0.96 · Cimentación por coordenadas
 
 En el panel de acero espacial de Blender, selecciona los perfiles I y pulsa **Cimentación por coordenadas → Preparar desde selección**. Define el tamaño y el desfase de cada pedestal, las llaves, los anclajes y las posiciones de los pilotes. **Calcular** y **Vista 3D** usan las acciones del pórtico. En el panel web, **Fichas y ensayos → Cimentación por coordenadas** ofrece la edición en planta y los controles por elemento. Guarda el estudio y el archivo de Blender para continuar después.

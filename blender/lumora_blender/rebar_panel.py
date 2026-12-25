@@ -718,6 +718,7 @@ CLASSES = (
     member_ui.LUMORA_OT_members_in,
     member_ui.LUMORA_OT_members_out,
     member_ui.LUMORA_OT_member_forces,
+    metal_layout_ui.metal_layout_scene.LUMORA_OT_layout_pair,
     metal_layout_ui.LUMORA_OT_layout,
     metal_layout_ui.LUMORA_OT_layout_edit,
     metal_layout_ui.LUMORA_OT_layout_export,

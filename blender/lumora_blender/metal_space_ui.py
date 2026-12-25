@@ -607,9 +607,15 @@ def draw(ui, ctx):
 
     if scene.get(metal_layout_ui.VIEW):
         box.label(text="Encepado · Estudio por coordenadas")
-        box.prop(props, "exposeCage", text="Ocultar pedestal y encepado", toggle=True)
+        if "layout_summary" in scene:
+            metal_layout_ui.metal_layout_scene.draw(box, scene)
+            if scene.get("layout_index", -1) >= 0:
+                return
+            box.prop(props, "hideRebar", toggle=True)
+        box.prop(props, "exposeCage", text="Ocultar hormigón", toggle=True)
         box.prop(props, "showSTM", toggle=True)
-        _line(box, "Rojo · compresión. Azul · tracción. Cada campo representa su propio caso crítico.")
+        if props.showSTM:
+            _line(box, "Bielas rojas y tirantes azules. Cada campo representa su propio caso crítico.")
         return
     if scene.get("lumora_space_view"):
         box.label(text="Revisión " + scene["lumora_space_view"])

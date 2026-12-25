@@ -573,3 +573,31 @@ Con el archivo de control en `FRAME_PEDESTAL` y su carpeta en `FRAME_CLOUD_TEST`
 **Regresión reproducible**
 
 Desde la raíz del repositorio, ejecuta `python -m unittest discover -s tests -p test_metal_layout.py` con NumPy. Los casos sintéticos incluyen un mástil de un apoyo, un pórtico de dos, una planta en L de tres y una nave arriostrada de cuatro. Se ensayan signos de torsión, cambio de origen, permutaciones, grupos irregulares, capacidades faltantes, geometrías inválidas y límites de cantidad. Con `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_layout.py` se prueba la edición local, el vínculo, el cambio de carga y de proyecto, la exportación y la vista separada.
+
+### Armado por coordenadas en Blender 0.97
+
+**Flujo de trabajo**
+
+1. En **Acero espacial → Cimentación por coordenadas**, selecciona los perfiles del pórtico y usa **Preparar desde selección** para empezar un estudio. Si ya tienes uno, edita sus apoyos y el encepado. Las dimensiones y posiciones se introducen en mm según el origen descrito en 0.96. Confirma el sentido del desfase, las cargas, las resistencias y las capacidades de los pilotes del proyecto.
+2. Pulsa **Calcular**. Revisa los avisos, los controles que superan la unidad y el caso gobernante. Se requiere recalcular estudios de versiones anteriores o tras cambiar el modelo.
+3. **Generar armado 3D** abre una escena separada con una malla editable por barra, identificador local, anfitrión, diámetro, longitud, masa y clase IfcReinforcingBar. **Anterior** y **Siguiente** aíslan cada par observado. **Conjunto** recupera el conjunto. Las barras en rojo tienen al menos una interferencia. **Vista 3D** conserva la visualización de esfuerzos.
+4. **Estudio JSON** incluye los ejes de todas las barras, los controles y los pares completos. En la web usa **Fichas y ensayos → Cimentación por coordenadas → Calcular distribución**. Puedes consultar cantidades y filtrar controles por apoyo, grupo o excedencia. La web recibe hasta 50 pares y **Generar armado 3D en Blender** genera el conjunto en Blender. La IA prioriza controles sobre métricas agregadas. La geometría y los cálculos se generan localmente.
+5. Vuelve al origen para realizar cambios y recalcular. Cada escena es una instantánea. Las ediciones manuales en ella requieren una comprobación independiente. Los identificadores de barra corresponden a esa generación y pueden cambiar al recalcular.
+
+**Criterios de prediseño**
+
+- Se utilizan N, mm y MPa internamente y kN para las fuerzas rotuladas como tales. Se evalúa el momento por excentricidad en cabeza y pie del pedestal con los esfuerzos concomitantes de cada combinación. El tanteo perimetral usa una distribución elástica de tensiones, interacción axial y biaxial simplificada, torsión, cuantía entre 1 % y 6 %, cortante y confinamiento con dos ramas. Se comprueba la longitud recta necesaria en el encepado para barras sin revestimiento en hormigón normal, con Ktr nulo. Se modelan cercos alrededor de cada cajeado y una horquilla junto a cada perno cuando hay espacio.
+- Las mallas superior e inferior en X e Y usan las secciones del encepado, las envolventes de tracción proyectadas del campo 3D y la cuantía mínima. Las acciones locales de capacidad se mantienen separadas de las acciones simultáneas del grupo. Se comprueba el punzonamiento de referencia a d/2 y se advierte si el perímetro atraviesa el borde o se superpone. Cada cabeza de pilote usa las reacciones de ese pilote. Se ensayan giros y radios manteniendo separación y desarrollo.
+- Se respeta el recubrimiento configurado en el pedestal y se reservan al menos 75 mm en las mallas del encepado. La búsqueda de posiciones usa pasos de 2 mm hasta ±144 mm, separación entre ejes de hasta 200 mm y un mínimo libre de 27 mm o un diámetro para barras paralelas de malla. Se supone árido nominal de 20 mm. Si quedan cruces se ensayan otros diámetros que satisfagan las comprobaciones de sección y desarrollo, con hasta 5 % más de área por dirección. Es una búsqueda acotada.
+- La revisión mide distancias entre tramos finitos y contra las reservas de las llaves, con margen por la flecha de los dobleces. Se admite contacto transversal de barras atadas. Se distingue cruce, separación insuficiente y cajeado. Se reservan 25 mm a cada lado de la llave en planta y otros 25 mm libres de armado frente al cajeado. Se supone una cabeza nominal del perno de 1,6 diámetros de ancho y un diámetro de espesor, con 25 mm libres para el acero. Confirma estas hipótesis con las fichas del fabricante.
+- Las cantidades corresponden a los ejes modelados, con corrección de longitud de arco y densidad de 7850 kg/m³. Los arranques representan la penetración en el encepado y hasta 500 mm en el fuste. Quedan fuera del metrado el resto del pilote, sus cercos, cierres, solapes, desperdicio y refuerzos pendientes.
+
+**Alcance normativo**
+
+Las referencias de trabajo son NEC-SE-HM, NEC-SE-AC y NEC-SE-GC de 2015, ACI 318-14 capítulos 10, 13, 17, 18, 22, 23 y 25 y AISC 360-10 capítulo J. El informe conserva los controles de placa, anclajes, llaves, interacción del hormigón y capacidad de pilotes del estudio por coordenadas. Las horquillas no reducen automáticamente la demanda de rotura del hormigón. Un cociente mayor que uno identifica una excedencia del criterio indicado. El estado siempre queda en revisión o pendiente.
+
+Para aprobar una solución, el especialista debe confirmar las ediciones aplicables, la geotecnia y las acciones, comprobar la interacción seccional completa y el punzonamiento real, desarrollar bielas y tirantes inclinados y nudos, validar ganchos, trabas, empalmes, anclajes cíclicos y soldaduras y revisar la constructibilidad. Una escena sin interferencias puede tener controles excedidos o información pendiente.
+
+**Pruebas**
+
+Ejecuta `python -m unittest discover -s tests -p 'test_metal_layout*.py'` con NumPy y `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_layout.py`. Se ensayan configuraciones sintéticas de uno a cuatro apoyos, una distribución con ocho llaves, 32 anclajes y 80 pilotes, interferencias intencionadas, masa, desfases, recubrimientos, límites de desarrollo, guardado, reapertura y selección de pares.

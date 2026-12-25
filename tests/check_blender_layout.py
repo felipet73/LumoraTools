@@ -39,6 +39,7 @@ b["layout"]["piles"].append([175, -80])
 b["layout"]["cap"][:2] = [35, -72]
 msg = dict(base, layout=b["layout"], revision=b["revision"])
 r = bridge.review(dict(msg, operation="layoutStudy"))["result"]
+assert r["steel"]["summary"]["bars"] > 0 and "bars" not in r["steel"]
 assert r["metrics"]["anchors"] == 17 and r["metrics"]["keys"] == 5
 save = dict(msg, operation="layoutSave", confirm=True, source=r["source"])
 updated = bridge.review(save)
@@ -63,13 +64,30 @@ assert bpy.ops.lumora.support_layout(action="STUDY") == {"FINISHED"}
 with TemporaryDirectory() as d:
     path = Path(d) / "study.json"
     bpy.ops.lumora.export_support_layout(filepath=str(path))
-    assert json.loads(path.read_text())["metrics"] == r["metrics"]
+    report = json.loads(path.read_text())
+    assert report["metrics"] == r["metrics"]
+    assert len(report["steel"]["bars"]) == r["steel"]["summary"]["bars"]
+assert bpy.ops.lumora.support_layout(action="REBAR") == {"FINISHED"}
+cage = bpy.context.scene
+assert cage != scene and list(scene.objects) == objects
+physical = [ob for ob in cage.objects if ob.get("ifc_class") == "IfcReinforcingBar"]
+assert len(physical) == r["steel"]["summary"]["bars"]
+assert abs(sum(ob["Acero_kg"] for ob in physical) - r["steel"]["summary"]["kg"]) < 0.001
+assert len({ob["layout_id"] for ob in physical}) == len(physical)
+assert any(ob.get("Llave") == 2 and ob["Apoyo"] == name for ob in physical)
+assert any(ob.get("Perno") == 5 and ob["Apoyo"] == name for ob in physical)
+assert not cage.lumora_space.showSTM
+cage.lumora_space.hideRebar = True
+assert all(ob.hide_viewport for ob in physical)
+cage.lumora_space.hideRebar = False
+assert all(not ob.hide_viewport for ob in physical)
+bpy.context.window.scene = scene
 assert bpy.ops.lumora.support_layout(action="VIEW") == {"FINISHED"}
 s = bpy.context.scene
 assert s != scene and list(scene.objects) == objects and s.camera
 assert sum(o.get("ifc_class") == "IfcPile" for o in s.objects) == 5
 assert sum(o.name.startswith("Llave ") for o in s.objects) == 5
-ped = s.objects["Pedestal · " + name]
+ped = next(ob for ob in s.objects if ob.get("ifc_class") == "IfcColumn" and ob.get("Apoyo") == name)
 assert abs(ped.location.x - (a["ref"][name]["xy"][0] + 140) / 1000) < 1e-5
 assert ped.hide_viewport
 s.lumora_space.exposeCage = False
@@ -93,4 +111,19 @@ with TemporaryDirectory() as d:
     reopened = ui.calculate(bars, options, geometry)
     assert reopened["source"] == saved["source"]
     assert reopened["metrics"] == r["metrics"]
+    assert reopened["steel"]["summary"] == saved["reinforcement"]
+    bpy.context.window.scene = bpy.data.scenes[origin]
+    # Force an access collision and verify isolation/restoration in the native scene.
+    names, bars, options, geometry, _, saved = ui.inputs(bpy.context.scene)
+    geometry["supports"][name]["offset"] = [260, -85]
+    study = ui.calculate(bars, options, geometry)
+    assert study["steel"]["conflicts"]
+    ui.preview(bpy.context, study, True)
+    affected = bpy.context.scene
+    visible = {ob.name for ob in affected.objects if not ob.hide_viewport}
+    assert bpy.ops.lumora.layout_pair(action="NEXT") == {"FINISHED"}
+    pair = study["steel"]["conflicts"][0]
+    assert {ob["layout_id"] for ob in bpy.context.selected_objects} == {pair["a"], pair["b"]}
+    bpy.ops.lumora.layout_pair(action="ALL")
+    assert visible == {ob.name for ob in affected.objects if not ob.hide_viewport}
 addon.unregister()

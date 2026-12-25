@@ -89,7 +89,7 @@ def bars(need, width):
     return min(candidates, key=lambda v: v[0])[1]
 
 
-def pile_section(o, N, V, h, check):
+def pile_section(o, N, V, h, check, *, coordinate=False):
     D, fy, fc = o["pileD"], o["cageFy"], o["fc"]
     gross = pi * D**2 / 4
     d = 0.75 * D
@@ -113,7 +113,7 @@ def pile_section(o, N, V, h, check):
             ld = ceil(max(300, fy * db / (1.1 * sqrt(fc) * min(cb / db, 2.5))))
             choices.append(
                 (
-                    (max(1, float(p.max()), ld / (1000 * h - 180)), steel),
+                    (max(1, float(p.max()), ld / (1000 * h - 180)), steel + (90 * n if coordinate else 0)),
                     dict(count=n, db=db, radius=radius, ld=ld),
                     p,
                 )

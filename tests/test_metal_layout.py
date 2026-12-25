@@ -139,7 +139,10 @@ class Layout(unittest.TestCase):
             keys=[[x, y, 120, 170, 195] for x in (-510, -180, 160, 480) for y in (-200, 215)],
             anchors=[[i * 185 - 660, j] for i in range(8) for j in (-700, -510, 460, 680)],
         )
-        r = m.calculate(b, O, g)
+        r = m.calculate(b, O, g, reinforce=True)
+        self.assertEqual(len(r["steel"]["route"]["heads"]), 80)
+        self.assertEqual({v["key"] for v in r["steel"]["bars"] if "key" in v}, set(range(1, 9)))
+        self.assertEqual({v["anchor"] for v in r["steel"]["bars"] if "anchor" in v}, set(range(1, 33)))
         self.assertEqual([r["metrics"][k] for k in ("keys", "anchors", "piles")], [8, 32, 80])
         self.assertLess(r["metrics"]["residualKN"], 1e-6)
         g["piles"].append([0, 0])

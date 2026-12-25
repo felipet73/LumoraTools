@@ -201,7 +201,19 @@ def field(nodes, external, upper, labels, fy, fc):
     active = abs(forces[critical]) > 1e-7
     tension = np.maximum(forces, 0)
     compression = np.maximum(-forces, 0)
+    # Maximum concurrent projection of tensile links across any plane
+    # normal to each axis. Sweep link endpoints, never sum unrelated maxima.
+    transfer = []
+    for k in range(3):
+        stations, idx = np.unique(nodes[:, k], return_inverse=True)
+        u, v = idx[pairs].T
+        flow = np.zeros((len(stations), len(labels)))
+        projected = (tension * abs(axis[:, k])).T
+        np.add.at(flow, np.minimum(u, v), projected)
+        np.add.at(flow, np.maximum(u, v), -projected)
+        transfer.append(float(np.cumsum(flow, axis=0).max() * 1000 / (0.75 * fy)))
     return dict(
+        transferMM2=transfer,
         case=labels[critical],
         residualKN=float(error.max()),
         nodes=xyz.tolist(),
@@ -346,7 +358,7 @@ def wrench(F, points, arm):
     return np.concatenate((shear, axial[:, :, None]), axis=2)
 
 
-def calculate(bars, o, layout):
+def calculate(bars, o, layout, *, reinforce=False):
     """Common cap, independent pedestal details. No independent peak summation."""
     ref = reference(bars)
     opt = dict(o, foundation=True, sharedMode="PILE")
@@ -370,6 +382,7 @@ def calculate(bars, o, layout):
     capF = F.sum(1)
     capF[:, 2] += gamma * capN
     supports = {}
+    local_actions = {}
     top = []
     forces = []
     for idx, (name, info) in enumerate(ref.items()):
@@ -383,6 +396,7 @@ def calculate(bars, o, layout):
         r, points, lower = support(
             local, labels[:nd] + [label for label, _ in extra], s, layout, o, info["section"]
         )
+        local_actions[name] = (local, labels[:nd] + [label for label, _ in extra])
         supports[name] = r
         xy = np.subtract(info["xy"], [cx, cy])
         centroid = xy + s["offset"]
@@ -465,7 +479,7 @@ def calculate(bars, o, layout):
         coverMM=o["cover"],
         pile={k: o[k] for k in group.DEFAULTS if k.startswith(("pile", "block"))},
     )
-    return dict(
+    result = dict(
         assumptions=assumptions,
         layout=layout,
         ref=ref,
@@ -481,3 +495,11 @@ def calculate(bars, o, layout):
         pileLength=o["pileLength"],
         grout=o["grout"],
     )
+
+    if reinforce:
+        from . import metal_layout_steel
+
+        result["steel"] = metal_layout_steel.build(
+            result, local_actions, F[:nd], gamma[:nd], reactions[:nd], labels[:nd], opt
+        )
+    return result

@@ -5,7 +5,7 @@ from pathlib import Path
 import bpy
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
-from . import metal_layout as solver, metal_space_ui as ui
+from . import metal_layout as solver, metal_space_ui as ui, metal_layout_scene
 from .frame_geometry import identity
 from .frame_exchange import encode
 from .link import LinkError
@@ -31,13 +31,20 @@ def inputs(scene, new=False):
 def store(scene, names, layout, pid, project, result=None):
     record = dict(names=names, layout=layout, projectId=pid, project=project)
     if result:
-        record.update(metrics=result["metrics"], warnings=result["warnings"], source=result["source"])
+        record.update(
+            metrics=result["metrics"],
+            warnings=result["warnings"],
+            source=result["source"],
+            reinforcement=result["steel"]["summary"],
+            unresolved=result["steel"]["issues"][:5],
+            worst=[v for v in result["steel"]["controls"] if v["ratio"] > 1][:3],
+        )
     scene[KEY] = encode(record)
 
 
 def calculate(bars, o, layout):
-    r = solver.calculate(bars, o, layout)
-    r["source"] = identity("steel/layout/1", encode(bars), encode(o), encode(layout))
+    r = solver.calculate(bars, o, layout, reinforce=True)
+    r["source"] = identity("steel/layout/2", encode(bars), encode(o), encode(layout))
     return r
 
 
@@ -66,11 +73,15 @@ def review(scene, msg, project, pid):
     except ValueError as exc:
         return dict(issue=str(exc)[:240])
     if op == "layoutStudy":
+        # Physical centrelines remain in Blender and the local export.
+        steel = result["steel"]
+        del steel["bars"]
+        steel["conflicts"] = steel["conflicts"][:50]
         return dict(result=result)
     if result["source"] != msg.get("source"):
         raise LinkError("LAYOUT_STALE")
-    if op == "layoutView":
-        preview(bpy.context, result)
+    if op in ("layoutView", "layoutRebar"):
+        preview(bpy.context, result, op == "layoutRebar")
     elif op == "layoutSave" and msg.get("confirm") is True:
         store(scene, names, layout, pid, project, result)
         revision = inputs(scene)[4]
@@ -79,7 +90,7 @@ def review(scene, msg, project, pid):
     return dict(revision=revision)
 
 
-def preview(ctx, r):
+def preview(ctx, r, reinforced=False):
     from .metal_panel import camera
     from .metal_scene import Kit, material
 
@@ -132,6 +143,8 @@ def preview(ctx, r):
                 32,
                 "IfcPile",
             )
+            if reinforced:
+                obj["lumora_cover"] = True
             for key, val in r["piles"][i].items():
                 obj[key] = val["value"]
         H = g["depth"]
@@ -144,12 +157,14 @@ def preview(ctx, r):
             loc = r["supports"][name]
             ob = box("Pedestal · " + name, x + dx, y + dy, H / 2, *row["size"], H, kit.concrete, "IfcColumn")
             ob["lumora_cover"] = True
+            ob["Apoyo"] = name
             ob["Tracción_MPa"] = loc["tensionMPa"]["value"]
             box("Placa · " + name, x, y, H + grout + t / 2, *row["plate"], t, kit.dark)
             for i, (u, v, a, b, k) in enumerate(row["keys"]):
                 ob = box(
                     f"Llave {i + 1} · " + name, x + u, y + v, H + (grout - k) / 2, a, b, k + grout, kit.satin
                 )
+                ob["layout_id"] = f"{name} · cajeado {i + 1}"
                 for key, val in loc["keys"][i].items():
                     ob[key] = val["value"]
             for i, (u, v) in enumerate(row["anchors"]):
@@ -162,18 +177,34 @@ def preview(ctx, r):
                     kit.line,
                 )
                 ob["Tracción_kN"] = loc["anchors"][i]["tensionKN"]["value"]
+                ob["layout_id"] = f"{name} · perno {i + 1}"
+                if reinforced:
+                    q = p - Vector((0, 0, g["embed"] * 0.001))
+                    head = kit.rod(
+                        f"Cabeza {i + 1} · " + name,
+                        q - Vector((0, 0, g["diameter"] * 0.001)),
+                        q,
+                        g["diameter"] * 0.0008,
+                        kit.line,
+                        16,
+                    )
+                    head["layout_id"] = ob["layout_id"]
             field((x * 0.001, y * 0.001, 0), loc["graph"])
         c = Vector((cx, cy, -h / 2)) * 0.001
         cam = kit.camera("01 · Reparto de fuerzas", c + Vector((1, -1, 0.96)) * max(w, l) * 0.00145, c, 43)
         cam.data.clip_end = max(1000.0, max(w, l) * 0.01)
+        if reinforced:
+            metal_layout_scene.build(kit, r)
         ctx.window.scene = s
         camera(ctx, 1)
-        s.lumora_space.showSTM = True
+        s.lumora_space.showSTM = not reinforced
         s.lumora_space.exposeCage = True
         for area in ctx.screen.areas:
             if area.type == "VIEW_3D":
                 area.spaces.active.shading.color_type = "MATERIAL"
     except Exception:
+        if reinforced:
+            metal_layout_scene.build(kit, r)
         ctx.window.scene = source
         bpy.data.scenes.remove(s)
         raise
@@ -183,7 +214,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
     bl_idname = "lumora.support_layout"
     bl_label = "Geometría de cimentación"
     bl_options = {"UNDO"}
-    action: bpy.props.EnumProperty(items=[(x, x, "") for x in ("NEW", "STUDY", "VIEW")])
+    action: bpy.props.EnumProperty(items=[(x, x, "") for x in ("NEW", "STUDY", "VIEW", "REBAR")])
 
     def invoke(self, ctx, event):
         if self.action == "NEW" and KEY in ctx.scene:
@@ -200,8 +231,8 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 store(scene, names, l, None, "")
             else:
                 r = calculate(bars, o, l)
-                if self.action == "VIEW":
-                    preview(ctx, r)
+                if self.action in ("VIEW", "REBAR"):
+                    preview(ctx, r, self.action == "REBAR")
                 else:
                     store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
             return {"FINISHED"}
@@ -320,16 +351,27 @@ def draw(box, ctx):
     row = col.row(align=True)
     row.operator("lumora.support_layout", text="Calcular").action = "STUDY"
     row.operator("lumora.support_layout", text="Vista 3D").action = "VIEW"
+    col.operator("lumora.support_layout", text="Generar armado 3D", icon="MOD_WIREFRAME").action = "REBAR"
     col.operator("lumora.export_support_layout", text="Estudio JSON", icon="EXPORT")
     _line(col, "Estudio independiente. Requiere revisión técnica.")
     if "metrics" in record:
         try:
             _, bars, o, g, _, _ = inputs(scene)
-            if identity("steel/layout/1", encode(bars), encode(o), encode(g)) != record["source"]:
+            if identity("steel/layout/2", encode(bars), encode(o), encode(g)) != record["source"]:
                 raise ValueError("Cambió el modelo")
         except ui.ERRORS:
             _line(col, "Estudio desactualizado. Verifica los perfiles y vuelve a calcular.", "ERROR")
             return
+        steel = record["reinforcement"]
+        col.label(text=f"{steel['bars']} barras · {steel['kg']:.1f} kg")
+        _line(
+            col,
+            f"{steel['clashes']} interferencias · {steel['failed']} de {steel['controls']} controles excedidos. Revisión NEC, AISC y ACI pendiente.",
+        )
+        for v in record["worst"]:
+            _line(col, f"{v['owner']} · {v['name']} · {v['ratio']:.2f} · {v['case']}", "ERROR")
+        for issue in record["unresolved"]:
+            _line(col, issue, "ERROR")
         a = record["metrics"]
         col.label(text=f"Último cálculo · D/C local {a['peak']:.3f}")
         col.label(

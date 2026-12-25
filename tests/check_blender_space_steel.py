@@ -22,6 +22,17 @@ scene.lumora_space.expanded = True
 op = bpy.ops.lumora.space_steel
 braced = os.environ.get("FRAME_BRACED") == "1"
 assert op(action="BRACED" if braced else "EXAMPLE") == {"FINISHED"}
+foundation = os.environ.get("FRAME_FOUNDATION") == "1"
+if foundation:
+    props = scene.lumora_space
+    if not braced:
+        props.pedestal = 800
+        props.pedestalLimit = 1600
+    props.foundation = True
+    props.allowable = 220
+    props.soilUlt = 660
+    props.soilMu = 0.5
+    props.liveMax = 1.5
 scene.lumora_space.arm = 3.0
 assert op(action="CALCULATE") == {"FINISHED"}
 s = ui.inspect(scene)
@@ -32,7 +43,7 @@ if braced:
     assert sum(g.get("kind") == "MOMENT" and "error" not in g for g in s["joints"]) == 2, s["joints"]
     assert any("Calificar" in note for note in s["reviews"])
 else:
-    assert s["pending"] == 2 and "Eje Y" in s["reviews"][0]
+    assert s["pending"] == 2 + int(foundation) and "Eje Y" in s["reviews"][0]
     assert len(s["torsion"]) == 10 and max(t["bimoment"] for t in s["torsion"]) > 0
     assert sum(j.get("kind") == "WEB" and "error" not in j for j in s["joints"]) == 2
     assert len([b for b in s["bases"] if b.get("peak", 2) <= 1]) == 4
@@ -45,6 +56,28 @@ for tag, key in (("Anclaje", "count"), ("Longitudinal_mm", "count"), ("Estribo_m
     assert sum(tag in ob for ob in view.objects) == sum(
         (b if tag == "Anclaje" else b["cage"])[key] for b in s["bases"]
     )
+if foundation:
+    assert all("foundation" in b for b in s["bases"])
+    if braced:
+        assert all("contacto" in b["foundation"]["error"] for b in s["bases"])
+        assert not any(o.get("lumora_stm") for o in view.objects)
+    else:
+        assert all(not b["foundation"]["error"] for b in s["bases"])
+        assert sum("Horquilla_mm" in ob for ob in view.objects) == sum(b["count"] for b in s["bases"])
+        assert sum("Parrilla_mm" in ob for ob in view.objects) == 2 * sum(
+            b["foundation"]["pad"]["grid"]["count"] for b in s["bases"]
+        )
+        stm = [ob for ob in view.objects if ob.get("lumora_stm")]
+        assert len(stm) == 60 and all(ob.hide_render for ob in stm)
+        assert bpy.ops.lumora.metal(view=12) == {"FINISHED"}
+        assert all(not ob.hide_render and not ob.hide_viewport for ob in stm)
+        assert sum("Axial_kN" in ob for ob in stm) == 40
+        assert abs(sum(ob.get("Fz_kN", 0) for ob in stm)) < 1e-5
+        assert all(ob.hide_render for ob in view.objects if "Parrilla_mm" in ob)
+        view.lumora_space.hideRebar = False
+        assert all(not ob.hide_render for ob in view.objects if "Parrilla_mm" in ob)
+        assert bpy.ops.lumora.metal(view=11) == {"FINISHED"}
+        assert all(ob.hide_render and ob.hide_viewport for ob in stm)
 assert bpy.ops.lumora.metal(view=9) == {"FINISHED"}
 assert all(ob.hide_render and ob.hide_viewport for ob in view.objects if ob.get("lumora_cover"))
 if not braced:
@@ -92,9 +125,23 @@ info = frame_link.inspect(dict(product="ETABS"))
 assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
-for prop in ("cover", "maxAnchors", "grout", "cageFy", "anchorMode"):
+for prop in (
+    "footLimit",
+    "footMaxH",
+    "pedestalLimit",
+    "slideFS",
+    "cover",
+    "maxAnchors",
+    "grout",
+    "cageFy",
+    "anchorMode",
+):
     original = getattr(ctx.scene.lumora_space, prop)
-    setattr(ctx.scene.lumora_space, prop, "RODS" if prop == "anchorMode" else original - 1)
+    setattr(
+        ctx.scene.lumora_space,
+        prop,
+        "RODS" if prop == "anchorMode" else original + 0.25 if prop == "slideFS" else original - 1,
+    )
     assert frame_link.inspect(message)["spaceStale"]
     setattr(ctx.scene.lumora_space, prop, original)
     assert frame_link.inspect(message)["space"]["revision"] == s["revision"]

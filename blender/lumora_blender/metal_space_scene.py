@@ -195,11 +195,12 @@ def build(scene, r):
                         "IfcPlate",
                         R,
                     )
-    anchor_view = cage_view = key_view = None
+    anchor_view = cage_view = key_view = pad_view = None
     for base in r["bases"]:
         if "error" in base:
             continue
-        kit.collection("Base · " + base["name"] + (" · revisar" if base["peak"] > 1 else ""))
+        review = base["peak"] > 1 or base.get("foundation", {}).get("error")
+        kit.collection("Base · " + base["name"] + (" · revisar" if review else ""))
         p = nodes[base["node"]]
         if anchor_view is None:
             anchor_view = p
@@ -219,16 +220,23 @@ def build(scene, r):
             xs,
             ys,
             base["hole"] / 1000,
-            pending if base["peak"] > 1 else steel,
+            pending if review else steel,
             perimeter=True,
         )
-        side = r["options"]["pedestal"] / 1000
-        depth = r["options"]["depth"] / 1000
+        side = base.get("cage", {}).get("side", r["options"]["pedestal"]) / 1000
+        depth = base.get("cage", {}).get("depth", r["options"]["depth"]) / 1000
         grout = base.get("grout", 0) / 1000
         if "cage" in base:
             from . import metal_pedestal_scene
 
             top = metal_pedestal_scene.build(kit, base, plate, p - Z * thick, grout, side, depth, pending)
+            if "foundation" in base:
+                from . import metal_foundation_scene
+
+                view = metal_foundation_scene.build(kit, base, top, pending)
+                if view and pad_view is None:
+                    pad_view = view
+                kit.collection("Pernos · " + base["name"])
             if cage_view is None:
                 cage_view = (top - Z * depth / 2, max(side, depth))
             if key_view is None and base["key"]:
@@ -275,9 +283,22 @@ def build(scene, r):
     ground = material("Piso de estudio", (0.055, 0.076, 0.096), 0.15, 0.55, 0.001, 155)
     floor = (
         min(n.z for n in nodes)
-        - r["options"]["depth"] / 1000
         - 0.025
-        - max((b.get("thickness", 0) + b.get("grout", 0) for b in r["bases"]), default=0) / 1000
+        - max(
+            (
+                b.get("thickness", 0)
+                + b.get("grout", 0)
+                + b.get("cage", {}).get("depth", r["options"]["depth"])
+                + (
+                    b["foundation"]["pad"]["thickness"]
+                    if "grid" in b.get("foundation", {}).get("pad", {})
+                    else 0
+                )
+                for b in r["bases"]
+            ),
+            default=0,
+        )
+        / 1000
     )
     kit.box("Piso de estudio", (0, 0, floor), (150, 150, 0.05), ground, "IfcSite")
     scene.render.engine = "CYCLES"
@@ -353,6 +374,12 @@ def build(scene, r):
         scene.collection.objects.link(obj)
         obj.location = eye
         obj.rotation_euler = (p - eye).to_track_quat("-Z", "Y").to_euler()
+    if pad_view:
+        p, size = pad_view
+        kit.camera("11 · Zapata y horquillas", p + Vector((0.97, -1.45, 0.81)) * size, p, 42)
+        kit.camera(
+            "12 · Bielas y tirantes", p + Vector((0.45, -1.44, 0.71)) * size, p - Z * 0.09 * size, 48
+        )
     if anchor_view is not None:
         p = anchor_view
         kit.camera("03 · Placa base", p + Vector((0.86, -0.97, 0.67)), p, 56)

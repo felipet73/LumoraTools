@@ -104,7 +104,7 @@ def concrete(fc, pedestal, depth, centers, d, hef, T):
     return tension, shear, pry
 
 
-def design(col, loadcases, o):
+def design(col, loadcases, o, *, retained=None):
     mode = o.get("anchorMode", "FOUR")
     if mode not in ("FOUR", "AUTO", "KEY", "RODS"):
         raise ValueError("Selecciona un modo de anclaje")
@@ -125,7 +125,7 @@ def design(col, loadcases, o):
     if mode != "FOUR":
         from .metal_pedestal import optimize
 
-        return optimize(col, labels, F, o, d, b)
+        return optimize(col, labels, F, o, d, b, retained)
     candidates = []
     for inch, tpi in RODS:
         dia = 25.4 * inch

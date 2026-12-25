@@ -14,6 +14,7 @@ from . import (
     metal_moment,
     metal_peac,
     metal_gusset,
+    metal_foundation,
 )
 from .metal_frame import DEFAULTS, validate
 from .structural_loads import checked, seismic
@@ -21,6 +22,7 @@ from .structural_loads import checked, seismic
 BASIS = "NEC-SE-CG/DS/AC 2015 · AISC 360-10 / 358-10 · Prediseño 3D"
 OPTIONS = dict(
     DEFAULTS,
+    **metal_foundation.DEFAULTS,
     rx=3.0,
     ry=3.0,
     windY=6.0,
@@ -288,6 +290,7 @@ def solve_once(bars, o, nodes, fixed, diagonals, capacity=None):
             dict(
                 case=label,
                 design=strength,
+                deadFactor=float(coef[0]),
                 load=load.reshape(-1, 6)[:, :3].sum(0).tolist(),
                 reactions=reactions.tolist(),
                 motion=u.reshape(-1, 6).tolist(),
@@ -349,7 +352,12 @@ def solve_once(bars, o, nodes, fixed, diagonals, capacity=None):
                         float((1 - t) * s[3] - t * s[9]),
                     )
                 )
-    return dict(nodes=nodes, fixed=fixed, cases=results, eq=eq, failed=failed), entries
+    service = []
+    if o.get("foundation") and capacity is None:
+        for name, coef, load, fs in metal_foundation.service_patterns(F, eccentric, o["liveMax"]):
+            _, reactions, _ = equilibrium(K, free, subset, entries, struts, fixed, name, coef, load)
+            service.append(dict(case=name, reactions=reactions.tolist(), fs=fs))
+    return dict(nodes=nodes, fixed=fixed, cases=results, eq=eq, failed=failed, service=service), entries
 
 
 def equilibrium(K, free, subset, entries, struts, fixed, label, coef, load):
@@ -452,6 +460,8 @@ def calculate(bars, o):
 
     for key in ("rx", "ry"):
         checked(o[key], key, 1, 8)
+    if o.get("foundation"):
+        metal_foundation.validate(o)
     model, entries = solve(bars, o)
     if model["braces"]:
         mechanisms, actions = solve_once(bars, o, model["nodes"], model["fixed"], [], model)
@@ -542,13 +552,39 @@ def calculate(bars, o):
                 )
             )
             continue
-        bases.append(metal_base.design(col, actions, o))
+        if o.get("foundation"):
+            pos = model["nodes"][node]
+            clear = min(
+                (
+                    max(abs(pos[k] - model["nodes"][i][k]) for k in (0, 1)) - 100
+                    for i in model["fixed"]
+                    if i != node
+                ),
+                default=o["footLimit"],
+            )
+            service = [(s["case"], s["reactions"][idx], s["fs"]) for s in model["service"]]
+            factors = [c["deadFactor"] for c in model["cases"] if c["design"]]
+            bases.append(
+                metal_foundation.resize(col, actions, o, service, factors, clear, bool(model["failed"]))
+            )
+        else:
+            bases.append(metal_base.design(col, actions, o))
+    if o.get("foundation"):
+        reviews.append(
+            "Zapata aislada · validar suelo, asentamientos, combinación de servicio, sismo, regiones nodales y anclaje de tirantes y horquillas."
+        )
+        if not o["soilUlt"] or not o["liveMax"]:
+            reviews.append(
+                "FSIM incompleto · indicar capacidad última y relación de sobrecarga máxima/normal del proyecto."
+            )
     if any("cage" in b for b in bases):
         reviews.append(
             "Pedestales · verificar desarrollo en zapata, confinamiento, región D, compatibilidad y transferencia de corte."
         )
     pending = sum("error" in j for j in joints) + sum(bool(p["issues"]) for p in panels)
-    pending += sum(b.get("peak", 2) > 1 for b in bases) + sum(m["peak"] > 1 for m in members)
+    pending += sum(b.get("peak", 2) > 1 or bool(b.get("foundation", {}).get("error")) for b in bases) + sum(
+        m["peak"] > 1 for m in members
+    )
     return dict(
         basis=BASIS,
         capacity=capacity,

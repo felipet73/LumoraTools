@@ -152,7 +152,9 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros rectangulares marcados como resistentes se idealizan con barras equivalentes. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
-### Blender 0.77 · Placas base, llaves de cortante y armado de pedestales
+### Blender 0.78 · Placas base, pedestales y zapatas
+
+Activa **Redimensionar pedestal y zapata** con anclajes optimizados. Ingresa las presiones y fricción del estudio geotécnico y los límites geométricos. En la [guía de cimentaciones](docs/acero-espacial.md#redimensionar-pedestal-y-zapata) se explica cómo comparar alternativas, inspeccionar horquillas, parrillas y fuerzas en las bielas y tirantes. El estudio identifica pérdida de contacto y verificaciones pendientes. Requiere revisión estructural y geotécnica.
 
 En **N → Lumora → Estructuras → Acero → Pórtico 3D · Uniones y cruces** selecciona perfiles I ortogonales de Lumora o inserta el ejemplo. Revisa las cargas, los arriostramientos y el pedestal. **Analizar y dimensionar** calcula las acciones simultáneas de cada apoyo y propone detalles para los extremos de las vigas compatibles. **Ver detalles y deformada** abre una escena de revisión independiente. La memoria PDF también se puede descargar desde el vínculo de Lumora.
 

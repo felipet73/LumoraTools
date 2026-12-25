@@ -1,0 +1,154 @@
+"""Supplemental support sheets. All dimensions in mm, forces in kN."""
+
+from .sheet_pdf import INK, TEAL, MUTED, ORANGE, SOFT
+
+
+def details(b, o, page, text):
+    c = b["cage"]
+    f = b["foundation"]
+    pad, hp = f["pad"], f["hairpins"]
+    p = page("Cimentación aislada    /    " + b["name"])
+    text(
+        p,
+        36,
+        f"Pedestal {c['side']:g} × {c['side']:g} × {c['depth']:g} mm    ·    {f['service']} casos de servicio    ·    {f['ultimate']} de resistencia    ·    Límite de zapata {f['clear']:g} mm",
+        TEAL,
+    )
+    text(
+        p,
+        44,
+        f"Admisible bruta {o['allowable']:g} kPa    ·    Última {o['soilUlt']:g} kPa    ·    L máx. / normal {o['liveMax']:g}    ·    Fricción {o['soilMu']:g}    ·    FS deslizamiento {o['slideFS']:g}    ·    Cero indica dato ausente",
+    )
+    text(
+        p,
+        52,
+        "NEC-SE-GC §6.2 tabla 6 · FSIM 3 / 2,5 / 1,5 con presión última. Peso 24 kN/m³. Sin relleno, agua, empuje pasivo ni cálculo de asentamientos.",
+        MUTED,
+    )
+    text(
+        p,
+        61,
+        "Pedestal B × H       Zapata L × h         Volumen total       Ensayos        Diagnóstico por alternativa",
+        TEAL,
+    )
+    for i, row in enumerate(f["history"]):
+        y = 70 + 7 * i
+        if i == f["selected"]:
+            p.box(11, y - 5, 275, 6.5, SOFT)
+        p.text(12, y, f"{row['side']:g} × {row['depth']:g}", 9, INK, i == f["selected"])
+        if row.get("foot"):
+            p.text(49, y, f"{row['foot']:g} × {row['h']:g}", 9)
+            p.text(84, y, f"{row['volume']:.2f} m³", 9)
+        p.text(119, y, str(row.get("tested", 0)), 9)
+        p.text(
+            144,
+            y,
+            row.get("error", "En rango preliminar"),
+            8,
+            ORANGE if row.get("error") else TEAL,
+            False,
+            140,
+        )
+    text(
+        p,
+        136,
+        f["error"]
+        or "Alternativa preliminar de menor volumen entre los ensayos en rango. Pendiente de revisión profesional.",
+        ORANGE if f["error"] else TEAL,
+    )
+    if "side" in pad:
+        text(
+            p,
+            144,
+            f"Extremos brutos de servicio {pad['qMin']:.2f} a {pad['qMax']:.2f} kPa    ·    Máximo {pad['qCase']}    ·    Peso de pedestal y zapata {pad['weight'] / 1000:.2f} kN",
+        )
+        text(
+            p,
+            152,
+            f"Extremos factorizados {pad['uMin']:.2f} a {pad['uMax']:.2f} kPa    ·    Control {pad.get('case', 'geométrico')}    ·    Los valores negativos invalidan el contacto completo.",
+        )
+    if "pins" in hp:
+        text(
+            p,
+            161,
+            f"{len(hp['pins'])} horquillas Ø{hp['diameter']}    ·    Radio al eje {hp['radius']:g}    ·    Plano estimado a {hp['crack']:.1f}    ·    Desarrollo {hp['ld']}    ·    Extremo {hp['end']}    ·    {hp['kg']:.2f} kg",
+        )
+        text(
+            p,
+            169,
+            f"Dos ramas por barra    ·    Resistencia de acero {hp['capacity'] / 1000:.1f} kN    ·    {hp['peak']:.1%} en {hp['case']}    ·    Sin reducción del cono ni del borde.",
+            ORANGE if hp["peak"] > 1 else INK,
+        )
+    text(
+        p,
+        179,
+        "NEC-SE-AC §7.5 · AISC 360-10 J3 · NEC-SE-HM · ACI 318-14 caps. 13, 17, 22, 23 y 25 como filtros complementarios. Confirmar ediciones.",
+        MUTED,
+    )
+    text(
+        p,
+        187,
+        "Verificar transferencia en cabeza y doblez, nudos, adherencia, sismo, capacidad del terreno y compatibilidad de giros. Apoyos fijos.",
+        MUTED,
+    )
+    if "grid" not in pad:
+        return
+    g, s = pad["grid"], pad["stm"]
+    p = page("Bielas y tirantes    /    " + b["name"])
+    text(
+        p,
+        36,
+        f"Zapata {pad['side']:g} × {pad['side']:g} × {pad['thickness']:g} mm · X e Y {g['count']} Ø{g['diameter']} cada {g['pitch']:.1f} · As {g['area']:.0f} mm²/eje · ld {g['ld']} · d {g['lever']:g} · {g['kg']:.1f} kg",
+        TEAL,
+    )
+    text(
+        p,
+        44,
+        f"Caso del diagrama {s['case']}    ·    {s['critical']}    ·    Residuo nodal máximo {s['residual']:.2e} N. La envolvente de cada control puede corresponder a otro caso.",
+    )
+    for i, (name, value) in enumerate(pad["checks"].items()):
+        y = 55 + i * 6.7
+        p.text(12, y, name, 9, INK, False, 49)
+        p.text(64, y, value["case"], 8, MUTED, False, 48)
+        p.text(115, y, f"{value['value']:.1%}", 9, ORANGE if value["value"] > 1 else TEAL, True)
+    points = [
+        (193 + (x - 0.55 * y) * 72 / pad["side"], 108 - (z + 0.18 * x + 0.34 * y) * 72 / pad["side"])
+        for x, y, z in s["nodes"]
+    ]
+    for i, bar in enumerate(s["bars"]):
+        a, d = bar["a"], bar["b"]
+        col = ORANGE if bar["force"] < 0 else TEAL
+        p.line(*points[a], *points[d], col, 1.1 if a == 0 else 0.65)
+        p.text(235, 55 + i * 8, f"{a}–{d}    {bar['force'] / 1000:+.2f} kN", 9, col, True)
+    for i, (x, y) in enumerate(points):
+        p.box(x - 1, y - 1, 2, 2, INK, INK)
+        p.text(x + 1.4, y - 1, str(i), 9, INK, True)
+    text(
+        p,
+        151,
+        "Reacciones verticales por cuadrante (1 a 4)    "
+        + "    /    ".join(f"{r / 1000:.2f} kN" for r in s["reactions"]),
+        TEAL,
+    )
+    text(
+        p,
+        161,
+        "Modelo vertical equivalente de presión bruta. Nudo superior CCC y cuatro inferiores CTT. Compresión negativa en naranja y tracción positiva en verde.",
+    )
+    text(
+        p,
+        169,
+        "Las diagonales representan fuerzas equivalentes. La parrilla se dimensiona por proyecciones acumuladas. Comprobar anclaje dentro de las zonas nodales.",
+    )
+    text(
+        p,
+        178,
+        "Revisar regiones discontinuas, dispersión transversal, punzonamiento con momento, transferencia lateral, torsión y requisitos sísmicos.",
+        MUTED,
+    )
+    text(
+        p,
+        187,
+        "Las dimensiones y el refuerzo son preliminares. Validar el mecanismo resistente tridimensional antes del detalle constructivo.",
+        MUTED,
+    )

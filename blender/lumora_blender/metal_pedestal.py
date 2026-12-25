@@ -305,7 +305,7 @@ def evaluate(col, labels, F, o, d, b, cage, cage_checks, grid, rod, hef, transfe
     )
 
 
-def optimize(col, labels, F, o, d, b):
+def optimize(col, labels, F, o, d, b, retained=None):
     B, H = o["pedestal"], o["depth"]
     cover = checked(o["cover"], "recubrimiento", 40, 100)
     checked(o["grout"], "grout", 0, 75)
@@ -336,6 +336,11 @@ def optimize(col, labels, F, o, d, b):
         gap = ceil(max(55, 1.65 * dia) / 5) * 5
         for nx, ny in GRIDS:
             count = 2 * (nx + ny - 2)
+            previous = [
+                r["hef"] for r in retained or [] if (r["inches"], r["nx"], r["ny"]) == (inch, nx, ny)
+            ]
+            if retained and not previous:
+                continue
             if count > limit:
                 continue
             x, y = [5 * ceil(max(a / 2 + gap, 3 * dia * (k - 1)) / 5) for a, k in ((d, nx), (b, ny))]
@@ -352,7 +357,9 @@ def optimize(col, labels, F, o, d, b):
             hi = 20 * floor(min(H - dia - max(75, cover), 2.5 * ca, 600) / 20)
             if lo > hi:
                 continue
-            for hef in sorted({lo, 20 * floor((hi + lo) / 40), hi}):
+            for hef in sorted({*previous, hi} if retained else {lo, 20 * floor((hi + lo) / 40), hi}):
+                if not lo <= hef <= hi:
+                    continue
                 paths = [] if o["anchorMode"] == "KEY" else [(None, {})]
                 if o["anchorMode"] != "RODS":
                     # A shallower embedment must limit the key selection itself.

@@ -12,7 +12,7 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/5", encode(r)),
+        revision=identity("space/6", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],
@@ -121,7 +121,7 @@ def document(r):
     text(
         p,
         74,
-        f"K mayor {o['kx']:g}    K menor {o['ky']:g}    Lb {o['lb']:g} m (0 = tramo)    L/{o['deflection']} en D+L    ·    Pedestal {o['pedestal']:g} mm cuadrado    Altura {o['depth']:g} mm    f'c {o['fc']:g} MPa",
+        f"K mayor {o['kx']:g}    K menor {o['ky']:g}    Lb {o['lb']:g} m (0 = tramo)    L/{o['deflection']} en D+L    ·    Pedestal inicial {o['pedestal']:g} mm cuadrado    Altura {o['depth']:g} mm    f'c {o['fc']:g} MPa",
     )
     if s["capacity"] and s["capacity"]["failed"]:
         text(
@@ -143,7 +143,7 @@ def document(r):
             "Las placas de continuidad y refuerzo requieren verificación local J10 y de sus soldaduras. Confirmar el arriostramiento de alas.",
             "Base rígida sobre resortes unilaterales. Sin fricción ni confinamiento. Comprobar rigidez real, grout, flexión de barras y soldadura de pie.",
             "Anclajes de cabeza embebida F1554 Gr. 55. J3 y chequeos parciales del Ap. D de ACI 318 en hormigón fisurado. Revisar ductilidad y refuerzo.",
-            "No se dimensionan zapatas ni suelo. La revisión de especialista es obligatoria incluso sin avisos numéricos.",
+            "Validar suelo y cimentación por separado. La revisión de especialista es obligatoria incluso sin avisos numéricos.",
         ]
     ):
         text(p, 96 + 9 * i, line)
@@ -516,6 +516,10 @@ def document(r):
             from .metal_pedestal_report import details
 
             details(b, p, page, text)
+            if "foundation" in b:
+                from .metal_foundation_report import details as foundation_details
+
+                foundation_details(b, o, page, text)
             continue
         for i, (key, u) in enumerate(b["checks"].items()):
             text(p, 87 + 9 * i, key, ORANGE if u > 1 else INK)

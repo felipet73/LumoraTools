@@ -79,11 +79,12 @@ def build(kit, b, plate, p, grout, side, depth, pending):
         part["Altura_embebida_mm"] = key["height"]
         part["Corte_kN"] = round(key["direct"] / 1000, 3)
         part["Cajeado_mm"] = key["pocket"]
+    extend = c["ld"] / 1000 if "grid" in b.get("foundation", {}).get("pad", {}) else 0
     for x, y in layout(c["stations"], c["stations"], c["span"] / 2000, c["span"] / 2000):
         a = top + float(x) * X + float(y) * Y
         bar = kit.rod(
             "Longitudinal de pedestal",
-            a - Z * depth,
+            a - Z * (depth + extend),
             a - Z * c["cover"] / 1000,
             c["diameter"] / 2000,
             kit.bar,

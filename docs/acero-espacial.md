@@ -1,4 +1,4 @@
-# Acero espacial en Blender 0.77
+# Acero espacial en Blender 0.78
 
 ## De la selección a la memoria
 
@@ -135,7 +135,35 @@ La jaula cuadrada usa barras verticales de Ø16 a Ø36 y estribos de Ø10 a Ø20
 
 La jaula es independiente del refuerzo específico de anclaje. **No se libera ningún control de cono o de borde por disponer estribos.** El especialista debe comprobar la región de discontinuidad mediante bielas y tirantes, la interacción P–M y V–T, confinamiento y apoyos laterales de barras, interfaz con la zapata, desarrollo, punzonamiento, estabilidad y suelo. Para altura mayor que tres veces el lado se solicita revisar el elemento como columna. La referencia ecuatoriana es NEC-SE-AC 2015 §7.5 con AISC 360-10 J3 para barras y Apéndice D de ACI 318 para hormigón. La referencia posterior sobre llaves es complementaria. Confirmar edición y disposiciones sísmicas aplicables al proyecto.
 
+## Redimensionar pedestal y zapata
+
+Activa **Redimensionar pedestal y zapata** en **Placa base y pedestal**, con cualquiera de los tres modos de anclajes optimizados. Introduce la geometría inicial, los límites de estudio y las condiciones del suelo. Tras **Analizar y dimensionar**, abre **Comparar grupos por apoyo**. Se conserva la geometría de los perfiles originales. Los cambios de suelo, carga, geometría o límites exigen un nuevo cálculo antes de exportar.
+
+- Usa la presión admisible **bruta** en kPa y la fricción efectiva de la interfaz del estudio geotécnico. Si falta alguna, se conserva la revisión de la base y queda pendiente la zapata. El FS para deslizamiento es un criterio ajustable del proyecto que inicia en 1,5.
+- Para el contraste adicional de capacidad portante introduce presión **última bruta** y la razón L máxima / L normal del proyecto. Los FSIM de la tabla 6 de NEC-SE-GC se aplican solo a la última. Se usan 3 para D + L normal, 2,5 para D + L máxima y 1,5 para D + L normal + sismo de diseño. D solo, viento y cubierta se filtran con 3 por hipótesis de estudio. Confirmar las combinaciones de servicio, el sismo pseudoestático, la tabla 4 y los estados de asentamiento con el geotécnico.
+- Las fuerzas se resuelven por separado para servicio y resistencia. Se mantienen los apoyos empotrados. Se trasladan los momentos hasta la cara inferior sumando el efecto de las dos componentes de corte. Se agrega el peso de la cimentación (24 kN/m³) con el coeficiente de D de cada caso. En las cotas por componentes de NEC-SE-AC §7.5 se ensayan 0,9 y 1,4 para el peso añadido. Estas cotas pueden ser muy exigentes y deben revisarse con el especialista.
+- Se prueban lado y altura iniciales, un intermedio redondeado y los límites del pedestal. En la primera geometría posible se explora el catálogo de grupos. Después se recalculan los finalistas por cantidad y mecanismo, con su empotramiento y el máximo disponible. Se ensayan zapatas cuadradas de lado creciente cada 200 mm y espesor cada 100 mm, incluidos los máximos. Se reserva una junta de 100 mm entre apoyos de la selección. Entre los casos en rango se prefiere el menor volumen conjunto. Es una búsqueda discreta por etapas.
+- Se supone contacto completo, elástico y plano. Para lado L y compresión N, los extremos son N/L² ± 6(|Mx| + |My|)/L³. La traslación y el giro comparten la fricción mediante interacción lineal. La capacidad torsional usa la cota inferior μ qmin L³/4. Con presión mínima no positiva se informa el caso crítico y se suspende el modelo de bielas. Estudiar contacto parcial, losa, vigas de cimentación o pilotes según el proyecto. Con presión negativa los extremos teóricos solo son un diagnóstico.
+- El control de la zapata usa la presión máxima factorizada en franjas en voladizo, corte a d y punzonamiento a d/2 con el momento completo sobre un perímetro cuadrado interior. Se exige espacio para el desarrollo del pedestal y para la parrilla de ambas direcciones, con 75 mm de recubrimiento. La malla Ø16 a Ø32 se controla por flexión, cuantía, separación, proyecciones de tirantes y desarrollo recto. No se cubren el armado superior, los escalonamientos ni los perímetros cortados por un borde.
+
+### Horquillas y transmisión de cargas
+
+Cada barra de anclaje recibe una propuesta de U invertida para tracción, de Ø10 a Ø32. La demanda procede del equilibrio de contacto de la placa para cada caso. Se comprueban las dos ramas a 0,75 fy As total, las separaciones geométricas y el desarrollo recto más allá de un plano de rotura idealizado de pendiente horizontal/vertical 1,5. Se representa la prolongación en la zapata cuando cabe. Si la geometría o la resistencia son insuficientes queda un aviso. Se mantienen los controles originales del hormigón fisurado. Verificar la transferencia local a la cabeza, la fijación superior, el radio de doblado, la adherencia, las interferencias y el refuerzo específico de cortante.
+
+La representación de bielas es un **modelo vertical equivalente de la zapata**. Concentra en el nudo superior la resultante vertical bruta, incluido el peso propio. Se integra la presión lineal de cada cuadrante para obtener su reacción Ri y su centro pi. La excentricidad superior es e = (−My, Mx) / N. Para profundidad útil d, la biela i transmite Ri dividido por el seno de su inclinación. Cada par de nudos inferiores se une mediante un tirante de fuerza Ri Rj |pi − pj| / (N d). Se verifica el residuo vectorial en los cinco nudos. Las dos diagonales se cruzan sin nudo intermedio. Se suman las proyecciones absolutas en X e Y para estimar la demanda de parrilla.
+
+Con ACI 318-14 como referencia complementaria se ensaya un ángulo mínimo de 25°, factor de resistencia 0,75, bielas de botella con factor 0,60, nudo CCC superior y zonas inferiores CTT. Las áreas eficaces son aproximaciones por proyección de la huella excéntrica reducida y de cada cuadrante. El gráfico presenta un único caso simultáneo crítico del modelo de bielas. La tabla de envolventes identifica el caso que controla cada verificación por separado.
+
+En la escena derivada usa **Zapata y horquillas** para ver el armado y **Bielas y tirantes** para aislar el diagrama. Activa o desactiva **Ocultar armadura física** para superponerlos. El coral indica compresión y el turquesa tracción. Selecciona cada barra o nudo para leer la fuerza en kN, el caso y el apoyo. Las barras del diagrama son representaciones analíticas. Los diámetros físicos corresponden a la parrilla y las horquillas.
+
+**Alcance profesional.** El análisis complementa los controles de acero y anclajes de NEC-SE-AC §7.5 y AISC 360-10 J3. Se aplican filtros parciales de ACI 318-14, capítulos 13, 17, 22, 23 y 25. Confirmar la edición adoptada, NEC-SE-HM y las exigencias sísmicas. El profesional debe verificar nudos extendidos, fisuración y acero transversal, anclaje de tirantes, transferencia horizontal, juntas, irregularidades y compatibilidad con el suelo. No se modelan la interacción suelo-estructura, asentamientos, agua, relleno, linderos, taludes o interferencias con estructuras ajenas a la selección. Los estudios son preliminares y requieren revisión antes del uso en obra.
+
+Para reproducir los ejemplos con el script de comprobación, añade `FRAME_FOUNDATION=1`. Solo en ese ensayo se introducen 220 kPa admisibles, 660 kPa últimos, fricción 0,5 y L máxima / normal 1,5. El caso simple parte de 800 mm de lado y el arriostrado muestra las limitaciones por levantamiento. Los valores son ilustrativos.
+
 ## Referencias y reproducción
+
+- [NEC-SE-GC, capítulos 4 y 6, capacidad portante y asentamientos](https://www.mit.gob.ec/wp-content/uploads/downloads/2026/03/4.-NEC-SE-GC-Geotecnia-y-Cimentaciones.pdf).
+- [NEC-SE-HM, sección 6.3 de cimentaciones](https://www.mit.gob.ec/wp-content/uploads/downloads/2026/03/5.-NEC-SE-HM-Estructuras-de-Hormigon-Armado.pdf).
 
 - [NEC-SE-AC, en especial 4, 6.2, 7.5, 8.1, 8.2 y 9.4](https://www.mit.gob.ec/wp-content/uploads/downloads/2026/03/6.-NEC-SE-AC-Estructuras-de-Acero.pdf).
 - [Guía ecuatoriana de diseño de estructuras de acero](https://www.mit.gob.ec/wp-content/uploads/downloads/2026/03/3.-Guia-practica-para-el-diseno-de-estructuras-de-acero.pdf).

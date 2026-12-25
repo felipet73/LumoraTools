@@ -46,6 +46,18 @@ def expose_cage(self, context):
             part.hide_viewport = part.hide_render = self.exposeCage
 
 
+def hide_mesh(self, context):
+    for part in self.id_data.objects:
+        if part.get("Apoyo") and part.get("ifc_class") == "IfcReinforcingBar":
+            part.hide_viewport = part.hide_render = self.hideRebar
+
+
+def show_stm(self, context):
+    for part in self.id_data.objects:
+        if part.get("lumora_stm"):
+            part.hide_viewport = part.hide_render = not self.showSTM
+
+
 class SpaceOptions(bpy.types.PropertyGroup):
     expanded: bpy.props.BoolProperty()
     data: bpy.props.BoolProperty(name="Cargas, estabilidad y pedestal")
@@ -121,6 +133,20 @@ class SpaceOptions(bpy.types.PropertyGroup):
     grout: bpy.props.FloatProperty(name="Grout (mm)", min=0, max=75, default=25)
     cageFy: bpy.props.FloatProperty(name="Armadura · fy (MPa)", min=280, max=420, default=420)
     exposeCage: bpy.props.BoolProperty(name="Ocultar hormigón y grout", update=expose_cage)
+    foundation: bpy.props.BoolProperty(name="Redimensionar pedestal y zapata")
+    allowable: bpy.props.FloatProperty(name="Admisible bruta (kPa)", min=0, max=100000)
+    soilUlt: bpy.props.FloatProperty(name="Última bruta (kPa)", min=0, max=1000000)
+    soilMu: bpy.props.FloatProperty(name="Fricción base / suelo", min=0, max=1.5)
+    slideFS: bpy.props.FloatProperty(name="FS deslizamiento", default=1.5, min=1, max=5)
+    liveMax: bpy.props.FloatProperty(name="L máxima / normal", min=0, max=10)
+    pedestalLimit: bpy.props.FloatProperty(name="Lado máximo (mm)", default=2000, min=350, max=3000)
+    depthLimit: bpy.props.FloatProperty(name="Altura máxima (mm)", default=1200, min=250, max=3000)
+    footSide: bpy.props.FloatProperty(name="Lado inicial (mm)", default=2200, min=600, max=8000)
+    footThickness: bpy.props.FloatProperty(name="Espesor inicial (mm)", default=500, min=300, max=3000)
+    footLimit: bpy.props.FloatProperty(name="Lado máximo (mm)", default=4400, min=600, max=8000)
+    footMaxH: bpy.props.FloatProperty(name="Espesor máximo (mm)", default=1500, min=300, max=3000)
+    hideRebar: bpy.props.BoolProperty(name="Ocultar armadura física", update=hide_mesh)
+    showSTM: bpy.props.BoolProperty(name="Bielas y tirantes", update=show_stm)
     compareBases: bpy.props.BoolProperty(name="Comparar grupos por apoyo")
     overlay: bpy.props.PointerProperty(type=bpy.types.Object)
     caption: bpy.props.StringProperty()
@@ -161,6 +187,7 @@ def read(scene, names):
     for key in ("windY", "quakeY", "rx", "ry", "fc", "depth", "pedestal", "lb"):
         o[key] = round(getattr(scene.lumora_space, key), 5)
     for key in (
+        *space.metal_foundation.DEFAULTS,
         "anchorMode",
         "maxAnchors",
         "cover",
@@ -200,7 +227,7 @@ def _study(bars, options):
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/5", encode(bars), encode(o)) != record["source"]:
+    if identity("space/6", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
         return _study(encode(bars), encode(o))
@@ -291,7 +318,7 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/5", encode(bars), encode(o)),
+                        source=identity("space/6", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
@@ -385,6 +412,8 @@ def draw(ui, ctx):
                 "Cruce central",
                 "Armadura y anclajes",
                 "Llave de cortante",
+                "Zapata y horquillas",
+                "Bielas y tirantes",
             ),
             1,
         ):
@@ -392,6 +421,14 @@ def draw(ui, ctx):
                 box.operator("lumora.metal", text=title, icon="CAMERA_DATA").view = i
         if any(ob.get("lumora_cover") for ob in scene.objects):
             box.prop(props, "exposeCage", toggle=True)
+        if any(ob.get("lumora_stm") for ob in scene.objects):
+            box.prop(props, "showSTM", toggle=True)
+            box.prop(props, "hideRebar", toggle=True)
+            if props.showSTM:
+                _line(
+                    box,
+                    "Coral · compresión. Turquesa · tracción. Diagrama analítico del caso indicado en cada barra.",
+                )
         box.prop(props, "visible", toggle=True)
         if props.visible:
             box.prop(props, "step", text=f"Caso de {scene['lumora_space_cases']}")
@@ -503,6 +540,25 @@ def draw(ui, ctx):
             "Grupos de 4, 6, 8, 12 o 16 barras. La jaula del pedestal no sustituye la verificación del cono ni del borde.",
         )
 
+    if props.anchorMode != "FOUR" or props.foundation:
+        support.prop(props, "foundation", toggle=True)
+        if props.foundation:
+            if props.anchorMode == "FOUR":
+                _line(support, "Selecciona anclajes optimizados para estudiar la cimentación.", "ERROR")
+            for key in ("pedestalLimit", "depthLimit"):
+                support.prop(props, key)
+            pad = support.box()
+            pad.label(text="Zapata cuadrada · límites")
+            for key in ("footSide", "footLimit", "footThickness", "footMaxH"):
+                pad.prop(props, key)
+            pad.label(text="Estudio geotécnico")
+            for key in ("allowable", "soilMu", "slideFS", "soilUlt", "liveMax"):
+                pad.prop(props, key)
+            _line(
+                pad,
+                "Indica presión admisible y fricción. Para comprobar FSIM añade presión última y L máxima / normal. Sin asentamientos.",
+                "INFO",
+            )
     button(box, "CALCULATE", "Analizar y dimensionar", "DRIVER")
     if KEY not in scene:
         return
@@ -635,6 +691,47 @@ def draw(ui, ctx):
                 box,
                 f"{search['passing']} de {search['tested']} dentro de límites · {b['kg']:.1f} kg estimados",
             )
+            if "foundation" in b:
+                f = b["foundation"]
+                pad = f["pad"]
+                hp = f["hairpins"]
+                card = box.box()
+                _line(
+                    card,
+                    f"Pedestal {cage['side']:g} × {cage['depth']:g} mm · {len(f['history'])} alternativas",
+                )
+                if f["error"]:
+                    _line(card, f["error"], "ERROR")
+                if "side" in pad:
+                    _line(
+                        card,
+                        f"Zapata {pad['side']:g} × {pad['side']:g} × {pad['thickness']:g} mm · {pad['tested']} ensayos · {f['volume']:.2f} m³ totales",
+                    )
+                    _line(
+                        card,
+                        f"Servicio {pad['qMin']:.1f} a {pad['qMax']:.1f} kPa · Mín. factorizada {pad['uMin']:.1f} kPa · {pad.get('case', '')}",
+                    )
+                if "pins" in hp:
+                    _line(
+                        card,
+                        f"{len(hp['pins'])} horquillas Ø{hp['diameter']} · desarrollo {hp['ld']} mm · {hp['peak']:.1%}",
+                    )
+                if "grid" in pad:
+                    grid = pad["grid"]
+                    _line(
+                        card,
+                        f"X/Y {grid['count']} Ø{grid['diameter']} cada {grid['pitch']:.1f} mm · {pad['critical']} {pad['peak']:.1%}",
+                    )
+                    _line(card, "Bielas y tirantes · " + pad["stm"]["case"])
+                if props.compareBases:
+                    for i, row in enumerate(f["history"]):
+                        tag = "Elegido · " if i == f["selected"] else ""
+                        _line(
+                            card,
+                            tag
+                            + f"{row['side']:g} × {row['depth']:g} mm · {row.get('volume', 0):.2f} m³ · "
+                            + row.get("error", "En rango preliminar"),
+                        )
             if not search["passing"]:
                 _line(box, "Ningún grupo apto. Se muestra el menor exceso para revisión.", "ERROR")
             if props.compareBases:

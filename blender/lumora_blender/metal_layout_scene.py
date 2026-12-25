@@ -7,16 +7,19 @@ from mathutils import Vector
 from .metal_scene import material
 
 
-def sweep(kit, bar, title, mat):
+def sweep(kit, bar, title, mat, virtual=False):
+    kind = "IfcVirtualElement" if virtual else "IfcReinforcingBar"
     path = [Vector(p) * 0.001 for p in bar["points"]]
     if len(path) == 2:
-        return kit.rod(title, *path, bar["db"] / 2000, mat, 12, "IfcReinforcingBar", 0)
+        return kit.rod(title, *path, bar["db"] / 2000, mat, 12, kind, 0)
     closed = bar["kind"] != "PIN" and not bar.get("openEnds")
     if closed:
         path.pop()
     center = sum(path, Vector()) / len(path)
     # A fixed normal to each planar bend avoids twisting at the closing seam.
     normal = Vector((0, 0, 1))
+    if bar["kind"] == "BENT":
+        normal = (path[1] - path[0]).cross(path[-1] - path[-2]).normalized()
     if bar["kind"] == "PIN":
         normal = (path[-1] - path[0]).cross(normal).normalized()
     faces = []
@@ -39,7 +42,7 @@ def sweep(kit, bar, title, mat):
                 faces.append(((a - n) % count, (b - n) % count, b, a))
     if not closed:
         faces.extend([tuple(reversed(range(n))), tuple(range(len(verts) - n, len(verts)))])
-    return kit.part(title, verts, faces, center, mat, "IfcReinforcingBar", 0, smooth=True)
+    return kit.part(title, verts, faces, center, mat, kind, 0, smooth=True)
 
 
 def build(kit, r):
@@ -151,7 +154,7 @@ def build(kit, r):
 class LUMORA_OT_layout_pair(bpy.types.Operator):
     bl_idname = "lumora.layout_pair"
     bl_label = "Localizar interferencia de armado"
-    action: bpy.props.EnumProperty(items=[(k, k, "") for k in ("NEXT", "PREV", "ALL", "LAYER")])
+    action: bpy.props.EnumProperty(items=[(k, k, "") for k in ("NEXT", "PREV", "ALL", "LAYER", "PILE")])
 
     def execute(self, ctx):
         s = ctx.scene
@@ -159,19 +162,29 @@ class LUMORA_OT_layout_pair(bpy.types.Operator):
             return {"CANCELLED"}
         pairs = json.loads(s["layout_conflicts"])
         show = self.action == "ALL"
+        pile = self.action == "PILE"
+        if pile and (not ctx.active_object or "Jaula_pilote" not in ctx.active_object):
+            self.report({"WARNING"}, "Selecciona una espiral, una cabeza o un tirante de prueba.")
+            return {"CANCELLED"}
         layer = self.action == "LAYER"
         if layer and (not ctx.active_object or "Ángulo_mínimo_grados" not in ctx.active_object):
             self.report({"WARNING"}, "Selecciona un cerco o una traba.")
             return {"CANCELLED"}
-        if not pairs and not show and not layer:
+        if not pairs and not show and not layer and not pile:
             return {"CANCELLED"}
         i = s.get("layout_index", -1)
-        if show or layer:
+        if show or layer or pile:
             s["layout_index"] = -1
         else:
             i = ((max(0, i) - 1) if self.action == "PREV" else i + 1) % len(pairs)
             s["layout_index"] = i
-        if layer:
+        if pile:
+            ids = {
+                item["layout_id"]
+                for item in s.objects
+                if item.get("Jaula_pilote") == ctx.active_object["Jaula_pilote"] and "layout_id" in item
+            }
+        elif layer:
             ob = ctx.active_object
             ring = ob.get("Cerco", ob.get("layout_id"))
             ids = {ring} | {item.get("layout_id") for item in s.objects if item.get("Cerco") == ring}
@@ -228,6 +241,29 @@ def draw(box, scene):
     if i >= 0:
         p = json.loads(scene["layout_conflicts"])[i]
         _line(box, f"{i + 1}/{a['clashes']} · {p['reason']} · {p['a']} / {p['b']}")
+    if "layout_bent" in scene:
+        t = json.loads(scene["layout_bent"])
+        _line(
+            box,
+            f"Ensayo · {t['routed']}/{t['requested']} rutas completas · {t['pairs']} conflictos · sin instalar",
+        )
+        _line(
+            box,
+            "Cian · paquete completo. Ámbar · parcial. Naranja · cabeza mecánica. Violeta · espiral. Selecciona una pieza para aislar la jaula.",
+        )
+        ob = bpy.context.active_object
+        if ob and "Presión_curva_MPa" in ob:
+            _line(
+                box,
+                f"Desvío {ob['Desvío_kN']:.1f} kN · {ob['Presión_curva_MPa']:.1f} MPa · D/C preliminar {ob['DC_curva_preliminar']:.2f}",
+            )
+            _line(
+                box,
+                f"{ob['Ajuste_radio']} · radio {ob['Radio_eje_mm']:.0f} mm · objetivo {ob['Radio_a_ensayar_mm']:.0f} mm",
+            )
+        row = box.row(align=True)
+        row.operator("lumora.layout_pair", text="Aislar pilote").action = "PILE"
+        row.operator("lumora.layout_pair", text="Ver todo").action = "ALL"
     if "Ganchos" in scene:
         _line(
             box,
@@ -364,3 +400,77 @@ def direct_field(kit, direct, red, blue):
                 )
                 o["Conflictos_del_ensayo"] = trial.get("hits", 0)
                 o["Desarrollo_cabe"] = trial.get("fit", False)
+
+
+def deviations(kit, trial, fc):
+    """Keep the physical schedule unchanged. Isolate each virtual assembly with its starters."""
+    s = kit.scene
+    s["Estado"] = "Tirantes desviados virtuales · sin acreditar"
+    from .metal_deviated_ties import bend_screen
+
+    s["layout_bent"] = json.dumps(trial["summary"], ensure_ascii=False)
+    colors = {
+        "BENT": material("Ensayo · Tirantes desviados", (0.04, 0.9, 0.95)),
+        "HEAD": material("Ensayo · Cabezas mecánicas", (1, 0.41, 0.025)),
+        "HELIX": material("Ensayo · Espirales", (0.65, 0.14, 0.97)),
+    }
+    partial = material("Ensayo · Paquete parcial", (1.0, 0.68, 0.08))
+    alert = material("Ensayo · Conflicto", (1, 0.01, 0.01))
+    hits = {v[k] for v in trial["conflicts"] for k in ("a", "b")}
+    starters = {tag: b["owner"] for b in trial["bars"] if b["kind"] == "HELIX" for tag in b["starters"]}
+    for ob in s.objects:
+        if ob.get("layout_id") in starters:
+            ob["Jaula_pilote"] = starters[ob["layout_id"]]
+    for kind, name in (("BENT", "Tirantes desviados"), ("HEAD", "Cabezas mecánicas"), ("HELIX", "Espirales")):
+        kit.collection("Ensayo · " + name)
+        for b in trial["bars"]:
+            if b["kind"] != kind:
+                continue
+            ob = sweep(
+                kit,
+                b,
+                b["id"] + " · " + name,
+                alert
+                if b["id"] in hits
+                else partial
+                if b.get("incomplete") and kind == "BENT"
+                else colors[kind],
+                virtual=True,
+            )
+            ob["layout_id"] = b["id"]
+            ob["Ensayo_virtual"] = True
+            ob["Diámetro_mm"] = b["db"]
+            if kind == "HELIX":
+                ob["Jaula_pilote"] = b["owner"]
+                ob["Paso_mm"] = b["pitch"]
+                ob["Vueltas"] = b["turns"]
+                ob["Arranques"] = len(b["starters"])
+            else:
+                ob["Jaula_pilote"] = f"Pilote {b['pile']}"
+                ob["Tramo"] = b["link"]
+                ob["Paquete_incompleto"] = b.get("incomplete", False)
+                ob["Barras_requeridas"] = b["required"]
+                ob["Tracción_kN"] = b["forceKN"]
+                ob["Caso"] = b["case"]
+                if kind == "HEAD":
+                    ob["Espesor_mm"] = b["thickness"]
+                    ob["DC_apoyo_local"] = b["bearingDC"]
+                    ob["DC_flexión_placa"] = b["bendingDC"]
+                    ob["DC_corte_placa"] = b["shearDC"]
+                else:
+                    bend = bend_screen(b, fc)
+                    ob["Radio_inicial_mm"] = b["initialRadius"]
+                    ob["Presión_inicial_MPa"] = b["initialPressureMPa"]
+                    ob["Ajuste_radio"] = b["resize"]
+                    ob["Presión_curva_MPa"] = bend["pressureMPa"]
+                    ob["Referencia_curva_MPa"] = bend["referenceMPa"]
+                    ob["DC_curva_preliminar"] = bend["ratio"]
+                    ob["Radio_a_ensayar_mm"] = bend["radiusMM"]
+                    ob["Margen_recto_a_2db_mm"] = bend["straightMarginMM"]
+                    ob["Radio_eje_mm"] = b["radius"]
+                    ob["Ángulo_desvío"] = b["angle"]
+                    ob["Desvío_kN"] = b["deviationKN"]
+                    ob["Retorno_superior_kN"] = b["upperKN"]
+                    ob["Retorno_inferior_kN"] = b["lowerKN"]
+                    ob["Par_superior_kNm"] = b["upperKNm"]
+                    ob["Par_inferior_kNm"] = b["lowerKNm"]

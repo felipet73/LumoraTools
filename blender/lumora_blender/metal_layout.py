@@ -88,6 +88,7 @@ def validate(layout, ref, o):
         "coordination",
         "edgeDesign",
         "directFan",
+        "tieRoute",
         "breakout",
     } != {
         "supports",
@@ -191,6 +192,11 @@ def validate(layout, ref, o):
             ):
                 raise ValueError(name + " · revisar cajeados, bordes y separación de llaves y anclajes")
             prior.append((center, pocket))
+    if "tieRoute" in layout:
+        from . import metal_deviated_ties
+
+        if "directFan" not in layout or layout["tieRoute"] not in tuple(metal_deviated_ties.ROUTES):
+            raise ValueError("Elige un trazado de tirantes con transferencia directa.")
     if "directFan" in layout:
         from . import metal_direct_stm
 
@@ -701,4 +707,13 @@ def calculate(bars, o, layout, *, reinforce=False):
         result["direct"] = metal_direct_stm.design(
             result, paths, local_actions, reactions[:nd], labels[:nd], gamma[:nd], wrench
         )
+        if "tieRoute" in layout:
+            from . import metal_deviated_ties
+
+            direct = result["direct"]
+            direct["bent"] = metal_deviated_ties.design(result, direct, layout["tieRoute"])
+            direct["summary"]["bent"] = direct["bent"]["summary"]
+            warnings.append(
+                "Tirantes desviados virtuales. Verificar reacciones, uniones y anclaje cíclico en el fuste."
+            )
     return result

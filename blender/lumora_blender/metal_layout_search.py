@@ -6,7 +6,7 @@ import numpy as np
 from . import metal_node_cage as cages, metal_hoop_detail as hooks
 from . import metal_layout as solver, metal_layout_breakout as breakout
 from .metal_anchor_transfer import RODS
-from . import metal_edge_route as edge, metal_direct_stm as direct_stm
+from . import metal_edge_route as edge, metal_direct_stm as direct_stm, metal_deviated_ties as bent
 
 MOVES = ("ALIGN", "INSET_X", "INSET_Y", "SPREAD", "KEEP")
 LABEL = dict(ALIGN="Alinear", INSET_X="Acercar X", INSET_Y="Acercar Y", SPREAD="Separar", KEEP="Mantener")
@@ -553,7 +553,9 @@ def changes(g, trial, route, base):
     )
 
 
-def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False, edges=False, direct=False):
+def compare_nodes(
+    bars, o, baseline, steps, order, closures, coordination=False, edges=False, direct=False, deviated=False
+):
     g = baseline["layout"]
     names = list(baseline["ref"])
     if g.get("breakout", {}).get("mode") != "CAP" or not baseline.get("seismic", {}).get("proof"):
@@ -577,10 +579,13 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
         expected |= {"head", "collars"}
     if direct:
         expected.add("fan")
+    if deviated:
+        expected.add("route")
     for step in steps:
         if (
             not isinstance(step, dict)
             or set(step) != expected
+            or (deviated and step["route"] not in tuple(bent.ROUTES))
             or (direct and step["fan"] not in tuple(direct_stm.FANS))
             or (
                 edges
@@ -619,7 +624,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
                 tuple(step.get("coordination", [])),
                 step.get("head"),
                 tuple(step.get("collars", [])),
-                step.get("fan"),
+                (step["fan"], step["route"]) if deviated else step.get("fan"),
             )
         )
     before = summarize(baseline)
@@ -652,7 +657,11 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
                         uniform,
                         "DEEP" if direct else h,
                         ("PLUS_ONE" if h == "SEAT" else "PLUS_TWO",) * len(names),
-                        h if direct else None,
+                        (h, {"FOCUS": "RADIAL", "WIDE": "CW", "SPREAD": "CCW"}[h])
+                        if deviated
+                        else h
+                        if direct
+                        else None,
                     )
                     for h in (direct_stm.FANS if direct else edge.OPTIONS)
                 ],
@@ -707,6 +716,8 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
                 continue
             edge.propose(trial, head, dict(zip(names, collars)))
             if direct:
+                if deviated:
+                    fan, trial["tieRoute"] = fan
                 trial["directFan"] = fan
                 direct_stm.size_keys(trial, reference)
         source = "IA" if proposal in assignments else "Local"
@@ -751,6 +762,8 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
             if direct:
                 summary["direct"] = result["direct"]["summary"]
                 title += " · " + summary["direct"]["mode"]
+                if deviated:
+                    title += " · " + summary["direct"]["bent"]["mode"]
         except (ValueError, np.linalg.LinAlgError) as exc:
             reasons.append(title + " · " + str(exc)[:180])
             continue
@@ -779,6 +792,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False,
             v["previewOnly"],
             v["summary"]["clashes"],
             v["summary"]["failed"],
+            bent.rank(v["summary"]["direct"]["bent"]) if deviated else (),
             direct_stm.rank(v["summary"]["direct"]) if direct else (),
             v["summary"]["edge"]["peak"] if edges else 0,
             v["summary"]["capPeak"] if edges else 0,
@@ -803,9 +817,12 @@ def optimize(
     coordination=False,
     edges=False,
     direct=False,
+    deviated=False,
     order=None,
 ):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(deviated) is not bool or (deviated and direct is not True):
+        raise ValueError("Los tirantes desviados requieren transferencia directa.")
     if type(direct) is not bool or (direct and edges is not True):
         raise ValueError("La transferencia directa requiere verificar los bordes.")
     if type(edges) is not bool or (edges and coordination is not True):
@@ -818,7 +835,16 @@ def optimize(
         raise ValueError("El diseño de nudos no se combina con otros cambios.")
     if nodes:
         return compare_nodes(
-            bars, o, baseline, [] if steps is None else steps, order, closures, coordination, edges, direct
+            bars,
+            o,
+            baseline,
+            [] if steps is None else steps,
+            order,
+            closures,
+            coordination,
+            edges,
+            direct,
+            deviated,
         )
     if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
         raise ValueError("No combinar el estudio del encepado con otros cambios.")

@@ -7,7 +7,7 @@ from math import pi, sqrt
 import numpy as np
 from . import metal_base as plate, metal_collective as group, metal_pile_stm as truss
 from . import metal_space as space, metal_peac, metal_member
-from . import metal_layout_breakout as breakout
+from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
 from .structural_loads import checked
 
 
@@ -210,7 +210,7 @@ def envelope(values, labels, key="ratio"):
     return {key: float(values[i]), "case": labels[i]}
 
 
-def field(nodes, external, upper, labels, fy, fc):
+def field(nodes, external, upper, labels, fy, fc, pick=None):
     """Equal EA truss. No credit for reinforcement or nodal confinement.
     Link each node to its eight nearest neighbours per set.
     """
@@ -228,7 +228,7 @@ def field(nodes, external, upper, labels, fy, fc):
     except np.linalg.LinAlgError as exc:
         raise ValueError("No se pudo resolver el campo de fuerzas.") from exc
     peak = np.abs(forces).max(1)
-    critical = int(np.argmax(peak))
+    critical = int(np.argmax(peak)) if pick is None else pick
     angle = np.degrees(np.arcsin(np.clip(abs(axis[:, 2]), 0, 1)))
     active = abs(forces[critical]) > 1e-7
     tension = np.maximum(forces, 0)
@@ -382,6 +382,8 @@ def support(F, labels, s, layout, o, section, path=None, origin=None):
         path["pedestal"] = F
     bottom = offset + plate.SIGNS * (size / 2 - o["cover"])
     lower = wrench(F, bottom, seat + H)
+    if embedded:
+        path["joint"] = lower
     # Linear elastic gross-section stress about the eccentric centre.
     first = lower[:, :, 2] @ (bottom - offset)
     bending = (abs(first) * 6 / size).sum(1)
@@ -545,13 +547,14 @@ def calculate(bars, o, layout, *, reinforce=False):
     reactions = wrench(capF, xy, seat + H + h)
     nodes = np.vstack([top, np.column_stack([xy, np.zeros(len(xy))])])
     loads = np.concatenate([external, reactions[:nd]], axis=1)
-    graph = field(nodes, loads, len(top), labels[:nd], o["cageFy"], o["fc"])
+    pick = seismic.critical(labels[:nd], reactions) if discrete is not None else None
+    graph = field(nodes, loads, len(top), labels[:nd], o["cageFy"], o["fc"], pick)
     N = reactions[:, :, 2] / 1000
     V = np.linalg.norm(reactions[:, :, :2], axis=2) / 1000
     warnings = []
     if discrete is not None:
         warnings.append(
-            "Los casos adicionales de capacidad se verifican localmente. Completar la transferencia global a pilotes y revisar la junta para ambas direcciones sísmicas."
+            "Las envolventes locales NEC 7.5 se proyectan por separado. No sumarlas a las combinaciones simultáneas."
         )
     checks = {}
     complete = True
@@ -633,6 +636,10 @@ def calculate(bars, o, layout, *, reinforce=False):
         grout=o["grout"],
     )
 
+    if discrete is not None:
+        result["seismic"] = seismic.audit(
+            result, paths, local_actions, discrete, reactions, labels, gamma, o, wrench
+        )
     if reinforce:
         from . import metal_layout_steel
 

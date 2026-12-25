@@ -6,7 +6,7 @@ from collections import Counter
 from math import ceil, floor, pi, sqrt
 import numpy as np
 
-from . import metal_layout_breakout as breakout
+from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
 from . import metal_collective_rc as rc, metal_layout_clash as clash
 
 RODS = (16, 18, 20, 22, 25, 28, 32, 36)
@@ -810,6 +810,47 @@ def finish_pins(r, plan, supports):
         check_row["ratio"] = max(check_row["ratio"], ld / max(1, start - bottom))
 
 
+def inner_starters(starter, other, diameter, demand, o, h, center):
+    """Additional inner ring for axial tie only, with no flexural credit.
+    Preserve the outer cage's original cb by keeping at least one pitch
+    between the two rings. Check development again without Ktr.
+    """
+    db, n, r = starter["db"], starter["count"], starter["radius"]
+    outer = area(db) * n
+    gap = demand * 1000 / (0.75 * o["cageFy"]) - outer
+    if gap <= 0:
+        return
+    candidates = []
+    for bar in (16, 20, 25, 28, 32):
+        count = max(6, 2 * ceil(gap / (2 * area(bar))))
+        if count > 48 or outer + area(bar) * count > 0.06 * area(diameter):
+            continue
+        clear = max(41, 1.5 * max(db, bar)) + (db + bar) / 2
+        radius = r - max(clear, 2 * min(r * np.sin(pi / n), 2.5 * db))
+        # Reserve an annulus for routing the outer mats.
+        if 1.6 * radius * np.sin(pi / count) >= bar + max(41, 1.5 * bar):
+            radius *= 0.8
+        cb = radius * np.sin(pi / count)
+        if 2 * cb < bar + max(41, 1.5 * bar):
+            continue
+        angles = 2 * pi * np.arange(count) / count
+        xy = radius * np.stack((np.cos(angles), np.sin(angles)), axis=1) + center
+        if len(other):
+            dist = np.linalg.norm(xy[:, None, :] - other[None, :, :2], axis=2)
+            # Do not disturb development of an adjacent bar or pin.
+            if (dist < np.maximum(5 * other[:, 2], 5 * bar)).any():
+                continue
+            cb = min(cb, float(dist.min()) / 2)
+        cb = min(cb, (r - radius) / 2)
+        ld = development(bar, o["cageFy"], o["fc"], cb)
+        if ld <= h - 180:
+            candidates.append(
+                (area(bar) * count * (ld + 500), dict(count=count, db=bar, radius=float(radius), ld=ld), xy)
+            )
+    if candidates:
+        return min(candidates, key=lambda x: x[0])[1:]
+
+
 def cap_bars(r, actions, reactions, labels, o, plan, tests, issues, supports):
     g = r["layout"]
     cx, cy, w, l, h = g["cap"]
@@ -877,6 +918,37 @@ def cap_bars(r, actions, reactions, labels, o, plan, tests, issues, supports):
         rotated += int(j > 0)
         starter["angle"] = float(np.degrees(phases[j % len(phases), 0]))
         starter["radius"] = float(radii[j // len(phases)])
+        if "seismic" in r:
+            tr = np.maximum(-N[:, i], 0)
+            steel = area(db) * n
+            ring = inner_starters(starter, other, r["pileD"], float(tr.max()), o, h, [x, y])
+            if ring:
+                inner, locations = ring
+                starter["inner"] = inner
+                steel += area(inner["db"]) * inner["count"]
+                for u, v in locations:
+                    add(
+                        plan,
+                        "START",
+                        owner,
+                        inner["db"],
+                        [[u, v, -h - min(500, r["pileD"])], [u, v, -h + inner["ld"]]],
+                    )
+            phi = 0.75 * o["cageFy"] * steel / 1000
+            check(
+                tests,
+                owner + " · Tirante de arranque",
+                tr / phi,
+                labels,
+                "ACI 23 · tracción del acero, sin acreditar anclaje",
+            )
+            r["seismic"]["starters"][owner] = dict(
+                capacityKN=phi,
+                tensionKN=float(tr.max()),
+                ratio=float(tr.max() / phi),
+                case=labels[int(tr.argmax())],
+                **starter,
+            )
         heads.append(dict(owner=owner, **starter))
         for u, v in pos[j]:
             add(
@@ -968,7 +1040,10 @@ def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
         local_bars(name, spec, xy, r, plan, issues)
     actions = cap_actions(r, F, gamma, reactions, labels, discrete)
     tests = {}
-    punching(r, F, reactions, labels, tests, issues)
+    if discrete is not None:
+        seismic.punching(r, labels, gamma, reactions, discrete, tests, issues, check)
+    else:
+        punching(r, F, reactions, labels, tests, issues)
     mats, route = cap_bars(r, actions, reactions, labels, o, plan, tests, issues, supports)
     conflicts = clash.audit(plan, *clash.obstacles(r))
     affected = {c[tag] for c in conflicts for tag in ("a", "b")}

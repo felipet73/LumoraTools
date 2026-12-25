@@ -179,6 +179,17 @@ def summarize(r):
         **steel["summary"],
         **(
             dict(
+                punchPeak=r["seismic"]["peak"],
+                punchFailed=r["seismic"]["punchFailed"],
+                liftKN=r["seismic"]["design"]["peakKN"],
+                minLiftKN=r["seismic"]["design"]["minimumKN"],
+                volume=float(np.prod(r["layout"]["cap"][2:]) / 1e9),
+            )
+            if "seismic" in r
+            else {}
+        ),
+        **(
+            dict(
                 capPeak=max(
                     (
                         v["transfer"]["capReference"]["ratio"]
@@ -312,7 +323,7 @@ def compare_routes(bars, o, layout, baseline, supplied):
             or any("perímetro" not in issue for issue in r["steel"]["issues"])
             or summary["uplift"]
             and not old["uplift"]
-            or summary["checksPending"] > old["checksPending"]
+            or summary["checksPending"] - summary.get("punchFailed", 0) > old["checksPending"]
             or (r["metrics"]["pilePeak"] is None and baseline["metrics"]["pilePeak"] is not None)
         ):
             reasons.append("Armado, equilibrio o comprobación de cimentación incompletos.")
@@ -334,8 +345,40 @@ def compare_routes(bars, o, layout, baseline, supplied):
                 warnings=r["warnings"],
             )
         )
+    # Allow an initial CAP study to reach the detailed comparison even
+    # if the original cap has newly detected edge punching failures.
+    seed = next((row for row in pool if row["transfer"]["route"] == "CAP"), None)
+    if seed and seed["summary"].get("punchFailed"):
+        base = dict(
+            layout=seed["layout"],
+            ref=baseline["ref"],
+            pileD=seed["summary"]["pileD"],
+            assumptions=baseline["assumptions"],
+        )
+        trial = fit_cap(base, "BOTH")
+        if trial not in seen:
+            seen.append(trial)
+            try:
+                r = solver.calculate(bars, o, trial, reinforce=True)
+                s = summarize(r)
+                if not inspection_only(r, s) and (not s["uplift"] or old["uplift"]):
+                    pool.append(
+                        dict(
+                            seed,
+                            layout=trial,
+                            summary=s,
+                            fit="BOTH",
+                            source="Local",
+                            move=seed["move"] + " y ampliar ambos ejes",
+                            warnings=r["warnings"],
+                            previewOnly=False,
+                        )
+                    )
+            except (ValueError, np.linalg.LinAlgError) as exc:
+                reasons.append(str(exc)[:180])
     pool.sort(
         key=lambda item: (
+            item["previewOnly"],
             item["summary"]["clashes"],
             item["summary"]["detailFailed"],
             item["summary"]["detailPeak"],
@@ -347,7 +390,7 @@ def compare_routes(bars, o, layout, baseline, supplied):
     for row in pool:
         if not any(v["route"] == row["route"] for v in choices):
             choices.append(row)
-    for row in pool:
+    for row in sorted(pool, key=lambda p: p["source"] != "IA"):
         if len(choices) < 4 and row not in choices:
             choices.append(row)
     return dict(
@@ -355,8 +398,118 @@ def compare_routes(bars, o, layout, baseline, supplied):
     )
 
 
-def optimize(bars, o, layout, baseline, *, steps=None, hardware=False, routes=False):
+FITS = {"BOTH": "Ambos ejes", "X": "Eje X", "Y": "Eje Y", "HEADS": "Cabezas de pilote"}
+
+
+def fit_cap(r, fit):
+    """Provide d/2 plus detailing clearance beyond the relevant faces.
+    Extend only, preserving every support, pile, anchor and cover.
+    """
+    layout = deepcopy(r["layout"])
+    cap = layout["cap"]
+    refs = r["ref"]
+    axes = np.array([v["xy"] for v in refs.values()])
+    center = (axes.min(0) + axes.max(0)) / 2
+    d = cap[4] - max(75, r["assumptions"]["coverMM"]) - 60
+    half = abs(np.subtract(layout["piles"], center)).max(0) + r["pileD"] / 2
+    if fit != "HEADS":
+        for name, ref in refs.items():
+            s = layout["supports"][name]
+            half = np.maximum(half, abs(np.add(ref["xy"], s["offset"]) - center) + np.array(s["size"]) / 2)
+    for k, key in enumerate(("X", "Y")):
+        if fit in ("BOTH", "HEADS", key):
+            span = half[k] + d / 2 + 15
+            if span + abs(cap[k] - center[k]) > cap[k + 2] / 2:
+                span = max(span, cap[k + 2] / 2 + abs(cap[k] - center[k]))
+                cap[k] = float(center[k])
+                cap[k + 2] = 100 * ceil(span / 50)
+    return layout
+
+
+def inspection_only(r, s):
+    return bool(
+        s["clashes"]
+        or s["incomplete"]
+        or s.get("detailFailed")
+        or s["checksPending"]
+        or len(r["steel"]["breakout"]) != len(r["ref"])
+        or r["seismic"]["unresolved"]
+        or not r["seismic"]["cases"]
+        or r["metrics"]["residualKN"] > 1e-5
+        or (r["metrics"]["pilePeak"] or 0) > 1
+    )
+
+
+def compare_caps(bars, o, baseline, steps):
+    if (
+        not baseline.get("seismic")
+        or not isinstance(steps, list)
+        or len(steps) > 4
+        or any(
+            not isinstance(p, dict)
+            or set(p) != {"fit"}
+            or not isinstance(p["fit"], str)
+            or p["fit"] not in FITS
+            for p in steps
+        )
+    ):
+        raise ValueError("Requiere anclajes embebidos y ejes de ensayo válidos.")
+    proposals = [p["fit"] for p in steps]
+    if len(set(proposals)) != len(proposals):
+        raise ValueError("Ensayos de encepado duplicados.")
+    original = baseline["layout"]["cap"]
+    seen = {tuple(original)}
+    options = []
+    reasons = []
+    for fit in dict.fromkeys([*proposals, *FITS]):
+        layout = fit_cap(baseline, fit)
+        cap = layout["cap"]
+        if tuple(cap) in seen:
+            continue
+        seen.add(tuple(cap))
+        try:
+            r = solver.calculate(bars, o, layout, reinforce=True)
+            s = summarize(r)
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            reasons.append(str(exc)[:180])
+            continue
+        blocked = inspection_only(r, s)
+        options.append(
+            dict(
+                layout=layout,
+                fit=fit,
+                move=FITS[fit],
+                source="IA" if fit in proposals else "Local",
+                hardware=False,
+                shifted=0,
+                displacement=0,
+                previewOnly=blocked,
+                summary=s,
+                warnings=r["warnings"],
+            )
+        )
+    options.sort(
+        key=lambda p: (
+            p["previewOnly"],
+            p["summary"]["clashes"],
+            p["summary"]["failed"],
+            p["summary"]["steelKg"],
+            p["summary"]["volume"],
+        )
+    )
+    if not options and not reasons:
+        reasons.append("El contorno ya tiene espacio para estos perímetros.")
+    return dict(
+        before=summarize(baseline), options=options, tried=len(seen) - 1, fixed=True, reasons=reasons
+    )
+
+
+def optimize(bars, o, layout, baseline, *, steps=None, hardware=False, routes=False, fit=False):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
+        raise ValueError("No combinar el estudio del encepado con otros cambios.")
+    if fit:
+        return compare_caps(bars, o, baseline, [] if steps is None else steps)
     supplied = validate_steps([] if steps is None else steps, hardware, routes)
     if type(hardware) is not bool or type(routes) is not bool or (routes and not hardware):
         raise ValueError("Confirma el alcance de la búsqueda")

@@ -31,7 +31,7 @@ def inputs(scene, new=False):
         names = sorted(o.name for o in bpy.context.selected_objects)
     bars, o = ui.read(scene, names)
     layout = saved["layout"] if saved else solver.template(bars, o)
-    revision = identity("layout/3", encode(bars), encode(o), encode(saved), encode(layout))
+    revision = identity("layout/4", encode(bars), encode(o), encode(saved), encode(layout))
     return names, bars, o, layout, revision, saved
 
 
@@ -40,6 +40,7 @@ def store(scene, names, layout, pid, project, result=None):
     if result:
         record.update(
             metrics=result["metrics"],
+            seismic=result.get("seismic"),
             warnings=result["warnings"],
             source=result["source"],
             reinforcement=result["steel"]["summary"],
@@ -56,7 +57,7 @@ def store(scene, names, layout, pid, project, result=None):
 
 def calculate(bars, o, layout):
     r = solver.calculate(bars, o, layout, reinforce=True)
-    r["source"] = identity("steel/layout/5", encode(bars), encode(o), encode(layout))
+    r["source"] = identity("steel/layout/6", encode(bars), encode(o), encode(layout))
     return r
 
 
@@ -107,6 +108,7 @@ def review(scene, msg, project, pid):
                 steps=msg.get("steps", []),
                 hardware=msg.get("hardware", False),
                 routes=msg.get("routes", False),
+                fit=msg.get("fit", False),
             )
         )
     if op in ("layoutView", "layoutRebar"):
@@ -161,6 +163,33 @@ def preview(ctx, r, reinforced=False):
         kit.collection("Encepado · " + r["graph"]["case"])
         box("Encepado", cx, cy, -h / 2, w, l, h, kit.concrete, "IfcFooting")["lumora_cover"] = True
         field(Vector((cx, cy, -h)) * 0.001, r["graph"])
+        audit = r.get("seismic")
+        if audit and not reinforced:
+            s["Caso_de_transferencia"] = r["graph"]["case"]
+            s["Estado"] = "Prediseño sísmico. Los perímetros muestran sus propias envolventes."
+            safe = material("Contorno de control", (0.04, 0.85, 0.48))
+            warn = material("Exceso de punzonamiento", (1, 0.04, 0.02))
+            kit.collection("Punzonamiento · envolventes")
+            contours = list(audit["punching"].items()) + [
+                (f"Pilote {i + 1}", row) for i, row in enumerate(audit["pileHeads"]) if row
+            ]
+            for label, row in contours:
+                for a, b in row["segmentsMM"]:
+                    obj = kit.rod(
+                        "Punzonamiento · " + label,
+                        Vector((cx + a[0], cy + a[1], -h / 2)) * 0.001,
+                        Vector((cx + b[0], cy + b[1], -h / 2)) * 0.001,
+                        0.024,
+                        warn if row["ratio"] > 1 else safe,
+                        10,
+                        "IfcVirtualElement",
+                        0,
+                    )
+                    obj["lumora_stm"] = True
+                    obj["DC_punzonamiento"] = row["ratio"]
+                    obj["Caso"] = row["case"]
+                    obj["Perímetro_mm"] = row["lengthMM"]
+            kit.collection("Reacciones · " + r["graph"]["case"])
         for i, (x, y) in enumerate(g["piles"]):
             p = Vector((x, y, -h)) * 0.001
             obj = kit.rod(
@@ -176,6 +205,17 @@ def preview(ctx, r, reinforced=False):
                 obj["lumora_cover"] = True
             for key, val in r["piles"][i].items():
                 obj[key] = val["value"]
+            if audit and audit["cases"]:
+                obj["Caso"] = audit["case"]
+                obj["Reacción_XYZ_kN"] = audit["reactionsKN"][i]
+                obj["Encepado_kN"] = audit["capPileKN"][i]
+                for k, (name, row) in enumerate(audit["supports"].items(), 1):
+                    obj[f"Apoyo_{k}"] = name
+                    obj[f"Cabezas_{k}_kN"] = row["headPileKN"][i]
+                    obj[f"Junta_{k}_kN"] = row["jointPileKN"][i]
+                starter = audit["starters"].get(f"Pilote {i + 1}")
+                if starter:
+                    obj["DC_acero_arranques"] = starter["ratio"]
         H = g["depth"]
         t = g["thickness"]
         grout = r["grout"]
@@ -239,7 +279,9 @@ def preview(ctx, r, reinforced=False):
                         head["DC_extracción"] = row_detail["head"]
                         head["DC_horquillas_apoyo"] = row_detail["pin"]
                         head["DC_junta"] = row_detail["joint"]
-            field((x * 0.001, y * 0.001, 0), loc["graph"])
+            # A local maximum would mix different load cases in this view.
+            if not audit:
+                field((x * 0.001, y * 0.001, 0), loc["graph"])
         c = Vector((cx, cy, -h / 2)) * 0.001
         cam = kit.camera("01 · Reparto de fuerzas", c + Vector((1, -1, 0.96)) * max(w, l) * 0.00145, c, 43)
         cam.data.clip_end = max(1000.0, max(w, l) * 0.01)
@@ -263,7 +305,9 @@ class LUMORA_OT_layout(bpy.types.Operator):
     bl_label = "Geometría de cimentación"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
-        items=[(x, x, "") for x in ("NEW", "STUDY", "VIEW", "REBAR", "OPTIMIZE", "COMPARE", "ACCEPT")]
+        items=[
+            (x, x, "") for x in ("NEW", "STUDY", "VIEW", "REBAR", "OPTIMIZE", "FIT", "COMPARE", "ACCEPT")
+        ]
     )
     hardware: bpy.props.BoolProperty(
         name="Incluir rediseño de pedestales, placas, llaves y pernos", default=False
@@ -294,10 +338,16 @@ class LUMORA_OT_layout(bpy.types.Operator):
             if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
                 raise ValueError("Trabaja en modo Objeto en la escena de origen")
             names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
-            if self.action == "OPTIMIZE":
+            if self.action in ("OPTIMIZE", "FIT"):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
-                    bars, o, l, r, hardware=self.hardware, routes=self.hardware and self.routes
+                    bars,
+                    o,
+                    l,
+                    r,
+                    hardware=self.hardware,
+                    routes=self.hardware and self.routes,
+                    fit=self.action == "FIT",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
@@ -480,17 +530,52 @@ def draw(box, ctx):
     col.operator(
         "lumora.support_layout", text="Optimizar pilotes y armado", icon="MOD_BUILD"
     ).action = "OPTIMIZE"
+    if record["layout"].get("breakout", {}).get("mode") == "CAP":
+        col.operator(
+            "lumora.support_layout", text="Comparar encepados por punzonamiento", icon="MOD_ARRAY"
+        ).action = "FIT"
+        _line(col, "IA en Lumora · Fichas y ensayos · Verificar sismo y pilotes.")
     dia = record["layout"].get("pileDiameter")
     if dia is not None:
         _line(col, f"Diámetro de estudio Ø{dia:g} mm. Revalidar el suelo y las capacidades.")
     if "metrics" in record:
         try:
             _, bars, o, g, _, _ = inputs(scene)
-            if identity("steel/layout/5", encode(bars), encode(o), encode(g)) != record["source"]:
+            if identity("steel/layout/6", encode(bars), encode(o), encode(g)) != record["source"]:
                 raise ValueError("Cambió el modelo")
         except ui.ERRORS:
             _line(col, "Estudio desactualizado. Verifica los perfiles y vuelve a calcular.", "ERROR")
             return
+        if audit := record.get("seismic"):
+            panel = col.box()
+            design = audit["design"]
+            _line(panel, f"Sismo · {audit['cases']} casos · {audit['mechanisms']} mecanismos")
+            if audit["cases"]:
+                _line(panel, f"Trayectoria 3D · {audit['case']}")
+            _line(
+                panel,
+                f"Tracción de cálculo {design['peakKN']:.1f} kN · servicio {audit['service']['peakKN']:.1f} kN",
+            )
+            _line(
+                panel,
+                f"Mínimo del grupo por equilibrio {design['minimumKN']:.1f} kN · {design['outside']} casos requieren tracción",
+            )
+            if audit["peak"] is not None:
+                _line(
+                    panel,
+                    f"Punzonamiento D/C {audit['peak']:.3f} · {audit['punchFailed']} excesos · {audit['unresolved']} pendientes",
+                )
+            for name, item in audit["punching"].items():
+                _line(panel, f"{name} · {item['kind']} · D/C {item['ratio']:.3f} · {item['case']}")
+            for i, item in enumerate(audit["pileHeads"], 1):
+                starter = audit["starters"].get(f"Pilote {i}")
+                if item:
+                    _line(panel, f"Pilote {i} · {item['kind']} · D/C {item['ratio']:.3f}")
+                if starter:
+                    _line(
+                        panel, f"Tracción {starter['tensionKN']:.1f} kN · acero D/C {starter['ratio']:.3f}"
+                    )
+            _line(panel, "Por verificar · " + ", ".join(audit["conditions"]), "ERROR")
         steel = record["reinforcement"]
         col.label(text=f"{steel['bars']} barras · {steel['kg']:.1f} kg")
         _line(
@@ -541,6 +626,14 @@ def draw(box, ctx):
                     card,
                     f"{i + 1} · {option['move']} · Ø{d['pileD']:g} mm · {option['shifted']} desplazados hasta {option['displacement']:.0f} mm",
                 )
+                if option.get("fit"):
+                    cap = option["layout"]["cap"]
+                    _line(
+                        card,
+                        f"{cap[2]:g} × {cap[3]:g} mm · {d['volume']:.1f} m³ · {d['punchFailed']} excesos de punzonamiento · {d['liftKN']:.1f} kN",
+                    )
+                    if option.get("previewOnly"):
+                        _line(card, "Solo inspección · revisar geometría y controles.", "ERROR")
                 if option.get("route"):
                     path = option["layout"]["breakout"]
                     _line(

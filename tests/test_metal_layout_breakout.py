@@ -16,6 +16,51 @@ from analytical_addon import (
 
 
 class ReinforcedTransfer(unittest.TestCase):
+    def test_concurrent_transfer_and_separate_capacity_envelopes(self):
+        r = self.result
+        a = r["seismic"]
+        self.assertGreater(a["mechanisms"], 0)
+        self.assertGreater(a["cases"], a["mechanisms"])
+        self.assertEqual(a["case"], r["graph"]["case"])
+        self.assertGreater(a["design"]["minimumKN"], 0)
+        self.assertIsNone(a["design"]["ratio"])
+        self.assertTrue(a["design"]["missing"])
+        self.assertEqual(a["service"]["peakKN"], 0)
+        N = np.array(a["capPileKN"])
+        for t in a["supports"].values():
+            self.assertEqual(t["tests"], 64)
+            self.assertLess(t["residualKN"], 1e-5)
+            self.assertEqual(len(t["incrementalReactionsKN"]), len(N))
+            N += np.add(t["headPileKN"], t["jointPileKN"])
+        np.testing.assert_allclose(N, np.array(a["reactionsKN"])[:, 2], atol=1e-6)
+        self.assertLess(a["residualKN"], 1e-5)
+        self.assertEqual(len(a["pileHeads"]), len(N))
+        self.assertGreater(a["peak"], 1)
+        self.assertTrue(any(v.get("inner") for v in a["starters"].values()))
+
+    def test_fit_requires_full_recalculation_and_preserves_site(self):
+        r = self.result
+        for bad in ([{"fit": "BOTH", "pileT": 999}], [{"fit": "X"}] * 2, [{"fit": "Z"}], [{"fit": []}], {}):
+            self.assertRaises(
+                ValueError, search.optimize, self.bars, self.o, self.layout, r, fit=True, steps=bad
+            )
+        self.assertRaises(
+            ValueError, search.optimize, self.bars, self.o, self.layout, self.initial, fit=True
+        )
+        before = deepcopy(self.layout)
+        batch = search.optimize(self.bars, self.o, self.layout, r, fit=True, steps=[{"fit": "BOTH"}])
+        both = next(v for v in batch["options"] if v["fit"] == "BOTH")
+        self.assertEqual(both["source"], "IA")
+        self.assertEqual(before, self.layout)
+        self.assertEqual(dict(both["layout"], cap=before["cap"]), before)
+        self.assertEqual(both["summary"]["punchFailed"], 0)
+        self.assertGreater(both["summary"]["minLiftKN"], 0)
+        self.assertEqual(both["summary"]["clashes"], 0)
+        self.assertFalse(both["previewOnly"])
+        for choice in batch["options"]:
+            if choice["summary"]["punchFailed"]:
+                self.assertTrue(choice["previewOnly"])
+
     @classmethod
     def setUpClass(cls):
         cls.bars = demo()
@@ -99,7 +144,8 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertEqual(search.summarize(r), self.option["summary"])
         self.assertEqual({s["transfer"]["route"] for s in self.batch["options"]}, set(detail.ROUTES))
         self.assertEqual(self.option["summary"]["clashes"], 0)
-        self.assertFalse(self.option["previewOnly"])
+        self.assertTrue(self.option["previewOnly"])
+        self.assertGreater(self.option["summary"]["punchFailed"], 0)
         self.assertTrue(any(a["previewOnly"] for a in self.batch["options"]))
         self.assertEqual(self.option["summary"]["concretePending"], 4)
         self.assertEqual(r["steel"]["status"], "REVISAR")

@@ -1,6 +1,6 @@
 """Editable swept reinforcement objects. Origin at the top centre datum of the cap."""
 
-from math import cos, sin, pi
+from math import ceil, cos, sin, pi
 import json
 import bpy
 from mathutils import Vector
@@ -313,7 +313,7 @@ def draw(box, scene):
             op.stage = idx
         row.operator("lumora.layout_pair", text="Todo").action = "ALL"
         for idx, v in enumerate(stages):
-            if v["name"].startswith("Junta · "):
+            if v["name"].startswith(("Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")):
                 op = box.operator("lumora.layout_pair", text=v["name"] + " · aislar")
                 op.action = "STAGE"
                 op.stage = idx
@@ -686,6 +686,26 @@ def path_label(box, info):
             if v["edgeFloor"] > 1:
                 _line(box, f"Borde sin refuerzo · límite inferior D/C {v['edgeFloor']:.2f} > 1", "ERROR")
         _line(box, "Pasadores en turquesa · verificar adherencia, confinamiento y ciclos.")
+    if cr := info.get("surface"):
+        _line(
+            box,
+            f"Superficies de rotura · {cr['legs']} ramas y {cr['rods']} barras con cabeza · {cr['kg']:.1f} kg",
+        )
+        _line(box, f"D/C global de malla {cr['capDC']:.3f} · recepción en pilotes {cr['pileDC']:.3f}")
+        _line(
+            box, "Marcas blancas al aislar los cruces · rojo indica exceso de acero. Ensayo sin aprobación."
+        )
+        for row in cr["rows"]:
+            _line(box, f"{row['name']} · D/C horquillas {row['anchorDC']:.3f}")
+            for axis in row["axes"]:
+                ratio = "sin equilibrio" if axis["unbalanced"] else f"D/C {axis['dc']:.3f}"
+                _line(box, f"Borde {axis['axis']} · {axis['count']} barras · {ratio}")
+                if axis["capacityKN"] > 0:
+                    minimum = ceil(axis["demandKN"] / axis["capacityKN"])
+                    _line(
+                        box,
+                        f"Mínimo teórico de {minimum} Ø{axis['db']} sin momentos. Verificar excentricidad y anclaje.",
+                    )
     if info["distribution"]:
         dist = info["distribution"]
         _line(
@@ -728,6 +748,81 @@ def path_label(box, info):
         f"{info['references']} excesos de referencia. Revisar nudos, fustes, ciclos y suelo. Sin aprobación.",
         "ERROR",
     )
+
+
+def surface_detail(kit, study, stage):
+    high = material("Cruce excedido", (0.92, 0.055, 0.018))
+    normal = material("Acero de borde", (0.035, 0.38, 0.94))
+    white = material("Intersección con superficie", (1, 0.98, 0.84))
+    bars = {v["id"]: v for v in study["bars"]}
+
+    def marks(name, coords, ids, case, dc):
+        # One virtual guide mesh for each isolatable cut. No analysis bars.
+        if not coords:
+            return
+        pts, faces = [], []
+        for pt in sorted(set(coords)):
+            j = len(pts)
+            pts.extend(
+                (Vector(pt) + Vector(d) * 20) * 0.001
+                for d in ((1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
+            )
+            for k in range(4):
+                faces.extend([(j + k, j + (k + 1) % 4, j + tip) for tip in (4, 5)])
+        guide = kit.part("Cruces · " + name, pts, faces, (0, 0, 0), white, "IfcVirtualElement", 0)
+        guide["layout_id"] = "GUIDE · " + name
+        guide["Guía_de_cruces"] = True
+        guide.hide_render = True
+        guide.hide_viewport = True
+        stage(dict(name=name, case=case, dc=dc), sorted(ids) + [guide["layout_id"]])
+
+    by_id = {o["layout_id"]: o for o in kit.scene.objects if "layout_id" in o}
+    for row in study["rows"]:
+        name = row["name"]
+        kit.collection("Superficies de rotura · " + name)
+        coords = []
+        rods = set()
+        for pin in row["pins"]:
+            for leg in pin["legs"]:
+                uid = leg["id"]
+                rods.add(uid)
+                coords.extend((*leg["xy"], leg[k]) for k in ("cutMM", "groupMM"))
+                by_id[uid]["Estado_horquilla"] = pin["case"]
+        critical = max(
+            row["pins"],
+            key=lambda v: max(v["demandKN"] * leg["share"] / leg["capacityKN"] for leg in v["legs"]),
+        )
+        marks("Conos · " + name, coords, rods, critical["case"], row["anchorDC"])
+        for axis in row["axes"]:
+            coords = []
+            ids = set()
+            k = "XY".index(axis["axis"])
+            for trial in row["crossings"]:
+                if trial["axis"] != axis["axis"]:
+                    continue
+                tag = trial["id"]
+                mat = high if trial["dc"] > 1 else normal
+                for suffix in ("", "A", "B"):
+                    uid = tag + suffix
+                    ids.add(uid)
+                    obj = sweep(kit, bars[uid], "Borde · " + uid, mat, virtual=True)
+                    obj["layout_id"] = uid
+                    obj["Cruce_virtual"] = True
+                    obj["Apoyo"] = name
+                    obj["Caso_cruce"] = trial["case"]
+                    obj["DC_cruce"] = trial["dc"]
+                    obj["Tracción_kN"] = trial["forceKN"]
+                    obj["Desarrollo_requerido_mm"] = trial["ldMM"]
+                    obj["Estado"] = "Ensayo · verificar cabeza, montaje y ciclos"
+                    for entry in trial["marks"]:
+                        obj[f"Llave_{entry['key']}_disponible_mm"] = entry["availableMM"]
+                        obj[f"Llave_{entry['key']}_fracción"] = entry["share"]
+                for entry in trial["marks"]:
+                    for cut in entry["cutsMM"]:
+                        pt = bars[tag]["points"][0].copy()
+                        pt[k] = cut
+                        coords.append(tuple(pt))
+            marks("Borde " + axis["axis"] + " · " + name, coords, ids, axis["case"], axis["dc"])
 
 
 def reinforced_path(kit, path):
@@ -773,6 +868,8 @@ def reinforced_path(kit, path):
                 obj["Disponible_pedestal_mm"] = bar["upMM"]
                 obj["Disponible_encepado_mm"] = bar["downMM"]
                 obj["DC_desarrollo_junta"] = bar["developmentDC"]
+    if study := path.get("surface"):
+        surface_detail(kit, study, stage)
     for face in path["field"]["faces"]:
         stage(face)
     for row in path["piles"]:

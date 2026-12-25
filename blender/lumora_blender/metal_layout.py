@@ -95,6 +95,7 @@ def validate(layout, ref, o):
         "shaft",
         "angleGoal",
         "joint",
+        "surface",
         "breakout",
     } != {
         "supports",
@@ -198,7 +199,13 @@ def validate(layout, ref, o):
             ):
                 raise ValueError(name + " · revisar cajeados, bordes y separación de llaves y anclajes")
             prior.append((center, pocket))
-    if "pathway" in layout or "shaft" in layout or "angleGoal" in layout or "joint" in layout:
+    if (
+        "pathway" in layout
+        or "shaft" in layout
+        or "angleGoal" in layout
+        or "joint" in layout
+        or "surface" in layout
+    ):
         from . import metal_reinforced_path
 
         metal_reinforced_path.validate(layout)
@@ -729,7 +736,13 @@ def calculate(bars, o, layout, *, reinforce=False):
             warnings.append(
                 "Colectores de prueba. Verificar ángulos, zonas nodales, excentricidades y desarrollo cíclico. Sin crédito resistente."
             )
-        if "pathway" in layout or "shaft" in layout or "angleGoal" in layout or "joint" in layout:
+        if (
+            "pathway" in layout
+            or "shaft" in layout
+            or "angleGoal" in layout
+            or "joint" in layout
+            or "surface" in layout
+        ):
             warnings.append(
                 "Trayectoria por bloques rígidos. Solo inspección. Verificar desarrollo, confinamiento, ductilidad, geotecnia y ciclos antes de dar crédito al refuerzo."
             )

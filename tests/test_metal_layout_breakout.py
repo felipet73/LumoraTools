@@ -582,8 +582,31 @@ class ReinforcedTransfer(unittest.TestCase):
                     self.assertFalse(control["resolved"])
                     self.assertAlmostEqual(control["jointTrial"], v["after"][control["state"]])
                     self.assertAlmostEqual(control["jointBefore"], control["jointDC"])
+        from analytical_addon import metal_surface_transfer as surface
+
+        route = path["surface"]
+        study = route["summary"]
+        self.assertFalse(study["approved"])
+        self.assertLess(study["residual"], 1e-6)
+        self.assertEqual(study["legs"], 4 * sum(len(v["anchors"]) for v in g["supports"].values()))
+        self.assertGreater(study["rods"], 0)
+        self.assertEqual(len(route["bars"]), 3 * study["rods"])
+        self.assertTrue(study["missing"] or study["failed"])
+        self.assertTrue(all("crossPathDC" in v and not v["resolved"] for v in info["checks"]))
+        self.assertTrue(
+            all(
+                min(c["availableMM"]) >= b["ldMM"] - 1e-6
+                for row in route["rows"]
+                for b in row["crossings"]
+                for c in b["marks"]
+            )
+        )
+        seats = seats | surface.seats(route["bars"])
         assembled = (
-            [metal_shaft_cage.extend(b, cage["details"]) for b in physical] + cage["bars"] + joint["bars"]
+            [metal_shaft_cage.extend(b, cage["details"]) for b in physical]
+            + cage["bars"]
+            + joint["bars"]
+            + route["bars"]
         )
         self.assertEqual(
             {frozenset((v["a"], v["b"])) for v in clash.audit(assembled, *clash.obstacles(r))}, seats
@@ -659,6 +682,19 @@ class ReinforcedTransfer(unittest.TestCase):
                 shaft=["LIGHT"] * len(g["piles"]),
                 angleGoal="KEYS",
                 joint=bad,
+            )
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars, self.o, self.layout, self.result, steps=[trial], pathway=True, **flags
+                )
+        for bad in (None, [], ["PASS"] * len(names), [dict(approved=True)] * len(names)):
+            trial = dict(
+                step,
+                pathway=["COMPACT"] * len(g["piles"]),
+                shaft=["LIGHT"] * len(g["piles"]),
+                angleGoal="KEYS",
+                joint=["SHEAR"] * len(names),
+                surface=bad,
             )
             with self.assertRaises(ValueError):
                 search.optimize(

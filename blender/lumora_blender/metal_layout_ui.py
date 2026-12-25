@@ -91,6 +91,7 @@ def review(scene, msg, project, pid):
             canShaft=True,
             canAngles=True,
             canJoint=True,
+            canSurface=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),

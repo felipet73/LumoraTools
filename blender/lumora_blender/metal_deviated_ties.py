@@ -105,7 +105,7 @@ class Clearance:
             heads.append(p[:-1])
             tails.append(p[1:])
             sizes.extend([b["db"] / 2 + b.get("pad", 0)] * (len(p) - 1))
-            gaps.extend([25 if b["kind"] in ("BOLT", "HEAD") else 0] * (len(p) - 1))
+            gaps.extend([25 if b["kind"] in ("BOLT", "HEAD", "SURFACE_HEAD") else 0] * (len(p) - 1))
         return np.vstack(heads), np.vstack(tails), np.array(sizes), np.array(gaps)
 
     def local(self, pts, reach):

@@ -612,7 +612,16 @@ def compare_nodes(
                         expected | {"shaft"},
                         expected | {"shaft", "angleGoal"},
                         expected | {"shaft", "angleGoal", "joint"},
+                        expected | {"shaft", "angleGoal", "joint", "surface"},
                     )
+                )
+            )
+            or (
+                "surface" in step
+                and (
+                    not isinstance(step["surface"], list)
+                    or len(step["surface"]) != len(names)
+                    or any(k not in tuple(reinforced.surface.GOALS) for k in step["surface"])
                 )
             )
             or (
@@ -703,6 +712,7 @@ def compare_nodes(
                     tuple(step.get("shaft", [])),
                     step.get("angleGoal", "COMBINED"),
                     tuple(step.get("joint", [])),
+                    tuple(step.get("surface", [])),
                 )
                 if tuning
                 else (step["fan"], tuple(step["collectors"]))
@@ -752,6 +762,7 @@ def compare_nodes(
                             else (),
                             (),
                             "COMBINED",
+                            (),
                             (),
                         )
                         if tuning
@@ -832,6 +843,13 @@ def compare_nodes(
                         trial["angleGoal"] = fan[5]
                         trial["joint"] = dict(
                             zip(names, fan[6] or [reinforced.joint.DEFAULTS[v] for v in fan[2]], strict=True)
+                        )
+                        trial["surface"] = dict(
+                            zip(
+                                names,
+                                fan[7] or [reinforced.surface.DEFAULTS[trial["joint"][n]] for n in names],
+                                strict=True,
+                            )
                         )
                         if fan[4]:
                             trial["shaft"] = list(fan[4])

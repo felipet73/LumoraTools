@@ -104,7 +104,10 @@ def inspect_bar(scene, obj):
         m.type == "BEVEL" and m.width * scene.unit_settings.scale_length > 0.00201 for m in obj.modifiers
     ):
         raise ValueError(obj.name + " · Revisa el bisel del perfil")
-    world = obj.matrix_world
+    # For these unparented, unconstrained static profiles the basis already
+    # is the world transform. Inactive scenes can have an unevaluated
+    # matrix_world immediately after loading a multi-scene .blend.
+    world = obj.matrix_basis
     axes = world.to_3x3()
     if any(
         abs(v - (i == j)) > 1e-5

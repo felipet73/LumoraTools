@@ -82,4 +82,15 @@ s.lumora_space.showSTM = True
 print("OK · Blender", bpy.app.version_string, r["metrics"])
 if os.environ.get("LAYOUT_SAMPLE"):
     bpy.ops.wm.save_as_mainfile(filepath=os.environ["LAYOUT_SAMPLE"], compress=True)
+with TemporaryDirectory() as d:
+    file = str(Path(d) / "reopen.blend")
+    origin = scene.name
+    bpy.ops.wm.save_as_mainfile(filepath=file, compress=True, copy=True)
+    bpy.ops.wm.open_mainfile(filepath=file)
+    # The source is inactive while the separate field of forces is visible.
+    assert bpy.context.scene.name != origin
+    _, bars, options, geometry, _, saved = ui.inputs(bpy.data.scenes[origin])
+    reopened = ui.calculate(bars, options, geometry)
+    assert reopened["source"] == saved["source"]
+    assert reopened["metrics"] == r["metrics"]
 addon.unregister()

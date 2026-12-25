@@ -25,11 +25,11 @@ def slots(radius, step):
     )
 
 
-def schedule(items, shaft, o):
+def schedule(items, shaft, o, *, diameter=None):
     """One bar diameter per head. Never reduce area to fit fewer slots."""
     best = None
     fy = min(420, o["cageFy"])
-    for db in (16, 20, 22, 25, 28, 32):
+    for db in (diameter,) if diameter else (16, 20, 22, 25, 28, 32):
         step = db + max(40, 1.5 * db)
         radius = shaft["radius"] - shaft["db"] / 2 - db / 2 - max(40, 1.5 * max(shaft["db"], db))
         grid = slots(radius, step)
@@ -133,7 +133,18 @@ def too_close(a, b, c, d, minimum):
     return d2 < (minimum - 1.0e-4) ** 2
 
 
-def clash(lines, diameters, pairs=None, obstacles=()):
+def sagitta(curve, radius):
+    """Maximum gap between each rendered chord and the nominal circular bar."""
+    pad = np.zeros(len(curve) - 1)
+    # Arcs have 12 chords. A vertical first tangent uses a single point.
+    for start in [1, 14] if len(curve) == 28 else [len(curve) - 14]:
+        part = slice(start, start + 12)
+        lengths = np.linalg.norm(np.diff(curve[start : start + 13], axis=0), axis=1)
+        pad[part] = radius - np.sqrt(np.maximum(0.0, radius**2 - (lengths / 2) ** 2))
+    return pad
+
+
+def clash(lines, diameters, pairs=None, obstacles=(), *, bend_radii=None):
     """Bar-to-bar clear distance screen for the new bars only. Closest
     approach of finite chord pairs, including parallel and end contacts.
     """
@@ -150,6 +161,12 @@ def clash(lines, diameters, pairs=None, obstacles=()):
     reach = dia / 2 + max(25, max(diameters)) / 2
     lo = np.minimum(a, b) - reach[:, None]
     hi = np.maximum(a, b) + reach[:, None]
+    if bend_radii is not None:
+        tolerance = np.concatenate(
+            [sagitta(curve, radius) for curve, radius in zip(lines[:count], bend_radii)]
+            + [np.zeros(len(curve) - 1) for curve in lines[count:]]
+        )
+        reach += tolerance
     # Spatial hash broad phase. Small boxes for bends, long chords use
     # overlapping cells along their axis rather than the entire cap.
     boxes = defaultdict(list)
@@ -180,6 +197,8 @@ def clash(lines, diameters, pairs=None, obstacles=()):
         i, j = i[hit], j[hit]
         minimum = (dia[i] + dia[j]) / 2 + np.maximum(25, np.maximum(dia[i], dia[j]))
         minimum = np.where(ids[j] < count, minimum, (dia[i] + dia[j]) / 2)
+        if bend_radii is not None:
+            minimum += tolerance[i] + tolerance[j]
         mask = too_close(a[i], b[i], a[j], b[j], minimum)
         if pairs is not None:
             pairs.update(
@@ -191,6 +210,8 @@ def clash(lines, diameters, pairs=None, obstacles=()):
 
 
 def reinforce(path, choice, o, route=None):
+    from .metal_cap_nodes import BAR
+
     graph = path["diagram"]
     nodes = 1000 * np.asarray(graph["nodes"])
     g = choice["groups"][0]
@@ -209,7 +230,7 @@ def reinforce(path, choice, o, route=None):
     lines = []
     layers = defaultdict(int)
     for pid, items in sorted(bypile.items()):
-        spec = schedule(items, shaft, o)
+        spec = schedule(items, shaft, o, diameter=BAR if route == "NODAL" else None)
         grid = spec["grid"]
         db = spec["db"]
         count = sum(spec["counts"])

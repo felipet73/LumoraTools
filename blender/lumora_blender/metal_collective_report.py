@@ -351,6 +351,8 @@ def cap_sheet(s, page, text):
     )
     if plan.get("routing"):
         routing_sheet(page, text, opt, plan["routing"])
+    if opt.get("nodes"):
+        node_sheet(page, text, s)
     for start in range(0, len(plan["schedule"]), 16):
         p = page("Encepado    /    Despiece preliminar de tirantes")
         text(
@@ -442,7 +444,7 @@ def routing_sheet(page, text, opt, rt):
     for i, entry in enumerate(opt["diameters"][1:]):
         if entry.get("source"):
             p.text(12, 94 + i * 6, f"Ø{entry['diameter']:g} mm · {entry['source']}", 8, MUTED, False, 269)
-    mode = "Separación" if rt["goal"] == "CLEARANCE" else "Longitud"
+    mode = {"NODAL": "Rediseño nodal", "COMPACT": "Longitud", "CLEARANCE": "Separación"}[rt["goal"]]
     text(
         p,
         116,
@@ -473,4 +475,92 @@ def routing_sheet(page, text, opt, rt):
         186,
         "La revisión geométrica no acredita capacidad resistente ni sustituye el informe geotécnico por diámetro y longitud.",
         ORANGE,
+    )
+
+
+def node_sheet(page, text, s):
+    opt = s["optimization"]
+    study = opt["nodes"]
+    previous = study["original"]
+    plan = s["rebar"]
+    chosen = opt["selected"]
+    routing = plan["routing"]
+    p = page("Encepado    /    Redistribución nodal")
+    text(
+        p,
+        35,
+        f"{s['cases']} casos simultáneos · residuo máximo {s['residual']:.3g} kN · cargas, reacciones y sección de la alternativa seleccionada sin cambios.",
+        TEAL,
+    )
+    if study["accepted"]:
+        text(
+            p,
+            152,
+            f"Desvío máximo del tramo respecto del tirante teórico {study['maxAngle']:.2f}° · desfase superior máximo {study['maxOffset']:.1f} mm. Verificar anclaje y fuerzas de desvío.",
+            ORANGE,
+        )
+        text(
+            p,
+            45,
+            f"{study['steps']} iteraciones · {study['rounds']} pasadas de trazado · Ø{study['diameter']} mm. Se conserva la referencia para comparar.",
+            INK,
+        )
+    else:
+        text(p, 45, study["reason"], ORANGE)
+    for i, (key, label) in enumerate((("bearing", "Huella"), ("node", "Nudo"))):
+        p.text(
+            12 + i * 102,
+            56,
+            f"{label} máxima D/C    {previous[key]:.4f}  a  {chosen[key]:.4f}",
+            10,
+            INK,
+            True,
+        )
+    text(
+        p,
+        67,
+        f"Tirantes inclinados · {study['bars']} a {plan['bars']} barras · {study['kg']:.1f} a {plan['kg']:.1f} kg · {study['pairs']} a {routing['after']['pairs']} interferencias",
+        TEAL,
+    )
+    for k, head in enumerate(s["heads"][:20]):
+        x = 12 + 138 * (k // 10)
+        if k % 10 == 0:
+            p.text(
+                x,
+                78,
+                "Pilote          Huella inicial / final              Nudo inicial / final",
+                9,
+                TEAL,
+                True,
+            )
+        y = 86 + 7 * (k % 10)
+        p.text(x, y, f"P{head['pile']}", 9, INK)
+        for dx, key, prior in ((22, "bearing", "previousBearing"), (78, "node", "previousNode")):
+            p.text(
+                x + dx,
+                y,
+                f"{head.get(prior, head[key]):.4f}  /  {head[key]:.4f}",
+                9,
+                ORANGE if head[key] > 1 else INK,
+            )
+    text(
+        p,
+        160,
+        "Se muestran hasta 20 cabezas. Las envolventes consideran el grupo completo. Consulte todos los casos críticos en las hojas de cabezas.",
+        MUTED,
+    )
+    text(
+        p,
+        169,
+        "La redistribución es un campo estático de estudio. Verificar compatibilidad de deformaciones, anclajes y desviaciones del armado respecto de los nudos.",
+        MUTED,
+    )
+    text(
+        p,
+        178,
+        "La comparación de diámetros corresponde al estudio previo a la redistribución. La búsqueda de trazados se repite sobre el armado recalculado.",
+        MUTED,
+    )
+    text(
+        p, 187, "Controles locales y cíclicos pendientes. No apto para fabricación ni construcción.", ORANGE
     )

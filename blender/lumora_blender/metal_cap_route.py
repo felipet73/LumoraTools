@@ -149,7 +149,12 @@ def choose(lines, db, others, diam, owners, n, goal):
 
 def route(bars, lines, choice, o, goal):
     fixed = obstacles(choice, o)
-    pairs, info = search(bars, lines, choice, o, goal, fixed)
+    if goal == "NODAL":
+        from .metal_cap_weave import search as coordinated
+
+        pairs, info = coordinated(bars, lines, choice, o, fixed)
+    else:
+        pairs, info = search(bars, lines, choice, o, goal, fixed)
     n = len(bars)
     hits = set()
     for a, b in pairs:

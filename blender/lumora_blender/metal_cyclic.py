@@ -128,7 +128,7 @@ def parse(raw, project):
                     raise ValueError("Objetivo del encepado inválido.")
                 item["cap"] = entry["cap"]
             if "route" in entry:
-                if "cap" not in item or entry["route"] not in ("CLEARANCE", "COMPACT"):
+                if "cap" not in item or entry["route"] not in ("CLEARANCE", "COMPACT", "NODAL"):
                     raise ValueError("Objetivo de trazado no válido")
                 item["route"] = entry["route"]
             clean[label(name)] = item

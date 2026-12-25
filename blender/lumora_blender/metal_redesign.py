@@ -170,7 +170,7 @@ def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None, route
         or o.get("sharedMode") not in ("PILE", "AUTO")
     ):
         raise ValueError("Objetivo de encepado no admitido.")
-    if route is not None and (not cap or route not in ("CLEARANCE", "COMPACT")):
+    if route is not None and (not cap or route not in ("CLEARANCE", "COMPACT", "NODAL")):
         raise ValueError("Objetivo de trazado no admitido.")
     revised = deepcopy(o)
     for pair in pairs:
@@ -210,12 +210,15 @@ def blueprint(left, right):
 
 
 def current(base):
+    from .metal_breakout import return_space
+
     t = base["transfer"]
     a = t["audit"]
     sleeve = t["links"]["sleeve"]
     return dict(
         kg=base["kg"],
         breakout=t.get("breakout"),
+        returnSpace=return_space(base),
         pedestalSTM={k: v for k, v in t["pedestalSTM"].items() if k != "diagram"}
         if "pedestalSTM" in t
         else None,

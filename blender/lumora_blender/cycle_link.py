@@ -89,6 +89,7 @@ def _review(scene, msg):
                     diameters=[spec["pileD"] for spec, _ in profiles(base)],
                     documented=bool(entries),
                 ),
+                nodal=True,
                 routed=any(r.get("route") for r in records.values()),
                 supports=len(group["names"]),
                 piles=group["count"],
@@ -192,7 +193,7 @@ def _review(scene, msg):
         if cap is None and any(r.get("cap") for r in records.values()):
             raise LinkError("DESIGN_CAP")
         route = msg.get("route")
-        if (route is not None and (not cap or route not in ("CLEARANCE", "COMPACT"))) or (
+        if (route is not None and (not cap or route not in ("CLEARANCE", "COMPACT", "NODAL"))) or (
             route is None and any(r.get("route") for r in records.values())
         ):
             raise LinkError("DESIGN_CAP")

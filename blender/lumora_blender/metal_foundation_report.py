@@ -629,6 +629,8 @@ def pedestal_sheet(b, page, text):
 
 
 def breakout_sheet(b, page, text):
+    from .metal_breakout import return_space
+
     s = b["transfer"]["breakout"]
     leg = s["leg"]
     p = page("Rotura y anclaje efectivo    /    " + b["name"])
@@ -668,6 +670,14 @@ def breakout_sheet(b, page, text):
         )
     for i, issue in enumerate(s["issues"][:4]):
         text(p, 153 + i * 7, issue, ORANGE)
+    bound = return_space(b)
+    if bound:
+        text(
+            p,
+            178,
+            f"Un cerco con paso y doblez actuales · ancho mínimo {bound['required']} mm · límite por horquillas y manguito {bound['available']} mm. Replantear la jaula.",
+            ORANGE,
+        )
     text(
         p,
         184,

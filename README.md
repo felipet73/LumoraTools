@@ -156,6 +156,10 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.93 · Rediseño de nudos del encepado
+
+Con **Todos los apoyos** y la optimización del encepado, activa **Rediseñar nudos y coordinar tirantes en 3D**. La comparación incluye las dos envolventes de cada cabeza, el armado requerido, el acero de los tirantes y las interferencias. Abre **Ver detalle 3D en Blender** y examina también los desvíos respecto del eje teórico y los avisos de anclaje por apoyo. La [guía de redistribución](docs/acero-espacial.md#redistribución-nodal-del-encepado) explica las hipótesis y qué queda por revisar.
+
 ### Blender 0.92 · Trazado 3D y comparación de diámetros
 
 En **Acero → Pórtico 3D → Pilotes · estudio de suelo** puedes registrar hasta tres diámetros mayores por proyecto. Con **Todos los apoyos** y la optimización del encepado activada, **Rediseñar y recalcular con IA** compara las opciones y busca recorridos de las barras con menos interferencias. Sin fichas adicionales se conservan los pilotes originales y se muestran simulaciones de sensibilidad. Consulta la [guía de trazado 3D](docs/acero-espacial.md#trazado-3d-y-comparación-de-diámetros) para revisar las restricciones, los filtros y el informe.

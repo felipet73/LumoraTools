@@ -290,8 +290,95 @@ def optimize(data, bases, original, o, goal, route=None):
         out["pileSTM"]["optimization"].update(
             diameters=rows, diameter=selected["pileD"], baseDiameter=o["pileD"]
         )
+    if route == "NODAL":
+        return redesign_nodes(data, bases, out, selected)
     path = out["pileSTM"]
     plan = metal_cap_ties.reinforce(path, out, selected, route=route)
     path["rebar"] = plan
     path["issues"].extend(plan["issues"])
     return out
+
+
+def redesign_nodes(data, bases, choice, o):
+    """Recompute the reference on exactly the same cap and soil records."""
+    from .metal_cap_ties import reinforce
+    from .metal_cap_nodes import BAR, STEPS
+
+    reference = choice["pileSTM"]
+    opt = reference["optimization"]
+    plan = reinforce(reference, choice, o, route="CLEARANCE")
+    old = opt["selected"]
+    report = dict(
+        accepted=False,
+        original=old,
+        bars=plan["bars"],
+        kg=plan["kg"],
+        pairs=plan["routing"]["after"]["pairs"],
+        steps=STEPS,
+        diameter=BAR,
+    )
+
+    def retain(reason):
+        report["reason"] = reason
+        opt["nodes"] = report
+        plan["routing"]["goal"] = "NODAL"
+        reference["rebar"] = plan
+        reference["issues"].extend([*plan["issues"], reason])
+        return choice
+
+    try:
+        trial = truss.audit(data, bases, choice, choice["groups"][0], o, detailing=True, nodal=True)
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        return retain("Se conserva el trazado de referencia. " + str(exc))
+    updated = metrics(choice, trial, o)
+    if (
+        updated["peak"] > old["peak"] + 1.0e-8
+        or updated["failures"] > old["failures"]
+        or any(updated[k] > max(1, old[k]) + 1.0e-8 for k in ("bearing", "node"))
+    ):
+        return retain("Se conserva la referencia por empeoramiento de la transferencia.")
+    alternative = dict(choice, pileSTM=trial)
+    bars = reinforce(trial, alternative, o, route="NODAL")
+    after = bars["routing"]["after"]
+    if (
+        bars["unplaced"]
+        or bars["unsupported"]
+        or bars["rho"] > 0.06
+        or after["pairs"] > report["pairs"]
+        or bars["conflicts"] > plan["conflicts"]
+        or (after["pairs"] == report["pairs"] and updated["ratio"] >= old["ratio"])
+    ):
+        return retain(
+            "La redistribución no mejora el conjunto o deja barras sin espacio. "
+            + bars["routing"].get("reason", "")
+        )
+    for head, previous in zip(trial["heads"], reference["heads"]):
+        head.update(previousBearing=previous["bearing"], previousNode=previous["node"])
+    # A clear route is not a strut-and-tie proof. Quantify how far the
+    # installed inclined segment would depart from each ideal line of force.
+    xyz = np.asarray(trial["diagram"]["nodes"]) * 1000
+    offsets, angles = [], []
+    for row in bars["schedule"]:
+        vector = xyz[row["a"]] - xyz[row["b"]]
+        row["deviation"] = []
+        for _, lower, upper, _ in row["lines"]:
+            leg = np.subtract(upper, lower)
+            cosine = (leg @ vector) / (np.linalg.norm(vector) * np.linalg.norm(leg))
+            angles.append(float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0)))))
+            offsets.append(float(np.linalg.norm(xyz[row["a"]] - upper)))
+            row["deviation"].append(dict(angle=angles[-1], offset=offsets[-1]))
+    report.update(
+        accepted=True,
+        rounds=bars["routing"]["rounds"],
+        maxAngle=max(angles, default=0.0),
+        maxOffset=max(offsets, default=0.0),
+    )
+    trial["optimization"] = dict(
+        opt, nodes=report, selected=updated, alternatives=[updated, *opt["alternatives"][:4]]
+    )
+    trial["rebar"] = bars
+    trial["issues"].extend(bars["issues"])
+    trial["issues"].append(
+        "Validar redistribución, desvíos de barras respecto de los nudos, anclajes y respuesta cíclica."
+    )
+    return alternative

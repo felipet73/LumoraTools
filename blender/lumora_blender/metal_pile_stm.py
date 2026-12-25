@@ -8,7 +8,7 @@ import numpy as np
 from . import metal_pedestal_stm as pedestal
 
 
-def resolve(xyz, links, external):
+def resolve(xyz, links, external, *, nodal=None):
     """Minimum sum L*N² among equilibrated axial fields (equal EA).
     No fixed nodes or artificial restraints. Reject incompatible free bodies.
     """
@@ -40,6 +40,11 @@ def resolve(xyz, links, external):
     if rank < 3 * len(xyz) - 6:
         raise ValueError("La topología del encepado presenta un mecanismo.")
     forces = sol.T / np.sqrt(length)
+    if nodal is not None:
+        from .metal_cap_nodes import redistribute
+
+        n, options = nodal
+        forces = redistribute(A, forces, axis, u, v, n, options)
     errors = np.max(abs(A @ forces.T - b), axis=0)
     errors = np.maximum(errors, abs(P.sum(1)).max(1))
     moments = np.cross(xyz, P).sum(1)
@@ -131,7 +136,7 @@ def ends(data, bases, group, h):
     return np.vstack(nodes), np.concatenate(loads, axis=1), N, V
 
 
-def audit(data, bases, choice, group, o, *, detailing=False):
+def audit(data, bases, choice, group, o, *, detailing=False, nodal=False):
     labels = data["labels"][data["ns"] :]
     piles = group["count"]
     if 8 * len(bases) + 2 * piles > 240:
@@ -140,7 +145,12 @@ def audit(data, bases, choice, group, o, *, detailing=False):
     n = len(nodes) - piles
     pairs = topology(nodes, n)
     u, v = pairs.T
-    force, axis, residual = resolve(nodes, pairs, loads)
+    if nodal:
+        from .metal_cap_nodes import settings, BAR
+
+        force, axis, residual = resolve(nodes, pairs, loads, nodal=(n, settings(group, o)))
+    else:
+        force, axis, residual = resolve(nodes, pairs, loads)
     fy = min(420, o["cageFy"])
     fc = o["fc"]
     shaft = group["shaft"]
@@ -159,7 +169,7 @@ def audit(data, bases, choice, group, o, *, detailing=False):
         for j in range(piles):
             items = [dict(area=q) for q in envelope[inclined & (v == n + j)] if q > 1.0e-5]
             if items:
-                spec = schedule(items, shaft, o)
+                spec = schedule(items, shaft, o, diameter=BAR if nodal else None)
                 head[j] -= spec["area"] * sum(spec["counts"])
     if min(head) <= 0:
         raise ValueError("La armadura ocupa toda la sección de una cabeza.")

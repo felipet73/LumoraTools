@@ -152,3 +152,26 @@ def review(b, hp, F, T, labels, o):
         cases=len(labels),
         peak=max(row["ratio"] for row in rows),
     )
+
+
+def return_space(base):
+    """Necessary span of one link, holding pitch, development and bend fixed.
+
+    In edge_path's straight branch x=(2h+face)/3. Invert the three
+    inequalities for a full return, front hook, and back development.
+    The innermost hairpin limits the outer sleeve just as in links().
+    """
+    study = base["transfer"].get("breakout")
+    inside = base.get("foundation", {}).get("hairpins", {}).get("inside")
+    if not study or inside is None or all(r["developed"] for r in study["rings"]):
+        return
+    links = base["transfer"]["links"]
+    radius = links["bend"]
+    face = base["key"]["pocket"] / 2
+    minimum = max(
+        face + 3 * radius,
+        (3 * (study["hook"] + (2 - pi / 2) * radius) + face) / 4,
+        (3 * (study["ld"] + radius) - face) / 5,
+    )
+    limit = 2 * (inside - max(25, links["diameter"])) - links["sleeve"]["od"]
+    return dict(required=ceil(2 * minimum), available=max(0, int(limit)))

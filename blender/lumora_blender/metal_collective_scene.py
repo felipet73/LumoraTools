@@ -226,6 +226,10 @@ def path_model(kit, origin, study):
         ob["Caso_nudo"] = head["nodeCase"]
         ob["DC_huella_max"] = head["bearing"]
         ob["Caso_huella"] = head["case"]
+        if "previousNode" in head:
+            ob["DC_nudo_inicial"] = head["previousNode"]
+            ob["DC_huella_inicial"] = head["previousBearing"]
+            ob["Redistribucion_nodal"] = True
     for bar in graph["bars"]:
         a, b, f = bar["a"], bar["b"], bar["force"]
         label = "Biela" if f < 0 else "Tirante"
@@ -298,6 +302,9 @@ def inclined_bars(kit, origin, plan, name):
             ob["As_tirante_mm2"] = row["area"]
             ob["Diametro_mm"] = row["db"]
             ob["Radio_eje_mm"] = row["radius"]
+            if "deviation" in row:
+                ob["Desvio_eje_grados"] = row["deviation"][j]["angle"]
+                ob["Desfase_nudo_mm"] = row["deviation"][j]["offset"]
             ob["Ld_inferior_mm"] = row["ld"]
             ob["Ld_superior_mm"] = row["upper"]
             ob["Estado"] = "Ensayo de armado · sin crédito resistente"

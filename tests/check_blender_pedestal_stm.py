@@ -37,12 +37,15 @@ plan = call("planDesign", changes=changes, **request)
 assert len(plan["runs"]) == 1, plan
 payload = dict(request, changes=changes, index=0, strategy="MARGIN", pedestal="MARGIN")
 optimize = os.environ.get("FRAME_CAP") == "1"
+nodal = os.environ.get("FRAME_NODAL") == "1"
 if optimize:
     assert study["cap"]["limit"] == 2000 and study["cap"]["supports"] == 4
     payload["cap"] = "MARGIN"
     if os.environ.get("FRAME_ROUTE") == "1":
         assert study["cap"]["routing"] == dict(base=750, diameters=[800, 850, 900], documented=False)
-        payload["route"] = "CLEARANCE"
+        if nodal:
+            assert study["cap"]["nodal"]
+        payload["route"] = "NODAL" if nodal else "CLEARANCE"
 preview = call("trialDesign", **payload)
 (folder / "trial.json").write_text(
     json.dumps(dict(changes=changes, plan=plan, preview=preview), ensure_ascii=False)
@@ -72,7 +75,7 @@ assert (
     path["piles"] == (20 if optimize else 15)
     and path["cases"] == 207
     and path["issues"]
-    and path["peak"] > 1
+    and (path["peak"] <= 1 if nodal else path["peak"] > 1)
 )
 assert "diagram" not in path
 if optimize:
@@ -81,17 +84,29 @@ if optimize:
         assert len(opt["diameters"]) == 4 and opt["diameter"] == 750
         route = path["rebar"]["routing"]
         assert route["after"]["pairs"] < route["before"]["pairs"] and route["rerouted"] > 0
+    if nodal:
+        info = opt["nodes"]
+        assert info["accepted"] and info["original"]["ratio"] > 1
+        assert info["pairs"] > 0 and route["after"]["pairs"] < info["pairs"]
+        assert (
+            path["residual"] < 1.0e-5
+            and path["rebar"]["unplaced"] == 0
+            and path["rebar"]["unsupported"] == 0
+        )
+        assert sum(bool(ob.get("Redistribucion_nodal")) for ob in scene.objects) == path["piles"]
+        print("Nudos", info["pairs"], route["after"], flush=True)
     assert opt["selected"]["bearing"] < opt["before"]["bearing"] and opt["selected"]["h"] <= 2
     ties = [ob for ob in scene.objects if ob.get("lumora_cap_tie")]
     assert len(ties) == path["rebar"]["bars"] > 0 and all(ob.hide_viewport for ob in ties)
     scene.lumora_space.showCapTies = True
     scene.lumora_space.tieFilter = "MOVE"
-    assert sum(not ob.hide_viewport for ob in ties) == path["rebar"]["relocate"] > 0
+    assert sum(not ob.hide_viewport for ob in ties) == path["rebar"]["relocate"]
+    assert nodal or path["rebar"]["relocate"] > 0
     if payload.get("route"):
         assert sum(bool(ob["Trazado_modificado"]) for ob in ties) == route["rerouted"]
         for key in ("Cruce_tirantes", "Cruce_malla", "Cruce_fuste"):
             scene.lumora_space.tieFilter = key
-            assert any(ob[key] for ob in ties)
+            assert nodal or any(ob[key] for ob in ties)
             assert all(ob.hide_viewport != bool(ob[key]) for ob in ties)
     scene.lumora_space.tieFilter = "ALL"
 objects = [ob for ob in scene.objects if ob.get("lumora_pile_stm")]

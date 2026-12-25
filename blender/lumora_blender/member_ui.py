@@ -288,3 +288,62 @@ class LUMORA_OT_relay_member(bpy.types.Operator):
         except (LinkError, ValueError, KeyError, TypeError):
             self.report({"WARNING"}, "Vuelve a comparar y revisa la selección en destino.")
             return {"CANCELLED"}
+
+
+class LUMORA_OT_member_forces(bpy.types.Operator):
+    bl_idname = "lumora.member_forces"
+    bl_label = "Comparar esfuerzos por estación"
+    bl_description = "Selecciona hasta 50 barras sincronizadas del modelo activo de Tekla o ETABS"
+
+    query: bpy.props.StringProperty(name="Barra, origen o caso")
+    page: bpy.props.IntProperty(name="Página", min=1, default=1)
+
+    def invoke(self, ctx, event):
+        from . import member_sync as sync
+        from .link import LinkError
+
+        try:
+            report, found, _ = sync.inspect()
+            ids = [k for k, (ob, _, _) in found.items() if ob.select_get()]
+            if not ids or len(ids) != len(ctx.selected_objects):
+                raise ValueError()
+            self.sheet = sync.results(dict(operation="read", revision=report["revision"], ids=ids))
+        except (LinkError, ValueError, KeyError):
+            self.report({"WARNING"}, "Compara en origen y selecciona de 1 a 50 barras sin diferencias.")
+            return {"CANCELLED"}
+        self.page = 1
+        self.query = ""
+        return ctx.window_manager.invoke_props_dialog(self, width=825)
+
+    def draw(self, ctx):
+        ui = self.layout
+        ui.label(text="Ejes y signos de origen · kN y kN·m · Blender muestra H1 con compresión positiva")
+        for note in self.sheet["notes"][:3]:
+            ui.label(text=note, icon="INFO")
+        q = self.query.casefold()
+        rows = [
+            r
+            for r in self.sheet["items"]
+            if q in " ".join(r[f] for f in ("name", "host", "model", "caseName", "step")).casefold()
+        ]
+        pages = max(1, (len(rows) + 7) // 8)
+        bar = ui.row()
+        bar.prop(self, "query")
+        bar.prop(self, "page")
+        bar.label(text=f"de {pages} · {len(rows)} registros")
+        if not rows:
+            ui.label(
+                text="Sin esfuerzos. Revisa el filtro, el cálculo o sincroniza desde el complemento de origen."
+            )
+            return
+        first = (min(self.page, pages) - 1) * 8
+        for r in rows[first : first + 8]:
+            box = ui.box()
+            box.label(text=" · ".join(r[k] for k in ("host", "model", "name", "caseName", "step", "stamp")))
+            line = box.row(align=True)
+            line.label(text=f"x/L {r['station']:.4f}")
+            for label, v in zip(("N", "V2", "V3", "T", "M2", "M3"), r["values"]):
+                line.label(text=label + " " + ("—" if v is None else f"{v:.5g}"))
+
+    def execute(self, ctx):
+        return {"FINISHED"}

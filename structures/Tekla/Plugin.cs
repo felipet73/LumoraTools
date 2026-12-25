@@ -30,7 +30,7 @@ namespace LumoraTekla
         public ExchangeForm()
         {
             Name = "LumoraBlender";
-            Lumora.Structures.Panel.Bind(this, "Tekla", NameOfModel, Export, SelectMembers, () => Active().GetInfo().ModelPath, Apply, Factors, ApplyFactors);
+            Lumora.Structures.Panel.Bind(this, "Tekla", NameOfModel, Export, SelectMembers, () => Active().GetInfo().ModelPath, Apply, Factors, ApplyFactors, ReadForces);
         }
 
         static Model Active()

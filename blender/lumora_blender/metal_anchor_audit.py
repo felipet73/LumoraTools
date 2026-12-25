@@ -257,6 +257,7 @@ def review(col, b, hp, F, T, labels, o):
         margin=gap,
         reserve=reserve,
         rod=bar + 1,
+        rodBounds=[[float(c.min() / 1000), float(c.max() / 1000)] for c in T.T],
         rangeKN=delta / 1000,
         rangeMPa=delta / b["area"],
         rangeCase=pair,

@@ -494,3 +494,12 @@ def factors(msg):
 
 
 HANDLERS.update(memberAssign=assign, memberFactors=factors)
+
+
+def results(msg):
+    from .member_results import exchange
+
+    return exchange(msg)
+
+
+HANDLERS["memberResults"] = results

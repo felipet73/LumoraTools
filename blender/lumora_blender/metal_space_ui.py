@@ -5,8 +5,9 @@ from functools import lru_cache
 import json
 from pathlib import Path
 import bpy
-from bpy_extras.io_utils import ExportHelper
+from bpy_extras.io_utils import ExportHelper, ImportHelper
 from . import (
+    metal_cyclic,
     metal_analysis as planar,
     metal_space as space,
     metal_space_report as report,
@@ -151,6 +152,14 @@ class SpaceOptions(bpy.types.PropertyGroup):
         max=100,
         description="Margen adicional del proyecto sobre el desarrollo teórico. Vuelve a buscar geometrías",
     )
+    cycleProject: bpy.props.StringProperty(name="Código de proyecto", maxlen=120)
+    customSleeve: bpy.props.StringProperty(name="Modelo de manguito", maxlen=120)
+    customBar: bpy.props.EnumProperty(
+        name="Ø de barra", items=[(str(i), str(i) + " mm", "") for i in (20, 25, 28, 32)], default="25"
+    )
+    customOuter: bpy.props.FloatProperty(name="Ø exterior (mm)", min=1, max=96, default=46)
+    customLength: bpy.props.FloatProperty(name="Longitud (mm)", min=1, max=960, default=228)
+    positionCoupler: bpy.props.BoolProperty(name="Posición · EL25P8 · Ø25")
     optimizeClosures: bpy.props.BoolProperty(name="Optimizar anclajes y cierres")
     sleeveOD: bpy.props.FloatProperty(name="Ø exterior / Ø barra", min=1.1, max=3, default=1.4)
     sleeveLength: bpy.props.FloatProperty(name="Longitud / Ø barra", min=3, max=20, default=6)
@@ -292,6 +301,8 @@ def read(scene, names):
     else:
         o["quakeY"] = 0.0
         o.update(rx=o["site"]["rx"], ry=o["site"]["ry"])
+    project = o["cycleProject"].strip()
+    o["cycleRecords"] = metal_cyclic.parse(scene.get(metal_cyclic.storage(project)), project)
     return bars, o
 
 
@@ -305,7 +316,7 @@ def _study(bars, options):
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/10", encode(bars), encode(o)) != record["source"]:
+    if identity("space/11", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
         return _study(encode(bars), encode(o))
@@ -396,7 +407,7 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/10", encode(bars), encode(o)),
+                        source=identity("space/11", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
@@ -564,6 +575,7 @@ def draw(ui, ctx):
     )
     exchange.operator("lumora.copy_member_axis", icon="ARROW_LEFTRIGHT")
     exchange.operator("lumora.assign_member", icon="MODIFIER")
+    exchange.operator("lumora.member_forces", icon="SPREADSHEET")
     matches = exchange.row(align=True)
     matches.operator("lumora.relay_member", text="Copiar perfil").operation = "profile"
     matches.operator("lumora.relay_member", text="Copiar material").operation = "material"
@@ -687,6 +699,7 @@ def draw(ui, ctx):
                         "Ensayo con dos chapas por pie. Recalcula masa y rigidez. Revisa las cartelas y la transición.",
                     )
                 pad.label(text="Transferencia y anclaje cíclico")
+                pad.prop(props, "cycleProject")
                 for k in ("hookReserve", "linkResistance", "cyclicRange", "stretchLength", "roughJoint"):
                     pad.prop(props, k)
                 _line(
@@ -695,12 +708,28 @@ def draw(ui, ctx):
                 )
                 pad.prop(props, "optimizeClosures", toggle=True)
                 if props.optimizeClosures:
-                    for k in ("sleeveOD", "sleeveLength", "closureBudget"):
+                    pad.prop(props, "positionCoupler", toggle=True)
+                    if not props.positionCoupler:
+                        pad.prop(props, "customSleeve")
+                        if props.customSleeve.strip():
+                            for k in ("customBar", "customOuter", "customLength"):
+                                pad.prop(props, k)
+                    if props.positionCoupler:
+                        _line(pad, "Envolvente comercial Ø46 × 228 mm · comprobar montaje y barra.")
+                    for k in (
+                        ("closureBudget",)
+                        if props.positionCoupler or props.customSleeve.strip()
+                        else ("sleeveOD", "sleeveLength", "closureBudget")
+                    ):
                         pad.prop(props, k)
                     _line(
                         pad,
                         "Dimensiones ilustrativas. Verifica el catálogo y la resistencia cíclica del manguito para el diámetro elegido.",
                     )
+                pad.operator("lumora.cycles_template", icon="EXPORT")
+                pad.operator("lumora.cycles_load", icon="IMPORT")
+                if metal_cyclic.storage(props.cycleProject.strip()) in scene:
+                    pad.operator("lumora.cycles_clear", icon="X")
                 pad.prop(props, "optimizeSTM", toggle=True)
                 if props.optimizeSTM:
                     _line(
@@ -990,6 +1019,25 @@ def draw(ui, ctx):
                                 card,
                                 f"Demanda por rama de {ceil(initial['closureKN'] * 100) / 100:.2f} a {ceil(selected['closureKN'] * 100) / 100:.2f} kN · +{selected['kg'] - initial['kg']:.1f} kg",
                             )
+                        cycles = audit.get("cycles")
+                        if cycles:
+                            if cycles["stale"]:
+                                _line(
+                                    card, "Ensayos de otro detalle. Exporta una plantilla nueva.", "ERROR"
+                                )
+                            for k, title in (("bolt", "Perno"), ("sleeve", "Manguito")):
+                                data = cycles[k]
+                                _line(card, title + " · " + data["state"])
+                                if data.get("product"):
+                                    _line(
+                                        card, f"{data['product']} · Lote {data['lot']} · {data['report']}"
+                                    )
+                                    _line(
+                                        card,
+                                        f"Ciclos {data['testedCycles']} / {data['demandCycles']} · D/C {data['utilization']:.3f} · Deslizamiento/límite {data['slipRatio']:.3f}",
+                                    )
+                                for issue in data["issues"]:
+                                    _line(card, issue, "INFO")
                         detail = audit.get("jacket")
                         if detail:
                             _line(
@@ -1090,3 +1138,75 @@ def draw(ui, ctx):
                 for name, ratio in b["checks"].items():
                     if ratio > 1:
                         _line(panel, f"{name} · {ratio:.2%} · {b['governs'][name]}", "ERROR")
+
+
+class LUMORA_OT_cycles_template(bpy.types.Operator, ExportHelper):
+    bl_idname = "lumora.cycles_template"
+    bl_label = "Plantilla de ensayos cíclicos"
+    include_records: bpy.props.BoolProperty(name="Incluir registros del detalle vigente", default=False)
+    filename_ext = ".json"
+
+    def execute(self, ctx):
+        try:
+            template = metal_cyclic.template(
+                inspect(ctx.scene)["bases"], ctx.scene.lumora_space.cycleProject.strip()
+            )
+            if self.include_records:
+                project = template["project"]
+                records = metal_cyclic.parse(ctx.scene.get(metal_cyclic.storage(project)), project)
+                for name, entry in template["supports"].items():
+                    if name in records and entry["detail"] == records[name]["detail"]:
+                        template["supports"][name] = records[name]
+            Path(self.filepath).write_text(
+                json.dumps(template, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            return {"FINISHED"}
+        except (KeyError, ValueError, TypeError, OSError, RuntimeError) as exc:
+            self.report({"WARNING"}, "Calcula el detalle reforzado y revisa la carpeta. " + str(exc))
+            return {"CANCELLED"}
+
+
+class LUMORA_OT_cycles_load(bpy.types.Operator, ImportHelper):
+    bl_idname = "lumora.cycles_load"
+    bl_label = "Cargar ensayos y demanda"
+    bl_options = {"UNDO"}
+    filename_ext = ".json"
+    filter_glob: bpy.props.StringProperty(default="*.json", options={"HIDDEN"})
+
+    def execute(self, ctx):
+        try:
+            path = Path(self.filepath)
+            if path.stat().st_size > 1024 * 1024:
+                raise ValueError("El límite es 1 MiB.")
+            project = ctx.scene.lumora_space.cycleProject.strip()
+            records = metal_cyclic.parse(path.read_text(encoding="utf-8-sig"), project)
+            current = metal_cyclic.template(
+                inspect(ctx.scene)["bases"], ctx.scene.lumora_space.cycleProject.strip()
+            )["supports"]
+            if not records or any(
+                k not in current or v["detail"] != current[k]["detail"] for k, v in records.items()
+            ):
+                raise ValueError("Revisa los nombres y la versión del detalle.")
+            updated = metal_cyclic.parse(ctx.scene.get(metal_cyclic.storage(project)), project)
+            updated.update(records)
+            ctx.scene[metal_cyclic.storage(project)] = json.dumps(
+                dict(schema=metal_cyclic.SCHEMA, project=project, supports=updated)
+            )
+            self.report({"INFO"}, "Recalcula el pórtico y revisa cada apoyo.")
+            return {"FINISHED"}
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+
+class LUMORA_OT_cycles_clear(bpy.types.Operator):
+    bl_idname = "lumora.cycles_clear"
+    bl_label = "Quitar ensayos de la escena"
+    bl_options = {"UNDO"}
+
+    def invoke(self, ctx, event):
+        return ctx.window_manager.invoke_confirm(self, event)
+
+    def execute(self, ctx):
+        ctx.scene.pop(metal_cyclic.storage(ctx.scene.lumora_space.cycleProject.strip()), None)
+        return {"FINISHED"}

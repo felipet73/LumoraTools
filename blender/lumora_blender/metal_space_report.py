@@ -12,12 +12,13 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/10", encode(r)),
+        revision=identity("space/11", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],
         nodes=len(model["nodes"]),
         bars=len(r["members"]),
+        governing=[m["governing"] for m in r["members"]],
         cases=len(model["cases"]),
         pending=r["pending"],
         drift=max(m["drift"] for m in r["members"]),

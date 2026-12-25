@@ -156,6 +156,12 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.85 · Esfuerzos y expediente de ensayos
+
+Para [comparar esfuerzos locales](structures/README.md#esfuerzos-por-estación), selecciona las mismas barras en el modelo de origen y en Blender. Revisa los ejes, las unidades y el paso de carga. Las lecturas se guardan en la copia del modelo de Blender tras confirmarlas.
+
+En **Transferencia y anclaje cíclico** indica el **Código de proyecto** y el manguito de estudio. Recalcula y exporta la **Plantilla de ensayos cíclicos**. Completa los [datos por apoyo y lote](docs/acero-espacial.md#ensayos-cíclicos-por-proyecto), carga el archivo y recalcula. Guarda el .blend para conservar el expediente de la escena.
+
 ### Blender 0.84 · Anclajes, bielas y tirantes 3D y cimentaciones
 
 En **Optimizar anclajes y cierres** indica las dimensiones del manguito y el margen de acero. Compara la demanda de cierre, el rango por perno y la interacción de tracción y cortante. [Consulta cómo interpretar el resultado](docs/acero-espacial.md#optimizar-anclajes-y-cierres).

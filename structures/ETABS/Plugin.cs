@@ -21,7 +21,7 @@ namespace LumoraETABS
                 var api = new Frames(SapModel);
                 using (var form = new Form())
                 {
-                    Lumora.Structures.Panel.Bind(form, "ETABS", api.Model, api.Export, api.Select, api.PathOfModel, api.Apply, api.Factors, api.ApplyFactors);
+                    Lumora.Structures.Panel.Bind(form, "ETABS", api.Model, api.Export, api.Select, api.PathOfModel, api.Apply, api.Factors, api.ApplyFactors, api.ReadForces);
                     form.ShowDialog();
                 }
                 result = 0;

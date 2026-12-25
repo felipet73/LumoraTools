@@ -42,6 +42,8 @@ namespace Lumora.Structures
         public string[] ids;
         public double[] delta;
         public string operation;
+        public ForcePoint[] samples;
+        public string proof;
         public Factor[] terms;
         public string donor, key, combo, caseName;
         public double value, factor;

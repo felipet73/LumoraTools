@@ -105,6 +105,17 @@ foreach (var host in new[] { "Tekla", "ETABS" })
         var staged = link.Call<Review>("Stage", new Request { packet = desired, terms = terms });
         var received = link.Call<Review>("Factors", new Request { operation = "receive", revision = staged.revision });
         Factor.Match(terms, received.book.blender);
+        var point = new ForcePoint { id = "A1", caseName = "D", station = .5, step = "Caso 1", values = new double?[] { 4, -2, null, 6.2, 7, 0 } };
+        var request = new Request { operation = "preview", revision = received.revision, ids = new[] { "A1" }, samples = new[] { point } };
+        ForcePoint.Check(request.samples, request.ids);
+        var points = link.Call<ForceSheet>("Results", request);
+        if (!points.items.Any(x => x.host == host && x.values[2] == null && x.values[1] == -2)) throw new Exception("Estación inválida");
+        request.proof = points.proof;
+        request.operation = "save";
+        link.Call<ForceSheet>("Results", request);
+        request.operation = "read"; request.samples = null;
+        var stored = link.Call<ForceSheet>("Results", request);
+        if (!stored.items.Any(x => x.host == host && x.values[3] == 6.2)) throw new Exception("Falta lectura");
         var edited = link.Call<Review>("Factors", new Request { operation = "edit", revision = received.revision, combo = "U", caseName = "D", factor = 1.45 });
         var published = link.Call<Request>("Factors", new Request { operation = "fetch", revision = edited.revision });
         if (published.terms.Single().factor != 1.45) throw new Exception("Factor");

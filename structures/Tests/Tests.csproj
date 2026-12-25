@@ -3,5 +3,5 @@
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../Actions.cs;../Sync.cs;../Exchange.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Forces.cs;../Actions.cs;../Sync.cs;../Exchange.cs" /></ItemGroup>
 </Project>

@@ -29,7 +29,7 @@ El resultado está en `structures/ETABS/bin/Release/net8.0-windows`. No copies E
 
 [Instalación de complementos en ETABS](https://docs.csiamerica.com/help-files/etabs/Menus/Tools/Add_Show_Plugins.htm)
 
-## Sincronizar barras con Blender 0.84
+## Sincronizar barras con Blender 0.85
 
 1. Trabaja con copias de prueba. En el equipo de los complementos abre la escena original en modo Objeto. Coloca el cursor 3D donde quieras el primer nudo. En **N → Lumora** inicia el vínculo y copia el código. Funciona en la dirección local 127.0.0.1. El código es temporal y permite operar sobre la escena. Mantenlo privado y cierra el vínculo al terminar.
 2. Selecciona hasta 500 barras en el programa de origen. Pega el código en su complemento y pulsa **Comparar selección con Blender**. El último lote sustituye al anterior. Se identifican por programa, huella de la ruta local y GUID. Una copia en otra ruta se trata como otro modelo. Mantén el sistema de coordenadas, las unidades de Blender y la ruta del original. Las importaciones JSON anteriores son independientes. Usa una escena limpia para iniciar el vínculo.
@@ -42,7 +42,7 @@ El resultado está en `structures/ETABS/bin/Release/net8.0-windows`. No copies E
 
 ## Asignaciones estructurales
 
-Usa los dos complementos 0.84 y guarda una copia. **Comparar selección con Blender** recoge la selección y las combinaciones compatibles del modelo. Las listas parciales sirven para editar asignaciones existentes. No representan todas las acciones del proyecto ni alimentan automáticamente el cálculo del pórtico.
+Usa los dos complementos 0.85 y guarda una copia. **Comparar selección con Blender** recoge la selección y las combinaciones compatibles del modelo. Las listas parciales sirven para editar asignaciones existentes. No representan todas las acciones del proyecto ni alimentan automáticamente el cálculo del pórtico.
 
 - **Perfil y material.** Incluye en la selección nativa las barras destino y la barra que tiene la asignación deseada. Tras recibirlas, activa la de referencia en último lugar en Blender y usa **Pórtico 3D → Editar barras vinculadas**. También puedes elegir la referencia y marcar los destinos en LumoraNet. El perfil I se reconstruye a partir de cuatro dimensiones. El grado se guarda separado del acabado visual. En ETABS, el cambio de perfil incluye el material efectivo y su posible sustitución. Se excluyen las listas automáticas y los ejes avanzados. Aplica los cambios de eje por separado.
 - **Entre aplicaciones.** Recibe ambos modelos y vuelve a comparar en destino incluyendo un perfil de referencia. Selecciona las barras destino en Blender y deja activa la barra del otro programa. **Copiar perfil** busca una referencia inequívoca con el mismo nombre de material y dimensiones I dentro de 0,001 mm. **Copiar material** requiere coincidencia de nombre. En Tekla se asignan por separado. Revisa siempre los grados, unidades, orientación y catálogo. El nombre coincidente por sí solo no garantiza propiedades físicas equivalentes.
@@ -58,7 +58,7 @@ Usa los dos complementos 0.84 y guarda una copia. **Comparar selección con Blen
 ## Ida y selección de vuelta por JSON
 
 1. Usa **Guardar selección JSON**. El archivo contiene entre 1 y 5000 barras, hasta 8 MiB, con nombre del modelo, identificadores, ejes globales en milímetros, perfil y material cuando está disponible.
-2. En Blender 4.2 o posterior instala Lumora 0.84. En **N → Lumora → Estructuras → Acero → Pórtico 3D → Tekla Structures · ETABS** abre **Importar barras JSON**. Para coordenadas geográficas grandes, activa **Primer nudo en el cursor 3D**. Se crea una colección por importación.
+2. En Blender 4.2 o posterior instala Lumora 0.85. En **N → Lumora → Estructuras → Acero → Pórtico 3D → Tekla Structures · ETABS** abre **Importar barras JSON**. Para coordenadas geográficas grandes, activa **Primer nudo en el cursor 3D**. Se crea una colección por importación.
 3. Se modelan perfiles I simétricos idealizados cuando hay dimensiones y orientación. Las demás barras quedan como ejes de referencia. ETABS aporta el eje entre nudos. No se transfieren excentricidades de inserción, recortes, uniones, liberaciones, combinaciones ni resultados. Verifica orientación, grado del acero y condiciones de apoyo antes de usar perfiles ortogonales en el cálculo de Blender.
 4. En Blender selecciona un subconjunto y pulsa **Localizar selección en origen**. Guarda otro JSON. El botón equivalente dentro de Tekla o ETABS comprueba aplicación, nombre de modelo, identificador, perfil y extremos originales con tolerancia de 0,1 mm antes de seleccionar. Una copia idéntica del proyecto puede conservar esos mismos identificadores. La selección de vuelta utiliza los datos originales incluso si editaste los objetos de Blender. No escribe geometría en el modelo de origen.
 
@@ -72,3 +72,13 @@ dotnet run --project structures/Tests -- $env:MEMBER_DEMO
 blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_members.py
 dotnet run --project structures/Tests -- $env:MEMBER_DEMO $env:MEMBER_DEMO
 ```
+
+## Esfuerzos por estación
+
+1. Instala las tres herramientas de la versión 0.85. Si ya tienes las barras en Blender, vuelve a ejecutar **Comparar selección con Blender** al iniciar una sesión. Resuelve las diferencias de barras y combinaciones. Guarda una copia y recalcula los modelos afectados.
+2. En ETABS calcula, conserva el modelo bloqueado y selecciona los casos o las combinaciones de salida. El complemento lee `FrameForce` por objeto. En Tekla se requieren resultados de análisis ya asociados a las piezas. Se usa `Tekla.Structures.Analysis` de la misma instalación. Se leen las componentes disponibles en inicio, centro y fin con caso identificado. Se excluyen posiciones ambiguas. Los campos vacíos indican componentes ausentes.
+3. En la tabla del complemento selecciona de una a 50 barras **sin cambios**. Pulsa **Comparar esfuerzos**. Hay un máximo de 5000 estaciones por lectura. Revisa el modelo, el caso, el paso, la posición x/L medida desde el inicio de la barra y el vector N, Vy, Vz, T, My, Mz. Las fuerzas están en kN y los momentos en kN·m. Las filas conservan la convención de signos y ejes de cada origen. En ETABS el paso incluye el elemento de análisis, su estación local y el ordinal de salida para distinguir discontinuidades.
+4. Confirma el reemplazo de la última lectura de esas barras en Blender. Al confirmar, se consultan de nuevo la selección y los resultados. Guarda el .blend. **Ver resultados de Blender y otros modelos** lee lo guardado sin iniciar análisis ni escribir en las bases de resultados nativas. En Tekla insertar resultados podría eliminar los anteriores de la pieza.
+5. En Blender selecciona las barras vinculadas y pulsa **Comparar esfuerzos por estación**. En LumoraNet abre la integración de ETABS y elige **Revisar selección → Comparar esfuerzos → Consultar esfuerzos**. Filtra por caso o barra. En Blender se incluye el vector concurrente que gobierna la interacción H1 del último pórtico espacial vigente, con compresión positiva. Debe coincidir el sentido del eje. Las cargas del cálculo local son las configuradas en el pórtico. Verifica que las hipótesis sean equivalentes.
+
+Las referencias del otro programa en la misma escena se vinculan por extremos globales dirigidos (0,05 mm), normal de la sección, dimensiones y material coincidentes. Revisa siempre el modelo de procedencia. Las coincidencias múltiples dentro del mismo modelo se omiten. Se necesita una nueva lectura tras recalcular o cambiar hipótesis en origen. El vínculo no puede detectar cambios externos de apoyos, malla o diafragmas en una sesión cerrada. El .blend conserva las lecturas localmente. Compartirlo también comparte esos datos.

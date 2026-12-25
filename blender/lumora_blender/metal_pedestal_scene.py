@@ -166,6 +166,7 @@ def build(kit, b, plate, p, grout, side, depth, pending, shared=False):
                     )
                     part["Apoyo"] = b["name"]
                     part["Manguito_mm"] = sleeve["od"]
+                    part["Referencia"] = sleeve.get("model", "Ilustrativo")
                     part["Longitud_mm"] = sleeve["length"]
                     part["Estado"] = "Pendiente de calificación cíclica"
                     if a["audit"]["minimumKN"] is not None:

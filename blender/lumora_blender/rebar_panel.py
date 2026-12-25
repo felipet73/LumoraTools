@@ -715,8 +715,12 @@ CLASSES = (
     member_ui.LUMORA_OT_relay_member,
     member_ui.LUMORA_OT_members_in,
     member_ui.LUMORA_OT_members_out,
+    member_ui.LUMORA_OT_member_forces,
     metal_space_ui.LUMORA_OT_space_steel,
     metal_space_ui.LUMORA_OT_space_pdf,
+    metal_space_ui.LUMORA_OT_cycles_template,
+    metal_space_ui.LUMORA_OT_cycles_load,
+    metal_space_ui.LUMORA_OT_cycles_clear,
     metal_analysis.LUMORA_OT_metal_frame,
     metal_analysis.LUMORA_OT_metal_pdf,
 )

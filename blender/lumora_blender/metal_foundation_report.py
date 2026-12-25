@@ -14,6 +14,8 @@ def details(b, o, page, text):
             audit_sheet(b, page, text)
             if b["transfer"]["audit"].get("jacket"):
                 jacket_sheet(b, page, text)
+            if "cycles" in b["transfer"]["audit"]:
+                cyclic_sheet(b, page, text)
         if b["transfer"].get("stm"):
             anchor_sheet(b, page, text)
     p = page("Cimentación aislada    /    " + b["name"])
@@ -489,4 +491,72 @@ def jacket_sheet(b, page, text):
         185,
         "NEC-SE-AC 2015 §7.5 · AISC 360-10 J2/J4 · ACI 318-14 caps. 17, 22, 23 y 25. Verificar ediciones y requisitos aplicables al proyecto.",
         MUTED,
+    )
+
+
+def cyclic_sheet(b, page, text):
+    t = b["transfer"]
+    a = t["audit"]
+    c = a["cycles"]
+    p = page("Calificación cíclica    /    " + b["name"])
+    text(
+        p,
+        33,
+        "VERIFICACIÓN PENDIENTE    /    "
+        + (
+            "Ensayos de otro detalle"
+            if c["stale"]
+            else "Datos declarados sujetos a validación independiente"
+        ),
+        ORANGE,
+    )
+    text(
+        p,
+        41,
+        f"{b['count']} pernos F1554 Gr.55 Ø{b['diameter']:g} mm · hef {b['hef']} mm · 8d = {a['freeLength']:.1f} mm · Tracción máxima {c['boltPeak']:.2f} kN.",
+    )
+    text(
+        p,
+        49,
+        f"Rango estático máximo por perno {a['rangeKN']:.2f} kN · {a['rangeMPa']:.1f} MPa. La envolvente NEC 7.5 no representa una serie de ciclos.",
+    )
+    hardware = t["links"].get("sleeve", {})
+    if hardware:
+        text(
+            p,
+            57,
+            f"{hardware.get('model', 'Geometría propuesta')} · {hardware['count']} envolventes Ø{hardware['od']} × {hardware['length']} mm · confirmar rosca, montaje, recubrimiento y tolerancias.",
+        )
+    text(p, 65, "Demanda del proyecto · " + (c["demandSource"] or "Sin historial documentado"), MUTED)
+    for index, (key, title) in enumerate((("bolt", "Perno"), ("sleeve", "Manguito"))):
+        row = c[key]
+        y = 76 + index * 46
+        text(p, y, title + "    /    " + row["state"], ORANGE if row["issues"] else TEAL)
+        if "report" in row:
+            text(p, y + 7, f"{row['product']} · Lote {row['lot']} · {row['report']}")
+            text(
+                p,
+                y + 14,
+                f"{row['protocol']} · Ciclos exigidos {row['demandCycles']} / ensayados {row['testedCycles']} · D/C {row['utilization']:.3f} · Deslizamiento {row['slipRatio']:.3f}",
+            )
+        for j, note in enumerate(row["issues"][:3]):
+            text(p, y + 21 + 6 * j, note, ORANGE)
+        if len(row["issues"]) > 3:
+            text(p, y + 39, "Más incidencias en la revisión de Blender y LumoraNet.", ORANGE)
+    text(
+        p,
+        170,
+        "El ensayo debe cubrir la secuencia, amplitudes, fuerza residual y deslizamiento del proyecto. Verificar la validez de cada certificado.",
+    )
+    text(
+        p,
+        178,
+        "NEC-SE-AC y NEC-SE-HM · ACI 318-14 caps. 17, 18 y 25 · AISC 360-10 J. Revisar edición, aplicación sísmica y anclaje real.",
+        MUTED,
+    )
+    text(
+        p,
+        186,
+        "Este filtro documental no califica el conjunto. Se mantienen las alertas de rotura y transferencia a cimentación.",
+        ORANGE,
     )

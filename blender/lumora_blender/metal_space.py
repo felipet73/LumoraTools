@@ -17,6 +17,7 @@ from . import (
     metal_foundation,
     metal_collective,
     metal_anchor_audit,
+    metal_cyclic,
     metal_jacket,
 )
 from .metal_frame import DEFAULTS, validate
@@ -450,6 +451,14 @@ def check_member(e, o):
         if usage["H1 · biaxial"] > h1:
             h1 = usage["H1 · biaxial"]
             concurrent = [n, m, y, v, h, tor]
+            governing = dict(
+                name=r["name"],
+                a=r["a"],
+                b=r["b"],
+                caseName=label,
+                station=x,
+                values=[n / 1000, h / 1000, v / 1000, tor / 1e6, m / 1e6, y / 1e6],
+            )
         for key, value in usage.items():
             if key not in checks or value > checks[key]:
                 checks[key] = value
@@ -476,6 +485,7 @@ def check_member(e, o):
         interaction=h1,
         h1case=cases["H1 · biaxial"],
         actions=concurrent,
+        governing=governing,
         peak=checks[critical],
         drift=e["drift"],
         service=e["service"],
@@ -633,6 +643,9 @@ def calculate(bars, o):
     for b in bases:
         if "transfer" in b:
             metal_anchor_audit.finish(b, shared)
+            b["transfer"]["audit"]["cycles"] = metal_cyclic.review(
+                b, o.get("cycleRecords", {}), o.get("cycleProject", "").strip()
+            )
     pending = sum("error" in j for j in joints) + sum(bool(p["issues"]) for p in panels)
     pending += sum(m["peak"] > 1 for m in members)
     if shared and shared["selected"] is not None:

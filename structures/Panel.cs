@@ -7,7 +7,7 @@ namespace Lumora.Structures
 {
     internal static class Panel
     {
-        public static void Bind(Form form, string host, Func<string> model, Func<Member[]> export, Action<Member[]> select, Func<string> path, Func<Change[], Member[]> apply, Func<Factor[]> factors, Action<Factor[], Factor[]> applyFactors)
+        public static void Bind(Form form, string host, Func<string> model, Func<Member[]> export, Action<Member[]> select, Func<string> path, Func<Change[], Member[]> apply, Func<Factor[]> factors, Action<Factor[], Factor[]> applyFactors, Func<Member[], ForcePoint[]> readForces)
         {
             form.Text = "Lumora · " + host;
             form.AutoScaleMode = AutoScaleMode.Font;
@@ -27,7 +27,7 @@ namespace Lumora.Structures
                 Left = 18,
                 Top = 129,
                 Width = 769,
-                Height = 292,
+                Height = 245,
                 ReadOnly = true,
                 MultiSelect = true,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
@@ -39,13 +39,16 @@ namespace Lumora.Structures
             table.Columns.Add("native", host + " · mm"); table.Columns.Add("local", "Blender · mm");
             table.Columns[2].Width = 117;
             table.Columns[3].Width = table.Columns[4].Width = 210;
-            var send = new Button { Left = 18, Top = 432, Width = 375, Height = 40, Text = "Aplicar filas en Blender", Enabled = false };
-            var receive = new Button { Left = 406, Top = 432, Width = 381, Height = 40, Text = "Aplicar barras en " + host, Enabled = false };
+            var send = new Button { Left = 18, Top = 385, Width = 375, Height = 40, Text = "Aplicar filas en Blender", Enabled = false };
+            var receive = new Button { Left = 406, Top = 385, Width = 381, Height = 40, Text = "Aplicar barras en " + host, Enabled = false };
             form.Controls.AddRange(new Control[] { label, code, compare, table, send, receive });
+            var inspectForces = new Button { Left = 18, Top = 480, Width = 375, Height = 40, Text = "Ver resultados de Blender y otros modelos", Enabled = false };
+            var importForces = new Button { Left = 406, Top = 480, Width = 381, Height = 40, Text = "Comparar esfuerzos de " + host, Enabled = false };
+            form.Controls.AddRange(new Control[] { inspectForces, importForces });
             Review review = null;
             Sync link = null;
-            var import = new Button { Left = 18, Top = 483, Width = 375, Height = 40, Enabled = false };
-            var publish = new Button { Left = 406, Top = 483, Width = 381, Height = 40, Enabled = false, Text = host == "Tekla" ? "Guardar referencia en Tekla" : "Aplicar factores en ETABS" };
+            var import = new Button { Left = 18, Top = 432, Width = 375, Height = 40, Enabled = false };
+            var publish = new Button { Left = 406, Top = 432, Width = 381, Height = 40, Enabled = false, Text = host == "Tekla" ? "Guardar referencia en Tekla" : "Aplicar factores en ETABS" };
             form.Controls.AddRange(new Control[] { import, publish });
             table.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             table.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
@@ -73,7 +76,7 @@ namespace Lumora.Structures
             }
             void Clear()
             {
-                send.Enabled = receive.Enabled = import.Enabled = publish.Enabled = false;
+                inspectForces.Enabled = importForces.Enabled = send.Enabled = receive.Enabled = import.Enabled = publish.Enabled = false;
                 table.Rows.Clear();
                 review = null; link = null;
             }
@@ -89,7 +92,7 @@ namespace Lumora.Structures
                     if (x.state == "conflict") row.DefaultCellStyle.BackColor = System.Drawing.Color.Bisque;
                 }
                 table.ClearSelection();
-                send.Enabled = receive.Enabled = true;
+                inspectForces.Enabled = importForces.Enabled = send.Enabled = receive.Enabled = true;
                 var state = result.book?.state;
                 import.Text = "Factores → Blender · " + State(state);
                 import.Enabled = new[] { "new", "incoming", "conflict", "aligned" }.Contains(state);
@@ -214,6 +217,73 @@ namespace Lumora.Structures
             }
             import.Click += (s, e) => Combinations(false);
             publish.Click += (s, e) => Combinations(true);
+            void Results(bool importResults)
+            {
+                try
+                {
+                    var changes = table.SelectedRows.Cast<DataGridViewRow>().Select(r => (Change)r.Tag).ToArray();
+                    if (changes.Length == 0 || changes.Length > 50 || changes.Any(c => c.state != "same"))
+                        throw new InvalidDataException("Selecciona entre 1 y 50 barras sin cambios pendientes.");
+                    var selected = changes.Select(c => c.native).ToArray();
+                    var ids = selected.Select(r => r.id).ToArray();
+                    void CheckModel()
+                    {
+                        if (new Sync(code.Text, host, path()).scope != link.scope) throw new InvalidDataException("Cambió el modelo.");
+                        review.Check(Live());
+                        if (review.book != null) Factor.Match(review.book.native, factors());
+                    }
+                    CheckModel();
+                    var request = new Request { revision = review.revision, ids = ids, operation = importResults ? "preview" : "read" };
+                    if (importResults)
+                    {
+                        request.samples = readForces(selected);
+                        ForcePoint.Check(request.samples, ids);
+                    }
+                    var sheet = link.Call<ForceSheet>("Results", request);
+                    using (var dlg = new Form { Width = 1090, Height = 595, Text = "Resultados · " + host, StartPosition = FormStartPosition.CenterParent })
+                    {
+                        var grid = new DataGridView
+                        {
+                            ReadOnly = true,
+                            AllowUserToAddRows = false,
+                            AllowUserToDeleteRows = false,
+                            RowHeadersVisible = false,
+                            Dock = DockStyle.Fill,
+                            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells
+                        };
+                        foreach (string col in new[] { "Aplicación", "Modelo", "Barra", "Caso", "Paso", "x/L", "N", "Vy", "Vz", "T", "My", "Mz", "Registro" })
+                            grid.Columns.Add(col, col);
+                        foreach (var p in sheet.items)
+                        {
+                            object val(int i) => p.values[i].HasValue ? (object)p.values[i].Value : "—";
+                            grid.Rows.Add(p.host, p.model, p.name, p.caseName, p.step, p.station, val(0), val(1), val(2), val(3), val(4), val(5), p.stamp);
+                        }
+                        var description = new TextBox
+                        {
+                            Dock = DockStyle.Top,
+                            Multiline = true,
+                            ReadOnly = true,
+                            ScrollBars = ScrollBars.Vertical,
+                            Height = 90,
+                            Text = "Fuerzas en kN y momentos en kN·m. Ejes y signos propios de cada programa. ETABS usa P, V2, V3, T, M2 y M3. Blender muestra el caso H1 con compresión positiva. Verifica equivalencia de casos, pasos y orientación. Las envolventes pueden contener extremos no simultáneos.\r\n" +
+                            "Los registros guardados corresponden a la última lectura y requieren revisar el modelo completo. " + (sheet.items.Length == 0 ? "No hay resultados vinculados. " : "") + string.Join(" ", sheet.notes)
+                        };
+                        var saveResults = new Button { Dock = DockStyle.Bottom, Height = 40, Text = "Reemplazar las lecturas de " + host + " en Blender", DialogResult = DialogResult.OK, Visible = importResults };
+                        var close = new Button { Dock = DockStyle.Bottom, Height = 38, DialogResult = DialogResult.Cancel, Text = "Cerrar" };
+                        dlg.CancelButton = close;
+                        dlg.Controls.AddRange(new Control[] { grid, description, saveResults, close });
+                        if (dlg.ShowDialog(form) != DialogResult.OK || !importResults) return;
+                    }
+                    CheckModel();
+                    ForcePoint.Match(request.samples, readForces(selected), ids);
+                    request.operation = "save"; request.proof = sheet.proof;
+                    var reply = link.Call<ForceSheet>("Results", request);
+                    status.Text = string.Join(" ", reply.notes);
+                }
+                catch (Exception ex) { status.Text = "Revisa los resultados. " + ex.Message; }
+            }
+            inspectForces.Click += (s, e) => Results(false);
+            importForces.Click += (s, e) => Results(true);
             const string filter = "Selección Lumora (*.json)|*.json";
             save.Click += (s, e) =>
             {

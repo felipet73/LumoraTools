@@ -1,5 +1,6 @@
 """Run in a factory Blender with FRAME_DEMO set to an output directory."""
 
+import json
 import base64
 import os
 import sys
@@ -42,6 +43,9 @@ if special:
     props.pedestalLimit = 2400
     props.maxAnchors = 16
     props.optimizeClosures = os.getenv("FRAME_CLOSURES") == "1"
+    props.positionCoupler = os.getenv("FRAME_COMMERCIAL") == "1"
+    if props.positionCoupler:
+        props.cycleProject = "DEMO-PORTICO-085"
     props.jacket = os.getenv("FRAME_JACKET") == "1"
     if props.jacket:
         props.jacketSide = float(os.getenv("FRAME_SIDE", "55"))
@@ -253,6 +257,19 @@ assert bpy.ops.lumora.space_pdf(filepath=str(pdf)) == {"FINISHED"}
 model = folder / "Acero-3D.blend"
 bpy.ops.wm.save_as_mainfile(filepath=str(model), compress=True)
 bpy.ops.wm.open_mainfile(filepath=str(model))
+if special and ctx.scene.lumora_space.positionCoupler:
+    assert bpy.ops.lumora.cycles_template(filepath=str(folder / "Ensayos.json")) == {"FINISHED"}
+    data = json.loads((folder / "Ensayos.json").read_text())
+    assert data["project"] == "DEMO-PORTICO-085" and len(data["supports"]) == 4
+    for row in data["supports"].values():
+        assert row["sleeve"]["product"] == "EL25P8"
+        row.update(bolt=None, sleeve=None, protocol="prueba", demandSource="prueba")
+    path = folder / "partial.json"
+    path.write_text(json.dumps(data))
+    assert bpy.ops.lumora.cycles_load(filepath=str(path)) == {"FINISHED"}
+    key = ui.metal_cyclic.storage(data["project"])
+    assert len(ui.metal_cyclic.parse(ctx.scene[key], data["project"])) == 4
+    assert bpy.ops.lumora.cycles_clear() == {"FINISHED"} and key not in ctx.scene
 info = frame_link.inspect(dict(product="ETABS"))
 assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
@@ -262,6 +279,7 @@ if special and ctx.scene.lumora_space.optimizeSTM:
         "jacket",
         "jacketSide",
         "optimizeClosures",
+        "positionCoupler",
         "closureBudget",
         "sleeveOD",
         "sleeveLength",

@@ -19,6 +19,12 @@ DEFAULTS = dict(
     resizeAnchors=False,
     optimizeSTM=False,
     optimizeClosures=False,
+    positionCoupler=False,
+    cycleProject="",
+    customSleeve="",
+    customBar="25",
+    customOuter=46.0,
+    customLength=228.0,
     closureBudget=2.0,
     sleeveOD=1.4,
     sleeveLength=6.0,
@@ -36,6 +42,8 @@ def validate(o):
     audit.validate(o)
     if type(o.get("optimizeClosures", False)) is not bool:
         raise ValueError("Indica si se optimizan cierres")
+    if type(o.get("positionCoupler", False)) is not bool:
+        raise ValueError("Revisa el tipo de manguito")
     if o.get("optimizeClosures"):
         checked(o["closureBudget"], "Sobremasa permitida", 0, 25)
         checked(o["sleeveOD"], "Diámetro de manguito", 1.1, 3)
@@ -103,6 +111,18 @@ def links(key, cover, fy, inside, o=None):
         hardware = o and o.get("optimizeClosures")
         od = ceil(db * o["sleeveOD"]) if hardware else db
         length = ceil(db * o["sleeveLength"]) if hardware else 0
+        commercial = hardware and o.get("positionCoupler")
+        if commercial:
+            if db != 25:
+                continue
+            # nVent EL25P8. Envelope rounded up from 1.81 and 8.97 in.
+            od, length = 46, 228
+        elif hardware and o.get("customSleeve", "").strip():
+            if str(db) != o["customBar"]:
+                continue
+            od, length = o["customOuter"], o["customLength"]
+            checked(od, "Ø exterior", db + 1, 3 * db)
+            checked(length, "Longitud de manguito", db * 2, db * 30)
         # Adjacent levels and rings put closures on different faces.
         # Keep a full clear gap from the next bar and from sleeves two pitches away.
         spacing = max(gap + (db + od) / 2, (gap + od) / 2)
@@ -132,6 +152,7 @@ def links(key, cover, fy, inside, o=None):
                 **(
                     dict(
                         sleeve=dict(
+                            model="EL25P8" if commercial else o.get("customSleeve", "").strip(),
                             od=od,
                             length=length,
                             kg=extra,

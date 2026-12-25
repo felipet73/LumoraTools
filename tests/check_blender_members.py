@@ -15,6 +15,7 @@ addon.register()
 ctx = bpy.context
 ctx.scene.unit_settings.scale_length = 0.001
 ctx.scene.cursor.location = (1000, 2000, 0)
+confirmed = None
 peer = peer_request = None
 for source in ("Tekla", "ETABS"):
     local = source == "ETABS"
@@ -110,6 +111,32 @@ for source in ("Tekla", "ETABS"):
         result = func(dict(revision=result["revision"], **opts))
 
     edit(sync.pull, ids=["A1", "C3"])
+    sample = dict(id="C3", caseName="U1", step="1", station=0.5, values=[-3, 1, 2, None, 4, 5])
+    opts = dict(operation="preview", revision=result["revision"], ids=["C3"], samples=[sample])
+    preview = sync.results(opts)
+    assert preview["items"][0]["values"] == sample["values"]
+    for changed in (dict(sample, station=1.1), dict(sample, values=[True] * 6), dict(sample, id="B1")):
+        fails(lambda: sync.results(dict(opts, samples=[changed])), "MEMBER_RESULTS")
+    fails(lambda: sync.results(dict(opts, samples=[sample, sample])), "MEMBER_RESULTS")
+    save = dict(opts, operation="save", proof=preview["proof"])
+    fails(lambda: sync.results(dict(save, samples=[dict(sample, station=0.3)])), "MEMBER_STALE")
+    sync.results(save)
+    fails(lambda: sync.results(save), "MEMBER_STALE")
+    view = sync.results(dict(opts, operation="read"))
+    assert any(r["host"] == source and r["values"] == sample["values"] for r in view["items"])
+    if local:
+        # Tekla changed the factor after the first snapshot. Do not show stale forces.
+        assert {r["host"] for r in view["items"]} == {"ETABS"} and view["notes"]
+        result = sync.stage(confirmed)
+        assert result["book"]["state"] == "aligned"
+        edit(sync.factors, operation="receive")
+        read = dict(opts, revision=result["revision"])
+        sync.results(dict(read, operation="save", proof=sync.results(read)["proof"]))
+        result = sync.stage(req)
+        view = sync.results(dict(opts, operation="read", revision=result["revision"]))
+        assert {r["host"] for r in view["items"]} == {"ETABS", "Tekla"}, view
+    else:
+        assert {r["host"] for r in view["items"]} == {"Tekla"}
     if not local:
         cross = next(x for x in ctx.selected_objects if x["Identificador"] == "C3")
     else:
@@ -130,6 +157,7 @@ for source in ("Tekla", "ETABS"):
     edit(sync.factors, operation="receive")
     if not local:
         edit(sync.factors, operation="edit", combo="U1", caseName="D", factor=1.35)
+        confirmed = dict(req, terms=[dict(terms[0], factor=1.35)])
         result = sync.stage(dict(req, terms=[dict(terms[0], factor=1.6)]))
         assert result["book"]["state"] == "conflict"
         fails(

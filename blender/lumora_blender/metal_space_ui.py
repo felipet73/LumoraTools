@@ -60,6 +60,15 @@ def show_stm(self, context):
             part.hide_viewport = part.hide_render = not self.showSTM
 
 
+def show_pile_path(self, context):
+    for part in self.id_data.objects:
+        if not part.get("lumora_pile_stm"):
+            continue
+        pid = self.pathPile
+        visible = self.showPileSTM and (not pid or pid in (part.get("P1"), part.get("P2")))
+        part.hide_viewport = part.hide_render = not visible
+
+
 class SpaceOptions(bpy.types.PropertyGroup):
     expanded: bpy.props.BoolProperty()
     data: bpy.props.BoolProperty(name="Cargas, estabilidad y pedestal")
@@ -232,6 +241,8 @@ class SpaceOptions(bpy.types.PropertyGroup):
     blockV: bpy.props.FloatProperty(name="Lateral (kN)", min=0)
     compareShared: bpy.props.BoolProperty(name="Ver casos y dimensiones")
     hideRebar: bpy.props.BoolProperty(name="Ocultar armadura física", update=hide_mesh)
+    showPileSTM: bpy.props.BoolProperty(name="Trayectoria a pilotes", update=show_pile_path)
+    pathPile: bpy.props.IntProperty(name="Pilote · 0 para todos", min=0, default=0, update=show_pile_path)
     showSTM: bpy.props.BoolProperty(name="Bielas y tirantes", update=show_stm)
     compareBases: bpy.props.BoolProperty(name="Comparar grupos por apoyo")
     overlay: bpy.props.PointerProperty(type=bpy.types.Object)
@@ -535,6 +546,23 @@ def draw(ui, ctx):
                 box,
                 "Reacciones de un mismo caso · naranja en tracción y azul en compresión. Selecciona el pilote para ver las fuerzas.",
             )
+        if scene.get("pile_path_case"):
+            box.prop(props, "showPileSTM", toggle=True)
+            if props.showPileSTM:
+                box.prop(props, "pathPile")
+                if props.pathPile > scene["pile_path_count"]:
+                    _line(box, f"Selecciona desde 0 hasta {scene['pile_path_count']}.", "ERROR")
+                _line(
+                    box,
+                    "Caso simultáneo "
+                    + scene["pile_path_case"]
+                    + " · Coral en compresión y turquesa en tracción. Selecciona una barra para consultar los kN.",
+                )
+                _line(
+                    box,
+                    "Las fuerzas de los pilotes originales y el diagrama local pueden pertenecer a otro caso.",
+                    "ERROR",
+                )
         if any(ob.get("lumora_stm") for ob in scene.objects):
             box.prop(props, "showSTM", toggle=True)
             box.prop(props, "hideRebar", toggle=True)
@@ -817,6 +845,15 @@ def draw(ui, ctx):
                 _line(panel, f"{row['tested']} ensayos · h {row['h']:.2f} m · {row['case']}")
                 if row["beam"]:
                     _line(panel, f"Viga de {row['beam']:.2f} m de ancho")
+            if "pileSTM" in row:
+                path = row["pileSTM"]
+                if "peak" in path:
+                    _line(
+                        panel,
+                        f"Encepado 3D · {path['cases']} casos · D/C {path['peak']:.3f} · Tirante crítico {path['tieArea']:.0f} mm²",
+                    )
+                for warning in path["issues"]:
+                    _line(panel, warning, "ERROR")
             for g in row.get("groups", []):
                 _line(panel, " / ".join(g["names"]) + f" · {g['size'][0]:.2f} × {g['size'][1]:.2f} m")
                 if "qMin" in g:
@@ -977,6 +1014,14 @@ def draw(ui, ctx):
                             + ("Margen" if a["redesign"] == "MARGIN" else "Masa")
                             + " · pendiente de revisión",
                         )
+                    if a.get("breakout"):
+                        check = a["breakout"]
+                        _line(
+                            card,
+                            f"Anclaje · {check['leg']['legs']} ramas · {check['leg']['missed']} casos con cruce insuficiente",
+                        )
+                        for issue in check["issues"]:
+                            _line(card, issue, "ERROR")
                     region = a.get("pedestalSTM")
                     if region:
                         _line(

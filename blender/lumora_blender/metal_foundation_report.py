@@ -12,6 +12,8 @@ def details(b, o, page, text):
         transfer_sheet(b, page, text)
         if b["transfer"].get("pedestalSTM"):
             pedestal_sheet(b, page, text)
+            if b["transfer"].get("breakout"):
+                breakout_sheet(b, page, text)
         if b["transfer"].get("audit"):
             audit_sheet(b, page, text)
             if b["transfer"]["audit"].get("jacket"):
@@ -622,5 +624,53 @@ def pedestal_sheet(b, page, text):
         p,
         183,
         "Revisar nudos, interceptación de las fisuras, anclajes, cierres, congestión y compatibilidad con mallas y pilotes antes de construir.",
+        MUTED,
+    )
+
+
+def breakout_sheet(b, page, text):
+    s = b["transfer"]["breakout"]
+    leg = s["leg"]
+    p = page("Rotura y anclaje efectivo    /    " + b["name"])
+    text(
+        p,
+        35,
+        f"{s['cases']} casos · {leg['legs']} ramas de U · {leg['missed']} casos con cruce insuficiente · unidades mm",
+        TEAL,
+    )
+    if leg["low"] is not None:
+        text(
+            p,
+            44,
+            f"Profundidad de intersección {leg['low']:.1f} a {leg['high']:.1f} · superior disponible / requerido {leg['upper']:.1f} / {leg['hook']:g} · inferior {leg['lower']:.1f} / {leg['ld']:g}",
+        )
+    else:
+        text(p, 44, "Sin tracción en las cabezas para los casos estudiados.")
+    raw = [row for row in b["transfer"]["audit"]["rows"] if row["group"] == "Hormigón"]
+    for i, row in enumerate(raw + s["rows"]):
+        y = 54 + 7 * i
+        p.text(12, y, row["name"], 9, INK, False, 120)
+        p.text(137, y, row["case"], 9, MUTED, False, 85)
+        p.text(228, y, f"D/C  {row['ratio']:.5f}", 9, ORANGE if row["ratio"] > 1 else TEAL, True)
+    text(
+        p,
+        121,
+        f"Cuña de llave · retorno requerido {s['hook']} · tramo recto requerido {s['ld']} · proyección en dirección del cortante",
+        TEAL,
+    )
+    for i, r in enumerate(s["rings"]):
+        text(
+            p,
+            130 + 7 * i,
+            f"Cerco {r['span']:g} · proyección {r['projection']:.3f} · retorno {r['front']:.1f} · tramo posterior {r['back']:.1f} · "
+            + ("geometría en rango" if r["developed"] else "sin crédito de anclaje"),
+            INK if r["developed"] else ORANGE,
+        )
+    for i, issue in enumerate(s["issues"][:4]):
+        text(p, 153 + i * 7, issue, ORANGE)
+    text(
+        p,
+        184,
+        "Hipótesis geométrica de fisuración. Validar el modo de rotura, dobleces y cierres. El límite ideal no acredita resistencia disponible.",
         MUTED,
     )

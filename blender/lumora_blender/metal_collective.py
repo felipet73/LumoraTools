@@ -465,6 +465,20 @@ def analyze(m, bases, o):
             local.append(b["name"])
     valid = [(r["volume"], i) for i, r in enumerate(alternatives) if not r["error"]]
     chosen = min(valid)[1] if valid else None
+    if (
+        chosen is not None
+        and alternatives[chosen]["key"] == "PILE"
+        and any(b.get("transfer", {}).get("pedestalSTM") for b in bases)
+    ):
+        from . import metal_pile_stm
+
+        choice = alternatives[chosen]
+        try:
+            if not all(b.get("transfer", {}).get("pedestalSTM") for b in bases):
+                raise ValueError("Incluye todos los apoyos del encepado en el estudio de pedestales.")
+            choice["pileSTM"] = metal_pile_stm.audit(data, bases, choice, choice["groups"][0], o)
+        except (ValueError, np.linalg.LinAlgError) as e:
+            choice["pileSTM"] = dict(issues=[str(e)], rows=[])
     return dict(
         alternatives=alternatives,
         selected=chosen,

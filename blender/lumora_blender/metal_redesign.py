@@ -199,6 +199,7 @@ def current(base):
     sleeve = t["links"]["sleeve"]
     return dict(
         kg=base["kg"],
+        breakout=t.get("breakout"),
         pedestalSTM={k: v for k, v in t["pedestalSTM"].items() if k != "diagram"}
         if "pedestalSTM" in t
         else None,
@@ -232,6 +233,8 @@ def evaluate(result, before, pairs):
     problems = []
     raw = []
     shared = result["shared"]
+    choice = shared["alternatives"][shared["selected"]] if shared and shared["selected"] is not None else {}
+    path = choice.get("pileSTM")
     if shared and (shared["error"] or shared["selected"] is None):
         problems.append(shared["error"] or "Cimentación conjunta sin solución")
     if result["pending"] > before["pending"]:
@@ -295,6 +298,7 @@ def evaluate(result, before, pairs):
         raise ValueError("Apoyo no encontrado en el recálculo.")
     return dict(
         details=details,
+        pileSTM={k: v for k, v in path.items() if k != "diagram"} if path else None,
         issues=problems,
         concreteAlerts=raw,
         pending=result["pending"],

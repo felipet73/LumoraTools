@@ -156,6 +156,10 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.90 · Rotura, anclaje y transferencia hasta los pilotes
+
+Selecciona **Todos los apoyos** en el rediseño de pedestales. Cuando el cálculo elige un encepado común sobre pilotes, el panel muestra la comprobación de sus cabezas y mallas, las ramas que cruzan la superficie de rotura estimada y las longitudes de anclaje. En **Ver detalle 3D en Blender** activa **Trayectoria a pilotes**. El valor 0 muestra el conjunto. Un número de pilote aísla las barras que llegan a su cabeza. [Consulta el procedimiento y los límites de la verificación](docs/acero-espacial.md#rotura-del-pedestal-y-transferencia-a-pilotes).
+
 ### Blender 0.89 · Rediseñar pedestales y comprobar la transferencia a cimentación
 
 En **Fichas y ensayos · Rediseñar con IA** lee los apoyos y recupera las fichas guardadas en Blender o prepara nuevas ofertas para el proyecto. Deja activado **Rediseñar pedestales y verificar bielas y tirantes 3D** y pulsa **Rediseñar y recalcular con IA**. Compara el espesor necesario, el acero adicional y los casos críticos antes de aplicar el estudio. En la vista 3D activa **Bielas y tirantes** para inspeccionar el recorrido de las fuerzas. La [guía de transferencia](docs/acero-espacial.md#refuerzo-del-pedestal-y-transferencia-3d) explica los supuestos del predimensionamiento y las verificaciones pendientes.

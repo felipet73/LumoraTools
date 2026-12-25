@@ -17,6 +17,7 @@ from . import (
     metal_foundation,
     metal_collective,
     metal_pedestal_stm,
+    metal_breakout,
     metal_anchor_audit,
     metal_cyclic,
     metal_jacket,
@@ -610,13 +611,22 @@ def calculate(bars, o):
                 from .metal_redesign import design_options
 
                 options = design_options(o, record)
+                options["verifyPath"] = bool(record.get("pedestal"))
             bases.append(
                 metal_foundation.resize(
                     col, actions, options, service, factors, clear, bool(model["failed"])
                 )
             )
             if record and record.get("pedestal") and "transfer" in bases[-1]:
-                metal_pedestal_stm.reinforce(bases[-1], actions, options, record["pedestal"])
+                base = bases[-1]
+                metal_pedestal_stm.reinforce(base, actions, options, record["pedestal"])
+                transfer = base["transfer"]
+                T = transfer.pop("_tensions", None)
+                if T is not None:
+                    labels, loads = zip(*actions)
+                    transfer["breakout"] = metal_breakout.review(
+                        base, base["foundation"]["hairpins"], np.asarray(loads), T, labels, options
+                    )
         else:
             bases.append(metal_base.design(col, actions, o))
     if o.get("foundation"):

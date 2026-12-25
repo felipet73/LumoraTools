@@ -544,4 +544,9 @@ def document(r):
         from .metal_collective_report import details as comparison
 
         comparison(r["shared"], o, page, text)
+        from .metal_collective_report import path_sheet
+
+        for choice in r["shared"]["alternatives"]:
+            if "pileSTM" in choice:
+                path_sheet(choice["pileSTM"], page, text)
     return pdf(pages)

@@ -586,6 +586,8 @@ def _search(col, F, labels, o, clear, baseline, cellular, reference=None):
     ) * 9.81 + (grout - embedded) * 24e-6
     design.update(transfer=trial, search=baseline["search"], kg=trial["kg"])
     trial["audit"] = audit.review(col, design, hp, F, T, labels, o)
+    if o.get("verifyPath"):
+        trial["_tensions"] = T
     return design, hp
 
 

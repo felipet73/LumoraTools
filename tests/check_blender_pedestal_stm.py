@@ -59,6 +59,17 @@ assert len(parts) - len(diagram) == sum(
 assert {ob["Apoyo"] for ob in diagram} == set(names)
 scene.lumora_space.showSTM = True
 assert all(not ob.hide_viewport for ob in diagram)
+assert all(d["after"]["breakout"]["leg"]["missed"] == 0 for d in preview["details"])
+path = preview["pileSTM"]
+assert path["piles"] == 15 and path["cases"] == 207 and path["issues"] and path["peak"] > 1
+assert "diagram" not in path
+objects = [ob for ob in scene.objects if ob.get("lumora_pile_stm")]
+assert objects and all(ob.hide_viewport for ob in objects)
+scene.lumora_space.showPileSTM = True
+assert all(not ob.hide_viewport and ob["Caso"] == path["case"] for ob in objects)
+scene.lumora_space.pathPile = 3
+assert any(not ob.hide_viewport for ob in objects)
+assert all(ob.hide_viewport == (3 not in (ob["P1"], ob["P2"])) for ob in objects)
 print("3D", len(parts), len(diagram), flush=True)
 bpy.context.window.scene = source
 bpy.data.scenes.remove(scene)

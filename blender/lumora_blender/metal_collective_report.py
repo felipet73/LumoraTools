@@ -169,3 +169,73 @@ def pile_sheet(page, text, g, o):
             "Coordenadas relativas al centro. Verificar rigidez, curvas de respuesta lateral, capacidad a extracción, conexión y desempeño del bloque.",
             MUTED,
         )
+
+
+def path_sheet(s, page, text):
+    p = page("Encepado    /    Bielas y tirantes 3D hasta los pilotes")
+    if "diagram" not in s:
+        text(p, 39, "Transferencia sin verificar · " + " · ".join(s["issues"]), ORANGE)
+        return
+    text(
+        p,
+        35,
+        f"{s['piles']} pilotes · {s['cases']} casos simultáneos de resistencia · residuo equivalente máximo {s['residual']:.2e} kN · fuerzas del caso {s['case']}",
+        TEAL,
+    )
+    text(
+        p,
+        44,
+        f"Desarrollo disponible / requerido {s['available']:g} / {s['required']:g} mm · tirante crítico {s['tie'][0]} a {s['tie'][1]} · As requerida {s['tieArea']:.0f} mm² · {s['unresolved']} trayectorias fuera de plano por justificar",
+    )
+    for j, row in enumerate(s["rows"]):
+        y = 56 + 7 * j
+        p.text(12, y, row["name"], 9, INK, False, 107)
+        p.text(123, y, "P" + str(row["pile"]) if row["pile"] else "Grupo", 9, MUTED)
+        p.text(149, y, row["case"], 9, MUTED, False, 75)
+        p.text(228, y, f"D/C   {row['ratio']:.5f}", 9, ORANGE if row["ratio"] > 1 else TEAL, True)
+    for i, msg in enumerate(s["issues"][:6]):
+        text(p, 130 + 7 * i, msg, ORANGE)
+    text(
+        p,
+        175,
+        "La malla se contrasta por sección completa. Validar concentración, coincidencia de cotas, nudos, adherencia y anclaje real en cada extremo.",
+        MUTED,
+    )
+    text(
+        p,
+        184,
+        "El equilibrio de la celosía ideal no califica el encepado. Verificar las bielas y disponer acero específico en las trayectorias a tracción.",
+        MUTED,
+    )
+    for start in range(0, s["piles"], 15):
+        p = page("Encepado    /    Envolvente por cabeza de pilote")
+        text(
+            p,
+            36,
+            "D/C de bielas y nudos en sus propios casos críticos. N y V en kN corresponden al caso del tirante crítico "
+            + s["case"]
+            + ".",
+            TEAL,
+        )
+        cols = [12, 33, 59, 86, 111, 180, 207]
+        for x, title in zip(cols, ["Pilote", "N", "V", "Huella", "Caso de huella", "Nudo", "Caso de nudo"]):
+            p.text(x, 49, title, 9, TEAL, True)
+        for j, head in enumerate(s["heads"][start : start + 15]):
+            y = 59 + j * 8
+            if j % 2 == 0:
+                p.box(11, y - 5, 274, 7, SOFT)
+            for x, key in zip(cols, ["pile", "axial", "lateral", "bearing", "case", "node", "nodeCase"]):
+                v = head[key]
+                p.text(
+                    x,
+                    y,
+                    f"{v:.4f}" if isinstance(v, float) else str(v),
+                    9,
+                    ORANGE if key in ("node", "bearing") and v > 1 else INK,
+                )
+        text(
+            p,
+            186,
+            "N positivo en compresión. Verificar los datos geotécnicos, las hipótesis de rigidez y las armaduras con el especialista.",
+            MUTED,
+        )

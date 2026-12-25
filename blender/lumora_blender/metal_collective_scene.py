@@ -155,6 +155,8 @@ def build(kit, study, choice, target, level):
                 grid(kit, p, k, g["size"][k], h, m, name)
         if "piles" in g:
             piles(kit, p, g, study, name)
+            if choice.get("pileSTM", {}).get("diagram"):
+                path_model(kit, p, choice["pileSTM"])
     origin = Vector(
         (
             sum(g["center"][0] for g in choice["groups"]) / len(choice["groups"]) - target.x,
@@ -187,3 +189,53 @@ def build(kit, study, choice, target, level):
         ob.rotation_euler = (look - ob.location).to_track_quat("-Z", "Y").to_euler()
         return bottom - length
     return bottom
+
+
+def path_model(kit, origin, study):
+    from .metal_foundation_scene import joint
+
+    graph = study["diagram"]
+    start = graph["firstPile"]
+    nodes = [origin + Vector(q) for q in graph["nodes"]]
+    kit.collection("Transferencia 3D · " + study["case"])
+    kit.scene["pile_path_case"] = study["case"]
+    kit.scene["pile_path_count"] = study["piles"]
+
+    def mark(ob, a, b):
+        ob.hide_render = ob.hide_viewport = True
+        ob["lumora_pile_stm"] = True
+        ob["Caso"] = study["case"]
+        ob["P1"] = max(0, a - start + 1)
+        ob["P2"] = max(0, b - start + 1)
+        ob["Estado"] = "Esfuerzo teórico · pendiente de validar y detallar"
+
+    for head in study["heads"]:
+        a = start + head["pile"] - 1
+        ob = joint(kit, nodes[a], 0.067)
+        mark(ob, a, a)
+        ob.name = f"Cabeza P{head['pile']} · caso simultáneo"
+        ob["Axil_kN"] = head["axial"]
+        ob["Corte_kN"] = head["lateral"]
+        ob["DC_nudo_max"] = head["node"]
+        ob["Caso_nudo"] = head["nodeCase"]
+        ob["DC_huella_max"] = head["bearing"]
+        ob["Caso_huella"] = head["case"]
+    for bar in graph["bars"]:
+        a, b, f = bar["a"], bar["b"], bar["force"]
+        label = "Biela" if f < 0 else "Tirante"
+        radius = min(0.035, 0.005 + abs(f) ** 0.5 * 0.0007)
+        ob = kit.rod(
+            f"{label} · {a}–{b} · {f:+.1f} kN",
+            nodes[a],
+            nodes[b],
+            radius,
+            kit.strut if f < 0 else kit.tension,
+            12,
+            "IfcBuildingElementProxy",
+            0,
+        )
+        mark(ob, a, b)
+        ob["Axial_kN"] = f
+        ob["Acero_requerido_mm2"] = bar["area"]
+        ob["Acero_envolvente_mm2"] = bar["maximum"]
+        ob["Caso_traccion"] = bar["critical"]

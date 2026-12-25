@@ -176,6 +176,21 @@ def node_review(r, nodes, pairs, axis, forces, P, labels):
     fc = r["assumptions"]["fcMPa"]
     for i, node in enumerate(nodes):
         node["balance"] = balance[i]
+        if node["kind"] == "Colector":
+            # Conservative compression envelope of all concurrent incident
+            # struts, over the inscribed central disk of a spherical zone.
+            indices = np.flatnonzero((pairs == i).any(1))
+            demands = np.maximum(-forces[:, indices], 0).sum(1)
+            idx = int(demands.argmax())
+            area = pi * node["radiusMM"] ** 2
+            demand = float(demands[idx])
+            node["section"] = dict(
+                areaMM2=area,
+                dc=demand * 1000 / (0.75 * 0.85 * 0.6 * fc * area),
+                case=labels[idx],
+                demandKN=demand,
+            )
+            continue
         face = node.pop("face")
         if node["kind"] == "Peso":
             continue
@@ -320,6 +335,7 @@ def design(r, paths, local, reactions, labels, gamma, wrench):
     )
     mode = r["layout"]["directFan"]
     xyz, pairs = topology(r, nodes, blocks, bottom, gravity, mode)
+    base = nodes
     nodes, pairs, axial, angles = reduce_field(nodes, xyz, pairs, P, cases, bottom, r)
     pick = seismic.critical(labels, reactions)
     if pick is None:
@@ -396,7 +412,15 @@ def design(r, paths, local, reactions, labels, gamma, wrench):
         missing=sum(v["missing"] for v in rows.values()),
         approved=False,
     )
-    return dict(summary=summary, nodes=nodes, links=links, trial=trial, loadsKN=(P[pick] / 1000).tolist())
+    result = dict(summary=summary, nodes=nodes, links=links, trial=trial, loadsKN=(P[pick] / 1000).tolist())
+    if "collectors" in r["layout"]:
+        from . import metal_collectors
+
+        result["collectors"] = metal_collectors.design(
+            r, base, blocks, bottom, gravity, P, cases, pick, links
+        )
+        summary["collectors"] = result["collectors"]["summary"]
+    return result
 
 
 def size_keys(g, reference):

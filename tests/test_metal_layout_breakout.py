@@ -458,6 +458,134 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertFalse(edge.enclose(dict(b, conflict=True), corners, 90, 110))
         self.assertFalse(edge.enclose(dict(b, points=b["points"][:-1]), corners, 90, 110))
 
+    def test_collectors_replace_rays_preserving_actions_and_do_not_approve(self):
+        from analytical_addon import metal_edge_route as edge, metal_direct_stm as direct
+
+        g = search.fit_cap(self.result, "Y")
+        names = list(g["supports"])
+        g.update(nodeCages=dict.fromkeys(names, "LIGHT"), seismicClosures=dict.fromkeys(names, "XY"))
+        search.distribute(g, dict.fromkeys(names, "CENTER"))
+        edge.propose(g, "DEEP", dict.fromkeys(names, "PLUS_TWO"))
+        g.update(directFan="FOCUS", collectors=dict.fromkeys(names, "BOX"))
+        direct.size_keys(g, self.result)
+        r = solver.calculate(self.bars, self.o, g, reinforce=True)
+        ref = r["direct"]
+        t = ref["collectors"]
+        q = t["summary"]
+        self.assertFalse(q["approved"])
+        self.assertEqual(q["cases"], ref["summary"]["cases"] + ref["summary"]["increments"])
+        self.assertEqual(q["count"], 4 * len(names))
+        self.assertEqual(len(q["levels"]) + len(q["rejected"]), 2)
+        self.assertEqual(q["missing"], 0)
+        self.assertEqual(q["fit"] + q["blocked"], q["ties"])
+        self.assertEqual(q["pairs"], 0)
+        self.assertGreater(q["angleFailures"], 0)
+        self.assertLess(q["residualKN"], 1e-5)
+        self.assertEqual(r["steel"]["summary"]["failed"], 12)
+        self.assertFalse(r["steel"]["conflicts"])
+        self.assertFalse({b["id"] for b in r["steel"]["bars"]} & {b["id"] for b in t["bars"]})
+        self.assertEqual(q["bars"] * 3, len(t["bars"]))
+        pts = np.array([n["xyz"] for n in t["nodes"]])
+        net = np.array(t["loadsKN"])
+        np.testing.assert_allclose(net[: len(ref["nodes"])], ref["loadsKN"])
+        np.testing.assert_allclose(net[len(ref["nodes"]) :], 0)
+        for v in t["links"]:
+            a, b = v["i"], v["j"]
+            kinds = {t["nodes"][i]["kind"] for i in (a, b)}
+            self.assertFalse("Pilote" in kinds and kinds.intersection(("Anclaje", "Llave")))
+            if v["role"] == "RING":
+                self.assertEqual(kinds, {"Colector"})
+                if "seat" in v and "count" in v["seat"]:
+                    self.assertLessEqual(v["seat"]["steelDC"], 1)
+                    self.assertLessEqual(v["seat"]["bearingDC"], 1)
+            vector = pts[b] - pts[a]
+            delta = v["kN"] * vector / np.linalg.norm(vector)
+            net[a] += delta
+            net[b] -= delta
+        np.testing.assert_allclose(net, 0, atol=1e-5)
+        json.dumps(t, allow_nan=False)
+
+    def test_collector_bundle_needs_both_seats_and_sufficient_steel(self):
+        from analytical_addon import metal_collectors as c
+
+        class Clear:
+            def local(self, *_):
+                return None
+
+            def clear(self, lines, radius, local, head=False):
+                return np.ones(len(lines), bool)
+
+        nodes = [
+            dict(owner="Apoyo", xyz=[x, 0, -550], radiusMM=330)
+            for x in (-500, 500)
+        ]
+        tie = dict(i=0, j=1, tensionKN=360, tensionCase="Caso", tieMM2=360000 / (0.75 * 420))
+        rows, result = c.bundle(self.result, Clear(), nodes, tie, 1)
+        self.assertGreater(result["count"], 1)
+        self.assertLessEqual(result["steelDC"], 1)
+        self.assertEqual(len(rows), 3 * result["count"])
+        self.assertAlmostEqual(sum(b["forceKN"] for b in rows if b["kind"] == "SECONDARY"), 360)
+        for b in rows:
+            if b["kind"] == "HEAD":
+                self.assertLessEqual(b["bearingDC"], 1)
+                center = nodes[int(b["id"].endswith("B"))]["xyz"]
+                self.assertLessEqual(max(np.linalg.norm(np.array(b["points"]) - center, axis=1))+b["db"]/2,330)
+        for change in (dict(tieMM2=1e6), {}):
+            if not change:
+                nodes[1]["radiusMM"] = 40
+            parts, report = c.bundle(self.result, Clear(), nodes, dict(tie, **change), 1)
+            self.assertFalse(parts)
+            self.assertIn("reason", report)
+
+    def test_collectors_reject_untrusted_steps_and_duplicate_fields(self):
+        from analytical_addon import metal_collectors as c
+
+        names = list(self.layout["supports"])
+        plans = dict.fromkeys(names, "CROSS")
+        g = dict(self.layout, directFan="WIDE", collectors=plans)
+        c.validate(g)
+        for bad in (
+            dict(g, tieRoute="CW"),
+            dict(g, collectors=[]),
+            dict(g, collectors={}),
+            dict(g, collectors=dict.fromkeys(names, [])),
+            dict(g, piles=[None] * 240),
+        ):
+            with self.assertRaises(ValueError):
+                c.validate(bad)
+        step = dict(
+            cages=["LIGHT"] * len(names),
+            closures=["XY"] * len(names),
+            coordination=["CENTER"] * len(names),
+            head="DEEP",
+            collars=["PLUS_TWO"] * len(names),
+            fan="WIDE",
+            collectors=["BOX"] * len(names),
+        )
+        flags = dict(
+            nodes=True,
+            closures=True,
+            coordination=True,
+            edges=True,
+            direct=True,
+            collectors=True,
+            order=names,
+        )
+        for patch in (
+            dict(collectors=[]),
+            dict(collectors=["PASS"] * len(names)),
+            dict(approved=True),
+            dict(forceKN=0),
+            dict(route="CW"),
+        ):
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars, self.o, self.layout, self.result, **flags, steps=[dict(step, **patch)]
+                )
+        for patch in (dict(deviated=True), dict(direct=False), dict(collectors=1)):
+            with self.assertRaises(ValueError):
+                search.optimize(self.bars, self.o, self.layout, self.result, **dict(flags, **patch))
+
     def test_direct_fan_balances_plate_keys_anchors_and_piles_without_steel_credit(self):
         from analytical_addon import metal_edge_route as edge, metal_direct_stm as direct
 

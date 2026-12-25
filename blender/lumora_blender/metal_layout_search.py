@@ -6,7 +6,12 @@ import numpy as np
 from . import metal_node_cage as cages, metal_hoop_detail as hooks
 from . import metal_layout as solver, metal_layout_breakout as breakout
 from .metal_anchor_transfer import RODS
-from . import metal_edge_route as edge, metal_direct_stm as direct_stm, metal_deviated_ties as bent
+from . import (
+    metal_edge_route as edge,
+    metal_direct_stm as direct_stm,
+    metal_deviated_ties as bent,
+    metal_collectors as collector_stm,
+)
 
 MOVES = ("ALIGN", "INSET_X", "INSET_Y", "SPREAD", "KEEP")
 LABEL = dict(ALIGN="Alinear", INSET_X="Acercar X", INSET_Y="Acercar Y", SPREAD="Separar", KEEP="Mantener")
@@ -554,7 +559,17 @@ def changes(g, trial, route, base):
 
 
 def compare_nodes(
-    bars, o, baseline, steps, order, closures, coordination=False, edges=False, direct=False, deviated=False
+    bars,
+    o,
+    baseline,
+    steps,
+    order,
+    closures,
+    coordination=False,
+    edges=False,
+    direct=False,
+    deviated=False,
+    collectors=False,
 ):
     g = baseline["layout"]
     names = list(baseline["ref"])
@@ -581,10 +596,20 @@ def compare_nodes(
         expected.add("fan")
     if deviated:
         expected.add("route")
+    if collectors:
+        expected.add("collectors")
     for step in steps:
         if (
             not isinstance(step, dict)
             or set(step) != expected
+            or (
+                collectors
+                and (
+                    not isinstance(step["collectors"], list)
+                    or len(step["collectors"]) != len(names)
+                    or any(v not in tuple(collector_stm.PLANS) for v in step["collectors"])
+                )
+            )
             or (deviated and step["route"] not in tuple(bent.ROUTES))
             or (direct and step["fan"] not in tuple(direct_stm.FANS))
             or (
@@ -624,7 +649,11 @@ def compare_nodes(
                 tuple(step.get("coordination", [])),
                 step.get("head"),
                 tuple(step.get("collars", [])),
-                (step["fan"], step["route"]) if deviated else step.get("fan"),
+                (step["fan"], tuple(step["collectors"]))
+                if collectors
+                else (step["fan"], step["route"])
+                if deviated
+                else step.get("fan"),
             )
         )
     before = summarize(baseline)
@@ -657,13 +686,17 @@ def compare_nodes(
                         uniform,
                         "DEEP" if direct else h,
                         ("PLUS_ONE" if h == "SEAT" else "PLUS_TWO",) * len(names),
-                        (h, {"FOCUS": "RADIAL", "WIDE": "CW", "SPREAD": "CCW"}[h])
+                        ("FOCUS", (h,) * len(names))
+                        if collectors
+                        else (h, {"FOCUS": "RADIAL", "WIDE": "CW", "SPREAD": "CCW"}[h])
                         if deviated
                         else h
                         if direct
                         else None,
                     )
-                    for h in (direct_stm.FANS if direct else edge.OPTIONS)
+                    for h in (
+                        collector_stm.PLANS if collectors else direct_stm.FANS if direct else edge.OPTIONS
+                    )
                 ],
             ]
         )
@@ -718,6 +751,9 @@ def compare_nodes(
             if direct:
                 if deviated:
                     fan, trial["tieRoute"] = fan
+                if collectors:
+                    fan, plans = fan
+                    trial["collectors"] = dict(zip(names, plans))
                 trial["directFan"] = fan
                 direct_stm.size_keys(trial, reference)
         source = "IA" if proposal in assignments else "Local"
@@ -762,6 +798,8 @@ def compare_nodes(
             if direct:
                 summary["direct"] = result["direct"]["summary"]
                 title += " · " + summary["direct"]["mode"]
+                if collectors:
+                    title += " · Colectores · " + summary["direct"]["collectors"]["mode"]
                 if deviated:
                     title += " · " + summary["direct"]["bent"]["mode"]
         except (ValueError, np.linalg.LinAlgError) as exc:
@@ -792,6 +830,7 @@ def compare_nodes(
             v["previewOnly"],
             v["summary"]["clashes"],
             v["summary"]["failed"],
+            collector_stm.rank(v["summary"]["direct"]["collectors"]) if collectors else (),
             bent.rank(v["summary"]["direct"]["bent"]) if deviated else (),
             direct_stm.rank(v["summary"]["direct"]) if direct else (),
             v["summary"]["edge"]["peak"] if edges else 0,
@@ -818,9 +857,12 @@ def optimize(
     edges=False,
     direct=False,
     deviated=False,
+    collectors=False,
     order=None,
 ):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(collectors) is not bool or (collectors and (direct is not True or deviated)):
+        raise ValueError("Requiere transferencia directa sin superponer otros tirantes.")
     if type(deviated) is not bool or (deviated and direct is not True):
         raise ValueError("Los tirantes desviados requieren transferencia directa.")
     if type(direct) is not bool or (direct and edges is not True):
@@ -845,6 +887,7 @@ def optimize(
             edges,
             direct,
             deviated,
+            collectors,
         )
     if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
         raise ValueError("No combinar el estudio del encepado con otros cambios.")

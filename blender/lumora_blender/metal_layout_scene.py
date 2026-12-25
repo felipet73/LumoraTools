@@ -154,7 +154,9 @@ def build(kit, r):
 class LUMORA_OT_layout_pair(bpy.types.Operator):
     bl_idname = "lumora.layout_pair"
     bl_label = "Localizar interferencia de armado"
-    action: bpy.props.EnumProperty(items=[(k, k, "") for k in ("NEXT", "PREV", "ALL", "LAYER", "PILE")])
+    action: bpy.props.EnumProperty(
+        items=[(k, k, "") for k in ("NEXT", "PREV", "ALL", "LAYER", "PILE", "SECONDARY")]
+    )
 
     def execute(self, ctx):
         s = ctx.scene
@@ -162,6 +164,14 @@ class LUMORA_OT_layout_pair(bpy.types.Operator):
             return {"CANCELLED"}
         pairs = json.loads(s["layout_conflicts"])
         show = self.action == "ALL"
+        secondary = self.action == "SECONDARY"
+        if secondary and (
+            not ctx.active_object
+            or not ctx.active_object.get("Ensayo_virtual")
+            or "Colector" not in ctx.active_object
+        ):
+            self.report({"WARNING"}, "Selecciona una barra cian o una cabeza de un tirante secundario.")
+            return {"CANCELLED"}
         pile = self.action == "PILE"
         if pile and (not ctx.active_object or "Jaula_pilote" not in ctx.active_object):
             self.report({"WARNING"}, "Selecciona una espiral, una cabeza o un tirante de prueba.")
@@ -170,15 +180,18 @@ class LUMORA_OT_layout_pair(bpy.types.Operator):
         if layer and (not ctx.active_object or "Ángulo_mínimo_grados" not in ctx.active_object):
             self.report({"WARNING"}, "Selecciona un cerco o una traba.")
             return {"CANCELLED"}
-        if not pairs and not show and not layer and not pile:
+        if not pairs and not show and not layer and not pile and not secondary:
             return {"CANCELLED"}
         i = s.get("layout_index", -1)
-        if show or layer or pile:
+        if show or layer or pile or secondary:
             s["layout_index"] = -1
         else:
             i = ((max(0, i) - 1) if self.action == "PREV" else i + 1) % len(pairs)
             s["layout_index"] = i
-        if pile:
+        if secondary:
+            support = ctx.active_object["Colector"]
+            ids = set()
+        elif pile:
             ids = {
                 item["layout_id"]
                 for item in s.objects
@@ -201,7 +214,7 @@ class LUMORA_OT_layout_pair(bpy.types.Operator):
                 continue
             if "layout_before" not in ob:
                 ob["layout_before"] = ob.hide_viewport
-            active = ob.get("layout_id") in ids
+            active = ob.get("Colector") == support if secondary else ob.get("layout_id") in ids
             ob.hide_viewport = not active
             if active:
                 selected.append(ob)
@@ -241,6 +254,28 @@ def draw(box, scene):
     if i >= 0:
         p = json.loads(scene["layout_conflicts"])[i]
         _line(box, f"{i + 1}/{a['clashes']} · {p['reason']} · {p['a']} / {p['b']}")
+    if "layout_collectors" in scene:
+        t = json.loads(scene["layout_collectors"])
+        _line(
+            box,
+            f"{t['mode']} · {t['fit']}/{t['ties']} tirantes secundarios de ensayo · {t['pairs']} interferencias en lo trazado",
+        )
+        _line(
+            box,
+            f"{t['angleFailures']} nudos por ángulo · {t['strutPending']} bielas pendientes · sin acreditar",
+        )
+        if t["bars"]:
+            _line(box, "Selecciona una barra cian o su cabeza naranja para aislar los secundarios del apoyo.")
+            ob = bpy.context.active_object
+            if ob and "Momento_pendiente_kNm" in ob:
+                _line(
+                    box,
+                    f"{ob['Colector']} · {ob['Nudos']} · Ø{ob['Diámetro_mm']} · {ob['Tracción_kN']:.1f} kN por barra",
+                )
+                _line(box, f"Momento pendiente del paquete {ob['Momento_pendiente_kNm']:.2f} kN·m")
+            row = box.row(align=True)
+            row.operator("lumora.layout_pair", text="Aislar secundarios").action = "SECONDARY"
+            row.operator("lumora.layout_pair", text="Ver todo").action = "ALL"
     if "layout_bent" in scene:
         t = json.loads(scene["layout_bent"])
         _line(
@@ -349,7 +384,7 @@ def direct_field(kit, direct, red, blue):
             n["kind"] + " · " + n["owner"] + f" · {n['index']}",
             pos - delta,
             pos + delta,
-            0.044,
+            0.085 if n["kind"] == "Colector" else 0.044,
             amber,
             12,
             "IfcVirtualElement",
@@ -357,6 +392,9 @@ def direct_field(kit, direct, red, blue):
         )
         o["lumora_stm"] = True
         o["Nudo"] = i + 1
+        if "radiusMM" in n:
+            o["Radio_zona_mm"] = n["radiusMM"]
+            o["Colector"] = n["owner"]
         o["Residual_kN"] = n["balance"]["residualKN"]
         if n["section"]["dc"] is not None:
             o["DC_cara_preliminar"] = n["section"]["dc"]
@@ -364,7 +402,7 @@ def direct_field(kit, direct, red, blue):
         if "angle" in n:
             o["Ángulo_mínimo"] = n["angle"]["deg"]
             o["Caso_ángulo"] = n["angle"]["case"]
-    for direct_only in (True, False):
+    for direct_only in (False,) if "levels" in info else (True, False):
         kit.collection("Anclajes y llaves a pilotes" if direct_only else "Equilibrio del conjunto")
         for v in direct["links"]:
             if v["direct"] != direct_only or abs(v["kN"]) < 1e-7:
@@ -378,7 +416,11 @@ def direct_field(kit, direct, red, blue):
                 title,
                 pts[i],
                 pts[j],
-                0.016 if direct_only else 0.003,
+                0.016
+                if direct_only or v.get("role") == "RING"
+                else 0.007
+                if v.get("role") in ("FEED", "PILE")
+                else 0.003,
                 blue if t else red,
                 8,
                 "IfcVirtualElement",
@@ -386,6 +428,11 @@ def direct_field(kit, direct, red, blue):
             )
             o["lumora_stm"] = True
             o["Directa"] = direct_only
+            if "role" in v:
+                o["Tramo"] = v["role"]
+                if "seat" in v:
+                    seat = v["seat"]
+                    o["Tirante_secundario"] = seat.get("reason") or f"{seat['count']} Ø{seat['db']} · ensayo"
             o["Caso"] = info["case"]
             o["Axial_kN"] = v["kN"]
             o["As_requerida_mm2"] = v["tieMM2"]
@@ -474,3 +521,32 @@ def deviations(kit, trial, fc):
                     ob["Retorno_inferior_kN"] = b["lowerKN"]
                     ob["Par_superior_kNm"] = b["upperKNm"]
                     ob["Par_inferior_kNm"] = b["lowerKNm"]
+
+
+def secondary(kit, trial):
+    """Only whole trial bundles, never IFC quantities or the approved schedule."""
+    kit.scene["layout_collectors"] = json.dumps(trial["summary"], ensure_ascii=False)
+    steel = material("Secundarios · ensayo", (0.08, 0.72, 0.88))
+    gold = material("Asientos · ensayo", (1.0, 0.48, 0.05))
+    for name in trial["summary"]["rows"]:
+        kit.collection("Tirantes secundarios · " + name)
+        for b in trial["bars"]:
+            if b["owner"] != name:
+                continue
+            v = trial["links"][b["link"] - 1]
+            head = b["kind"] == "HEAD"
+            ob = sweep(
+                kit,
+                b,
+                ("Cabeza " if head else "Secundario ") + b["id"],
+                gold if head else steel,
+                virtual=True,
+            )
+            ob["Ensayo_virtual"] = True
+            ob["Colector"] = name
+            ob["Nudos"] = f"{v['i'] + 1}–{v['j'] + 1}"
+            ob["Caso"] = b["case"]
+            ob["Tracción_kN"] = b["forceKN"]
+            ob["Diámetro_mm"] = b["db"]
+            ob["Momento_pendiente_kNm"] = v["seat"]["momentKNm"]
+            ob["DC_preliminar"] = b["bearingDC"] if head else v["seat"]["steelDC"]

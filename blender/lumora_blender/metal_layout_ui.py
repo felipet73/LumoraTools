@@ -163,6 +163,7 @@ def review(scene, msg, project, pid):
                 edges=msg.get("edges", False),
                 direct=msg.get("direct", False),
                 deviated=msg.get("deviated", False),
+                collectors=msg.get("collectors", False),
                 order=msg.get("order"),
             )
         )
@@ -218,7 +219,7 @@ def preview(ctx, r, reinforced=False):
         kit.collection("Encepado · " + r["graph"]["case"])
         box("Encepado", cx, cy, -h / 2, w, l, h, kit.concrete, "IfcFooting")["lumora_cover"] = True
         if direct := r.get("direct"):
-            metal_layout_scene.direct_field(kit, direct, red, blue)
+            metal_layout_scene.direct_field(kit, direct.get("collectors", direct), red, blue)
             s["Caso_de_transferencia"] = direct["summary"]["case"]
             s["Estado"] = "Transferencia preliminar · tirantes virtuales sin acreditar"
         else:
@@ -395,6 +396,8 @@ def preview(ctx, r, reinforced=False):
         cam.data.clip_end = max(1000.0, max(w, l) * 0.01)
         if reinforced:
             metal_layout_scene.build(kit, r)
+            if direct and "collectors" in direct:
+                metal_layout_scene.secondary(kit, direct["collectors"])
             if direct and "bent" in direct:
                 metal_layout_scene.deviations(kit, direct["bent"], r["assumptions"]["fcMPa"])
         ctx.window.scene = s
@@ -425,6 +428,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 "EDGE",
                 "DIRECT",
                 "DEVIATE",
+                "COLLECT",
                 "FACES",
                 "STUDY",
                 "VIEW",
@@ -465,7 +469,17 @@ class LUMORA_OT_layout(bpy.types.Operator):
             if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
                 raise ValueError("Trabaja en modo Objeto en la escena de origen")
             names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
-            if self.action in ("OPTIMIZE", "FIT", "NODES", "HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE"):
+            if self.action in (
+                "OPTIMIZE",
+                "FIT",
+                "NODES",
+                "HOOKS",
+                "JOINT",
+                "EDGE",
+                "DIRECT",
+                "DEVIATE",
+                "COLLECT",
+            ):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
                     bars,
@@ -475,12 +489,13 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     hardware=self.hardware,
                     routes=self.hardware and self.routes,
                     fit=self.action == "FIT",
-                    nodes=self.action in ("NODES", "HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE"),
-                    closures=self.action in ("HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE"),
-                    coordination=self.action in ("JOINT", "EDGE", "DIRECT", "DEVIATE"),
-                    edges=self.action in ("EDGE", "DIRECT", "DEVIATE"),
-                    direct=self.action in ("DIRECT", "DEVIATE"),
+                    nodes=self.action in ("NODES", "HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT"),
+                    closures=self.action in ("HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT"),
+                    coordination=self.action in ("JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT"),
+                    edges=self.action in ("EDGE", "DIRECT", "DEVIATE", "COLLECT"),
+                    direct=self.action in ("DIRECT", "DEVIATE", "COLLECT"),
                     deviated=self.action == "DEVIATE",
+                    collectors=self.action == "COLLECT",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
@@ -769,6 +784,9 @@ def draw(box, ctx):
         col.operator(
             "lumora.support_layout", text="Tirantes desviados y jaulas de pilotes", icon="MOD_CURVE"
         ).action = "DEVIATE"
+        box.operator(
+            "lumora.support_layout", text="Colectores y tirantes secundarios", icon="NODETREE"
+        ).action = "COLLECT"
         _line(col, "Con IA · Fichas y ensayos → Diseñar transferencia con IA")
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
@@ -990,6 +1008,32 @@ def draw(box, ctx):
                         "ERROR",
                     )
                 if dt := d.get("direct"):
+                    if ct := dt.get("collectors"):
+                        _line(
+                            card,
+                            f"{ct['mode']} · {ct['count']} colectores a {ct['depthMM']} mm · D/C {ct['peak']:.3f}",
+                        )
+                        _line(
+                            card,
+                            f"{ct['fit']}/{ct['ties']} tirantes secundarios completos · {ct['pairs']} interferencias",
+                        )
+                        _line(
+                            card,
+                            f"{ct['angleFailures']} ángulos pendientes · {ct['nodeFailures']} nudos y {ct['strutFailures']} bielas fuera de límite",
+                        )
+                        _line(
+                            card,
+                            f"{ct['otherTies']} tracciones adicionales sin detallar · residual {ct['residualKN']:.2e} kN",
+                        )
+                        _line(
+                            card,
+                            f"Colector a pilote · tracción máxima por tramo {ct['legKN']:.1f} kN · {ct['strutPending']} bielas por verificar",
+                        )
+                        for name, v in ct["rows"].items():
+                            _line(
+                                card, f"{name} · {v['mode']} · {v['fit']}/{v['ties']} · {v['tieKN']:.1f} kN"
+                            )
+                        _line(card, "Sin acreditar. Referencia directa independiente")
                     if bt := dt.get("bent"):
                         _line(
                             card,

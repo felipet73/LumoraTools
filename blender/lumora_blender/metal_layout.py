@@ -89,6 +89,7 @@ def validate(layout, ref, o):
         "edgeDesign",
         "directFan",
         "tieRoute",
+        "collectors",
         "breakout",
     } != {
         "supports",
@@ -192,6 +193,10 @@ def validate(layout, ref, o):
             ):
                 raise ValueError(name + " · revisar cajeados, bordes y separación de llaves y anclajes")
             prior.append((center, pocket))
+    if "collectors" in layout:
+        from . import metal_collectors
+
+        metal_collectors.validate(layout)
     if "tieRoute" in layout:
         from . import metal_deviated_ties
 
@@ -707,6 +712,10 @@ def calculate(bars, o, layout, *, reinforce=False):
         result["direct"] = metal_direct_stm.design(
             result, paths, local_actions, reactions[:nd], labels[:nd], gamma[:nd], wrench
         )
+        if "collectors" in layout:
+            warnings.append(
+                "Colectores de prueba. Verificar ángulos, zonas nodales, excentricidades y desarrollo cíclico. Sin crédito resistente."
+            )
         if "tieRoute" in layout:
             from . import metal_deviated_ties
 

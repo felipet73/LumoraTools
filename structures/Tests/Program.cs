@@ -37,6 +37,63 @@ foreach (var host in new[] { "Tekla", "ETABS" })
     Reject(() => Packet.Match(column, result.members[0]));
     result.members[1].id = column.id;
     Reject(() => result.Validate(host, packet.model));
+    string code = "48731:" + new string('a', 32);
+    string path = Path.GetFullPath("Project.edb");
+    Reject(() => new Sync("48730:" + new string('a', 32), host, path));
+    Reject(() => new Sync("48731:invalid", host, path));
+    if (new Sync(code, host, path).scope == new Sync(code, host, path + "1").scope) throw new Exception("Se confundieron modelos.");
+    var view = new Review { revision = "x", source = host, model = packet.model, rows = packet.members.Select(m => new Change { id = m.id, native = m }).ToArray() };
+    view.Check(packet);
+    stream.Position = 0;
+    var moved = Packet.Read(stream, host, packet.model);
+    moved.members[0].end[2] += 300;
+    Sync.CheckAxis(column, moved.members[0]);
+    Reject(() => view.Check(moved));
+    moved.members[0].profile = "Otra";
+    Reject(() => Sync.CheckAxis(column, moved.members[0]));
+    var log = "";
+    try
+    {
+        Sync.Apply(view.rows, (row, undo) =>
+        {
+            log += (undo ? "-" : "+") + row.id;
+            if (!undo && row.id == axis.id) throw new InvalidOperationException();
+        }, () => log += "!");
+        throw new Exception("Se ignoró el rechazo");
+    }
+    catch (InvalidOperationException)
+    {
+        if (log != "+A1+B2-B2-A1!") throw new Exception("Orden de recuperación inválido");
+    }
+    // Optional end-to-end test. Use a new empty scene in an isolated Blender process.
+    var live = Environment.GetEnvironmentVariable("LUMORA_TEST_LINK");
+    if (!string.IsNullOrEmpty(live))
+    {
+        var link = new Sync(live, host, path);
+        var r = link.Call<Review>("Stage", new Request { packet = packet });
+        r.Check(packet);
+        var ids = packet.members.Select(m => m.id).ToArray();
+        var loaded = link.Call<Review>("Pull", new Request { revision = r.revision, ids = ids });
+        loaded.Check(packet);
+        if (loaded.rows.Any(x => x.state != "same")) throw new Exception("Copia de origen incorrecta");
+        var local = link.Call<Review>("Move", new Request { revision = loaded.revision, ids = ids, delta = new double[] { 10, 20, 30 } });
+        var desired = link.Call<Packet>("Fetch", new Request { revision = local.revision, ids = ids });
+        desired.Validate(host, packet.model);
+        foreach (var change in local.rows)
+        {
+            var proposed = desired.members.Single(m => m.id == change.id);
+            Sync.Match(change.blender, proposed);
+            Sync.CheckAxis(change.native, proposed);
+            if (Member.Length(Member.Sub(Member.Sub(proposed.start, change.native.start), new double[] { 10, 20, 30 })) > 0.05)
+                throw new Exception("Desplazamiento incorrecto");
+        }
+        var accepted = link.Call<Review>("Stage", new Request { packet = desired });
+        if (accepted.rows.Any(x => x.state != "aligned")) throw new Exception("No se detectó la coincidencia");
+        link.Call<Review>("Pull", new Request { revision = accepted.revision, ids = ids }).Check(desired);
+        var refreshed = link.Call<Review>("Stage", new Request { packet = desired });
+        if (refreshed.rows.Any(x => x.state != "same")) throw new Exception("Faltó actualizar la referencia");
+        Console.WriteLine("OK · vínculo nativo · " + host);
+    }
     if (args.Length > 0) File.WriteAllBytes(Path.Combine(args[0], host + ".json"), stream.ToArray());
     if (args.Length > 1)
     {

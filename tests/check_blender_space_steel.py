@@ -41,6 +41,10 @@ if special:
     props.optimizeSTM = os.getenv("FRAME_STM") == "1"
     props.pedestalLimit = 2400
     props.maxAnchors = 16
+    props.jacket = os.getenv("FRAME_JACKET") == "1"
+    if props.jacket:
+        props.jacketSide = float(os.getenv("FRAME_SIDE", "55"))
+        props.jacketHeight = float(os.getenv("FRAME_HEIGHT", "900"))
     props.hookReserve = float(os.getenv("FRAME_RESERVE", "0"))
 if shared:
     props.sharedMode = shared
@@ -95,6 +99,10 @@ if shared:
     if braced:
         assert len(info["local"]) == 4 and choice["key"] == "PILE"
         if special:
+            if props.jacket:
+                assert sum("Chapa_lateral_mm" in ob for ob in view.objects) == 8
+                assert sum("CJP_lateral_mm" in ob for ob in view.objects) == 16
+                assert bpy.ops.lumora.metal(view=19) == {"FINISHED"}
             for b in s["bases"]:
                 audit = b["transfer"]["audit"]
                 assert audit["available"] == 1000 * choice["h"]
@@ -114,7 +122,17 @@ if shared:
                 a["rows"] * len(a["spans"]) for b in s["bases"] for a in [b["transfer"]["links"]]
             )
             assert all("Caso" in ob and "Cabeza_mm" in ob for ob in view.objects if ob.get("Anclaje"))
-            if props.optimizeSTM:
+            if props.jacket:
+                seats = [
+                    end
+                    for bay in s["capacity"]["bays"]
+                    for end in bay["ends"]
+                    if end["support"] == "Chapa lateral"
+                ]
+                assert len(seats) == 4 and all(
+                    e["face"] == 160 and e["gap"] + e["depth"] <= props.jacketHeight for e in seats
+                ), seats
+            if props.optimizeSTM and not any("stmNote" in b["transfer"] for b in s["bases"]):
                 assert all(b["transfer"]["stm"]["reference"]["kg"] > b["kg"] for b in s["bases"])
                 assert sum("Collar_mm" in ob for ob in view.objects) == sum(b["count"] for b in s["bases"])
                 assert bpy.ops.lumora.metal(view=17) == {"FINISHED"}
@@ -125,6 +143,10 @@ if shared:
                 assert all(ob.hide_render for ob in fans)
                 assert sum(bool(ob.get("Cajon")) and not ob.hide_render for ob in view.objects) == 44
                 assert all(ob.hide_render for ob in view.objects if ob.get("Tapa_cajon"))
+            elif props.optimizeSTM:
+                assert props.jacket and all(
+                    "stm" in b["transfer"] or "stmNote" in b["transfer"] for b in s["bases"]
+                )
             assert bpy.ops.lumora.metal(view=16) == {"FINISHED"}
             assert all(
                 not ob.hide_render
@@ -215,7 +237,16 @@ assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
 if special and ctx.scene.lumora_space.optimizeSTM:
-    for key in ("hookReserve", "cyclicRange", "linkResistance", "stretchLength", "roughJoint"):
+    for key in (
+        "jacket",
+        "jacketSide",
+        "jacketHeight",
+        "hookReserve",
+        "cyclicRange",
+        "linkResistance",
+        "stretchLength",
+        "roughJoint",
+    ):
         opts = ctx.scene.lumora_space
         original = getattr(opts, key)
         setattr(opts, key, not original if isinstance(original, bool) else original + 1)

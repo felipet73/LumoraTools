@@ -130,6 +130,7 @@ def build(scene, r):
             for node in (m["i"], m["j"]):
                 ends[node] = max(ends.get(node, 0), m["section"][0] / 2000)
     kit.collection("Perfiles y recortes · naranja pendiente")
+    jacket_view = None
     for m in r["members"]:
         a, b = nodes[m["i"]], nodes[m["j"]]
         d, w, tw, tf = [x / 1000 for x in m["section"]]
@@ -164,6 +165,37 @@ def build(scene, r):
                 obj.rotation_euler = (
                     Matrix.Rotation(1.570796326795, 3, "Z") @ obj.rotation_euler.to_matrix()
                 ).to_euler()
+            if m.get("jacket"):
+                detail = m["jacket"]
+                v = Y if m["web"] else X
+                n = Z.cross(v)
+                t, H, g = detail["side"] / 1000, detail["height"] / 1000, 0.006
+                c = a + Z * H / 2
+                if jacket_view is None:
+                    jacket_view = (c, v, n, H)
+                # The two root gaps are filled by distinct weld solids.
+                for sign in (-1, 1):
+                    mid = c + sign * n * (w - t) / 2
+                    plate = kit.box(
+                        "Chapa lateral · " + m["name"],
+                        mid,
+                        (d - 2 * tf - 2 * g, t, H),
+                        steel,
+                        "IfcPlate",
+                        axes(v),
+                    )
+                    plate["Apoyo"], plate["Chapa_lateral_mm"] = m["name"], detail["side"]
+                    for edge in (-1, 1):
+                        weld = kit.box(
+                            "CJP longitudinal",
+                            mid + edge * v * (d - 2 * tf - g) / 2,
+                            (g, t, H),
+                            kit.line,
+                            "IfcDiscreteAccessory",
+                            axes(v),
+                            0.0005,
+                        )
+                        weld["Apoyo"], weld["CJP_lateral_mm"] = m["name"], detail["side"]
     kit.collection("Nudos · refuerzo y continuidad")
     for panel in r["panels"]:
         col = columns[panel["column"]]
@@ -414,6 +446,9 @@ def build(scene, r):
         scene.collection.objects.link(lamp)
         lamp.location = eye
         lamp.rotation_euler = (p - eye).to_track_quat("-Z", "Y").to_euler()
+    if jacket_view:
+        c, v, n, H = jacket_view
+        kit.camera("19 · Pie reforzado", c + (0.95 * v - 1.62 * n + 0.5 * Z) * max(0.96, H), c, 38)
     if transfer_view:
         top, side, depth = transfer_view
         p = top - Z * depth * 0.56

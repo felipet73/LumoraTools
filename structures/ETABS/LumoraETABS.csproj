@@ -6,7 +6,7 @@
     <EtabsApi Condition="'$(EtabsApi)' == ''">$(ProgramFiles)\Computers and Structures\ETABS 22\ETABSv1.dll</EtabsApi>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Exchange.cs;../Panel.cs" />
+    <Compile Include="../Sync.cs;../Exchange.cs;../Panel.cs" />
     <Reference Include="ETABSv1" HintPath="$(EtabsApi)" Private="false" />
   </ItemGroup>
   <Target Name="RequireEtabs" BeforeTargets="ResolveReferences" Condition="!Exists('$(EtabsApi)')">

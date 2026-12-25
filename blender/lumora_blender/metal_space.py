@@ -17,6 +17,7 @@ from . import (
     metal_foundation,
     metal_collective,
     metal_anchor_audit,
+    metal_jacket,
 )
 from .metal_frame import DEFAULTS, validate
 from .structural_loads import checked, seismic
@@ -105,6 +106,7 @@ def assemble(bars, nodes, o):
     checked(o["twistLimit"], "giro en grados", 0.01, 15)
     checked(o["jointK"], "rigidez de giro", 1, 500)
     checked(o["arm"], "brazo en mm", -1000, 1000)
+    base_z = min(n[2] for n in nodes)
     for r in bars:
         i, j = (nodes.index(tuple(r[k])) for k in ("a", "b"))
         col = r["kind"] == "COLUMN"
@@ -139,6 +141,19 @@ def assemble(bars, nodes, o):
             f[[2, 8]] = -L * q / 2
             f[4] = L * L * q / 12
             f[10] = -f[4]
+        jacket = None
+        if (
+            col
+            and nodes[i][2] == base_z
+            and o.get("jacket")
+            and o.get("foundation")
+            and o.get("resizeAnchors")
+        ):
+            jacket = metal_jacket.geometry(r["section"], L, o)
+            k, f[:, 0] = metal_jacket.condense(p, L, warp["k"] * L, jacket)
+            fraction = jacket["height"] / (2 * L)
+            weights[[i, j], 0] += jacket["kg"] * 0.00980665 * np.array([1 - fraction, fraction])
+            q[0] += jacket["kg"] * 9.80665 / L
         if np.any(distributed):
             f[3] = metal_warp.load_arm(warp, L) * distributed
             f[9] = L * distributed - f[3]
@@ -160,6 +175,7 @@ def assemble(bars, nodes, o):
                 warp=warp,
                 ultimate=0.0,
                 col=col,
+                jacket=jacket,
                 L=L,
                 T=T,
                 k=k,
@@ -336,11 +352,18 @@ def solve_once(bars, o, nodes, fixed, diagonals, capacity=None):
                 continue
             e["ultimate"] = max(e["ultimate"], rotation)
             stations = {0.0, 1.0}
+            if e["jacket"]:
+                stations.add(e["jacket"]["height"] / L)
             if not e["col"] and q and 0 < s[2] / q < L:
                 stations.add(float(s[2] / q / L))
             for t in sorted(stations):
                 x = L * t
                 n = s[0] - q * x if e["col"] else s[0]
+                if e["jacket"]:
+                    # q contains the mean weight for end equilibrium. The plates
+                    # actually end at H, so integrate their load only over [0,H].
+                    jacket = e["jacket"]
+                    n -= coef[0] * jacket["kg"] * 9.80665 * (min(1, x / jacket["height"]) - t)
                 qz = 0 if e["col"] else q
                 e["compression"] = max(e["compression"], float(n))
                 e["actions"].append(
@@ -445,7 +468,8 @@ def check_member(e, o):
         warping=warping,
         torsion=max(abs(a[-1]) for a in e["actions"]),
         weak=weak,
-        kg=cap["kgm"] * L / 1000,
+        jacket=e.get("jacket"),
+        kg=cap["kgm"] * L / 1000 + (e.get("jacket") or {}).get("kg", 0),
         checks=checks,
         critical=critical,
         case=cases.get(critical, "Geometría"),
@@ -582,6 +606,10 @@ def calculate(bars, o):
             reviews.append(
                 "FSIM incompleto · indicar capacidad última y relación de sobrecarga máxima/normal del proyecto."
             )
+    if any(m["jacket"] for m in members):
+        reviews.append(
+            "Pie reforzado · validar el desarrollo del cierre, cartelas, alabeo y transición. La masa de perfiles incluye chapas."
+        )
     if any("transfer" in b for b in bases):
         reviews.append(
             "Detalle especial · validar refuerzo de anclaje, transmisión de V y Mz a la llave, nudos y desarrollo antes de liberar los apoyos."

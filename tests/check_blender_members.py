@@ -15,6 +15,7 @@ addon.register()
 ctx = bpy.context
 ctx.scene.unit_settings.scale_length = 0.001
 ctx.scene.cursor.location = (1000, 2000, 0)
+peer = peer_request = None
 for source in ("Tekla", "ETABS"):
     local = source == "ETABS"
     path = folder / (source + ".json")
@@ -32,5 +33,68 @@ for source in ("Tekla", "ETABS"):
     back = folder / (source + "-subset.json")
     assert bpy.ops.lumora.members_out(filepath=str(back)) == {"FINISHED"}
     assert json.loads(back.read_text())["members"] == json.loads(path.read_text())["members"][:1]
+    from lumora_blender import member_sync as sync
+    from lumora_blender.link import LinkError
+    from copy import deepcopy
+
+    def fails(action, reason):
+        try:
+            action()
+        except LinkError as error:
+            assert error.code == reason, error
+        else:
+            raise AssertionError(reason)
+
+    data = json.loads(path.read_text())
+    request = dict(packet=data, scope=("a" if local else "b") * 64)
+    review = sync.stage(request)
+    assert [r["state"] for r in review["rows"]] == ["new", "new"]
+    selection = dict(ids=["A1", "B2"], revision=review["revision"])
+    report = sync.pull(selection)
+    assert all(r["state"] == "same" for r in report["rows"])
+    fails(lambda: sync.pull(selection), "MEMBER_STALE")
+    selection.update(ids=["A1"], revision=report["revision"])
+    live = next(x for x in ctx.selected_objects if x["Identificador"] == "A1")
+    live["BIM"] = "Preservar"
+    live.lock_location[0] = True
+    fails(lambda: sync.move(dict(selection, delta=[0, 0, 100])), "MEMBER_LOCKED")
+    live.lock_location[0] = False
+    report = sync.move(dict(selection, delta=[0, 0, 100]))
+    assert report["rows"][0]["state"] == "outgoing"
+    selection.update(revision=report["revision"])
+    updated = sync.fetch(selection)
+    assert abs(updated["members"][0]["start"][2] - 100) < 0.01
+    incoming = deepcopy(request)
+    for key in ("start", "end"):
+        incoming["packet"]["members"][0][key][2] += 200
+    report = sync.stage(incoming)
+    assert report["rows"][0]["state"] == "conflict"
+    selection.update(revision=report["revision"])
+    fails(lambda: sync.pull(selection), "MEMBER_SELECTION")
+    fails(lambda: sync.fetch(selection), "MEMBER_SELECTION")
+    result = sync.pull(dict(selection, overwrite=True))
+    assert live["BIM"] == "Preservar" and result["rows"][0]["state"] == "same"
+    assert abs(live.location.z - 1800) < 0.1
+    assert sync.stage(request)["rows"][0]["state"] == "incoming"
+    if local:
+        for ob in ctx.selected_objects:
+            ob.select_set(False)
+        live.location.x += 500
+        live.select_set(True)
+        peer.select_set(True)
+        ctx.view_layer.objects.active = live
+        assert bpy.ops.lumora.copy_member_axis() == {"FINISHED"}
+        assert abs(peer.location.x - 1500) < 0.01
+        peer.location.x -= 500
+        peer.data.vertices[0].co.x += 0.5
+        assert sync.stage(peer_request)["rows"][0]["state"] == "blocked"
+        sync.stage(request)
+    else:
+        peer, peer_request = live, request
+    if local:
+        live.data.vertices[0].co.x += 0.5
+        assert sync.review({})["rows"][0]["state"] == "blocked"
+    sync.reset()
+    fails(lambda: sync.review({}), "MEMBER_SESSION")
 print("OK · ETABS y Tekla · ida y selección original")
 addon.unregister()

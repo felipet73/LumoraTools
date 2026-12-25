@@ -7,12 +7,22 @@ assumptions and omissions. Do not combine a synthetic bound across supports.
 
 from math import pi, sqrt
 import numpy as np
+from . import metal_jacket
 from .metal_base import union_area
 from .metal_pedestal import shift
 from .metal_anchor_stm import face_loads
 from .structural_loads import checked
 
-DEFAULTS = dict(hookReserve=0.0, cyclicRange=0.0, stretchLength=0.0, roughJoint=False, linkResistance=0.0)
+DEFAULTS = dict(
+    jacket=False,
+    jacketSide=55.0,
+    jacketHeight=900.0,
+    hookReserve=0.0,
+    cyclicRange=0.0,
+    stretchLength=0.0,
+    roughJoint=False,
+    linkResistance=0.0,
+)
 
 
 def validate(o):
@@ -23,6 +33,8 @@ def validate(o):
         ("linkResistance", 2000),
     ):
         checked(o.get(key, 0), key, 0, high)
+    if type(o.get("jacket", False)) is not bool:
+        raise ValueError("Selecciona el refuerzo del pie")
     if type(o.get("roughJoint", False)) is not bool:
         raise ValueError("Indica la preparación de la junta")
 
@@ -183,19 +195,40 @@ def review(col, b, hp, F, T, labels, o):
     legs = 2 * tie["rows"] * len(tie["spans"])
     demand = faces.sum((1, 2))
     leg = float(demand.max() / legs)
+    tension = np.maximum(pull, T.max(1) / (2 * hp["capacity"]))
+    minimum = None
+    if (tension < 1).all():
+        need = demand / (1 - tension)
+        if need.max() <= min(tie["capacity"], k["bearing"]):
+            minimum = float(need.max() / legs / 1000)
+    if minimum is None:
+        missing.append("El cierre por sí solo no resuelve T + V. Cambiar la geometría de transferencia.")
     if o.get("linkResistance"):
         limit = min(tie["capacity"], legs * o["linkResistance"] * 1000, k["bearing"])
-        tension = np.maximum(pull, T.max(1) / (2 * hp["capacity"]))
         add("Anclaje", "T + V con cierres ensayados", tension + demand / limit)
     else:
         missing.append("Falta resistencia de diseño del cierre de cada rama del cerco.")
     column, key = weld(F, col, b)
-    add("Soldadura", "CJP columna a placa", column)
+    jacket = col.get("jacket")
+    detail = None
+    if jacket:
+        root, _ = weld(F, col, b, jacket["side"])
+        seam, capacity = metal_jacket.seams(F, col, jacket)
+
+        def peak(values):
+            return dict(ratio=float(values.max()), case=labels[int(values.argmax())])
+
+        detail = dict(**jacket, bare=peak(column), root=peak(root), seam=peak(seam), capacity=capacity)
+        add("Soldadura", "CJP pie reforzado a placa", root)
+        add("Soldadura", "CJP longitudinal de chapa", seam)
+
+    else:
+        add("Soldadura", "CJP columna a placa", column)
     add("Soldadura", "CJP llave a placa", key)
     # Compare a fully developed pair of side plates. Never replace the
     # failing bare section or silently add stiffness/mass to this model.
     option = None
-    if column.max() > 1:
+    if not jacket and column.max() > 1:
         d, w, tw, tf = col["section"][:4]
         for side in (10, 12, 16, 20, 25, 32, 40, 45, 50, 60, 70, 80):
             if 2 * side + tw >= w:
@@ -213,6 +246,9 @@ def review(col, b, hp, F, T, labels, o):
     add("Junta", "Acero · tracción y fricción", steel)
     add("Junta", "Límite del hormigón", concrete)
     return dict(
+        jacket=detail,
+        minimumKN=minimum,
+        freeLength=8 * b["diameter"],
         legKN=leg / 1000,
         option=option,
         rows=rows,

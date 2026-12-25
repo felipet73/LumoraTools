@@ -5,8 +5,9 @@
     <TeklaVersion Condition="'$(TeklaVersion)' == ''">2025.0.0</TeklaVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Exchange.cs;../Panel.cs" />
+    <Compile Include="../Sync.cs;../Exchange.cs;../Panel.cs" />
     <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Net.Http" />
     <PackageReference Include="Tekla.Structures.Model" Version="$(TeklaVersion)" />
     <PackageReference Include="Tekla.Structures.Plugins" Version="$(TeklaVersion)" />
     <PackageReference Include="Tekla.Structures.Dialog" Version="$(TeklaVersion)" />

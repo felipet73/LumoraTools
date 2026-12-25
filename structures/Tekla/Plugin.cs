@@ -21,7 +21,7 @@ namespace LumoraTekla
     {
         public ExchangePlugin(Settings data) { }
         public override List<InputDefinition> DefineInput() => new List<InputDefinition>();
-        // This export dialog does not create or commit database objects.
+        // Only the confirmed button in the independent dialog may modify a beam.
         public override bool Run(List<InputDefinition> input) => true;
     }
 
@@ -30,7 +30,7 @@ namespace LumoraTekla
         public ExchangeForm()
         {
             Name = "LumoraBlender";
-            Lumora.Structures.Panel.Bind(this, "Tekla", NameOfModel, Export, SelectMembers);
+            Lumora.Structures.Panel.Bind(this, "Tekla", NameOfModel, Export, SelectMembers, () => Active().GetInfo().ModelPath, Apply);
         }
 
         static Model Active()
@@ -84,6 +84,38 @@ namespace LumoraTekla
                 members.Add(Read(model, beam, plane));
             }
             return members.ToArray();
+        }
+        static Member[] Apply(Change[] changes)
+        {
+            var m = Active();
+            var plane = m.GetWorkPlaneHandler().GetCurrentTransformationPlane();
+            var local = plane.TransformationMatrixToLocal;
+            var originals = new Dictionary<string, Tuple<Point, Point>>();
+            Beam Get(string id) => m.SelectModelObject(m.GetIdentifierByGUID(id)) as Beam ??
+                throw new InvalidDataException("No se encontró la barra.");
+            foreach (var change in changes)
+            {
+                var beam = Get(change.id);
+                Sync.Match(change.native, Read(m, beam, plane));
+                originals.Add(change.id, Tuple.Create(new Point(beam.StartPoint), new Point(beam.EndPoint)));
+            }
+            Point Move(Point p, double[] from, double[] to)
+            {
+                var a = local.Transform(new Point(from[0], from[1], from[2]));
+                var b = local.Transform(new Point(to[0], to[1], to[2]));
+                return new Point(p.X + b.X - a.X, p.Y + b.Y - a.Y, p.Z + b.Z - a.Z);
+            }
+            Sync.Apply(changes, (change, undo) =>
+            {
+                var beam = Get(change.id);
+                var pair = originals[change.id];
+                var row = undo ? change.native : change.blender;
+                beam.StartPoint = Move(pair.Item1, change.native.start, row.start);
+                beam.EndPoint = Move(pair.Item2, change.native.end, row.end);
+                if (!beam.Modify()) throw new InvalidOperationException("Tekla rechazó " + row.name);
+                Sync.Match(row, Read(m, Get(row.id), plane));
+            }, () => { if (!m.CommitChanges()) throw new InvalidOperationException("Tekla no confirmó el lote."); }, change => Sync.Match(change.native, Read(m, Get(change.id), plane)));
+            return changes.Select(change => Read(m, Get(change.id), plane)).ToArray();
         }
         static void SelectMembers(Member[] rows)
         {

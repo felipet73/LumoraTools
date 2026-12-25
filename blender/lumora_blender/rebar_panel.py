@@ -710,6 +710,7 @@ CLASSES = (
     metal_analysis.MetalOptions,
     metal_space_ui.EndOptions,
     metal_space_ui.SpaceOptions,
+    member_ui.LUMORA_OT_copy_axis,
     member_ui.LUMORA_OT_members_in,
     member_ui.LUMORA_OT_members_out,
     metal_space_ui.LUMORA_OT_space_steel,

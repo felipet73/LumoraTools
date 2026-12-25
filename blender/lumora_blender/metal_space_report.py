@@ -12,7 +12,7 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/8", encode(r)),
+        revision=identity("space/9", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],
@@ -89,7 +89,7 @@ def document(r):
     text(
         p,
         37,
-        f"{s['grade']}   ·   {s['nodes']} nudos   ·   {s['bars']} perfiles   ·   {s['kg']:.1f} kg sin uniones   ·   {s['cases']} casos   ·   Pendientes {s['pending']}",
+        f"{s['grade']}   ·   {s['nodes']} nudos   ·   {s['bars']} perfiles   ·   {s['kg']:.1f} kg en barras y refuerzos   ·   {s['cases']} casos   ·   Pendientes {s['pending']}",
         TEAL,
     )
     text(

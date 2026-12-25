@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
 using ETABSv1;
@@ -20,7 +21,7 @@ namespace LumoraETABS
                 var api = new Frames(SapModel);
                 using (var form = new Form())
                 {
-                    Lumora.Structures.Panel.Bind(form, "ETABS", api.Model, api.Export, api.Select);
+                    Lumora.Structures.Panel.Bind(form, "ETABS", api.Model, api.Export, api.Select, api.PathOfModel, api.Apply);
                     form.ShowDialog();
                 }
                 result = 0;
@@ -34,6 +35,7 @@ namespace LumoraETABS
     {
         readonly cSapModel m;
         public Frames(cSapModel model) { m = model; }
+        public string PathOfModel() => m.GetModelFilename(true);
         public string Model() => Path.GetFileName(m.GetModelFilename(true));
         static void Check(int code)
         {
@@ -94,6 +96,58 @@ namespace LumoraETABS
                 throw new InvalidOperationException("Selecciona únicamente objetos Frame, entre 1 y 5000.");
             var scale = Millimetres();
             return ids.Select(id => Read(id, scale)).ToArray();
+        }
+        public Member[] Apply(Change[] changes)
+        {
+            if (m.GetModelIsLocked()) throw new InvalidOperationException("El modelo está bloqueado. Revisa una copia editable.");
+            var scale = Millimetres();
+            int count = 0;
+            string[] names = null;
+            double[] x = null, y = null, z = null;
+            Check(m.PointObj.GetAllPoints(ref count, ref names, ref x, ref y, ref z, "Global"));
+            string Joint(double[] point)
+            {
+                var matches = Enumerable.Range(0, count).Where(i =>
+                  Math.Abs(x[i] * scale - point[0]) <= 0.05 && Math.Abs(y[i] * scale - point[1]) <= 0.05 &&
+                  Math.Abs(z[i] * scale - point[2]) <= 0.05 &&
+                  Member.Length(Member.Sub(new[] { x[i] * scale, y[i] * scale, z[i] * scale }, point)) <= 0.05).Take(2).ToArray();
+                if (matches.Length != 1) throw new InvalidDataException("Cada extremo debe coincidir con un único nudo existente de ETABS (0,05 mm).");
+                return names[matches[0]];
+            }
+            var original = new Dictionary<string, string[]>();
+            var target = new Dictionary<string, string[]>();
+            var occupied = new HashSet<Tuple<string, string>>();
+            foreach (var change in changes)
+            {
+                var a = change.native;
+                var b = change.blender;
+                Sync.Match(a, Read(a.name, scale));
+                string i = "", j = "";
+                Check(m.FrameObj.GetPoints(a.name, ref i, ref j));
+                original[a.id] = new[] { i, j };
+                string first = Joint(b.start), last = Joint(b.end);
+                target[a.id] = new[] { first, last };
+                if (first == last || !occupied.Add(Tuple.Create(first, last)) || !occupied.Add(Tuple.Create(last, first)))
+                    throw new InvalidDataException("Extremos coincidentes o barras duplicadas.");
+                int n = 0;
+                int[] kinds = null, ends = null;
+                string[] attached = null;
+                Check(m.PointObj.GetConnectivity(first, ref n, ref kinds, ref attached, ref ends));
+                for (int k = 0; k < n; k++) if (kinds[k] == 2 && attached[k] != a.name)
+                {
+                    string u = "", v = "";
+                    Check(m.FrameObj.GetPoints(attached[k], ref u, ref v));
+                    if (u == last || v == last) throw new InvalidDataException("Ya existe otra barra entre los nudos elegidos.");
+                }
+            }
+            Sync.Apply(changes, (change, undo) =>
+            {
+                var row = undo ? change.native : change.blender;
+                var pair = (undo ? original : target)[row.id];
+                Check(m.EditFrame.ChangeConnectivity(row.name, pair[0], pair[1]));
+                Sync.Match(row, Read(row.name, scale));
+            }, () => Check(m.View.RefreshView()), change => Sync.Match(change.native, Read(change.native.name, scale)));
+            return changes.Select(change => Read(change.native.name, scale)).ToArray();
         }
         public void Select(Member[] rows)
         {

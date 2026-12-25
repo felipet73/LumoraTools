@@ -141,6 +141,9 @@ class SpaceOptions(bpy.types.PropertyGroup):
         name="Optimizar con bielas y tirantes 3D",
         description="Comparar la llave maciza con un cajón y diafragmas, collares y cuatro bielas por cabeza. Requiere revisión estructural",
     )
+    jacket: bpy.props.BoolProperty(name="Reforzar el pie de las columnas", default=False)
+    jacketSide: bpy.props.FloatProperty(name="Espesor lateral (mm)", default=55, min=10, max=80)
+    jacketHeight: bpy.props.FloatProperty(name="Alto de chapas (mm)", default=900, min=300, max=3000)
     hookReserve: bpy.props.FloatProperty(
         name="Reserva superior U (mm)",
         min=0,
@@ -297,7 +300,7 @@ def _study(bars, options):
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/8", encode(bars), encode(o)) != record["source"]:
+    if identity("space/9", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
         return _study(encode(bars), encode(o))
@@ -388,7 +391,7 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/8", encode(bars), encode(o)),
+                        source=identity("space/9", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
@@ -490,6 +493,7 @@ def draw(ui, ctx):
                 "Doble horquilla y cercos de llave",
                 "Anclaje crítico · bielas y tirantes 3D",
                 "Llave en cajón · sin tapa",
+                "Pie reforzado · chapas y CJP",
             ),
             1,
         ):
@@ -549,6 +553,11 @@ def draw(ui, ctx):
 
     exchange = box.box()
     exchange.label(text="Tekla Structures · ETABS")
+    _line(
+        exchange,
+        "Pega el código de vínculo en el complemento de origen para comparar y sincronizar las barras.",
+    )
+    exchange.operator("lumora.copy_member_axis", icon="ARROW_LEFTRIGHT")
     exchange.operator("lumora.members_in", text="Importar barras JSON", icon="IMPORT")
     exchange.operator("lumora.members_out", text="Localizar selección en origen", icon="EXPORT")
     _line(exchange, "Solo ejes y perfiles I. La selección de vuelta usa las referencias originales.")
@@ -660,6 +669,14 @@ def draw(ui, ctx):
             )
             pad.prop(props, "resizeAnchors", toggle=True)
             if props.resizeAnchors:
+                pad.prop(props, "jacket", toggle=True)
+                if props.jacket:
+                    pad.prop(props, "jacketSide")
+                    pad.prop(props, "jacketHeight")
+                    _line(
+                        pad,
+                        "Ensayo con dos chapas por pie. Recalcula masa y rigidez. Revisa las cartelas y la transición.",
+                    )
                 pad.label(text="Transferencia y anclaje cíclico")
                 for k in ("hookReserve", "linkResistance", "cyclicRange", "stretchLength", "roughJoint"):
                     pad.prop(props, k)
@@ -944,6 +961,21 @@ def draw(ui, ctx):
                                     f"{row['name']} · {row['ratio']:.1%} · {row['case']}",
                                     "ERROR" if row["ratio"] > 1 else "INFO",
                                 )
+                        detail = audit.get("jacket")
+                        if detail:
+                            _line(
+                                card,
+                                f"Dos chapas de {detail['side']:g} × {detail['height']:g} mm · +{detail['kg']:.1f} kg",
+                            )
+                            _line(
+                                card,
+                                f"CJP · sin chapas {detail['bare']['ratio']:.1%} · con chapas {detail['root']['ratio']:.1%} · lateral {detail['seam']['ratio']:.1%}",
+                            )
+                        if audit.get("minimumKN") is not None:
+                            _line(
+                                card,
+                                f"T + V requiere ≥ {audit['minimumKN']:.2f} kN/rama · 8d = {audit['freeLength']:.1f} mm",
+                            )
                         if audit["option"]:
                             alt = audit["option"]
                             _line(

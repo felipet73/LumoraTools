@@ -11,6 +11,8 @@ def details(b, o, page, text):
         transfer_sheet(b, page, text)
         if b["transfer"].get("audit"):
             audit_sheet(b, page, text)
+            if b["transfer"]["audit"].get("jacket"):
+                jacket_sheet(b, page, text)
         if b["transfer"].get("stm"):
             anchor_sheet(b, page, text)
     p = page("Cimentación aislada    /    " + b["name"])
@@ -346,9 +348,9 @@ def audit_sheet(b, page, text):
         MUTED,
     )
     for j, row in enumerate([dict(group="Tramo", name="Control", case="Caso o referencia")] + a["rows"]):
-        y = 50 + j * 5.95
+        y = 49 + j * 5.3
         if not j or j % 2 == 0:
-            p.box(11, y - 4.6, 275, 6.1, TEAL if not j else SOFT)
+            p.box(11, y - 4.0, 275, 5.3, TEAL if not j else SOFT)
         color = "ffffff" if not j else ORANGE if row["ratio"] > 1 else INK
         for x, label, w in [
             (13, row["group"], 35),
@@ -388,3 +390,94 @@ def audit_sheet(b, page, text):
         )
     for i, note in enumerate(a["missing"] + a["evidence"]):
         p.text(12, 159 + 5.0 * i, note, 9, ORANGE if note in a["missing"] else MUTED, False, 272)
+
+
+def jacket_sheet(b, page, text):
+    from math import ceil
+
+    a = b["transfer"]["audit"]
+    j = a["jacket"]
+    p = page("Pie reforzado    /    " + b["name"])
+    text(
+        p,
+        35,
+        f"Dos chapas de {j['side']:g} × {j['clear']:g} × {j['height']:g} mm    /    {j['kg']:.1f} kg por apoyo    /    Cuatro costuras verticales CJP    /    Sección idealizada",
+        TEAL,
+    )
+    d, w, tw, tf = j["section"]
+    scale = min(72 / d, 64 / w)
+    d, w, tw, tf, t = [x * scale for x in (d, w, tw, tf, j["side"])]
+    p.box(12, 43, 81, 101, SOFT)
+    cx, cy = 52.5, 89
+    p.box(cx - tw / 2, cy - d / 2, tw, d, INK, INK)
+    for s in (-1, 1):
+        p.box(cx - w / 2, cy + s * (d - tf) / 2 - tf / 2, w, tf, INK, INK)
+        x = cx + s * (w - t) / 2
+        p.box(x - t / 2, cy - d / 2 + tf, t, d - 2 * tf, TEAL, TEAL)
+        for sign in (-1, 1):
+            p.line(x - t / 2, cy + sign * (d / 2 - tf), x + t / 2, cy + sign * (d / 2 - tf), ORANGE, 1.1)
+    p.text(18, 137, "Perfil I    /    Chapas    /    Costuras", 10, INK, True)
+    p.text(102, 50, "MISMAS ACCIONES DE CÁLCULO", 11, TEAL, True)
+    for i, (key, title) in enumerate(
+        [
+            ("bare", "Pie sin chapas · referencia"),
+            ("root", "Pie compuesto a placa"),
+            ("seam", "Costura longitudinal"),
+        ]
+    ):
+        row = j[key]
+        y = 62 + i * 10
+        p.text(102, y, title, 10, INK)
+        p.text(180, y, f"D/C  {row['ratio']:.3f}", 10, ORANGE if row["ratio"] > 1 else TEAL, True)
+        p.text(219, y, row["case"], 9, MUTED, False, 66)
+    p.text(
+        102,
+        96,
+        f"Flujo por costura    /    {j['seam']['ratio'] * j['capacity']:.0f} N/mm de {j['capacity']:.0f} N/mm",
+        10,
+        INK,
+        True,
+    )
+    p.text(102, 107, "TRANSFERENCIA PENDIENTE", 11, ORANGE, True)
+    minimum = a["minimumKN"]
+    p.text(
+        102,
+        118,
+        f"Cierre mínimo por interacción    /    {ceil(minimum * 100) / 100:.2f} kN por rama"
+        if minimum is not None
+        else "Revisar la geometría antes de especificar el cierre.",
+        10,
+        INK,
+    )
+    p.text(102, 129, f"Longitud libre de referencia 8d    /    {a['freeLength']:.1f} mm", 10, INK)
+    p.text(
+        102,
+        140,
+        f"Rango estático por perno    /    {a['rangeKN']:.2f} kN. Requiere ensayos cíclicos.",
+        10,
+        INK,
+    )
+    text(
+        p,
+        155,
+        "Dos tramos elásticos con peso propio. Se conserva la rigidez torsional original y se controla el perfil abierto en la transición.",
+        MUTED,
+    )
+    text(
+        p,
+        165,
+        "Flujo estimado por media chapa con desarrollo longitudinal, VQ/I y torsión de celda cerrada. Acción compuesta supuesta. Validar la entrega de cartelas.",
+        MUTED,
+    )
+    text(
+        p,
+        175,
+        "Comprobar flexión local, restricción de alabeo, pandeo, fatiga, preparación, acceso e inspección CJP. El dibujo no define el bisel ni el procedimiento.",
+        ORANGE,
+    )
+    text(
+        p,
+        185,
+        "NEC-SE-AC 2015 §7.5 · AISC 360-10 J2/J4 · ACI 318-14 caps. 17, 22, 23 y 25. Verificar ediciones y requisitos aplicables al proyecto.",
+        MUTED,
+    )

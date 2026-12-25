@@ -126,11 +126,16 @@ def end_trials(d, g, fy, fu, limit, x, z, face, gap, receiver, span, seat, k):
             )
 
 
-def corner(d, g, fy, fu, limit, x, z, col, gap, k):
+def corner(d, g, fy, fu, limit, x, z, col, gap, k, lower=False):
     depth, b, tw, tf = col["section"]
     strong = col["web"] == "XY".index(d["axis"])
     face = (depth if strong else tw) / 2
     receiver = tf if strong else tw
+    jacket = col.get("jacket") if lower and not strong else None
+    if jacket:
+        face = b / 2
+        receiver = jacket["side"]
+        fy, fu = min(fy, 220), min(fu, 400)
     width = b if strong else depth - 2 * tf
     seat = (
         ceil(
@@ -142,13 +147,14 @@ def corner(d, g, fy, fu, limit, x, z, col, gap, k):
     trial = choose(
         c
         for c in end_trials(d, g, fy, fu, limit, x, z, face, gap, receiver, col["length"], seat, k)
-        if g["pitch"] + c["t"] + 2 * c["leg"] + 12 <= width
+        if g["pitch"] + c["t"] + 2 * c["leg"] + (32 if jacket else 12) <= width
+        and (not jacket or gap + c["depth"] + 2 * c["leg"] <= jacket["height"])
     )
     trial.update(
         face=face,
         gap=gap,
         seat=trial.get("seat", seat),
-        support="Ala" if strong else "Alma",
+        support="Chapa lateral" if jacket else "Ala" if strong else "Alma",
         column=col["name"],
     )
     return trial
@@ -224,7 +230,9 @@ def design(model, members, o):
         for row in (a, b):
             row["bay"] = number
             for side, node in enumerate((row["i"], row["j"])):
-                end = corner(d, g, fy, fu, limit, x, z, cols[node, side], gaps.get(node, 120), k)
+                end = corner(
+                    d, g, fy, fu, limit, x, z, cols[node, side], gaps.get(node, 120), k, lower=not side
+                )
                 end["node"] = node
                 end["free"] = d["length"] / 2 - hub - end["seat"] - 2 * g["cap"]["t"]
                 if end["free"] < d["d"]:

@@ -10,18 +10,21 @@ from .metal_scene import Kit
 from .member_exchange import KEY, LIMIT, packet, subset
 
 
-def insert(ctx, data, local):
+def insert(ctx, data, local, *, offset=None, scope=None):
     if ctx.mode != "OBJECT" or ctx.scene.get("lumora_space_view"):
         raise ValueError("Usa la escena original en modo Objeto.")
     rows = data.pop("members")
     # Subtract large survey coordinates in double precision before creating Blender vectors.
-    origin = rows[0]["start"] if local else (0, 0, 0)
+    origin = offset if scope else rows[0]["start"] if local else (0, 0, 0)
 
     def point(xyz):
         return Vector([(x - o) / 1000 for x, o in zip(xyz, origin)])
 
     kit = Kit(ctx.scene, ctx.scene.cursor.location if local else (0, 0, 0))
     kit.root.name = "Lumora · " + data["source"] + " · " + data["model"]
+    for mat in (kit.satin, kit.polish, kit.paint, kit.seal, kit.concrete, kit.line):
+        if not mat.users:
+            bpy.data.materials.remove(mat)
     axes = 0
     try:
         for row in rows:
@@ -52,7 +55,21 @@ def insert(ctx, data, local):
             obj["Perfil"] = row["profile"]
             obj["Material de origen"] = row["material"] or ""
             obj["Identificador"] = row["id"]
+            if scope:
+                from . import member_sync
+
+                member_sync.stamp(obj, scope, offset, kit.scale * 1000)
         ctx.view_layer.update()
+        if not kit.dark.users:
+            bpy.data.materials.remove(kit.dark)
+        if scope:
+            for obj, row in zip(kit.root.objects, rows):
+                current = member_sync.local_row(
+                    obj, row, json.loads(obj[member_sync.STAMP]), kit.scale * 1000
+                )
+                if not member_sync.same(row, current):
+                    raise ValueError("Pérdida de precisión en los ejes.")
+            return kit.root
     except Exception:
         for obj in list(kit.root.objects):
             mesh = obj.data
@@ -118,3 +135,21 @@ class LUMORA_OT_members_out(bpy.types.Operator, ExportHelper):
         except (OSError, ValueError, TypeError, RecursionError) as exc:
             self.report({"WARNING"}, str(exc))
             return {"CANCELLED"}
+
+
+class LUMORA_OT_copy_axis(bpy.types.Operator):
+    bl_idname = "lumora.copy_member_axis"
+    bl_label = "Copiar posición entre Tekla y ETABS"
+    bl_description = "Selecciona dos barras paralelas de igual largo. La activa define el eje global. Confirma el cambio en el complemento del destino"
+    bl_options = {"UNDO"}
+
+    def execute(self, ctx):
+        from .member_sync import copy_axis
+
+        try:
+            target = copy_axis(ctx)
+        except (KeyError, ValueError, TypeError, RuntimeError, ArithmeticError) as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Posición copiada en Blender. Compara y confirma en " + target)
+        return {"FINISHED"}

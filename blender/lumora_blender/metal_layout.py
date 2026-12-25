@@ -9,6 +9,7 @@ from . import metal_base as plate, metal_collective as group, metal_pile_stm as 
 from . import metal_space as space, metal_peac, metal_member
 from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
 from .structural_loads import checked
+from . import metal_layout_proof as proof
 
 
 def reference(bars):
@@ -210,7 +211,7 @@ def envelope(values, labels, key="ratio"):
     return {key: float(values[i]), "case": labels[i]}
 
 
-def field(nodes, external, upper, labels, fy, fc, pick=None):
+def field(nodes, external, upper, labels, fy, fc, pick=None, review_nodes=False):
     """Equal EA truss. No credit for reinforcement or nodal confinement.
     Link each node to its eight nearest neighbours per set.
     """
@@ -245,6 +246,9 @@ def field(nodes, external, upper, labels, fy, fc, pick=None):
         np.add.at(flow, np.maximum(u, v), -projected)
         transfer.append(float(np.cumsum(flow, axis=0).max() * 1000 / (0.75 * fy)))
     return dict(
+        **(
+            dict(nodeForces=proof.node_forces(pairs, compression, external, labels)) if review_nodes else {}
+        ),
         transferMM2=transfer,
         case=labels[critical],
         residualKN=float(error.max()),
@@ -548,7 +552,16 @@ def calculate(bars, o, layout, *, reinforce=False):
     nodes = np.vstack([top, np.column_stack([xy, np.zeros(len(xy))])])
     loads = np.concatenate([external, reactions[:nd]], axis=1)
     pick = seismic.critical(labels[:nd], reactions) if discrete is not None else None
-    graph = field(nodes, loads, len(top), labels[:nd], o["cageFy"], o["fc"], pick)
+    graph = field(
+        nodes,
+        loads,
+        len(top),
+        labels[:nd],
+        o["cageFy"],
+        o["fc"],
+        pick,
+        review_nodes=discrete is not None and reinforce,
+    )
     N = reactions[:, :, 2] / 1000
     V = np.linalg.norm(reactions[:, :, :2], axis=2) / 1000
     warnings = []
@@ -646,4 +659,13 @@ def calculate(bars, o, layout, *, reinforce=False):
         result["steel"] = metal_layout_steel.build(
             result, local_actions, F[:nd], gamma[:nd], reactions[:nd], labels[:nd], opt, paths, discrete
         )
+    if discrete is not None and reinforce:
+        review = proof.run(result, opt, paths, local_actions, reactions, labels)
+        result["seismic"]["proof"] = review
+        if review["stale"]:
+            warnings.append(
+                "Geometría o proyecto diferente. El expediente de tracción, nudos y ciclos queda sin efecto."
+            )
+        if (review["geotech"]["peak"] or 0) > 1 or review["nodes"]["failed"]:
+            warnings.append("Revisar excesos del expediente geotécnico y nodal.")
     return result

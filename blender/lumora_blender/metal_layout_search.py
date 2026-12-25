@@ -427,8 +427,11 @@ def fit_cap(r, fit):
 
 
 def inspection_only(r, s):
+    evidence = r["seismic"]["proof"]
     return bool(
-        s["clashes"]
+        evidence["nodes"]["failed"]
+        or (evidence["geotech"]["peak"] or 0) > 1
+        or s["clashes"]
         or s["incomplete"]
         or s.get("detailFailed")
         or s["checksPending"]

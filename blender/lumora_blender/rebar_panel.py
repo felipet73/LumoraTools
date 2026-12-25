@@ -722,6 +722,7 @@ CLASSES = (
     metal_layout_ui.LUMORA_OT_layout,
     metal_layout_ui.LUMORA_OT_layout_edit,
     metal_layout_ui.LUMORA_OT_layout_export,
+    metal_layout_ui.LUMORA_OT_cap_proof,
     metal_space_ui.LUMORA_OT_space_steel,
     metal_space_ui.LUMORA_OT_space_pdf,
     metal_space_ui.LUMORA_OT_cycles_template,

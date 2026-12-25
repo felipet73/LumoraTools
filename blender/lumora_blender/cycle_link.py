@@ -20,7 +20,7 @@ def review(msg):
 
 
 def _review(scene, msg):
-    layout = msg.get("operation") in ("layoutRead", "layoutStudy", "layoutView", "layoutSave", "layoutRebar", "layoutOptimize")
+    layout = msg.get("operation") in ("layoutRead", "layoutProof", "layoutStudy", "layoutView", "layoutSave", "layoutRebar", "layoutOptimize")
     if bpy.context.mode != "OBJECT" or scene.get("lumora_space_view") or (not layout and ui.KEY not in scene):
         raise LinkError("CYCLE_STUDY")
     project = scene.lumora_space.cycleProject.strip()

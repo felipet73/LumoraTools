@@ -346,12 +346,6 @@ def audit(r, paths, local, discrete, reactions, labels, gamma, o, wrench):
         conditions.append("Interacción del grupo y sus capacidades geotécnicas")
     elif r["metrics"]["pilePeak"] > 1:
         conditions.append("Se excede la capacidad geotécnica")
-    conditions.extend(
-        [
-            "Nudos y desarrollo del tirante a ambos lados de la junta",
-            "Verificación cíclica de anclajes y suelo",
-        ]
-    )
     return dict(
         supports=rows,
         case=labels[i],

@@ -36,6 +36,14 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertLess(a["residualKN"], 1e-5)
         self.assertEqual(len(a["pileHeads"]), len(N))
         self.assertGreater(a["peak"], 1)
+        proof = a["proof"]
+        self.assertEqual(proof["nodes"]["pending"], 69)
+        self.assertEqual(proof["cyclicPending"], 4)
+        self.assertTrue(proof["geotech"]["issues"])
+        self.assertFalse(proof["attached"])
+        for name, item in proof["supports"].items():
+            self.assertAlmostEqual(item["cycle"]["peakKN"], r["supports"][name]["transfer"]["rodKN"])
+            self.assertEqual(len(item["nodes"]), 16)
         self.assertTrue(any(v.get("inner") for v in a["starters"].values()))
 
     def test_fit_requires_full_recalculation_and_preserves_site(self):

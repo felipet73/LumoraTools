@@ -3,10 +3,11 @@
 import json
 from pathlib import Path
 import bpy
-from bpy_extras.io_utils import ExportHelper
+from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Vector
 from . import (
     metal_layout as solver,
+    metal_layout_proof as proof,
     metal_space_ui as ui,
     metal_layout_scene,
     metal_layout_breakout as breakout,
@@ -31,7 +32,10 @@ def inputs(scene, new=False):
         names = sorted(o.name for o in bpy.context.selected_objects)
     bars, o = ui.read(scene, names)
     layout = saved["layout"] if saved else solver.template(bars, o)
-    revision = identity("layout/4", encode(bars), encode(o), encode(saved), encode(layout))
+    if proof.KEY in scene:
+        o["layoutProof"] = proof.read(scene[proof.KEY])
+        o["layoutPid"] = saved.get("projectId")
+    revision = identity("layout/5", encode(bars), encode(o), encode(saved), encode(layout))
     return names, bars, o, layout, revision, saved
 
 
@@ -57,7 +61,7 @@ def store(scene, names, layout, pid, project, result=None):
 
 def calculate(bars, o, layout):
     r = solver.calculate(bars, o, layout, reinforce=True)
-    r["source"] = identity("steel/layout/6", encode(bars), encode(o), encode(layout))
+    r["source"] = identity("steel/layout/7", encode(bars), encode(o), encode(layout))
     return r
 
 
@@ -85,6 +89,14 @@ def review(scene, msg, project, pid):
         )
     if revision != msg.get("revision"):
         raise LinkError("LAYOUT_STALE")
+    if op == "layoutProof":
+        if not saved or msg.get("confirm") is not True:
+            raise LinkError("LAYOUT_STALE")
+        try:
+            attach(scene, msg["document"], pid)
+        except (TypeError, ValueError, KeyError, IndexError) as exc:
+            return dict(issue=str(exc)[:240])
+        return dict(revision=inputs(scene)[4])
     layout = msg["layout"]
     try:
         result = calculate(bars, o, layout)
@@ -95,6 +107,8 @@ def review(scene, msg, project, pid):
         steel = result["steel"]
         del steel["bars"]
         steel["conflicts"] = steel["conflicts"][:50]
+        if "seismic" in result:
+            result["proofTemplate"] = proof.template(layout, result["ref"], o, pid)
         return dict(result=result)
     if result["source"] != msg.get("source"):
         raise LinkError("LAYOUT_STALE")
@@ -207,6 +221,14 @@ def preview(ctx, r, reinforced=False):
                 obj[key] = val["value"]
             if audit and audit["cases"]:
                 obj["Caso"] = audit["case"]
+                info = audit["proof"]
+                pile = info["piles"][i]
+                soil = info["geotech"]["design"]["piles"][i]
+                obj["Área_nodal_requerida_mm2"] = pile["node"]["requiredMM2"]
+                obj["Estado_arranque"] = " · ".join(pile["issues"]) or "Comprobar detalle"
+                obj["Tracción_de_diseño_kN"] = soil["peakKN"]
+                if soil["ratio"] is not None:
+                    obj["DC_tracción_geotécnica"] = soil["ratio"]
                 obj["Reacción_XYZ_kN"] = audit["reactionsKN"][i]
                 obj["Encepado_kN"] = audit["capPileKN"][i]
                 for k, (name, row) in enumerate(audit["supports"].items(), 1):
@@ -261,6 +283,34 @@ def preview(ctx, r, reinforced=False):
                 )
                 ob["Tracción_kN"] = loc["anchors"][i]["tensionKN"]["value"]
                 ob["layout_id"] = f"{name} · perno {i + 1}"
+                if audit:
+                    report = audit["proof"]["supports"][name]
+                    face = report["nodes"][i]
+                    ob["Área_nodal_requerida_mm2"] = face["requiredMM2"]
+                    ob["Diámetro_zona_propuesta_mm"] = face["proposedMM"]
+                    ob["Caso_nodal"] = face["case"]
+                    ob["Ensayo_cíclico"] = (
+                        " · ".join(report["cycle"]["issues"]) or "Dentro del ensayo declarado"
+                    )
+                    if face["ratio"] is not None:
+                        ob["DC_nudo"] = face["ratio"]
+                    if not reinforced:
+                        ring = material("Zona nodal por verificar", (1, 0.55, 0.05))
+                        center = p - Vector((0, 0, breakout.depth(g) * 0.001))
+                        disc = kit.rod(
+                            "Zona nodal propuesta · " + ob["layout_id"],
+                            center - Vector((0, 0, 0.008)),
+                            center + Vector((0, 0, 0.008)),
+                            face["proposedMM"] * 0.0005,
+                            red if face["outside"] else ring,
+                            24,
+                            "IfcVirtualElement",
+                            0,
+                        )
+                        disc["lumora_stm"] = True
+                        disc["Área_requerida_mm2"] = face["requiredMM2"]
+                        disc["Supera_reparto_uniforme"] = face["symmetricExcess"]
+                        disc["Caso"] = face["case"]
                 if reinforced:
                     q = p - Vector((0, 0, breakout.depth(g) * 0.001))
                     head = kit.rod(
@@ -493,15 +543,70 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+def attach(scene, raw, pid=None):
+    names, bars, o, g, _, saved = inputs(scene)
+    project = o["cycleProject"].strip()
+    pid = pid or saved.get("projectId")
+    if (
+        not saved
+        or saved.get("project") not in (None, "", project)
+        or saved.get("projectId") not in (None, pid)
+    ):
+        raise ValueError("Verifica el estudio guardado y su proyecto.")
+    doc = proof.validate(proof.read(raw), g, solver.reference(bars), o, pid)
+    if pid and doc["projectId"] is None:
+        doc["projectId"] = pid
+    result = calculate(bars, dict(o, layoutProof=doc, layoutPid=pid), g)
+    if not result["seismic"]["proof"]["attached"]:
+        raise ValueError("El expediente no se pudo verificar.")
+    previous = scene.get(proof.KEY)
+    scene[proof.KEY] = encode(doc)
+    try:
+        store(scene, names, g, pid, project, result)
+    except Exception:
+        if previous is None:
+            del scene[proof.KEY]
+        else:
+            scene[proof.KEY] = previous
+        raise
+
+
+class LUMORA_OT_cap_proof(bpy.types.Operator, ImportHelper):
+    bl_idname = "lumora.import_cap_proof"
+    bl_label = "Importar y recalcular expediente"
+    filename_ext = ".json"
+    filter_glob: bpy.props.StringProperty(default="*.json", options={"HIDDEN"})
+
+    def execute(self, ctx):
+        try:
+            path = Path(self.filepath)
+            if path.stat().st_size > proof.MAX_BYTES:
+                raise ValueError("El expediente supera 2 MB.")
+            attach(ctx.scene, path.read_text(encoding="utf-8-sig"))
+            self.report({"INFO"}, "Expediente recalculado. Revisa pendientes y guarda el archivo Blender.")
+            return {"FINISHED"}
+        except ui.ERRORS + (OSError, KeyError, TypeError, IndexError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
 class LUMORA_OT_layout_export(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.export_support_layout"
     bl_label = "Recalcular y exportar estudio"
+    blank: bpy.props.BoolProperty(default=False, options={"HIDDEN"})
     filename_ext = ".json"
 
     def execute(self, ctx):
         try:
-            _, bars, o, g, _, _ = inputs(ctx.scene)
-            Path(self.filepath).write_text(encode(calculate(bars, o, g)), encoding="utf8")
+            _, bars, o, g, _, saved = inputs(ctx.scene)
+            data = (
+                proof.template(g, solver.reference(bars), o, saved.get("projectId"))
+                if self.blank
+                else calculate(bars, o, g)
+            )
+            Path(self.filepath).write_text(
+                json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf8"
+            )
             return {"FINISHED"}
         except ui.ERRORS + (OSError,) as exc:
             self.report({"ERROR"}, str(exc))
@@ -534,6 +639,9 @@ def draw(box, ctx):
         col.operator(
             "lumora.support_layout", text="Comparar encepados por punzonamiento", icon="MOD_ARRAY"
         ).action = "FIT"
+        row = col.row(align=True)
+        row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
+        row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
         _line(col, "IA en Lumora · Fichas y ensayos · Verificar sismo y pilotes.")
     dia = record["layout"].get("pileDiameter")
     if dia is not None:
@@ -541,13 +649,45 @@ def draw(box, ctx):
     if "metrics" in record:
         try:
             _, bars, o, g, _, _ = inputs(scene)
-            if identity("steel/layout/6", encode(bars), encode(o), encode(g)) != record["source"]:
+            if identity("steel/layout/7", encode(bars), encode(o), encode(g)) != record["source"]:
                 raise ValueError("Cambió el modelo")
         except ui.ERRORS:
             _line(col, "Estudio desactualizado. Verifica los perfiles y vuelve a calcular.", "ERROR")
             return
         if audit := record.get("seismic"):
             panel = col.box()
+            report = audit["proof"]
+            nodes = report["nodes"]
+            _line(
+                panel,
+                "Expediente por proyecto · "
+                + (
+                    "desactualizado"
+                    if report["stale"]
+                    else "cargado"
+                    if report["attached"]
+                    else "sin cargar"
+                ),
+            )
+            _line(
+                panel,
+                f"Nudos · {nodes['pending']} sin área verificada · {nodes['failed']} excesos · {nodes['symmetricExcess']} requieren reparto desigual",
+            )
+            _line(
+                panel,
+                f"{report['cyclicPending']} apoyos sin calificación cíclica · {report['developmentPending']} arranques pendientes",
+            )
+            for n, v in report["supports"].items():
+                _line(
+                    panel,
+                    f"{n} · {v['cycle']['peakKN']:.1f} kN por perno · máximo nodal {max(q['requiredMM2'] for q in v['nodes'] if q['kind'] == 'Anclaje'):.0f} mm²",
+                )
+                for issue in v["cycle"]["issues"][:2]:
+                    _line(panel, issue, "ERROR")
+            for issue in report["geotech"]["issues"][:4]:
+                _line(panel, issue, "ERROR")
+            if report["geotech"]["peak"] is not None:
+                _line(panel, f"D/C geotecnia {report['geotech']['peak']:.3f}")
             design = audit["design"]
             _line(panel, f"Sismo · {audit['cases']} casos · {audit['mechanisms']} mecanismos")
             if audit["cases"]:

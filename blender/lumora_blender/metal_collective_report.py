@@ -39,9 +39,7 @@ def details(s, o, page, text):
     text(
         p,
         135,
-        s["error"]
-        or "Menor volumen de grupo entre alternativas en rango · "
-        + s["alternatives"][s["selected"]]["title"],
+        s["error"] or "Alternativa elegida para estudio · " + s["alternatives"][s["selected"]]["title"],
         ORANGE if s["error"] else TEAL,
     )
     text(
@@ -172,6 +170,8 @@ def pile_sheet(page, text, g, o):
 
 
 def path_sheet(s, page, text):
+    if s.get("optimization"):
+        cap_sheet(s, page, text)
     p = page("Encepado    /    Bielas y tirantes 3D hasta los pilotes")
     if "diagram" not in s:
         text(p, 39, "Transferencia sin verificar · " + " · ".join(s["issues"]), ORANGE)
@@ -238,4 +238,167 @@ def path_sheet(s, page, text):
             186,
             "N positivo en compresión. Verificar los datos geotécnicos, las hipótesis de rigidez y las armaduras con el especialista.",
             MUTED,
+        )
+
+
+def cap_sheet(s, page, text):
+    opt = s["optimization"]
+    plan = s["rebar"]
+    p = page("Encepado    /    Optimización y tirantes inclinados")
+    goal = {"MARGIN": "Margen resistente", "STEEL": "Acero estimado", "VOLUME": "Volumen del grupo"}[
+        opt["goal"]
+    ]
+    text(
+        p,
+        36,
+        f"{goal} · Límites del proyecto en mm · h {opt['limit']:g} · Extensión desde ejes {opt['edgeLimit']:g} · {opt['tested']} ensayos · {opt['solved']} análisis 3D · {opt['invalid']} descartes 3D",
+        TEAL,
+    )
+    text(
+        p,
+        45,
+        "Búsqueda discreta"
+        + (" con límite de cómputo" if opt["limited"] else "")
+        + ". La primera propuesta es la seleccionada. D/C de grupo, huella y nudo con las hipótesis del estudio.",
+        MUTED,
+    )
+    xcols = [12, 47, 71, 110, 144, 166, 188, 210, 233, 257]
+    for x, label in zip(
+        xcols,
+        [
+            "Estado",
+            "Pilotes",
+            "Planta (m)",
+            "Paso (m)",
+            "h (m)",
+            "m³",
+            "kg est.",
+            "Grupo",
+            "Huella",
+            "Nudo",
+        ],
+    ):
+        p.text(x, 56, label, 9, TEAL, True)
+    for i, row in enumerate([opt["before"], *opt["alternatives"]]):
+        y = 65 + 8 * i
+        if not row:
+            p.text(12, y, "Partida sin equilibrio tridimensional", 9, ORANGE)
+            continue
+        if i == 1:
+            p.box(11, y - 5, 274, 7, SOFT)
+
+        def pair(key):
+            return " x ".join(f"{v:.2f}" for v in row[key])
+
+        vals = [
+            "Inicial" if not i else f"Opción {i}",
+            " x ".join(map(str, row["layout"])),
+            pair("size"),
+            pair("pitch"),
+            f"{row['h']:.2f}",
+            f"{row['volume']:.1f}",
+            f"{row['steel']:.0f}",
+        ]
+        for x, label in zip(xcols, vals):
+            p.text(x, y, label, 9, INK, i == 1)
+        for x, key in zip(xcols[7:], ["group", "bearing", "node"]):
+            p.text(x, y, f"{row[key]:.4f}", 9, ORANGE if row[key] > 1 else TEAL, i == 1)
+    text(
+        p,
+        118,
+        "Comparación de acero por mallas, longitudinales de pilotes y tirantes teóricos. El peso de barras dobladas se informa aparte.",
+        MUTED,
+    )
+    text(
+        p,
+        129,
+        f"{plan['ties']} tirantes · {plan['bars']} barras dibujadas · {plan['kg']:.1f} kg · Cuantía máxima conjunta de arranques {plan['rho']:.2%}",
+        TEAL,
+    )
+    text(
+        p,
+        139,
+        f"{plan['conflicts']} barras con interferencias · {plan['relocate']} por reubicar · {plan['unplaced']} sin espacio · {plan['unsupported']} tirantes sin trazado",
+        ORANGE,
+    )
+    text(
+        p,
+        151,
+        "Estudio provisional. La sección neta reserva las barras de arranque. El modelo no acredita resistencia adicional por el trazado propuesto.",
+        ORANGE,
+    )
+    text(
+        p,
+        162,
+        "El control de separación incluye únicamente las nuevas barras entre sí. Revisar cruces con las jaulas y mallas, recubrimientos y tolerancias.",
+        MUTED,
+    )
+    text(
+        p,
+        172,
+        "Validar hipótesis de rigidez y suelo, zonas nodales, dobleces, anclaje real y comportamiento cíclico con los responsables del proyecto.",
+        MUTED,
+    )
+    text(
+        p,
+        182,
+        "No utilizar para fabricación ni construcción. Revisar NEC, ACI y AISC según el alcance y la edición contractual.",
+        ORANGE,
+    )
+    for start in range(0, len(plan["schedule"]), 16):
+        p = page("Encepado    /    Despiece preliminar de tirantes")
+        text(
+            p,
+            36,
+            "Dimensiones en mm y áreas en mm². Las cantidades requeridas incluyen barras pendientes. Ver el trazado y las interferencias en Blender.",
+            MUTED,
+        )
+        cols = [12, 57, 81, 107, 131, 150, 171, 192, 212, 235]
+        for x, label in zip(
+            cols,
+            [
+                "Pilote / nodos",
+                "As req.",
+                "As prop.",
+                "n x db",
+                "Ld inf.",
+                "Ld sup.",
+                "R eje",
+                "Faltan",
+                "Mover",
+                "Caso",
+            ],
+        ):
+            p.text(x, 47, label, 9, TEAL, True)
+        for i, row in enumerate(plan["schedule"][start : start + 16]):
+            y = 56 + i * 8
+            if not i % 2:
+                p.box(11, y - 5, 274, 7, SOFT)
+            values = [
+                row["name"],
+                f"{row['area']:.1f}",
+                f"{row['provided']:.1f}",
+                f"{row['count']} x {row['db']}",
+                row["ld"],
+                row["upper"],
+                row["radius"],
+                row["count"] - len(row["lines"]),
+                len(row.get("move", [])),
+                row["case"],
+            ]
+            for j, (x, v) in enumerate(zip(cols, values)):
+                p.text(
+                    x,
+                    y,
+                    str(v),
+                    8,
+                    ORANGE if j in (7, 8) and v else INK,
+                    False,
+                    50 if j == 9 else cols[j + 1] - x - 1,
+                )
+        text(
+            p,
+            187,
+            "Ld recto a partir del arranque y de la tangencia superior. Requiere revisión de adherencia y confinamiento. Sin crédito resistente.",
+            ORANGE,
         )

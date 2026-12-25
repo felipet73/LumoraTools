@@ -157,6 +157,8 @@ def build(kit, study, choice, target, level):
             piles(kit, p, g, study, name)
             if choice.get("pileSTM", {}).get("diagram"):
                 path_model(kit, p, choice["pileSTM"])
+                if "rebar" in choice["pileSTM"]:
+                    inclined_bars(kit, p, choice["pileSTM"]["rebar"], name)
     origin = Vector(
         (
             sum(g["center"][0] for g in choice["groups"]) / len(choice["groups"]) - target.x,
@@ -239,3 +241,55 @@ def path_model(kit, origin, study):
         ob["Acero_requerido_mm2"] = bar["area"]
         ob["Acero_envolvente_mm2"] = bar["maximum"]
         ob["Caso_traccion"] = bar["critical"]
+
+
+def inclined_bars(kit, origin, plan, name):
+    from .metal_cap_ties import centerline
+
+    kit.collection("Tirantes inclinados · propuesta de armado")
+    kit.scene["cap_tie_count"] = plan["bars"]
+    kit.scene["cap_move_count"] = plan["relocate"]
+    alert = material("Tirante · reubicar", (1, 0.15, 0.025), 0.28)
+    for row in plan["schedule"]:
+        for j, line in enumerate(row["lines"]):
+            spine = [Vector(p) * 0.001 for p in centerline(line, row["radius"])]
+            # Parallel transport along the bends keeps the swept section circular.
+            points = []
+            faces = []
+            n = 10
+            u = None
+            for k, p in enumerate(spine):
+                axis = (spine[min(k + 1, len(spine) - 1)] - spine[max(0, k - 1)]).normalized()
+                u = (axis.orthogonal() if u is None else u - axis * u.dot(axis)).normalized()
+                v = axis.cross(u)
+                for i in range(n):
+                    t = 2 * pi * i / n
+                    points.append(p + (cos(t) * u + sin(t) * v) * (row["db"] / 2000))
+                    if k:
+                        a, b = k * n + i, k * n + (i + 1) % n
+                        faces.append((a - n, b - n, b, a))
+            faces.extend((tuple(reversed(range(n))), tuple(range(len(points) - n, len(points)))))
+            move = j in row.get("move", [])
+            ob = kit.part(
+                f"Tirante {row['name']} · {j + 1}",
+                points,
+                faces,
+                origin,
+                alert if move else kit.tie,
+                "IfcReinforcingBar",
+                0,
+                smooth=True,
+            )
+            rebar(ob, name)
+            ob.hide_viewport = ob.hide_render = True
+            ob["lumora_cap_tie"] = True
+            ob["P1"] = row["pile"]
+            ob["Conflicto"] = j in row["conflicts"]
+            ob["Reubicar"] = move
+            ob["Caso"] = row["case"]
+            ob["As_tirante_mm2"] = row["area"]
+            ob["Diametro_mm"] = row["db"]
+            ob["Radio_eje_mm"] = row["radius"]
+            ob["Ld_inferior_mm"] = row["ld"]
+            ob["Ld_superior_mm"] = row["upper"]
+            ob["Estado"] = "Ensayo de armado · sin crédito resistente"

@@ -36,6 +36,10 @@ changes = call("savedDesign", supports=names, **request)["changes"]
 plan = call("planDesign", changes=changes, **request)
 assert len(plan["runs"]) == 1, plan
 payload = dict(request, changes=changes, index=0, strategy="MARGIN", pedestal="MARGIN")
+optimize = os.environ.get("FRAME_CAP") == "1"
+if optimize:
+    assert study["cap"]["limit"] == 2000 and study["cap"]["supports"] == 4
+    payload["cap"] = "MARGIN"
 preview = call("trialDesign", **payload)
 (folder / "trial.json").write_text(
     json.dumps(dict(changes=changes, plan=plan, preview=preview), ensure_ascii=False)
@@ -61,13 +65,29 @@ scene.lumora_space.showSTM = True
 assert all(not ob.hide_viewport for ob in diagram)
 assert all(d["after"]["breakout"]["leg"]["missed"] == 0 for d in preview["details"])
 path = preview["pileSTM"]
-assert path["piles"] == 15 and path["cases"] == 207 and path["issues"] and path["peak"] > 1
+assert (
+    path["piles"] == (20 if optimize else 15)
+    and path["cases"] == 207
+    and path["issues"]
+    and path["peak"] > 1
+)
 assert "diagram" not in path
+if optimize:
+    opt = path["optimization"]
+    assert opt["selected"]["bearing"] < opt["before"]["bearing"] and opt["selected"]["h"] <= 2
+    ties = [ob for ob in scene.objects if ob.get("lumora_cap_tie")]
+    assert len(ties) == path["rebar"]["bars"] > 0 and all(ob.hide_viewport for ob in ties)
+    scene.lumora_space.showCapTies = True
+    scene.lumora_space.tieFilter = "MOVE"
+    assert sum(not ob.hide_viewport for ob in ties) == path["rebar"]["relocate"] > 0
+    scene.lumora_space.tieFilter = "ALL"
 objects = [ob for ob in scene.objects if ob.get("lumora_pile_stm")]
 assert objects and all(ob.hide_viewport for ob in objects)
 scene.lumora_space.showPileSTM = True
 assert all(not ob.hide_viewport and ob["Caso"] == path["case"] for ob in objects)
 scene.lumora_space.pathPile = 3
+if optimize:
+    assert all(ob.hide_viewport == (ob["P1"] != 3) for ob in ties)
 assert any(not ob.hide_viewport for ob in objects)
 assert all(ob.hide_viewport == (3 not in (ob["P1"], ob["P2"])) for ob in objects)
 print("3D", len(parts), len(diagram), flush=True)

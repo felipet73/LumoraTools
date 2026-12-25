@@ -156,6 +156,10 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.91 · Encepado y armado inclinado
+
+En **Fichas y ensayos → Rediseñar con IA** selecciona **Todos los apoyos** de una cimentación sobre pilotes. Con el rediseño de pedestales activo marca **Optimizar encepado, pilotes y tirantes inclinados**. Compara la planta, el espesor, la retícula y los controles de cada cabeza. En **Ver detalle 3D en Blender** activa **Tirantes inclinados** y filtra por pilote o por barras que requieren reubicación. La [guía de cálculo](docs/acero-espacial.md#redimensionamiento-del-encepado-y-tirantes-inclinados) explica el alcance de las comprobaciones. El despiece es provisional y requiere revisión estructural y geotécnica antes de cualquier uso en obra.
+
 ### Blender 0.90 · Rotura, anclaje y transferencia hasta los pilotes
 
 Selecciona **Todos los apoyos** en el rediseño de pedestales. Cuando el cálculo elige un encepado común sobre pilotes, el panel muestra la comprobación de sus cabezas y mallas, las ramas que cruzan la superficie de rotura estimada y las longitudes de anclaje. En **Ver detalle 3D en Blender** activa **Trayectoria a pilotes**. El valor 0 muestra el conjunto. Un número de pilote aísla las barras que llegan a su cabeza. [Consulta el procedimiento y los límites de la verificación](docs/acero-espacial.md#rotura-del-pedestal-y-transferencia-a-pilotes).

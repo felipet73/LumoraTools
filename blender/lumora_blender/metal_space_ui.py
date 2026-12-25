@@ -50,7 +50,11 @@ def expose_cage(self, context):
 
 def hide_mesh(self, context):
     for part in self.id_data.objects:
-        if part.get("Apoyo") and (part.get("ifc_class") == "IfcReinforcingBar" or part.get("Manguito_mm")):
+        if (
+            not part.get("lumora_cap_tie")
+            and part.get("Apoyo")
+            and (part.get("ifc_class") == "IfcReinforcingBar" or part.get("Manguito_mm"))
+        ):
             part.hide_viewport = part.hide_render = self.hideRebar
 
 
@@ -62,6 +66,14 @@ def show_stm(self, context):
 
 def show_pile_path(self, context):
     for part in self.id_data.objects:
+        if part.get("lumora_cap_tie"):
+            visible = self.showCapTies and (not self.pathPile or self.pathPile == part["P1"])
+            if self.tieFilter == "MOVE":
+                visible = visible and part["Reubicar"]
+            if self.tieFilter == "KEEP":
+                visible = visible and not part["Reubicar"]
+            part.hide_viewport = part.hide_render = not visible
+            continue
         if not part.get("lumora_pile_stm"):
             continue
         pid = self.pathPile
@@ -241,6 +253,16 @@ class SpaceOptions(bpy.types.PropertyGroup):
     blockV: bpy.props.FloatProperty(name="Lateral (kN)", min=0)
     compareShared: bpy.props.BoolProperty(name="Ver casos y dimensiones")
     hideRebar: bpy.props.BoolProperty(name="Ocultar armadura física", update=hide_mesh)
+    showCapTies: bpy.props.BoolProperty(name="Tirantes inclinados", update=show_pile_path)
+    tieFilter: bpy.props.EnumProperty(
+        name="Barras",
+        items=[
+            ("ALL", "Todas", ""),
+            ("MOVE", "Por reubicar", "Interferencias entre tirantes"),
+            ("KEEP", "Resto del trazado", "Sin el subconjunto por reubicar"),
+        ],
+        update=show_pile_path,
+    )
     showPileSTM: bpy.props.BoolProperty(name="Trayectoria a pilotes", update=show_pile_path)
     pathPile: bpy.props.IntProperty(name="Pilote · 0 para todos", min=0, default=0, update=show_pile_path)
     showSTM: bpy.props.BoolProperty(name="Bielas y tirantes", update=show_stm)
@@ -548,7 +570,14 @@ def draw(ui, ctx):
             )
         if scene.get("pile_path_case"):
             box.prop(props, "showPileSTM", toggle=True)
-            if props.showPileSTM:
+            if scene.get("cap_tie_count"):
+                box.prop(props, "showCapTies", toggle=True)
+                if props.showCapTies:
+                    box.prop(props, "tieFilter")
+                    box.label(
+                        text=f"{scene['cap_tie_count']} barras · {scene['cap_move_count']} por reubicar"
+                    )
+            if props.showPileSTM or props.showCapTies:
                 box.prop(props, "pathPile")
                 if props.pathPile > scene["pile_path_count"]:
                     _line(box, f"Selecciona desde 0 hasta {scene['pile_path_count']}.", "ERROR")
@@ -851,6 +880,13 @@ def draw(ui, ctx):
                     _line(
                         panel,
                         f"Encepado 3D · {path['cases']} casos · D/C {path['peak']:.3f} · Tirante crítico {path['tieArea']:.0f} mm²",
+                    )
+                if "optimization" in path:
+                    opts = path["optimization"]
+                    plan = path["rebar"]
+                    _line(
+                        panel,
+                        f"{opts['solved']} análisis 3D · {plan['bars']} barras inclinadas · {plan['kg']:.0f} kg",
                     )
                 for warning in path["issues"]:
                     _line(panel, warning, "ERROR")

@@ -67,7 +67,23 @@ def _review(scene, msg):
         )
     op = msg["operation"]
     if op == "read":
-        return dict(project=project, revision=rev, bound=bool(bound), supports=out)
+        shared = summary.get("shared")
+        choice = (
+            shared["alternatives"][shared["selected"]] if shared and shared["selected"] is not None else {}
+        )
+        cap = None
+        if choice.get("key") == "PILE":
+            group = choice["groups"][0]
+            cap = dict(
+                supports=len(group["names"]),
+                piles=group["count"],
+                thickness=round(choice["h"] * 1000),
+                limit=scene.lumora_space.footMaxH,
+                edge=scene.lumora_space.sharedEdge,
+                peak=choice.get("pileSTM", {}).get("peak"),
+                saved=any(r.get("cap") for r in records.values()),
+            )
+        return dict(project=project, revision=rev, bound=bool(bound), supports=out, cap=cap)
     designing = op in ("savedDesign", "planDesign", "trialDesign", "viewDesign", "applyDesign")
     if (
         (not designing and op not in ("compare", "preview", "apply"))
@@ -151,7 +167,16 @@ def _review(scene, msg):
         pedestal = msg.get("pedestal")
         if not pedestal and any(records.get(pair["name"], {}).get("pedestal") for pair in pairs):
             raise LinkError("DESIGN_PEDESTAL")
-        data = redesign.prepare(options, project, changes, pairs, strategy, pedestal)
+        cap = msg.get("cap")
+        if cap is not None and (
+            not pedestal
+            or cap not in ("MARGIN", "VOLUME", "STEEL")
+            or {p["name"] for p in pairs} != {b["name"] for b in summary["bases"]}
+        ):
+            raise LinkError("DESIGN_CAP")
+        if cap is None and any(r.get("cap") for r in records.values()):
+            raise LinkError("DESIGN_CAP")
+        data = redesign.prepare(options, project, changes, pairs, strategy, pedestal, cap)
         # No mutable shared study cache. Every candidate is solved from the original members.
         result = ui.space.calculate(bars, data)
         check = redesign.evaluate(result, summary, pairs)
@@ -165,6 +190,7 @@ def _review(scene, msg):
             index,
             encode(mix),
             encode(pedestal),
+            encode(cap),
             strategy,
             after["revision"],
         )
@@ -175,6 +201,7 @@ def _review(scene, msg):
                 index=index,
                 strategy=strategy,
                 **(dict(pedestal=pedestal) if pedestal else {}),
+                **(dict(cap=cap) if cap else {}),
             )
         if msg.get("proof") != proof:
             raise LinkError("CYCLE_STALE")

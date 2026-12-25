@@ -155,7 +155,7 @@ def pile_checks(N, V, o, service):
     return ratios
 
 
-def trial(g, edge, h, beam, layout, o):
+def trial(g, edge, h, beam, layout, o, pitch=None):
     xy = g["xy"]
     geo = plan(xy, g["axis"], edge, beam)
     if geo is None:
@@ -183,6 +183,11 @@ def trial(g, edge, h, beam, layout, o):
         nx, ny = layout
         D = o["pileD"] / 1000
         space = np.asarray(diag["size"]) - D - 0.5
+        if pitch is not None:
+            width = np.asarray(pitch) * [nx - 1, ny - 1]
+            if not np.isfinite(width).all() or np.any(width > space + 1.0e-9):
+                return None
+            space = width
         if min(space / [nx - 1, ny - 1]) < 3 * D - 1.0e-9:
             return None
         points = np.array(
@@ -476,7 +481,15 @@ def analyze(m, bases, o):
         try:
             if not all(b.get("transfer", {}).get("pedestalSTM") for b in bases):
                 raise ValueError("Incluye todos los apoyos del encepado en el estudio de pedestales.")
-            choice["pileSTM"] = metal_pile_stm.audit(data, bases, choice, choice["groups"][0], o)
+            goals = {o.get("cycleRecords", {}).get(b["name"], {}).get("cap") for b in bases}
+            if goals == {None}:
+                choice["pileSTM"] = metal_pile_stm.audit(data, bases, choice, choice["groups"][0], o)
+            elif len(goals) != 1:
+                raise ValueError("Usa el mismo objetivo para todos los apoyos del encepado.")
+            else:
+                from .metal_cap_design import optimize
+
+                alternatives[chosen] = optimize(data, bases, choice, o, goals.pop())
         except (ValueError, np.linalg.LinAlgError) as e:
             choice["pileSTM"] = dict(issues=[str(e)], rows=[])
     return dict(

@@ -161,9 +161,15 @@ def resolve(runs, index, mix=None):
     return [runs[i][slot] for slot, i in enumerate(mix)]
 
 
-def prepare(o, project, changes, pairs, strategy, pedestal=None):
+def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None):
     if strategy not in ("MASS", "MARGIN"):
         raise ValueError("Objetivo no admitido")
+    if cap is not None and (
+        not pedestal
+        or cap not in ("MARGIN", "VOLUME", "STEEL")
+        or o.get("sharedMode") not in ("PILE", "AUTO")
+    ):
+        raise ValueError("Objetivo de encepado no admitido.")
     revised = deepcopy(o)
     for pair in pairs:
         left, right = (_record(changes[pair[k]]) for k in PARTS)
@@ -174,6 +180,10 @@ def prepare(o, project, changes, pairs, strategy, pedestal=None):
             row["pedestal"] = pedestal
         elif o["cycleRecords"].get(pair["name"], {}).get("pedestal"):
             raise ValueError("Incluye los pedestales previamente reforzados")
+        if cap is not None:
+            row["cap"] = cap
+        elif o["cycleRecords"].get(pair["name"], {}).get("cap"):
+            raise ValueError("Incluye el encepado estudiado previamente.")
         design_options(o, row)
         revised["cycleRecords"][pair["name"]] = row
     if len(encode(revised["cycleRecords"]).encode()) > 1024 * 1024 - 4096:
@@ -235,6 +245,15 @@ def evaluate(result, before, pairs):
     shared = result["shared"]
     choice = shared["alternatives"][shared["selected"]] if shared and shared["selected"] is not None else {}
     path = choice.get("pileSTM")
+    if any(opts["cycleRecords"][n].get("cap") for n in targets) and not (path and path.get("optimization")):
+        problems.append(
+            "Sin optimización del encepado. "
+            + (
+                " · ".join(path["issues"])
+                if path
+                else "Comprueba todos los apoyos, límites y sistema sobre pilotes."
+            )
+        )
     if shared and (shared["error"] or shared["selected"] is None):
         problems.append(shared["error"] or "Cimentación conjunta sin solución")
     if result["pending"] > before["pending"]:
@@ -296,9 +315,13 @@ def evaluate(result, before, pairs):
         problems.extend(name + " · " + m for m in local)
     if targets or not details:
         raise ValueError("Apoyo no encontrado en el recálculo.")
+    # The preview receives quantities only. Centre lines stay inside Blender.
+    preview = {k: v for k, v in path.items() if k != "diagram"} if path else None
+    if preview and "rebar" in preview:
+        preview["rebar"] = {k: v for k, v in preview["rebar"].items() if k != "schedule"}
     return dict(
         details=details,
-        pileSTM={k: v for k, v in path.items() if k != "diagram"} if path else None,
+        pileSTM=preview,
         issues=problems,
         concreteAlerts=raw,
         pending=result["pending"],

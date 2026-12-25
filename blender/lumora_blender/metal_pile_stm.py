@@ -131,7 +131,7 @@ def ends(data, bases, group, h):
     return np.vstack(nodes), np.concatenate(loads, axis=1), N, V
 
 
-def audit(data, bases, choice, group, o):
+def audit(data, bases, choice, group, o, *, detailing=False):
     labels = data["labels"][data["ns"] :]
     piles = group["count"]
     if 8 * len(bases) + 2 * piles > 240:
@@ -146,7 +146,23 @@ def audit(data, bases, choice, group, o):
     shaft = group["shaft"]
     db = shaft["db"]
     area = shaft["count"] * pi * db**2 / 4
-    head = pi * o["pileD"] ** 2 / 4 - area
+    head = np.full(piles, pi * o["pileD"] ** 2 / 4 - area)
+    tension = np.maximum(force, 0)
+    ties = tension * 1000 / (0.75 * fy)
+    inclined = abs(axis[:, 2]) > 1.0e-6
+    # For a detailing trial deduct even the reserved legs that may prove
+    # impossible to place. Neither type of bar increases the concrete area.
+    if detailing:
+        from .metal_cap_ties import schedule
+
+        envelope = ties.max(0)
+        for j in range(piles):
+            items = [dict(area=q) for q in envelope[inclined & (v == n + j)] if q > 1.0e-5]
+            if items:
+                spec = schedule(items, shaft, o)
+                head[j] -= spec["area"] * sum(spec["counts"])
+    if min(head) <= 0:
+        raise ValueError("La armadura ocupa toda la sección de una cabeza.")
     rows = []
     issues = []
 
@@ -176,7 +192,6 @@ def audit(data, bases, choice, group, o):
     # Use the projected area on the horizontal bearing plane.
     diagonal = (u < n) & (v >= n)
     compression = np.maximum(-force, 0)
-    tension = np.maximum(force, 0)
     areas = np.zeros_like(N)
     incident = np.zeros_like(N)
     for j in range(piles):
@@ -192,8 +207,6 @@ def audit(data, bases, choice, group, o):
         issues.append("Replantear bielas con inclinación inferior a 25°.")
     # Horizontal mats do not provide inclined reinforcement. The envelope
     # indicates the required steel, never installed or credited resistance.
-    ties = tension * 1000 / (0.75 * fy)
-    inclined = abs(axis[:, 2]) > 1.0e-6
     missing = int(np.count_nonzero(inclined & (ties.max(0) > 1.0e-5)))
     if missing:
         issues.append("Detallar y anclar los tirantes fuera de las mallas horizontales.")
@@ -221,8 +234,8 @@ def audit(data, bases, choice, group, o):
             dict(
                 pile=j + 1,
                 case=labels[critical],
-                bearing=float(areas[critical, j] / head),
-                node=float(incident[:, j].max() * 1000 / (0.75 * 0.85 * 0.60 * fc * head)),
+                bearing=float(areas[critical, j] / head[j]),
+                node=float(incident[:, j].max() * 1000 / (0.75 * 0.85 * 0.60 * fc * head[j])),
                 nodeCase=labels[int(incident[:, j].argmax())],
                 axial=float(N[i, j]),
                 lateral=float(V[i, j]),
@@ -245,6 +258,18 @@ def audit(data, bases, choice, group, o):
             if abs(force[i, j]) > 1.0e-5
         ],
     )
+    if detailing:
+        # A diagonal in compression in the displayed case can still need steel
+        # in a different case. Keep the full tensile envelope independently.
+        diagram["demands"] = [
+            dict(
+                a=int(u[j]),
+                b=int(v[j]),
+                area=float(ties[:, j].max()),
+                case=labels[int(ties[:, j].argmax())],
+            )
+            for j in np.flatnonzero(inclined & (ties.max(0) > 1.0e-5))
+        ]
     return dict(
         rows=rows,
         issues=issues,

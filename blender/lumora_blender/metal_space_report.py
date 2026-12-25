@@ -499,7 +499,8 @@ def document(r):
         text(
             p,
             65,
-            f"Caso crítico {b['case']}    ·    {b['critical']}    ·    {b['peak']:.2%}"
+            ("Sin refuerzo específico · " if "transfer" in b else "")
+            + f"Caso crítico {b['case']}    ·    {b['critical']}    ·    {b['peak']:.2%}"
             + ("    FUERA DE RANGO" if b["peak"] > 1 else ""),
             ORANGE if b["peak"] > 1 else TEAL,
         )

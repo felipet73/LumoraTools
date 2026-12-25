@@ -7,11 +7,12 @@ from itertools import product
 from math import ceil, pi, sqrt
 import numpy as np
 
-from . import metal_base, metal_stm
+from . import metal_base, metal_stm, metal_anchor_transfer
 from .metal_pedestal import shift
 from .structural_loads import checked
 
 DEFAULTS = dict(
+    **metal_anchor_transfer.DEFAULTS,
     foundation=False,
     allowable=0.0,
     soilUlt=0.0,
@@ -60,6 +61,7 @@ def service_patterns(F, eccentric, live_max):
 
 
 def validate(o):
+    metal_anchor_transfer.validate(o)
     if o["anchorMode"] == "FOUR":
         raise ValueError("Para zapatas selecciona grupos automáticos, con llave o con barras")
     for key, title, low, high in (
@@ -183,7 +185,7 @@ def footing(b, pins, o, clear, service, strength):
     best = None
     for tested, (volume, L, h) in enumerate(candidates, 1):
         arm = b["thickness"] + b["grout"] + H + h
-        weight = WEIGHT * (B**2 * H + volume)
+        weight = WEIGHT * (B**2 * H + volume) + b.get("transfer", {}).get("dead", 0)
         A, p, q = contact(S, arm, weight, L)
         U, lo, hi = contact(F, arm, weight * factors, L)
         # A square under q_min provides at least q_min L³/4 of torsional
@@ -329,7 +331,52 @@ def resize(col, actions, o, service, factors, clear, failed=False):
             )
             best = rank, b
     if best:
-        return best[1]
+        original = best[1]
+        f = original["foundation"]
+        if (
+            o.get("resizeAnchors")
+            and not failed
+            and (original["peak"] > 1 or f["hairpins"].get("peak", 2) > 1)
+        ):
+            candidate = metal_anchor_transfer.search(col, F, labels, o, clear, original)
+            if candidate:
+                base, hp = candidate
+                alt = base["transfer"]
+                if alt["peak"] > 1:
+                    f["resizeNote"] = (
+                        f"Detalle especial fuera de rango · {alt['critical']} {alt['peak']:.1%} · {alt['tested']} ensayos"
+                    )
+                    return original
+                pad = footing(base, hp, o, clear, sls, strength)
+                c = base["cage"]
+                volume = c["side"] ** 2 * c["depth"] / 1e9 + pad.get("volume", 0)
+                note = "Detalle reforzado · validar transferencia"
+                if pad.get("error"):
+                    note += " · " + pad["error"]
+                extra = dict(
+                    side=c["side"],
+                    depth=c["depth"],
+                    base=base["peak"],
+                    tested=pad["tested"],
+                    volume=volume,
+                    foot=pad.get("side"),
+                    h=pad.get("thickness"),
+                    error=note,
+                )
+                base["foundation"] = dict(
+                    f,
+                    hairpins=hp,
+                    pad=pad,
+                    volume=volume,
+                    selected=len(history),
+                    history=[*history, extra],
+                    error=note,
+                )
+                return base
+            f["resizeNote"] = (
+                "Sin detalle especial viable · revisar barras, lado, altura, desarrollo y holguras"
+            )
+        return original
     return dict(
         name=col["name"],
         node=col["i"],

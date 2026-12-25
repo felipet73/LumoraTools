@@ -7,6 +7,7 @@ def details(b, p, page, text):
     from .metal_pedestal import layout
 
     info, c, key = b["search"], b["cage"], b["key"]
+    proposal = b.get("transfer")
     count = len(b["checks"])
     for i, (name, u) in enumerate(sorted(b["checks"].items())):
         y = 85 + 96 * i / count
@@ -28,7 +29,9 @@ def details(b, p, page, text):
         35,
         f"{info['tested']} candidatos    ·    {info['passing']} en rango    ·    "
         + (
-            "Menor masa entre grupos admisibles"
+            "Búsqueda inicial. La planta muestra la propuesta reforzada"
+            if proposal
+            else "Menor masa entre grupos admisibles"
             if info["passing"]
             else "NINGUNO APTO. Se muestra el menor exceso."
         )
@@ -63,7 +66,8 @@ def details(b, p, page, text):
         lines.extend(
             [
                 f"Llave maciza {key['side']} × {key['side']} mm · embebida {key['height']} mm · cajeado {key['pocket']} mm · CJP E70",
-                f"Corte directo máx. {key['direct'] / 1000:.2f} kN a la llave · solo torsión a las barras.",
+                f"Corte directo máx. {key['direct'] / 1000:.2f} kN a la llave · "
+                + ("torsión también a la llave." if proposal else "solo torsión a las barras."),
                 f"Filtros de apoyo / borde {key['bearing'] / 1000:.1f} / {key['breakout'] / 1000:.1f} kN · verificar ACI 318-19 §17.11.",
             ]
         )
@@ -97,7 +101,9 @@ def details(b, p, page, text):
     text(
         p,
         184,
-        "Mejor candidato por cantidad y mecanismo. Masa aproximada de placa, barras, llave y jaula en el pedestal. Sin desarrollo exterior ni accesorios.",
+        "Comparación inicial sin el detalle especial. La siguiente hoja presenta las alternativas con refuerzo."
+        if proposal
+        else "Mejor candidato por cantidad y mecanismo. Masa aproximada de placa, barras, llave y jaula en el pedestal. Sin desarrollo exterior ni accesorios.",
         MUTED,
     )
     text(

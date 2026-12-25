@@ -100,13 +100,13 @@ def select_key(F, o, limit):
     return best[1:] if best else None
 
 
-def cage_design(F, o):
+def cage_design(F, o, plate=100):
     """Perimeter bars, uniform closed ties. Elastic distribution of uplift and
     biaxial bending to steel alone. Closed truss for V+T, no concrete Vc.
-    Size independently for a worst-case 100 mm base plate lever arm.
+    Use the maximum trial plate thickness for the shear lever arm.
     """
     B, H, fc, fy, c = o["pedestal"], o["depth"], o["fc"], o["cageFy"], o["cover"]
-    L = shift(F, H + o["grout"] + 100)
+    L = shift(F, H + o["grout"] + plate)
     # Check both ends. Use both moments concurrently, including sign reversals.
     moment = np.maximum(abs(L[:, 1:]), abs(F[:, 3:5])).sum(1)
     compression = np.maximum(0, F[:, 2])
@@ -202,17 +202,24 @@ def cage_design(F, o):
     return min(options, key=lambda a: a[0])[1:]
 
 
-def evaluate(col, labels, F, o, d, b, cage, cage_checks, grid, rod, hef, transfer):
+def evaluate(col, labels, F, o, d, b, cage, cage_checks, grid, rod, hef, transfer, *, special=None):
     nx, ny, x, y, edge, centers = grid
     inch, dia, area, gross, hole = rod
     key, key_checks = transfer
     B, H, fc = o["pedestal"], o["depth"], o["fc"]
     fy, fu = GRADES[o["grade"]]
+    stock = PLATES
+    if special:
+        # Custom heavy plate. The fitted lug transfers Vx, Vy and Mz.
+        fy, fu = special["steel"]
+        stock = special["stock"]
     W, L = 2 * (x + edge), 2 * (y + edge)
     ca = B / 2 - max(x, y)
     n = len(centers)
     shear = shear_forces(F, centers, key is not None)
     v = np.linalg.norm(shear, axis=2)
+    if special:
+        v.fill(0)
     group = v.sum(1)
     vmax = v.max(1)
     ft = min(0.75 * 0.75 * 517 * gross, 0.75 * 517 * area)
@@ -222,20 +229,23 @@ def evaluate(col, labels, F, o, d, b, cage, cage_checks, grid, rod, hef, transfe
     stiff = E * area / hef * min(W, L) / (4700 * sqrt(fc))
     strip = min(2 * edge, 2 * x / (nx - 1), 2 * y / (ny - 1)) - hole
     m = max((W - 0.95 * d) / 2, (L - 0.80 * b) / 2, 0.25 * sqrt(d * b))
-    t = PLATES[0]
+    t = stock[0]
     while True:
         arm = t + (key["arm"] if key else o["grout"])
         q, T = contact(W, L, centers, shift(F, arm), stiff, key["pocket"] if key else 0)
         tmax = T.max(1)
         # Include local key moment in a strip of effective width side.
         lug = abs(F[:, :2]).sum(1) * key["arm"] / key["side"] if key else 0
+        if special:
+            lug = special["demand"] * key["arm"] / key["side"]
         req = np.sqrt(4 * (q * m * m / 2 + tmax * m / strip + lug) / (0.9 * fy))
-        size = next((k for k in PLATES if k >= max(req)), PLATES[-1])
+        size = next((k for k in stock if k >= max(req)), stock[-1])
         if size <= t:
             break
         t = size
     tension, edge_shear, pry = concrete(fc, B, H, centers, dia, hef, T)
-    pull = tmax / (0.70 * 0.75 * 8 * fc * (1.6**2 - 1) * gross)
+    bearing = special["bearing"] if special else (1.6**2 - 1) * gross
+    pull = tmax / (0.70 * 0.75 * 8 * fc * bearing)
     # All concrete paths are treated as interacting. No anchor or key
     # breakout relief for the provided nominal pedestal cage.
     interaction = np.maximum(tension, pull) + group / min(edge_shear, pry)
@@ -258,6 +268,10 @@ def evaluate(col, labels, F, o, d, b, cage, cage_checks, grid, rod, hef, transfe
         **key_checks,
         **cage_checks,
     }
+    if special:
+        # Retain all unreinforced breakout checks. Expose the concurrent
+        # arrays only to the sizing routine, never in the stored scene.
+        special.update(tensions=T, pull=pull)
     indices = {k: int(np.argmax(v)) for k, v in checks.items()}
     peaks = {k: float(v[indices[k]]) for k, v in checks.items()}
     critical = max(peaks, key=peaks.get)

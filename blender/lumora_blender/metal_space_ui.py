@@ -133,6 +133,13 @@ class SpaceOptions(bpy.types.PropertyGroup):
     grout: bpy.props.FloatProperty(name="Grout (mm)", min=0, max=75, default=25)
     cageFy: bpy.props.FloatProperty(name="Armadura · fy (MPa)", min=280, max=420, default=420)
     exposeCage: bpy.props.BoolProperty(name="Ocultar hormigón y grout", update=expose_cage)
+    resizeAnchors: bpy.props.BoolProperty(
+        name="Redimensionar anclajes y horquillas",
+        description="Si falla el grupo, evaluar doble U y llave ajustada para corte y torsión. Requiere revisión del detalle especial",
+    )
+    maxRodIn: bpy.props.FloatProperty(name="Perno máximo (pulg)", min=1.5, max=2.5, default=2.5)
+    maxBasePlate: bpy.props.FloatProperty(name="Placa especial máx. (mm)", min=100, max=400, default=320)
+    maxKeySide: bpy.props.FloatProperty(name="Lado máx. llave (mm)", min=400, max=1200, default=1000)
     foundation: bpy.props.BoolProperty(name="Redimensionar pedestal y zapata")
     allowable: bpy.props.FloatProperty(name="Admisible bruta (kPa)", min=0, max=100000)
     soilUlt: bpy.props.FloatProperty(name="Última bruta (kPa)", min=0, max=1000000)
@@ -448,6 +455,7 @@ def draw(ui, ctx):
                 "Cimentación conjunta",
                 "Armadura de cimentación",
                 "Reacciones en pilotes",
+                "Doble horquilla y cercos de llave",
             ),
             1,
         ):
@@ -598,6 +606,14 @@ def draw(ui, ctx):
                 "Indica presión admisible y fricción. Para comprobar FSIM añade presión última y L máxima / normal. Sin asentamientos.",
                 "INFO",
             )
+            pad.prop(props, "resizeAnchors", toggle=True)
+            if props.resizeAnchors:
+                _line(pad, "Detalle especial · llave ajustada para V y Mz. Validar con el especialista.")
+                if props.anchorMode == "RODS":
+                    _line(pad, "Selecciona anclajes con llave o modo automático.", "ERROR")
+                _line(pad, "Ejemplo X/Y · prueba con 16 barras y lado máximo de pedestal de 2400 mm.")
+                for k in ("maxRodIn", "maxBasePlate", "maxKeySide"):
+                    pad.prop(props, k)
             pad.prop(props, "sharedMode")
             mode = props.sharedMode
             if mode != "OFF":
@@ -811,13 +827,43 @@ def draw(ui, ctx):
             _line(box, f"Desarrollo recto de referencia {cage['ld']} mm · verificar en zapata")
             _line(
                 box,
-                f"{search['passing']} de {search['tested']} dentro de límites · {b['kg']:.1f} kg estimados",
+                ("Búsqueda inicial · " if "transfer" in b else "")
+                + f"{search['passing']} de {search['tested']} dentro de límites · {b['kg']:.1f} kg estimados",
             )
             if "foundation" in b:
                 f = b["foundation"]
                 pad = f["pad"]
                 hp = f["hairpins"]
                 card = box.box()
+                if f.get("resizeNote"):
+                    _line(card, f["resizeNote"], "ERROR")
+                if b.get("transfer"):
+                    a = b["transfer"]
+                    tie = a["links"]
+                    _line(card, "Detalle especial · pendiente de validar", "ERROR")
+                    _line(
+                        card,
+                        f"Interacción estimada {a['ratio']:.2%} · T {a['t']:.2%} + V {a['v']:.2%} · {a['case']}",
+                    )
+                    _line(
+                        card,
+                        f"Sin refuerzo específico {a['unreinforced']:.1%} · inicial {a['previous']:.1%}",
+                    )
+                    _line(card, f"Doble U Ø{hp['diameter']} · {a['pinPeak']:.1%} · cabeza Ø{a['head']} mm")
+                    _line(
+                        card,
+                        f"Llave V y Mz · {tie['rows']} niveles × {len(tie['spans'])} cercos Ø{tie['diameter']} cada {tie['pitch']:.1f} mm",
+                    )
+                    _line(
+                        card,
+                        f"{a['passing']} de {a['tested']} alternativas condicionadas · {a['kg']:.0f} kg",
+                    )
+                    if props.compareBases:
+                        for v in a["options"]:
+                            _line(
+                                card,
+                                f"{v['count']} × {v['inches']} pulg · hef {v['hef']} · llave {v['key']} · {v['critical']} {v['peak']:.1%}",
+                            )
                 _line(
                     card,
                     f"Pedestal {cage['side']:g} × {cage['depth']:g} mm · {len(f['history'])} alternativas",

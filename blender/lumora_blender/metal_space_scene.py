@@ -197,7 +197,7 @@ def build(scene, r):
                     )
     study = r.get("shared")
     choice = study["alternatives"][study["selected"]] if study and study["selected"] is not None else None
-    anchor_view = cage_view = key_view = pad_view = None
+    anchor_view = cage_view = key_view = pad_view = transfer_view = None
     for base in r["bases"]:
         if "error" in base:
             continue
@@ -238,6 +238,8 @@ def build(scene, r):
             top = metal_pedestal_scene.build(
                 kit, base, plate, p - Z * thick, grout, side, depth, pending, shared=bool(choice)
             )
+            if "transfer" in base and transfer_view is None:
+                transfer_view = top, side, depth
             if "foundation" in base:
                 from . import metal_foundation_scene
 
@@ -253,9 +255,23 @@ def build(scene, r):
             kit.box(
                 "Pedestal", p - Z * (thick + depth / 2), (side, side, depth), kit.concrete, "IfcFooting"
             )
-        for x, y in centers:
+        for k, (x, y) in enumerate(centers, 1):
             grip = thick + grout + base["hef"] / 1000
-            rod = fastener(kit, p + (X * x + Y * y) / 1000 - Z * grip / 2, Z, d, grip)
+            rod = fastener(
+                kit,
+                p + (X * x + Y * y) / 1000 - Z * grip / 2,
+                Z,
+                d,
+                grip,
+                head=base.get("transfer", {}).get("head", 0) / 1000,
+            )
+            if "transfer" in base:
+                pin = base["foundation"]["hairpins"]["pins"][2 * (k - 1)]
+                rod["Cabeza_mm"] = base["transfer"]["head"]
+                rod["Traccion_kN"] = 2 * pin["tension"] / 1000
+                rod["Caso"] = pin["case"]
+                rod["Numero"] = k
+                rod["Apoyo"] = base["name"]
             rod["Anclaje"] = base["name"]
             rod["Hef_mm"] = base["hef"]
             rod["Grado"] = "F1554 Gr. 55"
@@ -375,6 +391,18 @@ def build(scene, r):
         scene.collection.objects.link(obj)
         obj.location = eye + Z * d * 0.6
         obj.rotation_euler = (p - obj.location).to_track_quat("-Z", "Y").to_euler()
+    if transfer_view:
+        top, side, depth = transfer_view
+        p = top - Z * depth * 0.56
+        eye = p + Vector((0.98, -1.65, 0.13)) * side
+        kit.camera("16 · Doble horquilla y cercos", eye, p, 48)
+        light = bpy.data.lights.new("Detalle · anclaje", "AREA")
+        light.size = side * 0.85
+        light.energy = side**2 * 50
+        lamp = bpy.data.objects.new("Detalle · relleno", light)
+        scene.collection.objects.link(lamp)
+        lamp.location = eye
+        lamp.rotation_euler = (p - eye).to_track_quat("-Z", "Y").to_euler()
     if cage_view:
         p, size = cage_view
         kit.camera("09 · Armadura y anclajes", p + Vector((1.16, -1.8, 0.52)) * size, p, 46)

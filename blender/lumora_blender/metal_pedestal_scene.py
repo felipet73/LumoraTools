@@ -5,9 +5,9 @@ from .metal_scene import X, Y, Z, material
 from .metal_pedestal import layout
 
 
-def hoop(kit, center, core, d, mat):
+def hoop(kit, center, core, d, mat, bend=None):
     # Closed, rounded centreline. Closure, hook and crosstie detailing by engineer.
-    bend = 3.5 * d
+    bend = bend or 3.5 * d
     half = core / 2 - bend
     points, faces = [], []
     steps, facets = 12, 12
@@ -68,6 +68,21 @@ def build(kit, b, plate, p, grout, side, depth, pending, shared=False):
             "IfcBuildingElementProxy",
         )
         bed["lumora_cover"] = True
+    if "transfer" in b:
+        a = b["transfer"]
+        plate["TV_reforzado"] = a["ratio"]
+        plate["TV_sin_refuerzo"] = a["unreinforced"]
+        plate["Estado"] = "Detalle especial pendiente de validación"
+        links = a["links"]
+        for j in range(links["rows"]):
+            loc = top - Z * (links["first"] + j * links["pitch"]) / 1000
+            for span in links["spans"]:
+                link = hoop(kit, loc, span / 1000, links["diameter"] / 1000, kit.tie, links["bend"] / 1000)
+                link.name = f"Cerco de llave · {j + 1} · {span:g} mm"
+                link["Apoyo"] = b["name"]
+                link["Cerco_llave_mm"] = links["diameter"]
+                link["Paso_mm"] = links["pitch"]
+                link["Caso_TV"] = a["case"]
     if key:
         s = key["side"] / 1000
         h = key["height"] / 1000 + grout
@@ -79,6 +94,9 @@ def build(kit, b, plate, p, grout, side, depth, pending, shared=False):
         part["Altura_embebida_mm"] = key["height"]
         part["Corte_kN"] = round(key["direct"] / 1000, 3)
         part["Cajeado_mm"] = key["pocket"]
+        if "transfer" in b:
+            part["Torsion_kNm"] = key["torque"] / 1e6
+            part["Estado"] = "V y Mz · verificar ajuste y macizado"
     extend = c["ld"] / 1000 if shared or "grid" in b.get("foundation", {}).get("pad", {}) else 0
     for x, y in layout(c["stations"], c["stations"], c["span"] / 2000, c["span"] / 2000):
         a = top + float(x) * X + float(y) * Y

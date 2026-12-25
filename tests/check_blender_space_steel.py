@@ -34,6 +34,12 @@ if foundation:
     props.soilUlt = 660
     props.soilMu = 0.5
     props.liveMax = 1.5
+special = os.environ.get("FRAME_TRANSFER") == "1"
+if special:
+    assert braced and shared
+    props.resizeAnchors = True
+    props.pedestalLimit = 2400
+    props.maxAnchors = 16
 if shared:
     props.sharedMode = shared
     props.footMaxH = 2000
@@ -86,6 +92,29 @@ if shared:
     assert any(ob.get("Cimentacion_conjunta") for ob in view.objects)
     if braced:
         assert len(info["local"]) == 4 and choice["key"] == "PILE"
+        if special:
+            assert all(
+                0 < b["transfer"]["ratio"] <= 1 < b["checks"]["Hormigón · T + V"] for b in s["bases"]
+            )
+            assert all(
+                b["transfer"]["peak"] <= 1 and b["foundation"]["hairpins"]["peak"] <= 1 for b in s["bases"]
+            )
+            assert sum("Horquilla_mm" in ob for ob in view.objects) == 2 * sum(
+                b["count"] for b in s["bases"]
+            )
+            assert sum("Cerco_llave_mm" in ob for ob in view.objects) == sum(
+                a["rows"] * len(a["spans"]) for b in s["bases"] for a in [b["transfer"]["links"]]
+            )
+            assert all("Caso" in ob and "Cabeza_mm" in ob for ob in view.objects if ob.get("Anclaje"))
+            assert bpy.ops.lumora.metal(view=16) == {"FINISHED"}
+            assert all(
+                not ob.hide_render
+                for ob in view.objects
+                if ob.get("Horquilla_mm") or ob.get("Cerco_llave_mm")
+            )
+            assert all(ob.hide_render for ob in view.objects if ob.get("Longitudinal_mm"))
+            assert bpy.ops.lumora.metal(view=14) == {"FINISHED"}
+            assert all(not ob.hide_render for ob in view.objects if ob.get("Longitudinal_mm"))
         piles = [ob for ob in view.objects if ob.get("Pilote")]
         assert len(piles) == choice["groups"][0]["count"]
         assert min(ob["Axial_kN"] for ob in piles) < 0 < max(ob["Axial_kN"] for ob in piles)
@@ -163,7 +192,14 @@ info = frame_link.inspect(dict(product="ETABS"))
 assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
+before = ctx.scene.lumora_space.resizeAnchors
+ctx.scene.lumora_space.resizeAnchors = not before
+assert frame_link.inspect(message)["spaceStale"]
+ctx.scene.lumora_space.resizeAnchors = before
 for prop in (
+    "maxRodIn",
+    "maxBasePlate",
+    "maxKeySide",
     "sharedEdge",
     "pileD",
     "footLimit",

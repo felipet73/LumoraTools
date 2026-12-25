@@ -184,6 +184,31 @@ La referencia geotécnica es NEC-SE-GC §§6 a 8. Los controles de acero y trans
 
 Para reproducir los ensayos de Blender usa el script de comprobación indicado abajo con **FRAME_SHARED** en AUTO y **FRAME_BRACED** en 1. Para el pórtico simple usa **FRAME_BRACED** en 0 y **FRAME_SHARED** en COMBINED, BEAM o MAT. Las capacidades del archivo de prueba son supuestas exclusivamente para demostrar el procedimiento. En el arriostrado quedan pendientes los cuatro apoyos locales aun cuando exista un encepado en rango.
 
+## Redimensionar anclajes y horquillas
+
+El estudio opcional se encuentra en **Pórtico 3D → Placa base y pedestal → Redimensionar pedestal y zapata → Redimensionar anclajes y horquillas**. Permite comparar un detalle con refuerzo específico cuando el grupo convencional o su horquilla exceden el filtro. Es una propuesta de predimensionamiento. La revisión estructural local sigue abierta.
+
+1. Permite la llave de cortante en el selector de anclajes. Indica límites de cantidad, diámetro de barra, espesor de placa especial, lado de la llave, pedestal y cimentación. El estudio conserva los perfiles, las cargas, la resistencia del hormigón y el acero de refuerzo del proyecto.
+2. Pulsa **Analizar y dimensionar**. En **Ver casos y dimensiones → Comparar grupos por apoyo** revisa la búsqueda inicial y la propuesta condicionada. Los casos NEC-SE-AC §7.5 son cotas de componentes. La planta de pilotes sigue usando reacciones simultáneas. Si queda un mecanismo PEAC sin resolver, se suspende la propuesta.
+3. En **Ver detalles y deformada** usa la vista 16, **Doble horquilla y cercos de llave**. Selecciona una U para leer el anclaje, la demanda por rama doble, el desarrollo y el caso. La vista 9 recupera el armado completo del pedestal. El modelo original permanece independiente.
+4. Consulta la hoja **Doble horquilla y llave ajustada** en el PDF. En LumoraNet abre **Placas base y anclajes → Transferencia reforzada**. Compara las tres referencias de la tabla.
+
+| Lectura | Cómo interpretarla |
+|---|---|
+| Grupo inicial | Resultado del optimizador convencional con los límites de esta corrida. Cambiar el máximo de barras o el pedestal también cambia esta referencia. |
+| Detalle sin refuerzo específico | La placa propuesta, sus cabezas y la llave mantienen los filtros de cono, rotura de borde e interacción del hormigón. Un exceso aquí permanece en los pendientes locales. |
+| Transferencia reforzada | Índice de una ruta alternativa que requiere justificación independiente. La selección usa la masa mínima entre las pruebas dentro del filtro, sujeta a los controles restantes de acero, placa, hormigón y jaula. |
+
+### Hipótesis del detalle especial
+
+- Se reabren las retículas perimetrales cuadradas en cada pedestal permitido. Se prueban hasta 16 anclajes, diámetros de 1½ a 2½ pulgadas, pasos entre ejes de al menos 6 diámetros, profundidad efectiva limitada por lado y fondo y espesores de placa en pasos de 10 mm. Una cota inferior por equilibrio en el borde descarta armados insuficientes antes de resolver el contacto unilateral. Se recalcula el brazo de palanca con el espesor elegido y se reserva el espesor máximo para la jaula.
+- Dos U verticales simétricas por anclaje reciben cada una la mitad de la tracción. Se controla cada U con 0,75 fy por el área de sus dos ramas. La cabeza integral de diámetro nominal 2,25d y espesor d requiere fabricación especial. Se revisa la extracción sobre el área neta. Se reserva espacio frente a las cabezas, las otras U y la jaula. La distancia de las ramas al eje se limita a la mitad de hef. Se filtra la longitud superior para doblez de 180° desde el plano supuesto de rotura y se desarrolla la longitud recta inferior completa desde la profundidad de la cabeza. La penetración requerida condiciona el espesor de la cimentación.
+- Se supone una llave maciza ajustada y macizada que toma Vx, Vy y Mz antes del contacto lateral de las barras. Para un lado s, el par de torsión se representa con cuatro fuerzas de magnitud |Mz|/s en medias caras con brazo s/4. Se suma su magnitud a |Vx| + |Vy|. Se limita la resistencia horizontal por el menor valor entre apoyo y cercos exclusivos, con dos ramas por cerco y cierre mecánico capaz de desarrollar fy. Se comprueban la raíz y la soldadura CJP con flexión, corte y torsión. La jaula exterior mantiene sus comprobaciones propias.
+- El índice lineal suma, en cada caso, el mayor uso entre extracción y dobles U con el uso lateral equivalente. Se informa el máximo de esas sumas. Este filtro de ingeniería carece de valor de certificación. Los esfuerzos y tamaños del grupo se recalculan con las cotas actualizadas y el peso adicional estimado de placa, anclajes, llave y grout, descontando hormigón desplazado.
+- Referencias de prediseño NEC-SE-AC §7.5, NEC-SE-HM, AISC 360-10 J y ACI 318-14 caps. 17 y 25. Para llaves consultar también ACI 318-19 §17.11 y confirmar la edición exigida. Justificar expresamente la región D y sus nodos, anclaje en ambas caras de las fisuras, transferencia real por contacto, arrancamiento, rotura lateral, pryout, cierres, acciones cíclicas, tolerancias, cruces con parrillas, grout, soldadura y fabricación. El ajuste ideal de la llave y el reparto uniforme de fuerzas en cercos son hipótesis. La placa y la llave especiales exigen verificar suministro, propiedades en el espesor real, soldabilidad y tenacidad. Se suponen mínimos de 220 MPa para fluencia y 400 MPa para resistencia última.
+
+Para reproducir el ejemplo de prueba de Blender activa **FRAME_BRACED=1**, **FRAME_SHARED=AUTO** y **FRAME_TRANSFER=1** en el script de comprobación. Se permiten 16 barras, pedestal hasta 2400 mm y cimentación hasta 2000 mm de espesor, con datos geotécnicos ilustrativos. Si el detalle especial excede un límite o carece de espacio, se conserva el resultado anterior junto con el motivo de descarte.
+
 ## Referencias y reproducción
 
 - [NEC-SE-GC, capítulos 4 y 6, capacidad portante y asentamientos](https://www.mit.gob.ec/wp-content/uploads/downloads/2026/03/4.-NEC-SE-GC-Geotecnia-y-Cimentaciones.pdf).

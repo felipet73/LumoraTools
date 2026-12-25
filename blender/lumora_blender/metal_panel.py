@@ -81,9 +81,14 @@ def camera(ctx, index):
         raise ValueError("Falta la cámara del puente")
     scene.camera = obj
     if scene.get("lumora_space_view"):
-        scene.lumora_space.exposeCage = index in (9,10,11,12,14)
+        scene.lumora_space.exposeCage = index in (9, 10, 11, 12, 14, 16)
         scene.lumora_space.showSTM = index == 12
         scene.lumora_space.hideRebar = index == 12
+        if index == 16:
+            for part in scene.objects:
+                if part.get("ifc_class") == "IfcReinforcingBar" and part.get("Apoyo"):
+                    if not (part.get("Horquilla_mm") or part.get("Cerco_llave_mm")):
+                        part.hide_viewport = part.hide_render = True
     for area in ctx.screen.areas:
         if area.type == "VIEW_3D":
             space = area.spaces.active

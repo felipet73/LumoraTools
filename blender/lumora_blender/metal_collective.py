@@ -434,7 +434,11 @@ def analyze(m, bases, o):
         ld=ld,
         top=float(top[0]),
         sides=sides,
-        ped=24 * sides**2 * np.array([b["cage"]["depth"] for b in bases]) / 1000,
+        ped=(
+            24 * sides**2 * np.array([b["cage"]["depth"] for b in bases])
+            + np.array([b.get("transfer", {}).get("dead", 0) for b in bases])
+        )
+        / 1000,
     )
     alternatives = []
     for kind in NAMES:
@@ -451,7 +455,7 @@ def analyze(m, bases, o):
     local = []
     for b in bases:
         hp = b["foundation"]["hairpins"]
-        if b["peak"] > 1 or "error" in hp or hp["peak"] > 1:
+        if "transfer" in b or b["peak"] > 1 or "error" in hp or hp["peak"] > 1:
             local.append(b["name"])
     valid = [(r["volume"], i) for i, r in enumerate(alternatives) if not r["error"]]
     chosen = min(valid)[1] if valid else None

@@ -581,6 +581,10 @@ def calculate(bars, o):
             reviews.append(
                 "FSIM incompleto · indicar capacidad última y relación de sobrecarga máxima/normal del proyecto."
             )
+    if any("transfer" in b for b in bases):
+        reviews.append(
+            "Detalle especial · validar refuerzo de anclaje, transmisión de V y Mz a la llave, nudos y desarrollo antes de liberar los apoyos."
+        )
     if any("cage" in b for b in bases):
         reviews.append(
             "Pedestales · verificar desarrollo en zapata, confinamiento, región D, compatibilidad y transferencia de corte."

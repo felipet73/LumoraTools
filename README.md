@@ -152,7 +152,9 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros rectangulares marcados como resistentes se idealizan con barras equivalentes. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
-### Blender 0.79 · Pedestales, zapatas combinadas, vigas, losas y pilotes
+### Blender 0.80 · Anclajes, dobles horquillas y cimentaciones
+
+En **Redimensionar pedestal y zapata** activa **Redimensionar anclajes y horquillas** para estudiar una [transferencia reforzada de tracción, corte y torsión](docs/acero-espacial.md#redimensionar-anclajes-y-horquillas). El detalle especial se puede inspeccionar en la vista 16 y comparar por apoyo en el PDF y LumoraNet. Requiere verificación independiente de la llave, las cabezas, las regiones nodales y el desarrollo del refuerzo. Se mantienen los avisos del hormigón sin refuerzo específico.
 
 Para estudiar levantamiento activa **Cimentación → Comparar todas** en el redimensionamiento. Revisa los resultados por grupo y los avisos locales de los anclajes. La [guía de cimentaciones conjuntas](docs/acero-espacial.md#comparar-cimentaciones-para-levantamiento) explica los datos de suelo, la distribución de fuerzas, el armado y la inspección de pilotes en el visor y LumoraNet.
 

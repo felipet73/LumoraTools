@@ -7,6 +7,8 @@ def details(b, o, page, text):
     c = b["cage"]
     f = b["foundation"]
     pad, hp = f["pad"], f["hairpins"]
+    if "transfer" in b:
+        transfer_sheet(b, page, text)
     p = page("Cimentación aislada    /    " + b["name"])
     text(
         p,
@@ -32,7 +34,7 @@ def details(b, o, page, text):
         TEAL,
     )
     for i, row in enumerate(f["history"]):
-        y = 70 + 7 * i
+        y = 70 + 6.4 * i
         if i == f["selected"]:
             p.box(11, y - 5, 275, 6.5, SOFT)
         p.text(12, y, f"{row['side']:g} × {row['depth']:g}", 9, INK, i == f["selected"])
@@ -52,7 +54,8 @@ def details(b, o, page, text):
     text(
         p,
         136,
-        f["error"]
+        f.get("resizeNote")
+        or f["error"]
         or "Alternativa preliminar de menor volumen entre los ensayos en rango. Pendiente de revisión profesional.",
         ORANGE if f["error"] else TEAL,
     )
@@ -151,4 +154,93 @@ def details(b, o, page, text):
         187,
         "Las dimensiones y el refuerzo son preliminares. Validar el mecanismo resistente tridimensional antes del detalle constructivo.",
         MUTED,
+    )
+
+
+def transfer_sheet(b, page, text):
+    a = b["transfer"]
+    hp = b["foundation"]["hairpins"]
+    tie = a["links"]
+    p = page("Doble horquilla y llave ajustada    /    " + b["name"])
+    text(
+        p,
+        36,
+        "PROPUESTA CONDICIONADA    ·    La rotura del hormigón sigue pendiente de justificación. Sin autorización de fabricación.",
+        ORANGE,
+    )
+    previous = f"{a['previousPins']:.1%}" if a["previousPins"] is not None else "sin espacio"
+    text(
+        p,
+        45,
+        f"Grupo inicial {a['previousCount']} × {a['previousRod']} pulg · T + V {a['previous']:.1%} · Horquillas {previous}. Nuevo grupo sin refuerzo específico {a['unreinforced']:.1%}.",
+    )
+    p.box(11, 50, 274, 20, SOFT)
+    text(
+        p,
+        58,
+        f"{a['case']}    /    Interacción estimada {a['ratio']:.2%}    =    tracción {a['t']:.2%}    +    corte y torsión {a['v']:.2%}",
+        TEAL,
+    )
+    text(
+        p,
+        66,
+        f"Cabeza crítica {a['headForce'] / 1000:.1f} kN · Dos U {2 * hp['capacity'] / 1000:.1f} kN · Acción lateral equivalente {a['lateral'] / 1000:.1f} kN de {a['lateralCapacity'] / 1000:.1f} kN.",
+    )
+    text(
+        p,
+        78,
+        f"{b['count']} cabezas especiales Ø{a['head']} · {len(hp['pins'])} U Ø{hp['diameter']} · Desarrollo superior {hp['upper']:.0f} / {hp['hook']} mm requeridos · ld inferior {hp['ld']} · penetra {hp['embed']:g} mm.",
+    )
+    text(
+        p,
+        86,
+        f"{tie['rows']} niveles × {len(tie['spans'])} cercos Ø{tie['diameter']} cada {tie['pitch']:.1f} mm · Lados al eje {' / '.join(map(str, tie['spans']))} mm · Mz máx. {b['key']['torque'] / 1e6:.1f} kN m.",
+    )
+    text(
+        p,
+        94,
+        f"Peso permanente neto adicional {a['dead'] / 1000:.1f} kN · Placa y llave especiales Fy mínimo 220 MPa y Fu mínimo 400 MPa. Confirmar suministro.",
+    )
+    text(
+        p,
+        105,
+        f"{a['passing']} de {a['tested']} alternativas dentro del filtro · Envolvente {a['critical']} {a['peak']:.2%} · Mejor opción por cantidad de anclajes",
+        TEAL,
+    )
+    for j, v in enumerate(a["options"]):
+        text(
+            p,
+            114 + 8 * j,
+            f"{v['count']} × {v['inches']} pulg    /    hef {v['hef']} mm    /    llave {v['key']} mm    /    {v['kg']:.0f} kg    /    {v['critical']} {v['peak']:.2%}",
+            ORANGE if v["peak"] > 1 else INK,
+        )
+    text(
+        p,
+        151,
+        "Criterio de estudio · máximo por caso de la suma de usos. Tracción por extracción o doble U. Corte por apoyo o cercos exclusivos de la llave.",
+        MUTED,
+    )
+    text(
+        p,
+        160,
+        "Las barras trabajan a tracción. El ajuste y el macizado deben transmitir V y Mz a la llave antes del contacto lateral de las barras.",
+        MUTED,
+    )
+    text(
+        p,
+        169,
+        "Verificar región D, nudos, cierres mecánicos, fisuración, cabeza, soldadura, holguras y desarrollo en ambas caras. Sin crédito de la jaula exterior.",
+        MUTED,
+    )
+    text(
+        p,
+        178,
+        "NEC-SE-AC §7.5 · AISC 360-10 J · ACI 318-14 caps. 17 y 25 y referencia complementaria ACI 318-19 §17.11. Confirmar edición y requisitos sísmicos.",
+        MUTED,
+    )
+    text(
+        p,
+        187,
+        "El filtro de transferencia es una hipótesis de ingeniería. El especialista debe justificar las rutas resistentes y resolver los avisos locales.",
+        ORANGE,
     )

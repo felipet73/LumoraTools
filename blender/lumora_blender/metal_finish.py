@@ -26,13 +26,16 @@ def turned(kit, name, center, rotation, profile, mat, facets=48):
     return o
 
 
-def fastener(kit, center, direction, d, grip):
+def fastener(kit, center, direction, d, grip, *, head=None):
     p = Vector(center)
     v = Vector(direction).normalized()
     rot = axes(v)
     n = 18 if kit.animate else 48
     for sign in (-1, 1):
         face = p + sign * grip / 2 * v
+        if sign < 0 and head:
+            kit.rod("Cabeza especial", face - d * v, face, head / 2, kit.satin, n, bevel=0.001)
+            continue
         washer = [
             (0, 0.54, 0),
             (0, 0.99, 0),
@@ -74,7 +77,13 @@ def fastener(kit, center, direction, d, grip):
             )
     start = grip / 2 + 0.945 * d
     obj = kit.rod(
-        "Perno", p - (grip / 2 + 0.19 * d) * v, p + start * v, d / 2, kit.satin, n, bevel=d * 0.005
+        "Perno",
+        p - (grip / 2 + (0 if head else 0.19 * d)) * v,
+        p + start * v,
+        d / 2,
+        kit.satin,
+        n,
+        bevel=d * 0.005,
     )
     obj["Diametro_mm"] = round(d * 1000, 2)
     pitch = d * 0.125

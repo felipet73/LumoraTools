@@ -70,7 +70,8 @@ def build(kit, base, top, pending, shared=False):
         for i, pin in enumerate(hp["pins"], 1):
             ob = loop(kit, top, hp, pin, pending if hp["peak"] > 1 else kit.hairpin)
             ob["Horquilla_mm"] = hp["diameter"]
-            ob["Anclaje_asociado"] = i
+            ob["Anclaje_asociado"] = pin.get("anchor", i)
+            ob["Utilizacion"] = pin["tension"] / hp["capacity"]
             ob["Apoyo"] = base["name"]
             ob["Traccion_kN"] = pin["tension"] / 1000
             ob["Caso"] = pin["case"]

@@ -312,6 +312,11 @@ def draw(box, scene):
             op.action = "STAGE"
             op.stage = idx
         row.operator("lumora.layout_pair", text="Todo").action = "ALL"
+        for idx, v in enumerate(stages):
+            if v["name"].startswith("Junta · "):
+                op = box.operator("lumora.layout_pair", text=v["name"] + " · aislar")
+                op.action = "STAGE"
+                op.stage = idx
         if shaft := path["summary"].get("shaft"):
             row = box.row(align=True)
             for j, v in enumerate(shaft["rows"]):
@@ -327,6 +332,13 @@ def draw(box, scene):
                     op.stage = idx
     if "layout_collectors" in scene:
         t = json.loads(scene["layout_collectors"])
+        if junction := t.get("junction"):
+            for owner, v in junction["after"].items():
+                angle = v["minimum"]
+                label = f"{angle:.2f}°" if angle is not None else "sin par"
+                _line(box, f"{owner} · junta · {v['below']}/{v['active']} bajo 25° · mínimo {label}")
+            for reason in junction["rejected"]:
+                _line(box, reason)
         if angular := t.get("angular"):
             _line(
                 box, f"Nudos bajo 25° · {angular['before']} → {angular['after']} · rojos en transferencia 3D"
@@ -662,6 +674,18 @@ def path_label(box, info):
     _line(
         box, f"D/C de arranques {info['before']:.3f} → {info['pileDC']:.3f} · {info['pairs']} interferencias"
     )
+    if joint := info.get("junction"):
+        _line(box, f"Junta pedestal–encepado · {joint['added']} pasadores de ensayo · {joint['kg']:.1f} kg")
+        for v in joint["rows"]:
+            _line(
+                box, f"{v['name']} · {v['added']} Ø{v['db'] or '—'} · D/C {v['beforeDC']:.3f} → {v['dc']:.3f}"
+            )
+            _line(
+                box, f"Desarrollo {v['developmentDC']:.3f} · control previo con reserva {v['oldCheckDC']:.3f}"
+            )
+            if v["edgeFloor"] > 1:
+                _line(box, f"Borde sin refuerzo · límite inferior D/C {v['edgeFloor']:.2f} > 1", "ERROR")
+        _line(box, "Pasadores en turquesa · verificar adherencia, confinamiento y ciclos.")
     if info["distribution"]:
         dist = info["distribution"]
         _line(
@@ -726,6 +750,29 @@ def reinforced_path(kit, path):
                 [i for e in items for i in e["ids"]],
             )
         stage(row)
+    if junction := path.get("junction"):
+        mat = material("Pasador de junta · ensayo", (0.02, 0.94, 0.80))
+        by_id = {b["id"]: b for b in junction["bars"]}
+        existing = {ob["layout_id"]: ob for ob in scene.objects if "layout_id" in ob}
+        for row in junction["rows"]:
+            stage(dict(row, name="Junta · " + row["name"]))
+            kit.collection("Junta pedestal–encepado · " + row["name"])
+            for bar in row["details"]:
+                uid = bar["id"]
+                if uid in by_id:
+                    obj = sweep(kit, by_id[uid], f"Pasador {uid} · Ø{bar['db']}", mat, virtual=True)
+                    obj["layout_id"] = uid
+                    obj["Apoyo"] = row["name"]
+                    obj["Pasador_virtual"] = True
+                    obj["Estado"] = "Ensayo · sin crédito para la rotura del hormigón"
+                else:
+                    obj = existing[uid]
+                obj["Caso_junta"] = row["case"]
+                obj["Fuerza_junta_XYZ_kN"] = bar["forceKN"]
+                obj["Desarrollo_junta_mm"] = bar["ldMM"]
+                obj["Disponible_pedestal_mm"] = bar["upMM"]
+                obj["Disponible_encepado_mm"] = bar["downMM"]
+                obj["DC_desarrollo_junta"] = bar["developmentDC"]
     for face in path["field"]["faces"]:
         stage(face)
     for row in path["piles"]:

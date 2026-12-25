@@ -494,6 +494,16 @@ def design(r, base, blocks, bottom, gravity, P, cases, pick, reference):
                     after=best["summary"]["angleFailures"], removed=0, used=None
                 )
                 best["summary"]["angular"]["rejected"].append("Pérdida de una vía de alimentación")
+        joint = metal_collector_angles.junction(args, best)
+        if joint is not best:
+            describe(joint)
+            if all(
+                v["missing"] <= best["summary"]["rows"][name]["missing"]
+                for name, v in joint["summary"]["rows"].items()
+            ):
+                best = joint
+            else:
+                best["summary"]["junction"]["rejected"].append("Pérdida de una vía de transferencia")
     best["summary"]["levels"] = [
         {
             k: t["summary"][k]

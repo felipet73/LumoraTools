@@ -11,7 +11,7 @@ import numpy as np
 from . import metal_layout_steel as steel, metal_layout_clash as clash
 from . import metal_collector_fit as fit, metal_deviated_ties as clearance
 
-from . import metal_shaft_cage as shaft
+from . import metal_shaft_cage as shaft, metal_joint_transfer as joint
 
 MODES = {"ECONOMY": "Menor área", "COMPACT": "Menos arranques", "RESERVE": "Reserva de sección"}
 MU = 0.60
@@ -426,6 +426,8 @@ def check_development(r, existing, added):
 
 
 def validate(g):
+    if "joint" in g:
+        joint.validate(g)
     if "angleGoal" in g:
         from .metal_collector_angles import TARGETS
 
@@ -636,6 +638,8 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
     base = actual + trial["bars"] + new
     cage = shaft.design(r, piles, base, p[:, bottom], cases)
     all_bars = [shaft.extend(b, cage["details"]) for b in base] + cage["bars"]
+    junction = joint.design(r, all_bars, supports, nodes, blocks, p, cases)
+    all_bars.extend(junction["bars"])
     if len(set(b["id"] for b in all_bars)) != len(all_bars):
         raise ValueError("Identificadores de armado repetidos.")
     seats = {frozenset([v["id"][:-1], v["id"]]) for v in trial["bars"] if v["kind"] == "HEAD"}
@@ -659,9 +663,12 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
 
     trace = trace_references(r, supports, field, piles, cases)
     metal_collector_angles.trace(trace, trial, P)
+    by_owner = {v["name"]: v for v in junction["rows"]}
     for item in trace:
         if "state" in item:
             index = item["state"]
+            section = by_owner[item["owner"]]
+            item.update(jointBefore=section["before"][index], jointTrial=section["after"][index])
             forces = np.linalg.norm(p[index, bottom], axis=1)
             ratios = forces / np.array([v["faceKN"] for v in cage["rows"]])
             j = int(ratios.argmax())
@@ -698,6 +705,7 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         pendingFaces=proof["transfer"]["pending"],
         pendingShafts=cage["summary"]["pending"],
         shaft=cage["summary"],
+        junction=junction["summary"],
         approved=False,
     )
     return dict(
@@ -708,6 +716,7 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         bars=new,
         retired=sorted(retired),
         shaft=cage,
+        junction=junction,
     )
 
 
@@ -716,8 +725,10 @@ def rank(q):
     return (
         info["failed"],
         info["shaft"]["failed"],
+        info["junction"]["failed"],
         sum(bool(v["limits"]) for v in info["supports"]),
         q["blocked"],
         info["peak"],
-        info["kg"] + info["shaft"]["kg"],
+        info["junction"]["dc"],
+        info["kg"] + info["shaft"]["kg"] + info["junction"]["kg"],
     )

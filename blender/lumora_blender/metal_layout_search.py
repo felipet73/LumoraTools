@@ -605,7 +605,23 @@ def compare_nodes(
             not isinstance(step, dict)
             or (
                 set(step) != expected
-                and not (pathway and set(step) in (expected | {"shaft"}, expected | {"shaft", "angleGoal"}))
+                and not (
+                    pathway
+                    and set(step)
+                    in (
+                        expected | {"shaft"},
+                        expected | {"shaft", "angleGoal"},
+                        expected | {"shaft", "angleGoal", "joint"},
+                    )
+                )
+            )
+            or (
+                "joint" in step
+                and (
+                    not isinstance(step["joint"], list)
+                    or len(step["joint"]) != len(names)
+                    or any(k not in tuple(reinforced.joint.GOALS) for k in step["joint"])
+                )
             )
             or ("angleGoal" in step and step["angleGoal"] not in ("COMBINED", "ANCHORS", "KEYS"))
             or (
@@ -686,6 +702,7 @@ def compare_nodes(
                     tuple(step.get("pathway", [])),
                     tuple(step.get("shaft", [])),
                     step.get("angleGoal", "COMBINED"),
+                    tuple(step.get("joint", [])),
                 )
                 if tuning
                 else (step["fan"], tuple(step["collectors"]))
@@ -735,6 +752,7 @@ def compare_nodes(
                             else (),
                             (),
                             "COMBINED",
+                            (),
                         )
                         if tuning
                         else ("FOCUS", (h,) * len(names))
@@ -812,6 +830,9 @@ def compare_nodes(
                     if pathway:
                         trial["pathway"] = list(fan[3])
                         trial["angleGoal"] = fan[5]
+                        trial["joint"] = dict(
+                            zip(names, fan[6] or [reinforced.joint.DEFAULTS[v] for v in fan[2]], strict=True)
+                        )
                         if fan[4]:
                             trial["shaft"] = list(fan[4])
                         else:

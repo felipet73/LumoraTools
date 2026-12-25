@@ -12,6 +12,7 @@ from . import (
     metal_deviated_ties as bent,
     metal_collectors as collector_stm,
     metal_collector_fit as adaptive,
+    metal_reinforced_path as reinforced,
 )
 
 MOVES = ("ALIGN", "INSET_X", "INSET_Y", "SPREAD", "KEEP")
@@ -146,9 +147,7 @@ def move_piles(points, reference, diameter, mode, shift):
 
 def base_candidate(l, ref, o, compact):
     """Optional new steel hardware and pedestal. Preserve offsets and key count."""
-    rod = [
-        (inch * 25.4, tpi) for inch, tpi in RODS if inch <= o["maxRodIn"] and inch * 25.4 >= l["diameter"]
-    ]
+    rod = [(inch * 25.4, tpi) for inch, tpi in RODS if inch <= o["maxRodIn"] and inch * 25.4 >= l["diameter"]]
     if not rod or o["maxAnchors"] < 8 or o["anchorMode"] not in ("AUTO", "KEY"):
         raise ValueError("Faltan opciones comerciales dentro del límite del proyecto")
     d, tpi = rod[-1]
@@ -510,9 +509,7 @@ def compare_caps(bars, o, baseline, steps):
     )
     if not options and not reasons:
         reasons.append("El contorno ya tiene espacio para estos perímetros.")
-    return dict(
-        before=summarize(baseline), options=options, tried=len(seen) - 1, fixed=True, reasons=reasons
-    )
+    return dict(before=summarize(baseline), options=options, tried=len(seen) - 1, fixed=True, reasons=reasons)
 
 
 def distribute(trial, strategies):
@@ -536,9 +533,7 @@ def distribute(trial, strategies):
                 a[short] += float(np.sign(a[short])) * round(0.55 * d / 5) * 5
             inward = round(d / 8) if abs(a[long]) >= far[long] - 1.0e-6 else round(0.32 * d / 5) * 5
             a[long] = float(np.sign(a[long])) * max(0, abs(a[long]) - inward)
-        s["plate"] = np.maximum(
-            s["plate"], 2 * np.max(abs(np.array(s["anchors"])), axis=0) + 4 * d
-        ).tolist()
+        s["plate"] = np.maximum(s["plate"], 2 * np.max(abs(np.array(s["anchors"])), axis=0) + 4 * d).tolist()
         for key in s["keys"]:
             key[short] += float(np.sign(key[short])) * round(0.47 * d / 5) * 5
             key[4] = min(trial["depth"] - 75, max(key[4], 5 * round(0.525 * trial["depth"] / 5)))
@@ -572,6 +567,7 @@ def compare_nodes(
     deviated=False,
     collectors=False,
     tuning=False,
+    pathway=False,
 ):
     g = baseline["layout"]
     names = list(baseline["ref"])
@@ -602,10 +598,20 @@ def compare_nodes(
         expected.add("collectors")
     if tuning:
         expected.add("tuning")
+    if pathway:
+        expected.add("pathway")
     for step in steps:
         if (
             not isinstance(step, dict)
             or set(step) != expected
+            or (
+                pathway
+                and (
+                    not isinstance(step["pathway"], list)
+                    or len(step["pathway"]) != len(g["piles"])
+                    or any(v not in tuple(reinforced.MODES) for v in step["pathway"])
+                )
+            )
             or (
                 collectors
                 and (
@@ -661,7 +667,12 @@ def compare_nodes(
                 tuple(step.get("coordination", [])),
                 step.get("head"),
                 tuple(step.get("collars", [])),
-                (step["fan"], tuple(step["collectors"]), tuple(step["tuning"]))
+                (
+                    step["fan"],
+                    tuple(step["collectors"]),
+                    tuple(step["tuning"]),
+                    tuple(step.get("pathway", [])),
+                )
                 if tuning
                 else (step["fan"], tuple(step["collectors"]))
                 if collectors
@@ -700,7 +711,15 @@ def compare_nodes(
                         uniform,
                         "DEEP" if direct else h,
                         ("PLUS_ONE" if h == "SEAT" else "PLUS_TWO",) * len(names),
-                        ("FOCUS", ("BOX",) * len(names), (h,) * len(names))
+                        (
+                            "FOCUS",
+                            ("BOX",) * len(names),
+                            (h,) * len(names),
+                            ({"LIGHT": "ECONOMY", "BALANCED": "COMPACT", "RESERVE": "RESERVE"}[h],)
+                            * len(g["piles"])
+                            if pathway
+                            else (),
+                        )
                         if tuning
                         else ("FOCUS", (h,) * len(names))
                         if collectors
@@ -774,6 +793,8 @@ def compare_nodes(
                 if deviated:
                     fan, trial["tieRoute"] = fan
                 if tuning:
+                    if pathway:
+                        trial["pathway"] = list(fan[3])
                     trial["tuning"] = dict(zip(names, fan[2]))
                     fan = fan[:2]
                 if collectors:
@@ -795,9 +816,7 @@ def compare_nodes(
             if "seismicClosures" in trial:
                 route = result["steel"]["route"]
                 transfer = result["seismic"]["proof"]["transfer"]
-                summary.update(
-                    closures=route["closures"], hookRows=route["hookRows"], transferFaces=transfer
-                )
+                summary.update(closures=route["closures"], hookRows=route["hookRows"], transferFaces=transfer)
                 stats["blocked"] |= bool(
                     route["closures"]["blocked"] or transfer["imbalance"] or transfer["failed"]
                 )
@@ -827,6 +846,8 @@ def compare_nodes(
                     title += " · Colectores · " + summary["direct"]["collectors"]["mode"]
                 if tuning:
                     title += " · " + summary["direct"]["collectors"]["fitStudy"]["goal"]
+                if pathway:
+                    title += " · Trayectoria · " + summary["direct"]["collectors"]["pathway"]["mode"]
                 if deviated:
                     title += " · " + summary["direct"]["bent"]["mode"]
         except (ValueError, np.linalg.LinAlgError) as exc:
@@ -841,7 +862,8 @@ def compare_nodes(
                 hardware=False,
                 shifted=0,
                 displacement=0,
-                previewOnly=coordination
+                previewOnly=pathway
+                or coordination
                 or inspection_only(result, summary)
                 or stats["blocked"]
                 or summary["failed"] > stats["reference"]
@@ -857,6 +879,7 @@ def compare_nodes(
             v["previewOnly"],
             v["summary"]["clashes"],
             v["summary"]["failed"],
+            reinforced.rank(v["summary"]["direct"]["collectors"]) if pathway else (),
             adaptive.rank(v["summary"]["direct"]["collectors"]) if tuning else (),
             collector_stm.rank(v["summary"]["direct"]["collectors"]) if collectors else (),
             bent.rank(v["summary"]["direct"]["bent"]) if deviated else (),
@@ -887,9 +910,12 @@ def optimize(
     deviated=False,
     collectors=False,
     tuning=False,
+    pathway=False,
     order=None,
 ):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(pathway) is not bool or (pathway and tuning is not True):
+        raise ValueError("La trayectoria requiere el ajuste de colectores.")
     if type(tuning) is not bool or (tuning and collectors is not True):
         raise ValueError("El ajuste requiere un estudio de colectores.")
     if type(collectors) is not bool or (collectors and (direct is not True or deviated)):
@@ -920,6 +946,7 @@ def optimize(
             deviated,
             collectors,
             tuning,
+            pathway,
         )
     if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
         raise ValueError("No combinar el estudio del encepado con otros cambios.")
@@ -954,9 +981,7 @@ def optimize(
                 queue.append(
                     (
                         p,
-                        dict(
-                            pattern="PERIMETER", count=min(12, int(o["maxAnchors"]) // 2 * 2), goal="EDGE"
-                        ),
+                        dict(pattern="PERIMETER", count=min(12, int(o["maxAnchors"]) // 2 * 2), goal="EDGE"),
                     )
                 )
         # Start from the current pile diameter when the group already has

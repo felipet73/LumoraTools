@@ -420,6 +420,13 @@ def design(r, paths, local, reactions, labels, gamma, wrench):
             r, base, blocks, bottom, gravity, P, cases, pick, links
         )
         summary["collectors"] = result["collectors"]["summary"]
+        if "pathway" in r["layout"]:
+            from . import metal_reinforced_path
+
+            result["pathway"] = metal_reinforced_path.design(
+                r, base, blocks, bottom, gravity, P, cases, result["collectors"]
+            )
+            summary["collectors"]["pathway"] = result["pathway"]["summary"]
     return result
 
 

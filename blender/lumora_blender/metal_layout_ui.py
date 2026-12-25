@@ -165,6 +165,7 @@ def review(scene, msg, project, pid):
                 deviated=msg.get("deviated", False),
                 collectors=msg.get("collectors", False),
                 tuning=msg.get("tuning", False),
+                pathway=msg.get("pathway", False),
                 order=msg.get("order"),
             )
         )
@@ -296,9 +297,7 @@ def preview(ctx, r, reinforced=False):
             x, y = r["ref"][name]["xy"]
             dx, dy = row["offset"]
             loc = r["supports"][name]
-            ob = box(
-                "Pedestal · " + name, x + dx, y + dy, H / 2, *row["size"], H, kit.concrete, "IfcColumn"
-            )
+            ob = box("Pedestal · " + name, x + dx, y + dy, H / 2, *row["size"], H, kit.concrete, "IfcColumn")
             ob["lumora_cover"] = True
             ob["Apoyo"] = name
             ob["Tracción_MPa"] = loc["tensionMPa"]["value"]
@@ -399,6 +398,8 @@ def preview(ctx, r, reinforced=False):
             metal_layout_scene.build(kit, r)
             if direct and "collectors" in direct:
                 metal_layout_scene.secondary(kit, direct["collectors"])
+            if direct and "pathway" in direct:
+                metal_layout_scene.reinforced_path(kit, direct["pathway"])
             if direct and "bent" in direct:
                 metal_layout_scene.deviations(kit, direct["bent"], r["assumptions"]["fcMPa"])
         ctx.window.scene = s
@@ -431,6 +432,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 "DEVIATE",
                 "COLLECT",
                 "TUNE",
+                "PATH",
                 "FACES",
                 "STUDY",
                 "VIEW",
@@ -482,6 +484,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 "DEVIATE",
                 "COLLECT",
                 "TUNE",
+                "PATH",
             ):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
@@ -493,15 +496,17 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     routes=self.hardware and self.routes,
                     fit=self.action == "FIT",
                     nodes=self.action
-                    in ("NODES", "HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE"),
+                    in ("NODES", "HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE", "PATH"),
                     closures=self.action
-                    in ("HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE"),
-                    coordination=self.action in ("JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE"),
-                    edges=self.action in ("EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE"),
-                    direct=self.action in ("DIRECT", "DEVIATE", "COLLECT", "TUNE"),
+                    in ("HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE", "PATH"),
+                    coordination=self.action
+                    in ("JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE", "PATH"),
+                    edges=self.action in ("EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE", "PATH"),
+                    direct=self.action in ("DIRECT", "DEVIATE", "COLLECT", "TUNE", "PATH"),
                     deviated=self.action == "DEVIATE",
-                    collectors=self.action in ("COLLECT", "TUNE"),
-                    tuning=self.action == "TUNE",
+                    collectors=self.action in ("COLLECT", "TUNE", "PATH"),
+                    tuning=self.action in ("TUNE", "PATH"),
+                    pathway=self.action == "PATH",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
@@ -723,9 +728,7 @@ class LUMORA_OT_layout_export(bpy.types.Operator, ExportHelper):
             if self.dossier:
                 if not o.get("layoutProof"):
                     raise ValueError("La escena no tiene expediente.")
-                data = proof.validate(
-                    o["layoutProof"], g, solver.reference(bars), o, saved.get("projectId")
-                )
+                data = proof.validate(o["layoutProof"], g, solver.reference(bars), o, saved.get("projectId"))
             elif self.blank:
                 data = proof.template(g, solver.reference(bars), o, saved.get("projectId"))
             else:
@@ -796,6 +799,9 @@ def draw(box, ctx):
         box.operator(
             "lumora.support_layout", text="Optimizar colectores, rigidez y armado", icon="MOD_BUILD"
         ).action = "TUNE"
+        box.operator(
+            "lumora.support_layout", text="Trayectoria reforzada hasta pilotes", icon="MOD_ARRAY"
+        ).action = "PATH"
         _line(col, "Con IA · Fichas y ensayos → Diseñar transferencia con IA")
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
@@ -829,9 +835,7 @@ def draw(box, ctx):
                     f"Transferencia D/C {transfer['peak']:.3f} · {transfer['pending']} caras sin justificar",
                 )
             if c := report.get("computed"):
-                _line(
-                    panel, f"Sección normal · {c['calculated']} caras · {c['excess']} excesos preliminares"
-                )
+                _line(panel, f"Sección normal · {c['calculated']} caras · {c['excess']} excesos preliminares")
                 _line(panel, f"Reparto variable · {c['trialExcess']} excesos preliminares")
                 _line(panel, "LumoraCloud · Fichas y ensayos → Extraer evidencia con IA")
                 for src in report.get("sources", []):
@@ -851,11 +855,7 @@ def draw(box, ctx):
                 panel,
                 "Expediente por proyecto · "
                 + (
-                    "desactualizado"
-                    if report["stale"]
-                    else "cargado"
-                    if report["attached"]
-                    else "sin cargar"
+                    "desactualizado" if report["stale"] else "cargado" if report["attached"] else "sin cargar"
                 ),
             )
             _line(
@@ -901,9 +901,7 @@ def draw(box, ctx):
                 if item:
                     _line(panel, f"Pilote {i} · {item['kind']} · D/C {item['ratio']:.3f}")
                 if starter:
-                    _line(
-                        panel, f"Tracción {starter['tensionKN']:.1f} kN · acero D/C {starter['ratio']:.3f}"
-                    )
+                    _line(panel, f"Tracción {starter['tensionKN']:.1f} kN · acero D/C {starter['ratio']:.3f}")
             _line(panel, "Por verificar · " + ", ".join(audit["conditions"]), "ERROR")
         if hooks := record.get("closures"):
             _line(
@@ -917,9 +915,7 @@ def draw(box, ctx):
             )
             for name, t in stats["supports"].items():
                 _line(col, f"{name} · núcleo {t['core']} · hendimiento {t['split']} · D/C {t['peak']:.3f}")
-            _line(
-                col, f"Cercos de pilote · D/C {stats['pileDC']:.3f}. Revisar anclajes y cierres.", "ERROR"
-            )
+            _line(col, f"Cercos de pilote · D/C {stats['pileDC']:.3f}. Revisar anclajes y cierres.", "ERROR")
         steel = record["reinforcement"]
         col.label(text=f"{steel['bars']} barras · {steel['kg']:.1f} kg")
         _line(
@@ -962,9 +958,7 @@ def draw(box, ctx):
                 _line(col, reason, "ERROR")
             _line(col, f"{batch['tried']} alternativas ensayadas · prediseño")
             if batch.get("options") and batch["options"][0]["summary"].get("routing"):
-                _line(
-                    col, "Referencia con cierres XY. Los pilotes se conservan. Revisar herrajes y apoyos."
-                )
+                _line(col, "Referencia con cierres XY. Los pilotes se conservan. Revisar herrajes y apoyos.")
             elif batch.get("options") and batch["options"][0].get("nodeStudy"):
                 _line(col, "Se mantienen pilotes y anclajes. Revalida el expediente al cambiar de armado.")
             elif batch["fixed"]:
@@ -1018,6 +1012,8 @@ def draw(box, ctx):
                     )
                 if dt := d.get("direct"):
                     if ct := dt.get("collectors"):
+                        if path := ct.get("pathway"):
+                            metal_layout_scene.path_label(card, path)
                         if fit := ct.get("fitStudy"):
                             _line(
                                 card,

@@ -91,6 +91,7 @@ def validate(layout, ref, o):
         "tieRoute",
         "collectors",
         "tuning",
+        "pathway",
         "breakout",
     } != {
         "supports",
@@ -194,6 +195,10 @@ def validate(layout, ref, o):
             ):
                 raise ValueError(name + " · revisar cajeados, bordes y separación de llaves y anclajes")
             prior.append((center, pocket))
+    if "pathway" in layout:
+        from . import metal_reinforced_path
+
+        metal_reinforced_path.validate(layout)
     if "tuning" in layout:
         from . import metal_collector_fit
 
@@ -720,6 +725,10 @@ def calculate(bars, o, layout, *, reinforce=False):
         if "collectors" in layout:
             warnings.append(
                 "Colectores de prueba. Verificar ángulos, zonas nodales, excentricidades y desarrollo cíclico. Sin crédito resistente."
+            )
+        if "pathway" in layout:
+            warnings.append(
+                "Trayectoria por bloques rígidos. Solo inspección. Verificar desarrollo, confinamiento, ductilidad, geotecnia y ciclos antes de dar crédito al refuerzo."
             )
         if "tieRoute" in layout:
             from . import metal_deviated_ties

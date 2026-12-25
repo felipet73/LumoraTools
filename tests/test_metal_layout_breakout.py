@@ -58,9 +58,7 @@ class ReinforcedTransfer(unittest.TestCase):
             self.assertRaises(
                 ValueError, search.optimize, self.bars, self.o, self.layout, r, fit=True, steps=bad
             )
-        self.assertRaises(
-            ValueError, search.optimize, self.bars, self.o, self.layout, self.initial, fit=True
-        )
+        self.assertRaises(ValueError, search.optimize, self.bars, self.o, self.layout, self.initial, fit=True)
         before = deepcopy(self.layout)
         batch = search.optimize(self.bars, self.o, self.layout, r, fit=True, steps=[{"fit": "BOTH"}])
         both = next(v for v in batch["options"] if v["fit"] == "BOTH")
@@ -183,9 +181,7 @@ class ReinforcedTransfer(unittest.TestCase):
             for b in local:
                 if b["kind"] == "PIN":
                     self.assertGreaterEqual(
-                        -b["points"][0][2]
-                        - self.layout["breakout"]["penetration"]
-                        - self.layout["diameter"],
+                        -b["points"][0][2] - self.layout["breakout"]["penetration"] - self.layout["diameter"],
                         b["developmentMM"] - 1e-6,
                     )
         bolts, _ = clash.obstacles(r)
@@ -324,9 +320,7 @@ class ReinforcedTransfer(unittest.TestCase):
                     order=names,
                 )
         with self.assertRaises(ValueError):
-            solver.validate(
-                dict(g, coordination=dict.fromkeys(names, "CENTER")), self.result["ref"], self.o
-            )
+            solver.validate(dict(g, coordination=dict.fromkeys(names, "CENTER")), self.result["ref"], self.o)
         trial = deepcopy(g)
         search.distribute(trial, dict(zip(names, ["LANES", "FIXED", "CENTER", "FIXED"])))
         self.assertEqual(trial["piles"], g["piles"])
@@ -396,9 +390,7 @@ class ReinforcedTransfer(unittest.TestCase):
         with self.assertRaises(ValueError):
             search.optimize(self.bars, self.o, g, self.result, edges=True)
         with self.assertRaises(ValueError):
-            solver.validate(
-                dict(g, edgeDesign=dict.fromkeys(names, "PLUS_TWO")), self.result["ref"], self.o
-            )
+            solver.validate(dict(g, edgeDesign=dict.fromkeys(names, "PLUS_TWO")), self.result["ref"], self.o)
 
     def test_edge_route_preserves_concrete_checks_and_rejects_interferences(self):
         from analytical_addon import metal_edge_route as edge
@@ -473,6 +465,7 @@ class ReinforcedTransfer(unittest.TestCase):
             directFan="FOCUS", collectors=dict.fromkeys(names, "BOX"), tuning=dict.fromkeys(names, "BALANCED")
         )
         direct.size_keys(g, self.result)
+        g["pathway"] = ["ECONOMY"] * len(g["piles"])
         frozen = deepcopy(g)
         r = solver.calculate(self.bars, self.o, g, reinforce=True)
         self.assertEqual(g, frozen)
@@ -527,6 +520,36 @@ class ReinforcedTransfer(unittest.TestCase):
         contacts = clash.audit(t["bars"] + sh, *clash.obstacles(r))
         self.assertEqual({frozenset((v["a"], v["b"])) for v in contacts}, seats)
         json.dumps(t, allow_nan=False)
+        path = r["direct"]["pathway"]
+        info = path["summary"]
+        self.assertFalse(info["approved"])
+        self.assertEqual(info["references"], 12)
+        self.assertEqual(len(info["checks"]), 12)
+        self.assertTrue(all("state" in v and not v["resolved"] for v in info["checks"]))
+        self.assertTrue(all(b["ld"] >= b["requiredLdMM"] for b in path["bars"]))
+        self.assertEqual(info["cases"], q["cases"])
+        self.assertEqual(info["anchors"], sum(len(x["anchors"]) for x in g["supports"].values()))
+        self.assertEqual(info["keys"], sum(len(x["keys"]) for x in g["supports"].values()))
+        self.assertEqual(info["pendingShafts"], len(g["piles"]))
+        self.assertLess(info["residual"], 1e-6)
+        self.assertGreater(info["before"], 1)
+        self.assertLess(info["pileDC"], info["before"])
+        self.assertGreater(info["added"], 0)
+        self.assertGreater(info["faces"], 0)
+        self.assertLessEqual(info["distribution"]["after"], info["distribution"]["before"])
+        self.assertTrue(all(v["shaftPending"] for v in path["piles"]))
+        keep = [b for b in sh if b["id"] not in path["retired"]]
+        physical = path["bars"] + keep + t["bars"]
+        self.assertEqual(len({b["id"] for b in physical}), len(physical))
+        self.assertEqual(
+            {frozenset((v["a"], v["b"])) for v in clash.audit(physical, *clash.obstacles(r))}, seats
+        )
+        for f in path["piles"] + path["supports"] + path["field"]["faces"]:
+            self.assertTrue(set(f["ids"]).issubset({b["id"] for b in physical}))
+            force = np.array(f["forces"])
+            moment = np.cross((np.array(f["xyz"]) - f["origin"]) / 1000, force)
+            np.testing.assert_allclose(np.r_[force.sum(0), moment.sum(0)], f["net"], atol=1e-7)
+        json.dumps(path, allow_nan=False)
 
     def test_tuning_rejects_geometry_stiffness_and_approval_from_ai(self):
         from analytical_addon import metal_collector_fit as fit
@@ -570,6 +593,16 @@ class ReinforcedTransfer(unittest.TestCase):
         for flags in (dict(tuning=1), dict(tuning=True)):
             with self.assertRaises(ValueError):
                 search.optimize(self.bars, self.o, self.layout, self.result, **flags)
+
+        from analytical_addon import metal_reinforced_path as path
+
+        for bad in (None, True, [], ["PASS"] * len(g["piles"]), [{}] * len(g["piles"])):
+            with self.assertRaises(ValueError):
+                path.validate(dict(g, tuning={}, pathway=bad))
+        with self.assertRaises(ValueError):
+            search.optimize(self.bars, self.o, self.layout, self.result, pathway=True)
+        with self.assertRaises(ValueError):
+            search.optimize(self.bars, self.o, self.layout, self.result, pathway=1)
 
     def test_tuning_axial_rigidity_splits_parallel_load(self):
         from analytical_addon import metal_pile_stm as stm
@@ -644,10 +677,7 @@ class ReinforcedTransfer(unittest.TestCase):
             def clear(self, lines, radius, local, head=False):
                 return np.ones(len(lines), bool)
 
-        nodes = [
-            dict(owner="Apoyo", xyz=[x, 0, -550], radiusMM=330)
-            for x in (-500, 500)
-        ]
+        nodes = [dict(owner="Apoyo", xyz=[x, 0, -550], radiusMM=330) for x in (-500, 500)]
         tie = dict(i=0, j=1, tensionKN=360, tensionCase="Caso", tieMM2=360000 / (0.75 * 420))
         rows, result = c.bundle(self.result, Clear(), nodes, tie, 1)
         self.assertGreater(result["count"], 1)
@@ -658,7 +688,9 @@ class ReinforcedTransfer(unittest.TestCase):
             if b["kind"] == "HEAD":
                 self.assertLessEqual(b["bearingDC"], 1)
                 center = nodes[int(b["id"].endswith("B"))]["xyz"]
-                self.assertLessEqual(max(np.linalg.norm(np.array(b["points"]) - center, axis=1))+b["db"]/2,330)
+                self.assertLessEqual(
+                    max(np.linalg.norm(np.array(b["points"]) - center, axis=1)) + b["db"] / 2, 330
+                )
         for change in (dict(tieMM2=1e6), {}):
             if not change:
                 nodes[1]["radiusMM"] = 40
@@ -799,3 +831,71 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertEqual(direct.acute_angles(pairs, np.array([[10, 4], [3, -2]]), dirs, cases, nodes), 1)
         self.assertEqual(nodes[0]["angle"]["case"], "B")
         self.assertLess(nodes[0]["angle"]["deg"], 25)
+
+
+class ReinforcedPath(unittest.TestCase):
+    def setUp(self):
+        from analytical_addon import metal_reinforced_path as path
+
+        self.path = path
+        self.face = dict(
+            ends=[0, 1],
+            axis=0,
+            sign=1,
+            xyz=[[0, y, z] for y in (-400, 400) for z in (-300, 300)],
+            bars=[dict(db=20, id=str(i)) for i in range(4)],
+        )
+        self.centers = np.array([[-1000.0, 0, 0], [1000.0, 0, 0]])
+
+    def test_path_six_resultants_and_reversal(self):
+        forces = np.array([[20.0, 5, -1], [30.0, -6, 15], [4.0, 3, 5], [-7.0, 10, 8.0]])
+        load = np.stack((forces, -forces))
+        rhs = np.stack(
+            [self.path.at(self.face["xyz"], load, p) * sign for p, sign in zip(self.centers, [-1, 1])], axis=1
+        )
+        out, err, _ = self.path.block_field(self.centers, rhs, [self.face], 420)
+        self.assertLess(err, 1e-8)
+        for j, pos in enumerate(self.centers):
+            np.testing.assert_allclose(
+                self.path.at(self.face["xyz"], out[0], pos) * (-1) ** j, -rhs[:, j], atol=1e-7
+            )
+        np.testing.assert_allclose(out[0][0], -out[0][1], atol=1e-8)
+
+    def test_path_never_erases_excess_or_adds_reactions(self):
+        load = np.zeros((1, 2, 6))
+        load[0, :, 0] = [-1000, 1000]
+        _, _, d = self.path.block_field(self.centers, load, [self.face], 420)
+        self.assertGreater(d["after"], 1)
+        load[0, 0, 1] += 1
+        with self.assertRaises(ValueError):
+            self.path.block_field(self.centers, load, [self.face], 420)
+        with self.assertRaises(ValueError):
+            self.path.block_field(self.centers, load * 0, [dict(self.face, xyz=[[0, 0, 0]] * 4)], 420)
+
+    def test_path_concurrent_shear_and_tension(self):
+        f = np.zeros((3, 4, 3))
+        f[:, 0] = [[90, 0, 0], [0, 54, 0], [65, 30, 0]]
+        a = dict(self.face, origin=[0, 0, 0], name="A", gross=1e6)
+        study = dict(assumptions=dict(fcMPa=28, fyMPa=420))
+        result = self.path.review(a, f, ["N", "V", "NV"], study)
+        self.assertEqual(result["case"], "NV")
+        self.assertAlmostEqual(result["steelDC"], 115 / (0.75 * 420 * np.pi * 100 / 1000))
+        self.assertGreater(result["steelDC"], 1)
+
+    def test_path_development_and_ambiguity(self):
+        r = dict(
+            layout=dict(cap=[0, 0, 3000, 3000, 1500], piles=[[0, 0]]),
+            assumptions=dict(fcMPa=28, fyMPa=420, coverMM=50),
+            pileD=900,
+            pileLength=12000,
+        )
+        bar = dict(owner="Pilote 1", kind="START", points=[[0, 0, -2500], [0, 0, -500]], db=20)
+        self.path.check_development(r, [], [bar])
+        self.assertLess(bar["requiredLdMM"], 1000)
+        for points in ([[0, 0, -1600], [0, 0, -500]], [[390, 0, -2500], [390, 0, -500]]):
+            with self.assertRaises(ValueError):
+                self.path.check_development(r, [], [dict(bar, points=points)])
+        r["steel"] = dict(route=dict(edge={"C1": dict(references={"Ref": dict(ratio=8, case="A")})}))
+        item = self.path.trace_references(r, [dict(name="C1")], {}, [], ["C1 · A", "A"])[0]
+        self.assertFalse(item["resolved"])
+        self.assertNotIn("state", item)

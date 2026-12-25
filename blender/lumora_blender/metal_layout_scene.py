@@ -92,7 +92,10 @@ def build(kit, r):
         from .metal_collector_fit import shifted
 
         bars = shifted(bars, changes)
+    retired = set(r.get("direct", {}).get("pathway", {}).get("retired", []))
     for bar in bars:
+        if bar["id"] in retired:
+            continue
         host, kind = bar["owner"], bar["kind"]
         if last != host:
             kit.collection("Armado · " + host)
@@ -163,8 +166,10 @@ class LUMORA_OT_layout_pair(bpy.types.Operator):
     bl_idname = "lumora.layout_pair"
     bl_label = "Localizar interferencia de armado"
     action: bpy.props.EnumProperty(
-        items=[(k, k, "") for k in ("NEXT", "PREV", "ALL", "LAYER", "PILE", "SECONDARY")]
+        items=[(k, k, "") for k in ("NEXT", "PREV", "ALL", "LAYER", "PILE", "SECONDARY", "STAGE")]
     )
+
+    stage: bpy.props.IntProperty(default=0, min=0)
 
     def execute(self, ctx):
         s = ctx.scene
@@ -188,15 +193,21 @@ class LUMORA_OT_layout_pair(bpy.types.Operator):
         if layer and (not ctx.active_object or "Ángulo_mínimo_grados" not in ctx.active_object):
             self.report({"WARNING"}, "Selecciona un cerco o una traba.")
             return {"CANCELLED"}
-        if not pairs and not show and not layer and not pile and not secondary:
+        stage = self.action == "STAGE"
+        if stage and ("layout_path" not in s or self.stage >= len(json.loads(s["layout_path"])["stages"])):
+            return {"CANCELLED"}
+        if not stage and not pairs and not show and not layer and not pile and not secondary:
             return {"CANCELLED"}
         i = s.get("layout_index", -1)
-        if show or layer or pile or secondary:
+        if stage or show or layer or pile or secondary:
             s["layout_index"] = -1
         else:
             i = ((max(0, i) - 1) if self.action == "PREV" else i + 1) % len(pairs)
             s["layout_index"] = i
-        if secondary:
+        if stage:
+            s["layout_stage"] = self.stage
+            ids = set(json.loads(s["layout_path"])["stages"][self.stage]["ids"])
+        elif secondary:
             support = ctx.active_object["Colector"]
             ids = set()
         elif pile:
@@ -262,6 +273,24 @@ def draw(box, scene):
     if i >= 0:
         p = json.loads(scene["layout_conflicts"])[i]
         _line(box, f"{i + 1}/{a['clashes']} · {p['reason']} · {p['a']} / {p['b']}")
+    if "layout_path" in scene:
+        path = json.loads(scene["layout_path"])
+        path_label(box, path["summary"])
+        _line(box, "Ver por tramo · violeta indica los nuevos arranques virtuales.")
+        stages = path["stages"]
+        k = scene.get("layout_stage", 0) % len(stages)
+        a = stages[k]
+        _line(box, f"{k + 1}/{len(stages)} · {a['name']} · D/C {a['dc']:.4f} · {a['case']}")
+        row = box.row(align=True)
+        for idx, label in [
+            ((k - 1) % len(stages), "Anterior"),
+            (k, "Aislar"),
+            ((k + 1) % len(stages), "Siguiente"),
+        ]:
+            op = row.operator("lumora.layout_pair", text=label)
+            op.action = "STAGE"
+            op.stage = idx
+        row.operator("lumora.layout_pair", text="Todo").action = "ALL"
     if "layout_collectors" in scene:
         t = json.loads(scene["layout_collectors"])
         if fit := t.get("fitStudy"):
@@ -579,3 +608,69 @@ def secondary(kit, trial):
                 ob["Factor_gobernante"] = str(v["factor"] or "EA uniforme")
             ob["Momento_pendiente_kNm"] = v["seat"]["momentKNm"]
             ob["DC_preliminar"] = b["bearingDC"] if head else v["seat"]["steelDC"]
+
+
+def path_label(box, info):
+    from .structural_panel import _line
+
+    _line(box, f"Trayectoria reforzada · {info['mode']} · {info['cases']} estados")
+    _line(box, f"{info['blocks']} bloques · {info['faces']} cortes · {info['failed']} secciones excedidas")
+    _line(
+        box, f"D/C de arranques {info['before']:.3f} → {info['pileDC']:.3f} · {info['pairs']} interferencias"
+    )
+    if info["distribution"]:
+        dist = info["distribution"]
+        _line(
+            box, f"Malla {dist['before']:.3f} → {dist['after']:.4f} · verificar redistribución y adherencia."
+        )
+    else:
+        _line(box, "No hay cortes internos libres. Transferencia local sin demostrar.")
+    _line(
+        box,
+        f"Ensayo · sustituye {info['removed']} barras por {info['added']}. Se conserva el metrado original.",
+    )
+    _line(
+        box,
+        f"{info['references']} excesos de referencia. Revisar nudos, fustes, ciclos y suelo. Sin aprobación.",
+        "ERROR",
+    )
+
+
+def reinforced_path(kit, path):
+    color = material("Arranques de ensayo", (0.72, 0.18, 0.93))
+    scene = kit.scene
+    stages = []
+
+    def stage(row, ids=None):
+        stages.append(dict(name=row["name"], ids=ids or row["ids"], case=row["case"], dc=row["dc"]))
+
+    for row in path["supports"]:
+        for kind in ("Anclaje", "Llave"):
+            items = [v for v in row["entries"] if v["kind"] == kind]
+            worst = max(items, key=lambda e: e["dc"])
+            stage(
+                dict(name=row["name"] + " · " + kind, case=worst["case"], dc=worst["dc"]),
+                [i for e in items for i in e["ids"]],
+            )
+        stage(row)
+    for face in path["field"]["faces"]:
+        stage(face)
+    for row in path["piles"]:
+        stage(row)
+        kit.collection("Arranques de ensayo · " + row["name"])
+        for b in path["bars"]:
+            if b["owner"] != row["name"]:
+                continue
+            obj = sweep(kit, b, f"{row['name']} · {b['id']} Ø{b['db']}", color, virtual=True)
+            obj["layout_id"] = b["id"]
+            obj["Arranque_virtual"] = True
+            obj["Desarrollo_por_lado_mm"] = b["ld"]
+            if "requiredLdMM" in b:
+                obj["Desarrollo_requerido_mm"] = b["requiredLdMM"]
+                obj["cb_mm"] = b["cbMM"]
+            obj["DC_arranques"] = row["steelDC"]
+            obj["Caso"] = row["steelCase"]
+            obj["Estado"] = "Comprobar continuidad en el fuste y confinamiento"
+    scene["layout_path"] = json.dumps(dict(summary=path["summary"], stages=stages), ensure_ascii=False)
+    scene["layout_stage"] = 0
+    scene["Estado"] = "Trayectoria de ensayo sin acreditar · cantidades del modelo original"

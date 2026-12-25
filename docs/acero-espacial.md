@@ -759,3 +759,29 @@ En **Caras nodales**, las superficies recortadas representan el plano normal cr�
 En cada caso simultáneo se recompone la fuerza exterior más las contribuciones axiales con signo de todas las barras incidentes en cada nudo. Se conserva el residual vectorial máximo en kN y su caso. El nudo auxiliar de peso propio, cuando existe, participa en el equilibrio y carece de cara de contacto física. Se compara la tensión normal de cada biela comprimida y resultante con 0,75 × 0,85 × 0,60 × f'c, referencia conservadora para nudos con varios tirantes. La comprobación conserva el caso y la orientación gobernantes sin sumar máximos independientes ni aumentar la resistencia por el confinamiento propuesto. Cada cara puede corresponder a un caso distinto del que muestra el grafo general.
 
 Se mantienen como referencias NEC-SE-HM y NEC-SE-AC 2015, ACI 318-14 capítulos 17, 18, 23 y 25 y AISC 360-10 capítulo J para las piezas metálicas. La estimación de áreas, el equilibrio estático y el trazado de ganchos son verificaciones parciales. Requieren revisión de la normativa aplicable, las trayectorias de transferencia, los ensayos cíclicos, la capacidad geotécnica y el detalle constructivo. Los cuatro apoyos del ejemplo siguen pendientes. Una propuesta con interferencias se conserva para inspección 3D y se bloquea su adopción desde el comparador.
+
+### 0.106 · Coordinación de jaulas, anclajes, ganchos y trabas
+
+Con transferencia directa al encepado, desde la escena original en modo Objeto pulsa **Coordinar jaulas y anclajes**. Desde Lumora abre **Fichas y ensayos → Cimentación por coordenadas → Calcular distribución → Coordinar armado con IA**. También se puede **Comparar trazados sin IA**. El recálculo de los ganchos y las interferencias de todas las alternativas puede tardar varios minutos. Las propuestas son de inspección. El comparador mantiene la implantación original y bloquea su sustitución.
+
+#### Qué decide la IA y qué recalcula Blender
+
+La IA recibe indicadores por apoyo sin nombres ni coordenadas de los objetos. Puede combinar una estrategia de jaulas, un orden XY o YX y una de estas tres intervenciones para cada apoyo.
+
+- **Herrajes originales** conserva pernos, placas, llaves y excentricidad. Reorganiza el armado.
+- **Redistribución** abre espacio entre las barras y los herrajes. Modifica taladros, dimensiones mínimas de placas, posición de llaves y profundidad de transferencia. Mantiene la excentricidad.
+- **Pedestales centrados** añade el centrado de cada pedestal en su columna. Revisar linderos, restricciones de obra e interferencias con otros sistemas.
+
+Blender compara la combinación propuesta con tres ensayos uniformes y descarta duplicados. Valida la geometría, conserva los ejes de las columnas y las posiciones de los pilotes, y recalcula esfuerzos y controles. La referencia de pares en conflicto usa la geometría de entrada con la jaula ligera y los cierres XY físicos. El orden de la lista prioriza las interferencias, luego los controles excedidos y la masa de armado. Es una búsqueda acotada. La IA carece de facultad para cambiar capacidades o aprobar soluciones.
+
+#### Cómo interpretar los controles
+
+1. El trazado prueba diámetros del catálogo interno, corredores para las longitudinales, cambios de esquina del cierre y retornos circulares en los pilotes. Las capas del núcleo dentro de la banda de hendimiento pueden trabajar en ambas comprobaciones. Se reserva primero el área de confinamiento y desarrollo Ktr. Solo la sección remanente entra en la hipótesis de hendimiento. Se contabiliza cada cerco físico una vez. Hace falta justificar esta hipótesis con el modelo resistente y el detalle definitivo.
+2. Se proyectan los obstáculos sobre las trayectorias de las trabas. Una búsqueda por programación dinámica elige barras a sujetar, radios, sentido y elevaciones. Después se reparan cruces locales y se añaden trabas donde se detectan franjas sin restricción lateral. El barrido de 100 mm se realiza dentro de cada banda de trabas por separado. Falta verificar las zonas de transición y los extremos, las tolerancias y el montaje. El control final de interferencias usa el mismo comprobador tridimensional para todas las alternativas.
+3. Se recuentan los cercos completos dentro de la profundidad de las llaves después de modelar el desnivel del cierre. Se penaliza el control de corte y tracción si disminuye el número útil o aumenta el paso. Las caras nodales y su equilibrio se recalculan para cada propuesta. Un resultado favorable en geometría o compresión local no acredita la rotura, el desarrollo, la transferencia cíclica ni la capacidad de los pilotes.
+
+#### Ejemplo de revisión del eje Y
+
+El centrado de un pedestal con excentricidad inicial de 140 y −85 mm, la redistribución de 48 pernos y los cambios en cuatro placas y ocho llaves permiten pasar de 2.040 pares a cero en el modelo de estudio. Las llaves pasan de 580 a 630 mm de profundidad. Se ensayan longitudinales y cercos de 36 mm y trabas de 14 mm. Confirmar series comerciales, mandriles y suministro. El armado modelado pasa de 27.017,8 a 24.656,4 kg. La cifra excluye los herrajes.
+
+**Los cuatro apoyos siguen abiertos.** Hay 12 excesos de referencia de hormigón sin refuerzo. La relación demanda/capacidad máxima de interacción y borde sube de 46,606 a 48,388. Se requieren una trayectoria resistente alternativa justificada hasta los pilotes, áreas efectivas de las 69 caras, desarrollo en los cinco fustes, datos de tracción y grupo del estudio geotécnico y ensayos cíclicos por apoyo. Revisar NEC-SE-HM, NEC-SE-AC y NEC-SE-GC 2015, ACI 318-14 capítulos 17, 18, 23 y 25, AISC 360-10 capítulo J y las ediciones aplicables al proyecto. El ejemplo es de prediseño y requiere validación del especialista responsable antes de fabricar o construir.

@@ -85,6 +85,7 @@ def review(scene, msg, project, pid):
             canBreakout=True,
             canNodeCages=True,
             canClosures=True,
+            canCoordinate=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -152,6 +153,7 @@ def review(scene, msg, project, pid):
                 fit=msg.get("fit", False),
                 nodes=msg.get("nodes", False),
                 closures=msg.get("closures", False),
+                coordination=msg.get("coordination", False),
                 order=msg.get("order"),
             )
         )
@@ -395,6 +397,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 "NEW",
                 "NODES",
                 "HOOKS",
+                "JOINT",
                 "FACES",
                 "STUDY",
                 "VIEW",
@@ -435,7 +438,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
             if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
                 raise ValueError("Trabaja en modo Objeto en la escena de origen")
             names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
-            if self.action in ("OPTIMIZE", "FIT", "NODES", "HOOKS"):
+            if self.action in ("OPTIMIZE", "FIT", "NODES", "HOOKS", "JOINT"):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
                     bars,
@@ -445,8 +448,9 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     hardware=self.hardware,
                     routes=self.hardware and self.routes,
                     fit=self.action == "FIT",
-                    nodes=self.action in ("NODES", "HOOKS"),
-                    closures=self.action == "HOOKS",
+                    nodes=self.action in ("NODES", "HOOKS", "JOINT"),
+                    closures=self.action in ("HOOKS", "JOINT"),
+                    coordination=self.action == "JOINT",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
@@ -691,9 +695,7 @@ def draw(box, ctx):
     if KEY not in scene:
         return
     record = json.loads(scene[KEY])
-    col.operator(
-        "lumora.edit_support_layout", text="Encepado, pilotes y datos comunes", icon="PREFERENCES"
-    )
+    col.operator("lumora.edit_support_layout", text="Encepado, pilotes y datos comunes", icon="PREFERENCES")
     for name in record["layout"]["supports"]:
         col.operator("lumora.edit_support_layout", text=name, icon="EDIT").support = name
     row = col.row(align=True)
@@ -702,9 +704,9 @@ def draw(box, ctx):
     col.operator("lumora.support_layout", text="Generar armado 3D", icon="MOD_WIREFRAME").action = "REBAR"
     col.operator("lumora.export_support_layout", text="Estudio JSON", icon="EXPORT")
     _line(col, "Estudio independiente. Requiere revisión técnica.")
-    col.operator("lumora.support_layout", text="Optimizar pilotes y armado", icon="MOD_BUILD").action = (
-        "OPTIMIZE"
-    )
+    col.operator(
+        "lumora.support_layout", text="Optimizar pilotes y armado", icon="MOD_BUILD"
+    ).action = "OPTIMIZE"
     if record["layout"].get("breakout", {}).get("mode") == "CAP":
         col.operator(
             "lumora.support_layout", text="Comparar encepados por punzonamiento", icon="MOD_ARRAY"
@@ -718,7 +720,11 @@ def draw(box, ctx):
         col.operator(
             "lumora.support_layout", text="Ganchos, trabas y caras nodales", icon="MOD_CURVE"
         ).action = "HOOKS"
-        _line(col, "Con IA · Fichas y ensayos → Detallar cierres con IA")
+        col.operator(
+            "lumora.support_layout", text="Coordinar jaulas y anclajes", icon="MOD_BUILD"
+        ).action = "JOINT"
+        _line(col, "Ensaya recentrar pedestales y modificar placas y llaves.")
+        _line(col, "Con IA · Fichas y ensayos → Coordinar armado con IA")
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
         if proof.KEY in scene:
@@ -759,7 +765,7 @@ def draw(box, ctx):
                 for src in report.get("sources", []):
                     _line(
                         panel,
-                        f"{src['source']['name']} · v{src['source']['version']} · pág. {', '.join(map(str,src['pages']))}",
+                        f"{src['source']['name']} · v{src['source']['version']} · pág. {', '.join(map(str, src['pages']))}",
                     )
                 for name, item in report["supports"].items():
                     worst = max(item["nodes"], key=lambda n: n["computed"]["ratio"] or 0)
@@ -775,7 +781,9 @@ def draw(box, ctx):
                 + (
                     "desactualizado"
                     if report["stale"]
-                    else "cargado" if report["attached"] else "sin cargar"
+                    else "cargado"
+                    if report["attached"]
+                    else "sin cargar"
                 ),
             )
             _line(
@@ -894,6 +902,19 @@ def draw(box, ctx):
                     card,
                     f"{i + 1} · {option['move']} · Ø{d['pileD']:g} mm · {option['shifted']} desplazados hasta {option['displacement']:.0f} mm",
                 )
+                if summary := d.get("routing"):
+                    _line(
+                        card,
+                        f"Interferencias {summary['original']} → {d['clashes']} · {summary['anchors']} pernos desplazados",
+                    )
+                    _line(
+                        card,
+                        f"{summary['recentered']} pedestales centrados · {summary['keyChanges']} llaves modificadas",
+                    )
+                    _line(
+                        card,
+                        f"{summary['extra']} trabas extra · {summary['pitchIssues']} intervalos por revisar",
+                    )
                 if hooks := d.get("closures"):
                     transfer = d["transferFaces"]
                     _line(

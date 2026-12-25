@@ -342,9 +342,7 @@ def compare_routes(bars, o, layout, baseline, supplied):
                 move=LABEL[step["move"]],
                 displacement=float(delta.max()),
                 shifted=int((delta > 0.01).sum()),
-                previewOnly=bool(
-                    summary["clashes"] or summary["detailFailed"] or summary["checksPending"]
-                ),
+                previewOnly=bool(summary["clashes"] or summary["detailFailed"] or summary["checksPending"]),
                 warnings=r["warnings"],
             )
         )
@@ -510,7 +508,51 @@ def compare_caps(bars, o, baseline, steps):
     )
 
 
-def compare_nodes(bars, o, baseline, steps, order, closures):
+def distribute(trial, strategies):
+    """Bounded trial moves in the local axes. Keep counts and column/pile coordinates."""
+    trial["coordination"] = strategies
+    d = trial["diameter"]
+    for name, method in strategies.items():
+        if method == "FIXED":
+            continue
+        s = trial["supports"][name]
+        if method == "CENTER":
+            s["offset"] = [0, 0]
+        # Use the larger anchor extent as the long side. Reserve two
+        # tangential corridors. Revalidate plate, drilling and edge distances.
+        group = np.array(s["anchors"], float)
+        far = np.max(abs(group), axis=0)
+        short = int(np.argmin(far))
+        long = 1 - short
+        for a in s["anchors"]:
+            if abs(a[short]) >= far[short] - 1.0e-6:
+                a[short] += float(np.sign(a[short])) * round(0.55 * d / 5) * 5
+            inward = round(d / 8) if abs(a[long]) >= far[long] - 1.0e-6 else round(0.32 * d / 5) * 5
+            a[long] = float(np.sign(a[long])) * max(0, abs(a[long]) - inward)
+        s["plate"] = np.maximum(
+            s["plate"], 2 * np.max(abs(np.array(s["anchors"])), axis=0) + 4 * d
+        ).tolist()
+        for key in s["keys"]:
+            key[short] += float(np.sign(key[short])) * round(0.47 * d / 5) * 5
+            key[4] = min(trial["depth"] - 75, max(key[4], 5 * round(0.525 * trial["depth"] / 5)))
+
+
+def changes(g, trial, route, base):
+    before, after = g["supports"], trial["supports"]
+    rows = route["hookRows"].values()
+    return dict(
+        original=base,
+        extra=sum(q["extra"] for q in rows),
+        pitchIssues=sum(q["pitchIssues"] for q in rows),
+        verticalMM=max(q["verticalMM"] for q in rows),
+        recentered=sum(s["offset"] != before[n]["offset"] for n, s in after.items()),
+        plateChanges=sum(s["plate"] != before[n]["plate"] for n, s in after.items()),
+        anchors=sum(x != y for n, s in after.items() for x, y in zip(s["anchors"], before[n]["anchors"])),
+        keyChanges=sum(x != y for n, s in after.items() for x, y in zip(s["keys"], before[n]["keys"])),
+    )
+
+
+def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False):
     g = baseline["layout"]
     names = list(baseline["ref"])
     if g.get("breakout", {}).get("mode") != "CAP" or not baseline.get("seismic", {}).get("proof"):
@@ -527,10 +569,21 @@ def compare_nodes(bars, o, baseline, steps, order, closures):
             raise ValueError("Confirma el orden de los apoyos para el diseño de nudos.")
         names = order
     assignments = []
+    expected = (
+        {"cages"} | ({"closures"} if closures else set()) | ({"coordination"} if coordination else set())
+    )
     for step in steps:
         if (
             not isinstance(step, dict)
-            or set(step) != ({"cages", "closures"} if closures else {"cages"})
+            or set(step) != expected
+            or (
+                coordination
+                and (
+                    not isinstance(step["coordination"], list)
+                    or len(step["coordination"]) != len(names)
+                    or any(t not in hooks.ROUTING for t in step["coordination"])
+                )
+            )
             or (
                 closures
                 and (
@@ -544,24 +597,46 @@ def compare_nodes(bars, o, baseline, steps, order, closures):
             or any(not isinstance(v, str) or v not in cages.MODES for v in step["cages"])
         ):
             raise ValueError("Se requiere exactamente una estrategia de confinamiento por apoyo.")
-        assignments.append((tuple(step["cages"]), tuple(step.get("closures", []))))
-    proposals = dict.fromkeys(
-        [
-            *assignments,
-            *[
-                ((mode,) * len(names), (hooks.STRATEGIES[i % 2],) * len(names) if closures else ())
-                for i, mode in enumerate(cages.MODES)
-            ],
-        ]
-    )
+        assignments.append(
+            (tuple(step["cages"]), tuple(step.get("closures", [])), tuple(step.get("coordination", [])))
+        )
+    original = None
+    if coordination:
+        # Compare like for like against fully modelled hooks, never the ideal loops.
+        ref = deepcopy(g)
+        ref["nodeCages"] = dict.fromkeys(names, "LIGHT")
+        ref["seismicClosures"] = dict.fromkeys(names, "XY")
+        ref.pop("coordination", None)
+        original = solver.calculate(bars, o, ref, reinforce=True)["steel"]["summary"]["clashes"]
+        proposals = dict.fromkeys(
+            [
+                *assignments,
+                *[
+                    (("LIGHT",) * len(names), ("XY",) * len(names), (method,) * len(names))
+                    for method in hooks.ROUTING
+                ],
+            ]
+        )
+    else:
+        proposals = dict.fromkeys(
+            [
+                *assignments,
+                *[
+                    ((mode,) * len(names), (hooks.STRATEGIES[i % 2],) * len(names) if closures else (), ())
+                    for i, mode in enumerate(cages.MODES)
+                ],
+            ]
+        )
     options = []
     reasons = []
-    for combo, axes in proposals:
+    for combo, axes, strategies in proposals:
         trial = deepcopy(g)
         trial["nodeCages"] = dict(zip(names, combo))
         if closures:
             trial["seismicClosures"] = dict(zip(names, axes))
-        source = "IA" if (combo, axes) in assignments else "Local"
+        if strategies:
+            distribute(trial, dict(zip(names, strategies)))
+        source = "IA" if (combo, axes, strategies) in assignments else "Local"
         title = cages.MODES[combo[0]] if len(set(combo)) == 1 else "Combinación por apoyo"
         try:
             result = solver.calculate(bars, o, trial, reinforce=True)
@@ -580,6 +655,21 @@ def compare_nodes(bars, o, baseline, steps, order, closures):
                     route["closures"]["blocked"] or transfer["imbalance"] or transfer["failed"]
                 )
                 title += " · " + (" / ".join(sorted(set(trial["seismicClosures"].values()))))
+            if strategies:
+                summary["routing"] = changes(g, trial, route, original)
+                title = (
+                    (
+                        {
+                            "FIXED": "Herrajes originales",
+                            "LANES": "Redistribución",
+                            "CENTER": "Pedestales centrados",
+                        }[strategies[0]]
+                        if len(set(strategies)) == 1
+                        else "Coordinación por apoyo"
+                    )
+                    + " · "
+                    + title
+                )
         except (ValueError, np.linalg.LinAlgError) as exc:
             reasons.append(title + " · " + str(exc)[:180])
             continue
@@ -592,7 +682,8 @@ def compare_nodes(bars, o, baseline, steps, order, closures):
                 hardware=False,
                 shifted=0,
                 displacement=0,
-                previewOnly=inspection_only(result, summary)
+                previewOnly=coordination
+                or inspection_only(result, summary)
                 or stats["blocked"]
                 or summary["failed"] > stats["reference"]
                 or bool(result["seismic"]["proof"]["computed"]["excess"])
@@ -627,15 +718,20 @@ def optimize(
     fit=False,
     nodes=False,
     closures=False,
-    order=None
+    coordination=False,
+    order=None,
 ):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(coordination) is not bool or (coordination and closures is not True):
+        raise ValueError("La coordinación requiere cierres sísmicos.")
     if type(closures) is not bool or (closures and nodes is not True):
         raise ValueError("Activa primero el diseño de nudos.")
     if type(nodes) is not bool or (nodes and any(v is not False for v in (hardware, routes, fit))):
         raise ValueError("El diseño de nudos no se combina con otros cambios.")
     if nodes:
-        return compare_nodes(bars, o, baseline, [] if steps is None else steps, order, closures)
+        return compare_nodes(
+            bars, o, baseline, [] if steps is None else steps, order, closures, coordination
+        )
     if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
         raise ValueError("No combinar el estudio del encepado con otros cambios.")
     if fit:

@@ -85,6 +85,7 @@ def validate(layout, ref, o):
         "pairedPins",
         "nodeCages",
         "seismicClosures",
+        "coordination",
         "breakout",
     } != {
         "supports",

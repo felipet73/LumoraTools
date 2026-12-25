@@ -109,6 +109,10 @@ def pedestal(s, F, labels, r, vertical, path=None):
     cache = {}
     best = None
     for lk in (12, 16, 20, 22, 25, 28, 32, 36) if path else (12, 16, 20, 22, 25):
+        # Select the largest stock bend that leaves a straight between corners.
+        # Retain the ordinary range for small sections.
+        if "coordination" in g and min(side) - 2 * c >= 18 * max(RODS) and lk < max(RODS):
+            continue
         core = side - 2 * c - lk
         ao = 0.85 * core.prod()
         R = (4.5 if lk > 25 else 3.5) * lk
@@ -117,6 +121,8 @@ def pedestal(s, F, labels, r, vertical, path=None):
         # Two legs only. No credit for unmodelled internal crossties.
         confinement = fc / fy * max(0.09, 0.3 * (gross / (side - 2 * c).prod() - 1)) * max(side - 2 * c)
         for db in RODS:
+            if "coordination" in g and min(core) >= 18 * max(RODS) and db != max(RODS):
+                continue
             inset = R - (R - (lk + db) / 2 - 2) / sqrt(2)
             span = core - 2 * inset
             if span.min() < 2 * db:
@@ -141,6 +147,9 @@ def pedestal(s, F, labels, r, vertical, path=None):
                     active, lateral = breakout.rings(s, H, c, lk, intervals + 1, path["lateral"], fy)
                     if np.max(lateral + q * reach / intervals / (0.75 * area(lk) * fy)) <= 1:
                         break
+            if "coordination" in g:
+                intervals = max(1, min(intervals, floor((reach - lk / 2 - 2) / (2.35 * lk))))
+                active, lateral = breakout.rings(s, H, c, lk, intervals + 1, path["lateral"], fy)
             pitch = reach / intervals
             if pitch < minimum:
                 continue
@@ -161,7 +170,7 @@ def pedestal(s, F, labels, r, vertical, path=None):
                 )
                 counts = [nx, int(n - nx)]
                 spacing = min(span / counts)
-                if path and db >= 28 and lk >= 25:
+                if path and db >= 28 and lk >= 25 and "coordination" not in g:
                     axes = []
                     for k in range(2):
                         key = (k, span[k], counts[k], db)
@@ -181,7 +190,28 @@ def pedestal(s, F, labels, r, vertical, path=None):
                     )
                     spacing = min(np.diff(x).min(), np.diff(y).min())
                 else:
-                    xy = perimeter(span, counts)
+                    if "coordination" in g:
+                        axes = []
+                        for k in range(2):
+                            axis = np.linspace(-span[k] / 2, span[k] / 2, counts[k] + 1)
+                            if k == 1 and len(axis) > 6:
+                                # Free a lane beside the second bar while retaining
+                                # the 350 mm transverse screen over two spaces.
+                                step = span[k] / counts[k]
+                                shift = max(
+                                    0, min(6.85, 350 - 2 * step, 198 - step, step - db - max(41, 1.5 * db))
+                                )
+                                axis[2] -= shift
+                                axis[-3] += shift
+                            axes.append(axis)
+                        x, y = axes
+                        xy = np.array(
+                            [(u, v) for u in x for v in y[[0, -1]]]
+                            + [(u, v) for v in y[1:-1] for u in x[[0, -1]]]
+                        )
+                        spacing = min(np.diff(x).min(), np.diff(y).min())
+                    else:
+                        xy = perimeter(span, counts)
                 steel = len(xy) * area(db)
                 J = (xy**2).sum(0) * area(db)
                 stress = (M[:, 1::-1] * (span / (2 * J))).sum(1)
@@ -250,9 +280,7 @@ def pedestal(s, F, labels, r, vertical, path=None):
     if path:
         spec["activeLinks"] = breakout.rings(s, H, c, spec["link"], spec["levels"], path["lateral"], fy)[0]
         for name, val in path["checks"].items():
-            check(
-                tests, name, val, labels, "NEC-SE-HM / SE-AC · ACI 17 · AISC 360 J · hipótesis de cabeza"
-            )
+            check(tests, name, val, labels, "NEC-SE-HM / SE-AC · ACI 17 · AISC 360 J · hipótesis de cabeza")
     spec["checks"] = tests
     return spec, xy
 
@@ -342,8 +370,7 @@ def mesh(r, actions, labels, plan):
         selected = None
         for cost, db, n, steel in sorted(choices):
             if n > 2000 or (
-                selected is not None
-                and (cost[0] > 1 or steel > (1.25 if "breakout" in g else 1.05) * base)
+                selected is not None and (cost[0] > 1 or steel > (1.25 if "breakout" in g else 1.05) * base)
             ):
                 continue
             depth = cover + db / 2 + (mats[0]["db"] + 2 if k else 0)
@@ -569,6 +596,8 @@ def confinement(plan, start, center, name, spec, r, path, labels):
             ("CORE", inner, spec["core"], row["start"], row["end"]),
             ("SPLIT", outer, outer["span"], row["splitStart"], row["splitEnd"]),
         ):
+            if tie.get("shared"):
+                continue
             for z in np.linspace(-low, -high, tie["levels"]):
                 bar = add(
                     plan, "LINK", name, tie["link"], loop(center, span, z, tie["radius"]), tie["radius"]
@@ -577,7 +606,7 @@ def confinement(plan, start, center, name, spec, r, path, labels):
                 if kind == "CORE":
                     bar["capTie"] = True
         available = row["end"] - row["start"]
-        end = row["end"]
+        end = row["end"] + (inner["link"] + 2 if "coordination" in g else 0)
         credited = min(row["ktr"], 40 * max(0, inner["provided"] - max(inner["ash"])) / face)
         ld = development(db, fy, fc, cb + credited)
         detail.update(
@@ -687,9 +716,7 @@ def local_bars(name, spec, xy, r, plan, issues, path=None, labels=None):
         anchors = []
     for i, p in enumerate(anchors):
         force = steel["anchors"][i]["tensionKN"]
-        db = next(
-            (d for d in (12, 16, 20, 22, 25) if 2 * area(d) * 0.75 * fy >= force["value"] * 1000), 25
-        )
+        db = next((d for d in (12, 16, 20, 22, 25) if 2 * area(d) * 0.75 * fy >= force["value"] * 1000), 25)
         radius = 3.5 * db
         ld = development(db, fy, fc, min(radius, (max(40, 1.5 * db) + db) / 2))
         directions = np.arange(16) * pi / 8
@@ -855,7 +882,7 @@ def finish_pins(r, plan, supports):
         check_row["ratio"] = max(check_row["ratio"], ld / max(1, start - bottom))
 
 
-def inner_starters(starter, other, diameter, demand, o, h, center):
+def inner_starters(starter, other, diameter, demand, o, h, center, compact=False):
     """Additional inner ring for axial tie only, with no flexural credit.
     Preserve the outer cage's original cb by keeping at least one pitch
     between the two rings. Check development again without Ktr.
@@ -873,7 +900,9 @@ def inner_starters(starter, other, diameter, demand, o, h, center):
         clear = max(41, 1.5 * max(db, bar)) + (db + bar) / 2
         radius = r - max(clear, 2 * min(r * np.sin(pi / n), 2.5 * db))
         # Reserve an annulus for routing the outer mats.
-        if 1.6 * radius * np.sin(pi / count) >= bar + max(41, 1.5 * bar):
+        if compact and 1.4 * radius * np.sin(pi / count) >= bar + max(41, 1.5 * bar):
+            radius *= 0.70
+        elif 1.6 * radius * np.sin(pi / count) >= bar + max(41, 1.5 * bar):
             radius *= 0.8
         cb = radius * np.sin(pi / count)
         if 2 * cb < bar + max(41, 1.5 * bar):
@@ -970,7 +999,9 @@ def cap_bars(r, actions, reactions, labels, o, plan, tests, issues, supports):
         if "seismic" in r:
             tr = np.maximum(-N[:, i], 0)
             steel = area(db) * n
-            ring = inner_starters(starter, other, r["pileD"], float(tr.max()), o, h, [x, y])
+            ring = inner_starters(
+                starter, other, r["pileD"], float(tr.max()), o, h, [x, y], "coordination" in g
+            )
             if ring:
                 inner, locations = ring
                 starter["inner"] = inner
@@ -1102,6 +1133,23 @@ def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
                 issues.append(name + " · horquillas sin cruce o desarrollo suficiente.")
     if "seismicClosures" in r["layout"]:
         route["hookRows"] = hooks.detail(r, plan, supports, route, add)
+    if "coordination" in r["layout"]:
+        # Recheck the real count through the full key height after the
+        # closure rise, independently of the nominal centre-line spacing.
+        for name, spec in supports.items():
+            physical = [
+                b for b in plan if b["owner"] == name and b["kind"] == "LINK" and not b.get("nodeBand")
+            ]
+            depth = min(k[4] for k in r["layout"]["supports"][name]["keys"])
+            limit = r["layout"]["depth"] - depth
+            count = sum(min(q[2] for q in b["points"]) - b["db"] / 2 >= limit - 1e-6 for b in physical)
+            step = max(np.diff([np.mean(np.array(b["points"])[:, 2]) for b in physical]), default=0.0)
+            v = spec["checks"]["Zona de rotura · cercos y V + T"]
+            # Conservative common amplification for both terms.
+            v["ratio"] *= max(1.0, spec["activeLinks"] / max(1, count), float(step) / spec["pitch"])
+            if not count:
+                issues.append(name + " · no hay cercos completos en la profundidad de las llaves.")
+            spec.update(activeLinks=count, realPitchMM=float(step))
     conflicts = clash.audit(plan, *clash.obstacles(r))
     affected = {c[tag] for c in conflicts for tag in ("a", "b")}
     schedule = Counter()
@@ -1122,7 +1170,9 @@ def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
                 code = "NEC-SE-GC · capacidades del proyecto"
             else:
                 code = "NEC-SE-HM · ACI 17, 22"
-            controls.append(dict(owner=name, name=key, basis=code, case=ch["case"], ratio=ch["ratio"]))
+            controls.append(
+                dict(owner=name, name=key, basis=code, case=ch["case"], ratio=float(ch["ratio"]))
+            )
 
     for name, value in r["supports"].items():
         collect(name, value["checks"])

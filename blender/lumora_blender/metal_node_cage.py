@@ -109,6 +109,12 @@ def design(r, name, spec, center, cb, n_face, loads, labels):
             provided=supplied,
         )
         inner.append(t)
+    if "coordination" in g:
+        inner = [
+            t
+            for t in inner
+            if t["link"] == spec["link"] and t["pitch"] >= 2.31 * t["link"] and t["pitch"] < 90
+        ] or inner
     selected = choose(inner, mode, "cercos interiores")
     # 2:1 bottle strut idealisation. Each half of the total axial force
     # generates a transverse tie force of T/4 in each direction.
@@ -134,7 +140,29 @@ def design(r, name, spec, center, cb, n_face, loads, labels):
             capacity = 0.75 * fy * 2 * area(bar) * t["levels"]
             t.update(ratio=split / capacity, capacityKN=capacity / 1000, span=span.tolist())
             outer.append(t)
+    if "coordination" in g:
+        outer = [t for t in outer if t["pitch"] > max(t["link"], 27) + t["link"] * 1.65] or outer
     band = choose(outer, mode, "cercos de hendimiento")
+    if "coordination" in g:
+        # Share physical layers. Allocate the confinement and anchorage
+        # reserve first. Only the remaining cross-section resists splitting.
+        pitch = selected["pitch"]
+        stations = np.linspace(start, end, selected["levels"])
+        used = np.flatnonzero((stations >= lo) & (stations <= hi))
+        reserve_per_layer = 2 * area(selected["link"]) - (max(selected["ash"]) + reserve) * pitch
+        capacity = 0.75 * fy * len(used) * max(0, reserve_per_layer)
+        if not len(used) or stations[used[0]] >= p or stations[used[-1]] <= p:
+            raise ValueError("Se requieren capas compartidas a ambos lados del plano de cabezas.")
+        band = dict(
+            selected,
+            shared=True,
+            levels=len(used),
+            indices=used.tolist(),
+            capacityKN=capacity / 1000,
+            span=core.tolist(),
+            mass=0.0,
+            ratio=split / max(1.0, capacity),
+        )
     return dict(
         mode=mode,
         inner=selected,
@@ -165,7 +193,7 @@ def audit_pins(r, name, plan, loads, labels):
     result = []
     for i, pair in enumerate(pairs):
         if len(pair) != 2:
-            raise ValueError(f"{name} · perno {i+1} sin dos horquillas.")
+            raise ValueError(f"{name} · perno {i + 1} sin dos horquillas.")
         legs = []
         for bar in pair:
             db = bar["db"]
@@ -249,7 +277,7 @@ def pile_links(r, plan, add, tests):
     angles = np.arange(33) * pi / 16
     detail = []
     for i, xy in enumerate(g["piles"]):
-        owner = f"Pilote {i+1}"
+        owner = f"Pilote {i + 1}"
         data = r["seismic"]["starters"].get(owner)
         if not data:
             raise ValueError(owner + " · sin armado de arranque.")
@@ -300,6 +328,8 @@ def pile_links(r, plan, add, tests):
             key=lambda key: np.linalg.norm(np.add(r["ref"][key]["xy"], g["supports"][key]["offset"]) - xy),
         )
         mode = g["nodeCages"][nearest]
+        if "coordination" in g:
+            candidates = [t for t in candidates if t["link"] == 25] or candidates
         band = choose(candidates, mode, owner + " · cercos de cabeza")
         band.update(mode=mode, nearest=nearest)
         for z in np.linspace(start, end, band["levels"]):
@@ -327,7 +357,9 @@ def stats(result):
         return None
 
     def label(tie):
-        return f"{tie['levels']} Ø{tie['link']} a {tie['pitch']:.1f} mm"
+        return (
+            "Compartidos · " if tie.get("shared") else ""
+        ) + f"{tie['levels']} Ø{tie['link']} a {tie['pitch']:.1f} mm"
 
     piles = steel["route"]["nodePiles"]
     refs = sum(c["name"] in breakout.REFERENCE and c["ratio"] > 1 for c in steel["controls"])

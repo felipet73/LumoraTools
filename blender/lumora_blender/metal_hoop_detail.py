@@ -12,7 +12,19 @@ STRATEGIES = ("XY", "YX")
 BASIS = "NEC-SE-HM · ACI 318-14 §§18, 25 · geometría preliminar"
 
 
+ROUTING = ("FIXED", "LANES", "CENTER")
+
+
 def validate(g):
+    if "coordination" in g:
+        rows = g["coordination"]
+        if (
+            "seismicClosures" not in g
+            or not isinstance(rows, dict)
+            or rows.keys() != g["supports"].keys()
+            or any(m not in ROUTING for m in rows.values())
+        ):
+            raise ValueError("Indica una estrategia de coordinación por apoyo con sus cierres.")
     if "seismicClosures" not in g:
         return
     modes = g["seismicClosures"]
@@ -77,7 +89,7 @@ def rectangle(bar, side, rods):
     return hook(line, db, np.r_[(-x + y) / np.sqrt(2), 0], np.r_[(-x - y) / np.sqrt(2), 0]), pivot, R
 
 
-def circular(bar, point):
+def circular(bar, point, refined=False):
     path = np.array(bar["points"])
     center = path[:-1, :2].mean(0)
     r = bar["radius"]
@@ -89,16 +101,21 @@ def circular(bar, point):
     x = x / np.linalg.norm(x)
     y = np.array([-x[1], x[0]])
     pivot = center + (r - R) * x
-    rise = db + 2 * bar["pad"] + 2
+    if refined:
+        bar["pad"] = max(R * (1 - np.cos(pi / 32)), r * (1 - np.cos(pi / 96)))
+    rise = db + 2 * bar["pad"] + (0.8 if refined else 2)
     z = path[0, 2]
     a = arc(pivot, x, y, R, -12, 12)
     b = arc(pivot, x, y, R, 0, 12)
     # Spread the elevation change over the circular return.
     ring = arc(center, x, y, r, 0, 32)
+    if refined:
+        alpha = np.linspace(0, 2 * pi, 97)[:, None]
+        ring = center + r * (np.cos(alpha) * x + np.sin(alpha) * y)
     line = np.vstack(
         (
             np.column_stack((a, np.full(13, z - rise / 2))),
-            np.column_stack((ring[1:-1], np.linspace(z - rise / 2, z + rise / 2, 33)[1:-1])),
+            np.column_stack((ring[1:-1], np.linspace(z - rise / 2, z + rise / 2, len(ring))[1:-1])),
             np.column_stack((b, np.full(13, z + rise / 2))),
         )
     )
@@ -154,8 +171,12 @@ def measure(b, points, r, engaged, zone):
     )
     # Recover arc lengths on real bends, including the two hook returns.
     corrected = lengths.sum() + 24 * (pi / 16 - 2 * sin(pi / 32)) * r
+    if zone == "CORNER":
+        corrected += 24 * (pi / 16 - 2 * sin(pi / 32)) * b["radius"]
     if zone == "RECT":
         corrected += 32 * (pi / 16 - 2 * sin(pi / 32)) * b["radius"]
+    elif zone == "HELIX":
+        corrected += 96 * (pi / 48 - 2 * sin(pi / 96)) * b["radius"]
     elif zone == "ROUND":
         corrected += 32 * (pi / 16 - 2 * sin(pi / 32)) * b["radius"]
     b["pad"] = float(max(b["pad"], r * (1 - np.cos(pi / 32))))
@@ -184,7 +205,7 @@ def blockers(r, plan):
         if b["kind"] not in ("BOLT", "LONG", "PIN", "START"):
             continue
         p = b["points"]
-        for j in ([0, -1] if b["kind"] == "PIN" else [0]):
+        for j in [0, -1] if b["kind"] == "PIN" else [0]:
             columns.append(
                 [
                     *p[j][:2],
@@ -214,7 +235,7 @@ def route_axis(sides, axis, heights, rod, db, reservations, reverse):
         a, b = sides[0][j], sides[1][j]
         trials = []
         for radius in (bend(db), bend(db) + 16, bend(db) + 32):
-            for sign in ((-1, 1) if reverse else (1, -1)):
+            for sign in (-1, 1) if reverse else (1, -1):
                 xy = cross(a, b, db, sign, radius)
                 # Fast projection for ranking only. Avoid pairing a vertical
                 # obstruction with another elevation of the same column.
@@ -264,6 +285,10 @@ def route_axis(sides, axis, heights, rod, db, reservations, reverse):
 
 
 def detail(r, plan, supports, route, add):
+    if "coordination" in r["layout"]:
+        from .metal_joint_route import coordinate
+
+        return coordinate(r, plan, supports, route, add)
     modes = r["layout"]["seismicClosures"]
     rings = defaultdict(list)
     rods = defaultdict(list)
@@ -386,6 +411,12 @@ def verify(r, plan, route, issues, tests):
         tests[name + " · doblez, extensión y separación transversal"] = dict(
             ratio=s["dc"], case="Detalle", basis=BASIS
         )
+        if "pitchIssues" in s:
+            if s["pitchIssues"] or s["verticalMM"] > 100:
+                issues.append(f"{name} · revisar continuidad de las trabas en altura.")
+            tests[name + " · paso vertical de trabas"] = dict(
+                ratio=s["verticalMM"] / 100, case="Detalle", basis=BASIS
+            )
         if s["geometry"] or s["wrap"] or s["cover"] or s["dc"] > 1:
             issues.append(
                 f"{name} · {s['geometry']} dobleces o colas, {s['wrap']} enganches y {s['cover']} recubrimientos por corregir. hx {s['hxMM']:.1f} mm."
@@ -395,7 +426,9 @@ def verify(r, plan, route, issues, tests):
         for k in ("hoops", "ties", "geometry", "wrap", "cover", "affected", "weight")
     }
     total.update(ends=2 * (total["hoops"] + total["ties"]), peak=max(s["dc"] for s in rows.values()))
-    total["blocked"] = (
-        any(total[k] for k in ("geometry", "wrap", "cover", "affected")) or total["peak"] > 1
-    )
+    total["blocked"] = any(total[k] for k in ("geometry", "wrap", "cover", "affected")) or total["peak"] > 1
+    if "coordination" in g:
+        total["blocked"] |= any(t["pitchIssues"] or t["verticalMM"] > 100 for t in rows.values()) or bool(
+            issues
+        )
     route["closures"] = total

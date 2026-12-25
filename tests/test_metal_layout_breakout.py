@@ -306,3 +306,59 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertLess(t["residualKN"], 1e-5)
         self.assertEqual(t["imbalance"], 0)
         self.assertAlmostEqual(t["peak"], proof["computed"]["critical"])
+
+    def test_joint_routing_rejects_untrusted_steps_and_preserves_placements(self):
+        g = search.fit_cap(self.result, "Y")
+        names = list(g["supports"])
+        for extra in (None, ["CENTER"], ["PASS"] * len(names), ["LANES"] * 5):
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars,
+                    self.o,
+                    g,
+                    self.result,
+                    nodes=True,
+                    closures=True,
+                    coordination=True,
+                    steps=[dict(cages=["LIGHT"] * 4, closures=["XY"] * 4, coordination=extra)],
+                    order=names,
+                )
+        with self.assertRaises(ValueError):
+            solver.validate(
+                dict(g, coordination=dict.fromkeys(names, "CENTER")), self.result["ref"], self.o
+            )
+        trial = deepcopy(g)
+        search.distribute(trial, dict(zip(names, ["LANES", "FIXED", "CENTER", "FIXED"])))
+        self.assertEqual(trial["piles"], g["piles"])
+        self.assertEqual(trial["supports"][names[0]]["offset"], g["supports"][names[0]]["offset"])
+        self.assertEqual(trial["supports"][names[1]], g["supports"][names[1]])
+        self.assertNotEqual(trial["supports"][names[0]]["anchors"], g["supports"][names[0]]["anchors"])
+
+    def test_joint_paths_include_physical_hooks_and_no_strength_approval(self):
+        g = search.fit_cap(self.result, "Y")
+        names = list(g["supports"])
+        g.update(nodeCages=dict.fromkeys(names, "LIGHT"), seismicClosures=dict.fromkeys(names, "XY"))
+        search.distribute(g, dict.fromkeys(names, "CENTER"))
+        r = solver.calculate(self.bars, self.o, g, reinforce=True)
+        s = r["steel"]
+        self.assertEqual(s["conflicts"], [])
+        self.assertEqual(s["summary"]["failed"], 12)
+        self.assertEqual(len(s["supports"]), 4)
+        self.assertEqual(r["seismic"]["proof"]["transfer"]["pending"], 69)
+        self.assertEqual(r["seismic"]["proof"]["cyclicPending"], 4)
+        self.assertTrue(
+            all(v["nodeCage"]["outer"]["shared"] and v["activeLinks"] >= 1 for v in s["supports"].values())
+        )
+        for row in s["route"]["hookRows"].values():
+            self.assertGreater(row["extra"], 0)
+            self.assertEqual(row["pitchIssues"], 0)
+            self.assertLessEqual(row["verticalMM"], 100)
+            self.assertLessEqual(row["hxMM"], 350)
+        self.assertEqual(
+            s["route"]["closures"]["ends"],
+            sum(2 for b in s["bars"] if b["kind"] in ("LINK", "TIE_X", "TIE_Y")),
+        )
+        # Force one overlap. The same 3D checker must still report the pair.
+        bar = next(b for b in s["bars"] if b.get("supplement"))
+        self.assertEqual(clash.audit([bar, dict(bar, id="other")], [], [])[0]["reason"], "Cruce")
+        json.dumps(r, allow_nan=False)

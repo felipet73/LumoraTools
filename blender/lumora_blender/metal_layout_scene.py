@@ -76,6 +76,9 @@ def build(kit, r):
         s["Estado"] = "Detalle para revisión · comprobar cierres y transferencia"
         s["Ganchos"] = summary["ends"]
         s["Trabas"] = summary["ties"]
+    if design["route"].get("edge"):
+        s["Estado"] = "Refuerzo de borde · solo inspección. Verificar cierres de llave y transferencia"
+        s["Apoyos_pendientes"] = len(design["route"]["edge"])
     affected = {p["b"] for p in design["conflicts"]}
     for ob in list(s.objects):
         if ob.get("layout_id") in affected:
@@ -97,6 +100,12 @@ def build(kit, r):
         ob["Longitud_mm"] = bar["lengthMM"]
         ob["Acero_kg"] = bar["kg"]
         ob["Interferencia"] = bar["conflict"]
+        if "edgeDC" in bar:
+            ob["DC_ruta_acero"] = bar["edgeDC"]
+            ob["Caso_ruta_acero"] = bar["edgeCase"]
+            if kind == "COLLAR":
+                ob["Llave"] = bar["key"]
+                ob["Cierre"] = "Cerco idealizado · pendiente de detallar y justificar"
         if bar.get("capTie"):
             ob["Zona"] = "Confinamiento en encepado"
             ob["Ktr_propuesto_mm"] = design["supports"][host]["confinement"]["ktrMM"]
@@ -253,7 +262,7 @@ def faces(kit, r):
         for name, support in proof["supports"].items()
         for f in support["nodes"]
     ]
-    rows.extend((f"Pilote {i+1}", item["node"]) for i, item in enumerate(proof["piles"]))
+    rows.extend((f"Pilote {i + 1}", item["node"]) for i, item in enumerate(proof["piles"]))
     for name, row in rows:
         q = row["stress"]
         result = row["balance"]

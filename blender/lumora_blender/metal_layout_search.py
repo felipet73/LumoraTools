@@ -6,6 +6,7 @@ import numpy as np
 from . import metal_node_cage as cages, metal_hoop_detail as hooks
 from . import metal_layout as solver, metal_layout_breakout as breakout
 from .metal_anchor_transfer import RODS
+from . import metal_edge_route as edge
 
 MOVES = ("ALIGN", "INSET_X", "INSET_Y", "SPREAD", "KEEP")
 LABEL = dict(ALIGN="Alinear", INSET_X="Acercar X", INSET_Y="Acercar Y", SPREAD="Separar", KEEP="Mantener")
@@ -552,7 +553,7 @@ def changes(g, trial, route, base):
     )
 
 
-def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False):
+def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False, edges=False):
     g = baseline["layout"]
     names = list(baseline["ref"])
     if g.get("breakout", {}).get("mode") != "CAP" or not baseline.get("seismic", {}).get("proof"):
@@ -572,10 +573,21 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
     expected = (
         {"cages"} | ({"closures"} if closures else set()) | ({"coordination"} if coordination else set())
     )
+    if edges:
+        expected |= {"head", "collars"}
     for step in steps:
         if (
             not isinstance(step, dict)
             or set(step) != expected
+            or (
+                edges
+                and (
+                    step["head"] not in tuple(edge.OPTIONS)
+                    or not isinstance(step["collars"], list)
+                    or len(step["collars"]) != len(names)
+                    or any(t not in tuple(edge.LAYERS) for t in step["collars"])
+                )
+            )
             or (
                 coordination
                 and (
@@ -598,10 +610,50 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
         ):
             raise ValueError("Se requiere exactamente una estrategia de confinamiento por apoyo.")
         assignments.append(
-            (tuple(step["cages"]), tuple(step.get("closures", [])), tuple(step.get("coordination", [])))
+            (
+                tuple(step["cages"]),
+                tuple(step.get("closures", [])),
+                tuple(step.get("coordination", [])),
+                step.get("head"),
+                tuple(step.get("collars", [])),
+            )
         )
     before = summarize(baseline)
-    if coordination:
+    if edges:
+        # Compare the same fully routed frame against the three hardware schedules.
+        # A pre-coordinated layout must never receive a second offset.
+        fixed = "coordination" in g
+        uniform = ("FIXED" if fixed else "CENTER",) * len(names)
+        ref = deepcopy(g)
+        if not fixed:
+            ref["nodeCages"] = dict.fromkeys(names, "LIGHT")
+            ref["seismicClosures"] = dict.fromkeys(names, "XY")
+            distribute(ref, dict(zip(names, uniform)))
+            reference = solver.calculate(bars, o, ref, reinforce=True)
+        else:
+            reference = baseline
+        before = summarize(reference)
+        before.update(
+            headMM=ref["breakout"]["head"],
+            penetrationMM=ref["breakout"]["penetration"],
+            collarCount=sum(b["kind"] == "COLLAR" for b in reference["steel"]["bars"]),
+        )
+        proposals = dict.fromkeys(
+            [
+                *assignments,
+                *[
+                    (
+                        tuple(ref["nodeCages"][n] for n in names),
+                        tuple(ref["seismicClosures"][n] for n in names),
+                        uniform,
+                        h,
+                        ("PLUS_ONE" if h == "SEAT" else "PLUS_TWO",) * len(names),
+                    )
+                    for h in edge.OPTIONS
+                ],
+            ]
+        )
+    elif coordination:
         # Compare like for like against fully modelled hooks, never the ideal loops.
         ref = deepcopy(g)
         ref["nodeCages"] = dict.fromkeys(names, "LIGHT")
@@ -612,7 +664,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
             [
                 *assignments,
                 *[
-                    (("LIGHT",) * len(names), ("XY",) * len(names), (method,) * len(names))
+                    (("LIGHT",) * len(names), ("XY",) * len(names), (method,) * len(names), None, ())
                     for method in hooks.ROUTING
                 ],
             ]
@@ -622,22 +674,36 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
             [
                 *assignments,
                 *[
-                    ((mode,) * len(names), (hooks.STRATEGIES[i % 2],) * len(names) if closures else (), ())
+                    (
+                        (mode,) * len(names),
+                        (hooks.STRATEGIES[i % 2],) * len(names) if closures else (),
+                        (),
+                        None,
+                        (),
+                    )
                     for i, mode in enumerate(cages.MODES)
                 ],
             ]
         )
     options = []
     reasons = []
-    for combo, axes, strategies in proposals:
+    for proposal in proposals:
+        combo, axes, strategies, head, collars = proposal
         trial = deepcopy(g)
         trial["nodeCages"] = dict(zip(names, combo))
         if closures:
             trial["seismicClosures"] = dict(zip(names, axes))
         if strategies:
             distribute(trial, dict(zip(names, strategies)))
-        source = "IA" if (combo, axes, strategies) in assignments else "Local"
+        if edges:
+            if fixed and strategies != uniform:
+                reasons.append("El armado ya está coordinado. Conserva las posiciones de los anclajes.")
+                continue
+            edge.propose(trial, head, dict(zip(names, collars)))
+        source = "IA" if proposal in assignments else "Local"
         title = cages.MODES[combo[0]] if len(set(combo)) == 1 else "Combinación por apoyo"
+        if edges:
+            title = edge.OPTIONS[head][0] + " · " + title
         try:
             result = solver.calculate(bars, o, trial, reinforce=True)
             summary = summarize(result)
@@ -670,6 +736,9 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
                     + " · "
                     + title
                 )
+            if edges:
+                summary["edge"] = edge.summary(result)
+                edge.screen(reference, result, stats)
         except (ValueError, np.linalg.LinAlgError) as exc:
             reasons.append(title + " · " + str(exc)[:180])
             continue
@@ -698,6 +767,8 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
             v["previewOnly"],
             v["summary"]["clashes"],
             v["summary"]["failed"],
+            v["summary"]["edge"]["peak"] if edges else 0,
+            v["summary"]["capPeak"] if edges else 0,
             v["summary"]["steelKg"],
         )
     )
@@ -717,9 +788,12 @@ def optimize(
     nodes=False,
     closures=False,
     coordination=False,
+    edges=False,
     order=None,
 ):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(edges) is not bool or (edges and coordination is not True):
+        raise ValueError("Activa la coordinación antes de rediseñar los bordes.")
     if type(coordination) is not bool or (coordination and closures is not True):
         raise ValueError("La coordinación requiere cierres sísmicos.")
     if type(closures) is not bool or (closures and nodes is not True):
@@ -728,7 +802,7 @@ def optimize(
         raise ValueError("El diseño de nudos no se combina con otros cambios.")
     if nodes:
         return compare_nodes(
-            bars, o, baseline, [] if steps is None else steps, order, closures, coordination
+            bars, o, baseline, [] if steps is None else steps, order, closures, coordination, edges
         )
     if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
         raise ValueError("No combinar el estudio del encepado con otros cambios.")

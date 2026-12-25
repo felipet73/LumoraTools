@@ -362,3 +362,98 @@ class ReinforcedTransfer(unittest.TestCase):
         bar = next(b for b in s["bars"] if b.get("supplement"))
         self.assertEqual(clash.audit([bar, dict(bar, id="other")], [], [])[0]["reason"], "Cruce")
         json.dumps(r, allow_nan=False)
+
+    def test_edge_design_only_accepts_complete_strategies(self):
+        g = search.fit_cap(self.result, "Y")
+        names = list(g["supports"])
+        base = dict(
+            coordination=["CENTER"] * 4,
+            cages=["LIGHT"] * 4,
+            closures=["XY"] * 4,
+            head="DEEP",
+            collars=["PLUS_ONE"] * 4,
+        )
+        for edit in [
+            dict(head="APPROVE"),
+            dict(approved=True),
+            dict(collars=["PLUS_ONE"]),
+            dict(collars=["SKIP"] * 4),
+            dict(head={"diameter": 150}),
+        ]:
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars,
+                    self.o,
+                    g,
+                    self.result,
+                    nodes=True,
+                    closures=True,
+                    coordination=True,
+                    edges=True,
+                    steps=[dict(base, **edit)],
+                    order=names,
+                )
+        with self.assertRaises(ValueError):
+            search.optimize(self.bars, self.o, g, self.result, edges=True)
+        with self.assertRaises(ValueError):
+            solver.validate(
+                dict(g, edgeDesign=dict.fromkeys(names, "PLUS_TWO")), self.result["ref"], self.o
+            )
+
+    def test_edge_route_preserves_concrete_checks_and_rejects_interferences(self):
+        from analytical_addon import metal_edge_route as edge
+
+        g = search.fit_cap(self.result, "Y")
+        names = list(g["supports"])
+        g.update(nodeCages=dict.fromkeys(names, "LIGHT"), seismicClosures=dict.fromkeys(names, "XY"))
+        search.distribute(g, dict.fromkeys(names, "CENTER"))
+        edge.propose(g, "DEEP", dict.fromkeys(names, "PLUS_TWO"))
+        r = solver.calculate(self.bars, self.o, g, reinforce=True)
+        row = edge.summary(r)
+        self.assertEqual(row["reference"], 12)
+        self.assertEqual(row["pending"], 4)
+        self.assertFalse(row["approved"])
+        self.assertFalse(r["steel"]["conflicts"])
+        self.assertEqual(row["collars"], 96)
+        self.assertEqual(r["seismic"]["proof"]["transfer"]["pending"], 69)
+        for name, item in row["rows"].items():
+            self.assertEqual(set(item["references"]), detail.REFERENCE)
+            for k, v in item["references"].items():
+                self.assertEqual(v, r["supports"][name]["checks"][k])
+            for collar in item["collars"]:
+                self.assertAlmostEqual(collar["ratio"], collar["demandKN"] / collar["capacityKN"])
+            self.assertGreaterEqual(item["pinDC"], item["groupDC"])
+            self.assertEqual(item["residualKN"], 0)
+        stats = search.cages.stats(r)
+        edge.screen(r, r, stats)
+        control = r["steel"]["controls"][0]
+        saved = control["ratio"]
+        control["ratio"] += 0.1
+        with self.assertRaises(ValueError):
+            edge.screen(r, r, stats)
+        control["ratio"] = saved
+        target = row["rows"][names[0]]
+        target["limits"].append("Desprendimiento lateral")
+        with self.assertRaises(ValueError):
+            edge.screen(r, r, stats)
+        target["limits"].clear()
+        r["steel"]["conflicts"].append({"reason": "Cruce"})
+        with self.assertRaises(ValueError):
+            edge.screen(r, r, stats)
+        json.dumps(row, allow_nan=False)
+
+    def test_collar_must_be_closed_and_fully_inside_key_depth(self):
+        from analytical_addon import metal_edge_route as edge
+
+        corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * 50.0
+        b = dict(
+            conflict=False,
+            db=20,
+            pad=0.0,
+            points=[[x, y, 100] for x, y in [(-90, -90), (90, -90), (90, 90), (-90, 90), (-90, -90)]],
+        )
+        self.assertTrue(edge.enclose(b, corners, 90, 110))
+        self.assertFalse(edge.enclose(b, corners, 91, 110))
+        self.assertFalse(edge.enclose(b, corners + 20, 90, 110))
+        self.assertFalse(edge.enclose(dict(b, conflict=True), corners, 90, 110))
+        self.assertFalse(edge.enclose(dict(b, points=b["points"][:-1]), corners, 90, 110))

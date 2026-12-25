@@ -787,3 +787,26 @@ El centrado de un pedestal con excentricidad inicial de 140 y −85 mm, la redis
 **Los cuatro apoyos siguen abiertos.** Hay 12 excesos de referencia de hormigón sin refuerzo. La relación demanda/capacidad máxima de interacción y borde sube de 46,606 a 48,377 en el archivo de Blender. Se requieren una trayectoria resistente alternativa justificada hasta los pilotes, áreas efectivas de las 69 caras, desarrollo en los cinco fustes, datos de tracción y grupo del estudio geotécnico y ensayos cíclicos por apoyo. Revisar NEC-SE-HM, NEC-SE-AC y NEC-SE-GC 2015, ACI 318-14 capítulos 17, 18, 23 y 25, AISC 360-10 capítulo J y las ediciones aplicables al proyecto. El ejemplo es de prediseño y requiere validación del especialista responsable antes de fabricar o construir.
 
 En **Redistribución**, el apoyo excéntrico del ejemplo agota la sección disponible para hendimiento. El comparador muestra **sin reserva**. En el JSON de cálculo se conserva una penalización numérica con divisor mínimo de 1 N para ordenar las propuestas y contabilizar el fallo. Cuando la capacidad remanente es cero, ese valor carece de interpretación como relación física de demanda y capacidad.
+
+### 0.107 · Refuerzo de borde y rediseño de anclajes
+
+En Blender, usa **Rediseñar bordes y anclajes**. En Lumora, abre **Fichas y ensayos → Cimentación por coordenadas → Calcular distribución**. Elige **Rediseñar bordes con IA** o **Comparar bordes sin IA**. Se necesita un encepado con cabezas embebidas y el análisis sísmico por coordenadas. La comparación es de solo inspección.
+
+**Referencia.** El cálculo usa el armado coordinado. Si aún no está coordinado, genera una referencia con pedestales centrados, redistribución de herrajes, jaulas ligeras y cierres XY. En el ejemplo Y esto incluye centrar el pedestal excéntrico y reubicar 48 pernos. Revisar la implantación antes de considerar cualquier alternativa. Cuando la entrada ya está coordinada se conservan las posiciones.
+
+**Búsqueda acotada.** La IA elige una serie de cabezas para el conjunto y una combinación por apoyo de cercos adicionales por llave, jaula, cierres y coordinación. Solo recibe indicadores. Blender compara su propuesta con tres combinaciones locales. Los diámetros de cabeza de prueba son 1,80 o 1,88 veces el del vástago y las penetraciones son 22,5 %, 24,5 % o 33,5 % del espesor del encepado. Se redondea hacia arriba a 5 mm y se conservan los mínimos de partida. Son hipótesis de exploración que requieren validar suministro y fabricación.
+
+**Verificación parcial.** Se recalculan contacto, casos simultáneos, geometría de las horquillas, capas del encepado, caras nodales e interferencias. Cada cerco útil debe rodear el cajeado con la holgura prevista y quedar íntegramente dentro de la profundidad de trabajo. Por cada llave se contrasta el máximo simultáneo de |Vx| + |Vy| con 0,75 fy por el área de las dos ramas de cada cerco útil. Se comprueban por separado la reserva para cortante y torsión del pedestal y la junta. Para tracción se revisan las horquillas individuales y el grupo por caso, el cruce de conos y el desarrollo de las ramas. Las resistencias de las etapas sucesivas no se suman.
+
+Se descartan alternativas con interferencias, defectos de detalle, mecanismos sin cubrir como cortante residual en el perno o posible desprendimiento lateral, otros excesos o empeoramiento de una referencia excedida. Las tres referencias de hormigón se conservan en cada apoyo. La opción **Verificación de borde por apoyo** muestra casos y razones demanda/capacidad (D/C).
+
+| Ejemplo Y | Cabeza y penetración (mm) | Cercos de llaves | D/C máx. de rotura del encepado | Acero total (kg) |
+| --- | --- | --- | --- | --- |
+| Coordinado 0.106 | 110 y 315 | 80 | 8,034 | 42.859,8 |
+| Cabeza ampliada | 115 y 340 | 88 | 7,421 | 42.969,2 |
+| Borde reforzado | 120 y 370 | 96 | 6,992 | 43.140,8 |
+| Anclaje profundo | 120 y 505 | 96 | 6,028 | 43.455,9 |
+
+**Los cuatro apoyos siguen pendientes.** Las tres variantes tienen cero pares en conflicto y 12 excesos en 244 controles. En la profunda gobierna la interacción y borde del hormigón sin refuerzo con D/C 48,360. La D/C de las horquillas individuales alcanza 0,986. Un ensayo adicional con 565 mm de penetración produjo 32 excesos, incluidos controles de flexión de placa. La mayor profundidad por sí sola es insuficiente.
+
+Revisar NEC-SE-HM, NEC-SE-AC y NEC-SE-GC 2015, ACI 318-14 §§17.4.2.9 y 17.5.2.9 y capítulos 18, 23 y 25, y AISC 360-10 J según las ediciones del proyecto. El tanteo del acero local de las llaves no acredita una sustitución de la resistencia de rotura del hormigón. Falta justificar la transferencia completa, el cierre real de los cercos idealizados de las llaves, las 69 áreas efectivas, el desarrollo en los cinco fustes, las capacidades geotécnicas y los ensayos cíclicos. Requiere validación del especialista responsable.

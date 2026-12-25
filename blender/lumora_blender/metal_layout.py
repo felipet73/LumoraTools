@@ -5,7 +5,7 @@ or detailing approvals of the automatic, symmetric pedestal search.
 
 from math import pi, sqrt
 import numpy as np
-from . import metal_node_cage, metal_hoop_detail
+from . import metal_node_cage, metal_hoop_detail, metal_edge_route
 from . import metal_base as plate, metal_collective as group, metal_pile_stm as truss
 from . import metal_space as space, metal_peac, metal_member
 from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
@@ -86,6 +86,7 @@ def validate(layout, ref, o):
         "nodeCages",
         "seismicClosures",
         "coordination",
+        "edgeDesign",
         "breakout",
     } != {
         "supports",
@@ -119,6 +120,7 @@ def validate(layout, ref, o):
     breakout.validate(layout, o)
     metal_node_cage.validate(layout)
     metal_hoop_detail.validate(layout)
+    metal_edge_route.validate(layout)
     if np.any(cap[2:4] <= 0):
         raise ValueError("Dimensiones de encepado no positivas")
     D = checked(layout.get("pileDiameter", o["pileD"]), "Diámetro de pilote", 350, 2000)
@@ -382,6 +384,8 @@ def support(F, labels, s, layout, o, section, path=None, origin=None):
         if path is None:
             path = {}
         path["lateral"] = breakout.layer_demand(V, S)
+        if "edgeDesign" in layout:
+            path["edgeForces"] = V
         if embedded:
             if origin is None:
                 raise ValueError("Falta la ubicación del apoyo respecto al encepado.")
@@ -554,9 +558,7 @@ def calculate(bars, o, layout, *, reinforce=False):
         top.extend([[x, y, h] for x, y in points + xy])
         forces.append(-lower[:nd])
     external = np.concatenate(forces, axis=1)
-    discrete = (
-        (np.array(top), external.copy()) if layout.get("breakout", {}).get("mode") == "CAP" else None
-    )
+    discrete = (np.array(top), external.copy()) if layout.get("breakout", {}).get("mode") == "CAP" else None
     center = [0, 0, h]
     if center not in top:
         top.append(center)

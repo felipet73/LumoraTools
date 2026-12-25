@@ -86,6 +86,7 @@ def review(scene, msg, project, pid):
             canNodeCages=True,
             canClosures=True,
             canCoordinate=True,
+            canEdgeDesign=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -126,6 +127,8 @@ def review(scene, msg, project, pid):
             return dict(issue=str(exc)[:240])
         return dict(revision=inputs(scene)[4])
     layout = msg["layout"]
+    if op == "layoutSave" and isinstance(layout, dict) and "edgeDesign" in layout:
+        return dict(issue="La propuesta de borde requiere revisión. Solo se permite la inspección.")
     try:
         result = calculate(bars, o, layout)
     except ValueError as exc:
@@ -154,6 +157,7 @@ def review(scene, msg, project, pid):
                 nodes=msg.get("nodes", False),
                 closures=msg.get("closures", False),
                 coordination=msg.get("coordination", False),
+                edges=msg.get("edges", False),
                 order=msg.get("order"),
             )
         )
@@ -365,6 +369,14 @@ def preview(ctx, r, reinforced=False):
                         head["DC_extracción"] = row_detail["head"]
                         head["DC_horquillas_apoyo"] = row_detail["pin"]
                         head["DC_junta"] = row_detail["joint"]
+                        if name in r["steel"]["route"].get("edge", {}):
+                            detail = r["steel"]["supports"][name]["nodeCage"]["pins"][i]
+                            head["DC_acero_horquillas"] = detail["steelDC"]
+                            head["DC_desarrollo"] = detail["geometryDC"]
+                            head["Caso_horquillas"] = detail["case"]
+                            head["Revisión"] = (
+                                "Verificar apertura de fisura, ciclos y continuidad hasta pilotes"
+                            )
             # A local maximum would mix different load cases in this view.
             if not audit:
                 field((x * 0.001, y * 0.001, 0), loc["graph"])
@@ -398,6 +410,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 "NODES",
                 "HOOKS",
                 "JOINT",
+                "EDGE",
                 "FACES",
                 "STUDY",
                 "VIEW",
@@ -438,7 +451,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
             if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
                 raise ValueError("Trabaja en modo Objeto en la escena de origen")
             names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
-            if self.action in ("OPTIMIZE", "FIT", "NODES", "HOOKS", "JOINT"):
+            if self.action in ("OPTIMIZE", "FIT", "NODES", "HOOKS", "JOINT", "EDGE"):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
                     bars,
@@ -448,9 +461,10 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     hardware=self.hardware,
                     routes=self.hardware and self.routes,
                     fit=self.action == "FIT",
-                    nodes=self.action in ("NODES", "HOOKS", "JOINT"),
-                    closures=self.action in ("HOOKS", "JOINT"),
-                    coordination=self.action == "JOINT",
+                    nodes=self.action in ("NODES", "HOOKS", "JOINT", "EDGE"),
+                    closures=self.action in ("HOOKS", "JOINT", "EDGE"),
+                    coordination=self.action in ("JOINT", "EDGE"),
+                    edges=self.action == "EDGE",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
@@ -460,7 +474,10 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 batch = json.loads(scene.get(TRIALS, "{}"))
                 if batch.get("revision") != revision or self.candidate >= len(batch["options"]):
                     raise ValueError("Cambió el estudio. Recalcula las alternativas.")
-                if self.action == "ACCEPT" and batch["options"][self.candidate].get("previewOnly"):
+                if self.action == "ACCEPT" and (
+                    batch["options"][self.candidate].get("previewOnly")
+                    or "edgeDesign" in batch["options"][self.candidate]["layout"]
+                ):
                     raise ValueError(
                         "Alternativa solo para inspección. Hay interferencias o controles de detalle excedidos."
                     )
@@ -725,6 +742,11 @@ def draw(box, ctx):
         ).action = "JOINT"
         _line(col, "Ensaya recentrar pedestales y modificar placas y llaves.")
         _line(col, "Con IA · Fichas y ensayos → Coordinar armado con IA")
+        col.operator(
+            "lumora.support_layout", text="Rediseñar bordes y anclajes", icon="MOD_BUILD"
+        ).action = "EDGE"
+        _line(col, "Compara el armado centrado. Conserva las referencias de hormigón sin refuerzo.")
+        _line(col, "Con IA · Fichas y ensayos → Rediseñar bordes con IA")
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
         if proof.KEY in scene:
@@ -924,6 +946,26 @@ def draw(box, ctx):
                         f"{summary['extra']} trabas extra · {summary['pitchIssues']} intervalos por revisar",
                     )
                     _line(card, f"D/C máxima · {batch['before']['peak']:.3f} → {dc}")
+                if edge := d.get("edge"):
+                    h = option["layout"]["breakout"]
+                    _line(
+                        card,
+                        f"Cabeza Ø{h['head']:g} mm · penetración {h['penetration']:g} mm · {edge['collars']} cercos de llave",
+                    )
+                    _line(
+                        card,
+                        f"D/C de rotura sin refuerzo en encepado · {batch['before']['capPeak']:.3f} → {d['capPeak']:.3f}",
+                    )
+                    for host, t in edge["rows"].items():
+                        _line(
+                            card,
+                            f"{host} · extracción {t['headDC']:.3f} · horquillas {t['pinDC']:.3f} · borde {t['stemDC']:.3f} · junta {t['jointDC']:.3f}",
+                        )
+                    _line(
+                        card,
+                        f"{edge['reference']} excesos sin refuerzo · {edge['pending']} apoyos sin aprobar. Revisar cierres y transferencia.",
+                        "ERROR",
+                    )
                 if hooks := d.get("closures"):
                     transfer = d["transferFaces"]
                     _line(

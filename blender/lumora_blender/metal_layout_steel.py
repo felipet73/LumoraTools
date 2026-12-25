@@ -6,7 +6,7 @@ from collections import Counter
 from math import ceil, floor, pi, sqrt
 import numpy as np
 
-from . import metal_node_cage as cages, metal_hoop_detail as hooks
+from . import metal_node_cage as cages, metal_hoop_detail as hooks, metal_edge_route as edge
 from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
 from . import metal_collective_rc as rc, metal_layout_clash as clash
 
@@ -681,11 +681,15 @@ def local_bars(name, spec, xy, r, plan, issues, path=None, labels=None):
             layers = min(available, max(layers, needed))
         else:
             layers = min(layers, max(1, 1 + floor((k - c - db) / (db + 27))))
+        if "edgeDesign" in g:
+            layers += edge.LAYERS[g["edgeDesign"][name]]
+            if (layers - 1) * (db + max(db, 27) + 2) > k - c - 1.5 * db - 1:
+                raise ValueError("No caben los cercos adicionales en la profundidad de llave.")
         bend = (2.5 if db <= 16 else 3.5 if db <= 25 else 4.5) * db
         margin = max(25 + db / 2, bend - (bend - db / 2 - 25) / sqrt(2)) + 1
         span = np.array([w, l]) + 50 + 2 * margin
         high = H - c - db / 2
-        low = max(c + db / 2, min(high, H - k))
+        low = max(c + db / 2, min(high, H - k + (db / 2 + 1 if "edgeDesign" in g else 0)))
         # Leave alternate elevations available for adjacent overlapping hoops.
         target_low = max(low, high - 2 * (layers - 1) * (db + 28))
         if k < c + db / 2:
@@ -1158,6 +1162,14 @@ def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
         schedule[bar["kind"], bar["db"]] += 1
     if "seismicClosures" in r["layout"]:
         hooks.verify(r, plan, route, issues, tests)
+    if "edgeDesign" in r["layout"]:
+        if conflicts:
+            raise ValueError(f"{len(conflicts)} interferencias en el trazado de borde.")
+        route["edge"] = {
+            n: edge.check_support(r, n, spec, plan, paths[n], local[n][1]) for n, spec in supports.items()
+        }
+        if not route["edge"] or set(route["edge"]) != set(r["ref"]):
+            raise ValueError("Falta el refuerzo de borde de algún apoyo.")
     controls = []
 
     def collect(name, checks):

@@ -126,7 +126,7 @@ def details(s, o, page, text):
             p.text(x + 63, y, item["case"], 8, MUTED, False, 48)
             p.text(x + 113, y, f"{item['value']:.1%}", 9, TEAL, True)
         if "piles" in g:
-            pile_sheet(page, text, g, o)
+            pile_sheet(page, text, g, g.get("pileSpec", o))
 
 
 def pile_sheet(page, text, g, o):
@@ -330,7 +330,11 @@ def cap_sheet(s, page, text):
     text(
         p,
         162,
-        "El control de separación incluye únicamente las nuevas barras entre sí. Revisar cruces con las jaulas y mallas, recubrimientos y tolerancias.",
+        (
+            "Se comprueban cruces entre tirantes y solapes con las mallas y los longitudinales del fuste. Verificar cercos y anclajes aparte."
+            if plan.get("routing")
+            else "El control de separación incluye únicamente las nuevas barras entre sí. Revisar cruces con las jaulas y mallas, recubrimientos y tolerancias."
+        ),
         MUTED,
     )
     text(
@@ -345,6 +349,8 @@ def cap_sheet(s, page, text):
         "No utilizar para fabricación ni construcción. Revisar NEC, ACI y AISC según el alcance y la edición contractual.",
         ORANGE,
     )
+    if plan.get("routing"):
+        routing_sheet(page, text, opt, plan["routing"])
     for start in range(0, len(plan["schedule"]), 16):
         p = page("Encepado    /    Despiece preliminar de tirantes")
         text(
@@ -402,3 +408,69 @@ def cap_sheet(s, page, text):
             "Ld recto a partir del arranque y de la tangencia superior. Requiere revisión de adherencia y confinamiento. Sin crédito resistente.",
             ORANGE,
         )
+
+
+def routing_sheet(page, text, opt, rt):
+    p = page("Trazado 3D    /    Pilotes e interferencias")
+    text(
+        p,
+        35,
+        f"Diámetro inicial {opt['baseDiameter']:g} mm · Selección de estudio {opt['diameter']:g} mm · La simulación conserva las capacidades iniciales y no permite cambiar el pilote.",
+        TEAL,
+    )
+    columns = [12, 44, 95, 128, 157, 192, 225, 258]
+    for x, label in zip(
+        columns, ["D (mm)", "Datos", "Retícula", "h (m)", "Grupo", "Huella", "Nudo", "Máx. 3D"]
+    ):
+        p.text(x, 47, label, 9, TEAL, True)
+    for i, entry in enumerate(opt["diameters"]):
+        y = 56 + i * 10
+        if entry["diameter"] == opt["diameter"]:
+            p.box(11, y - 6, 274, 8, SOFT)
+        p.text(12, y, f"{entry['diameter']:g}", 9, INK, True)
+        p.text(
+            44, y, {"BASE": "Inicial", "PROJECT": "Proyecto", "SCREEN": "Simulación"}[entry["mode"]], 9, INK
+        )
+        if "error" in entry:
+            p.text(95, y, entry["error"], 9, ORANGE, False, 186)
+            continue
+        m = entry["metrics"]
+        p.text(95, y, " x ".join(map(str, m["layout"])), 9)
+        p.text(128, y, f"{m['h']:.2f}", 9)
+        for x, key in zip(columns[4:], ["group", "bearing", "node", "peak"]):
+            p.text(x, y, f"{m[key]:.4f}", 9, ORANGE if m[key] > 1 else TEAL)
+    for i, entry in enumerate(opt["diameters"][1:]):
+        if entry.get("source"):
+            p.text(12, 94 + i * 6, f"Ø{entry['diameter']:g} mm · {entry['source']}", 8, MUTED, False, 269)
+    mode = "Separación" if rt["goal"] == "CLEARANCE" else "Longitud"
+    text(
+        p,
+        116,
+        f"{mode} · {rt['trials']} variantes · {rt['rerouted']} barras modificadas · Revisión del trazado de la opción seleccionada",
+        TEAL,
+    )
+    for j, (key, label) in enumerate(
+        (
+            ("between", "Separación entre tirantes"),
+            ("mats", "Solapes con las mallas"),
+            ("shafts", "Solapes con longitudinales de pilotes"),
+            ("pairs", "Total de pares"),
+            ("affected", "Barras afectadas"),
+        )
+    ):
+        y = 126 + j * 9
+        p.text(12, y, label, 9, INK)
+        p.text(114, y, f"Antes   {rt['before'][key]}", 9, MUTED)
+        p.text(183, y, f"Después   {rt['after'][key]}", 9, ORANGE if rt["after"][key] else TEAL)
+    text(
+        p,
+        177,
+        "Verificar la posición real de las zonas nodales, desvíos del armado, desarrollo, recubrimientos, tolerancias y cruces con cercos y anclajes.",
+        MUTED,
+    )
+    text(
+        p,
+        186,
+        "La revisión geométrica no acredita capacidad resistente ni sustituye el informe geotécnico por diámetro y longitud.",
+        ORANGE,
+    )

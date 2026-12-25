@@ -82,12 +82,12 @@ def centerline(line, radius):
     return np.vstack((start, arc(p, UP, a, radius), arc(q, a, b, radius), end))
 
 
-def bend(start, target, spec, extent, length):
+def bend(start, target, spec, extent, length, rise=180, turns=None):
     """Vertical leg in shaft, inclined run and full horizontal anchorage.
     Pick a return direction that fits, never clip an unavailable tail.
     """
     r = spec["radius"]
-    p = start + UP * max(180, r + 40)
+    p = start + UP * max(rise, r + 40)
     q = target
     v = q - p
     if v[2] <= 0 or np.linalg.norm(v) < 2 * r:
@@ -103,7 +103,7 @@ def bend(start, target, spec, extent, length):
     if np.any(abs(q[:2]) + clear > extent[:2]):
         return None
     theta = np.arctan2(v[1], v[0])
-    for turn in (0, pi / 4, -pi / 4, pi / 2, -pi / 2, 3 * pi / 4, -3 * pi / 4):
+    for turn in turns or (0, pi / 4, -pi / 4, pi / 2, -pi / 2, 3 * pi / 4, -3 * pi / 4):
         d = np.array([cos(theta + turn), sin(theta + turn), 0.0])
         roll = r * tan(np.arccos(np.clip(v @ d, -1.0, 1.0)) / 2)
         end = q + (roll + spec["top"]) * d
@@ -112,12 +112,37 @@ def bend(start, target, spec, extent, length):
         return np.array([lower, p, q, end]).tolist()
 
 
-def clash(lines, diameters, pairs=None):
+def too_close(a, b, c, d, minimum):
+    def dot(x, y):
+        return (x * y).sum(1)
+
+    def gap(z, u):
+        t = np.clip(dot(z, u) / dot(u, u), 0, 1)
+        diff = z - t[:, None] * u
+        return dot(diff, diff)
+
+    u, v, z = b - a, d - c, c - a
+    d2 = np.minimum.reduce((gap(z, u), gap(z + v, u), gap(-z, v), gap(u - z, v)))
+    uu, vv, uv = dot(u, u), dot(v, v), dot(u, v)
+    den = uu * vv - uv * uv
+    s = np.divide(dot(z, u) * vv - dot(z, v) * uv, den, out=np.zeros(len(u)), where=den > 1e-8)
+    t = np.divide(dot(z, u) * uv - dot(z, v) * uu, den, out=np.zeros(len(u)), where=den > 1e-8)
+    inside = (s > 0) & (s < 1) & (t > 0) & (t < 1)
+    w = z + v * t[:, None] - u * s[:, None]
+    d2 = np.where(inside, np.minimum(dot(w, w), d2), d2)
+    return d2 < (minimum - 1.0e-4) ** 2
+
+
+def clash(lines, diameters, pairs=None, obstacles=()):
     """Bar-to-bar clear distance screen for the new bars only. Closest
     approach of finite chord pairs, including parallel and end contacts.
     """
     if not lines:
         return set()
+    count = len(lines)
+    if obstacles:
+        lines = lines + [ob[0] for ob in obstacles]
+        diameters = diameters + [ob[1] for ob in obstacles]
     a = np.vstack([line[:-1] for line in lines])
     b = np.vstack([line[1:] for line in lines])
     ids = np.repeat(np.arange(len(lines)), [len(line) - 1 for line in lines])
@@ -143,45 +168,29 @@ def clash(lines, diameters, pairs=None):
             boxes[cell].append(i)
     bad = set()
 
-    def dot(x, y):
-        return (x * y).sum(1)
-
-    def gap(z, u):
-        t = np.clip(dot(z, u) / dot(u, u), 0, 1)
-        diff = z - t[:, None] * u
-        return dot(diff, diff)
-
     for cell in boxes.values():
         if len(cell) < 2:
             continue
         ii = np.asarray(cell)
         i, j = np.triu_indices(len(ii), 1)
         i, j = ii[i], ii[j]
-        hit = (ids[i] != ids[j]) & (lo[i] <= hi[j]).all(1) & (lo[j] <= hi[i]).all(1)
+        hit = (ids[i] < count) & (ids[i] != ids[j]) & (lo[i] <= hi[j]).all(1) & (lo[j] <= hi[i]).all(1)
         if not np.any(hit):
             continue
         i, j = i[hit], j[hit]
-        u, v, z = b[i] - a[i], b[j] - a[j], a[j] - a[i]
-        d2 = np.minimum.reduce((gap(z, u), gap(z + v, u), gap(-z, v), gap(u - z, v)))
-        uu, vv, uv = dot(u, u), dot(v, v), dot(u, v)
-        den = uu * vv - uv * uv
-        s = np.divide(dot(z, u) * vv - dot(z, v) * uv, den, out=np.zeros(len(i)), where=den > 1e-8)
-        t = np.divide(dot(z, u) * uv - dot(z, v) * uu, den, out=np.zeros(len(i)), where=den > 1e-8)
-        inside = (s > 0) & (s < 1) & (t > 0) & (t < 1)
-        w = z + v * t[:, None] - u * s[:, None]
-        d2 = np.where(inside, np.minimum(dot(w, w), d2), d2)
         minimum = (dia[i] + dia[j]) / 2 + np.maximum(25, np.maximum(dia[i], dia[j]))
-        mask = d2 < (minimum - 1.0e-4) ** 2
+        minimum = np.where(ids[j] < count, minimum, (dia[i] + dia[j]) / 2)
+        mask = too_close(a[i], b[i], a[j], b[j], minimum)
         if pairs is not None:
             pairs.update(
                 (min(x, y), max(x, y)) for x, y in zip(ids[i[mask]].tolist(), ids[j[mask]].tolist())
             )
         bad.update(ids[i[mask]].tolist())
-        bad.update(ids[j[mask]].tolist())
+        bad.update(ids[j[mask & (ids[j] < count)]].tolist())
     return bad
 
 
-def reinforce(path, choice, o):
+def reinforce(path, choice, o, route=None):
     graph = path["diagram"]
     nodes = 1000 * np.asarray(graph["nodes"])
     g = choice["groups"][0]
@@ -259,15 +268,28 @@ def reinforce(path, choice, o):
                 steel += float(
                     np.linalg.norm(np.diff(points, axis=0), axis=1).sum() * spec["area"] * 7.85e-6
                 )
-    pairs = set()
-    bad = clash(lines, [row["db"] for row, i in bars], pairs)
+    info = None
+    move = set()
+    if route:
+        from . import metal_cap_route
+
+        pairs, info = metal_cap_route.route(bars, lines, choice, o, route)
+        steel = sum(
+            float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum() * pi * row["db"] ** 2 / 4 * 7.85e-6)
+            for line, (row, _) in zip(lines, bars)
+        )
+        move = {a for a, b in pairs if b >= len(bars)}
+        bad = {i for pair in pairs for i in pair if i < len(bars)}
+        pairs = {(a, b) for a, b in pairs if b < len(bars)}
+    else:
+        pairs = set()
+        bad = clash(lines, [row["db"] for row, i in bars], pairs)
     # Greedy independent set, retaining the largest demanded ties first.
     # This is an inspection aid only. No capacity credit for partial detailing.
     adjacency = defaultdict(set)
     for x, y in pairs:
         adjacency[x].add(y)
         adjacency[y].add(x)
-    move = set()
     for j in sorted(bad, key=lambda i: (-bars[i][0]["area"], len(adjacency[i]), i)):
         if j not in move:
             move.update(adjacency[j])
@@ -299,4 +321,5 @@ def reinforce(path, choice, o):
         rho=maximum,
         issues=issues,
         schedule=rows,
+        **(dict(routing=info) if info else {}),
     )

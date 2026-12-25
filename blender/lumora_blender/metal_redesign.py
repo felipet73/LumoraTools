@@ -161,7 +161,7 @@ def resolve(runs, index, mix=None):
     return [runs[i][slot] for slot, i in enumerate(mix)]
 
 
-def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None):
+def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None, route=None):
     if strategy not in ("MASS", "MARGIN"):
         raise ValueError("Objetivo no admitido")
     if cap is not None and (
@@ -170,6 +170,8 @@ def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None):
         or o.get("sharedMode") not in ("PILE", "AUTO")
     ):
         raise ValueError("Objetivo de encepado no admitido.")
+    if route is not None and (not cap or route not in ("CLEARANCE", "COMPACT")):
+        raise ValueError("Objetivo de trazado no admitido.")
     revised = deepcopy(o)
     for pair in pairs:
         left, right = (_record(changes[pair[k]]) for k in PARTS)
@@ -184,6 +186,10 @@ def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None):
             row["cap"] = cap
         elif o["cycleRecords"].get(pair["name"], {}).get("cap"):
             raise ValueError("Incluye el encepado estudiado previamente.")
+        if route is not None:
+            row["route"] = route
+        elif o["cycleRecords"].get(pair["name"], {}).get("route"):
+            raise ValueError("Incluye el trazado estudiado previamente.")
         design_options(o, row)
         revised["cycleRecords"][pair["name"]] = row
     if len(encode(revised["cycleRecords"]).encode()) > 1024 * 1024 - 4096:
@@ -254,6 +260,10 @@ def evaluate(result, before, pairs):
                 else "Comprueba todos los apoyos, límites y sistema sobre pilotes."
             )
         )
+    if any(opts["cycleRecords"][n].get("route") for n in targets) and not (
+        path and path.get("rebar", {}).get("routing")
+    ):
+        problems.append("No se completó la revisión de interferencias.")
     if shared and (shared["error"] or shared["selected"] is None):
         problems.append(shared["error"] or "Cimentación conjunta sin solución")
     if result["pending"] > before["pending"]:

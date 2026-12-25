@@ -93,6 +93,10 @@ def piles(kit, p, g, study, name):
         )
         ob["lumora_cover"] = True
         ob["Pilote"] = i
+        ob["Diametro_mm"] = study["pileD"]
+        ob["Longitud_m"] = length
+        if "pileSpec" in g:
+            ob["Informe_geotecnico"] = g["pileSpec"]["source"]
         ob["Caso"] = g["case"]
         ob["Axial_kN"] = axial
         ob["Corte_kN"] = pile["lateral"]
@@ -286,6 +290,10 @@ def inclined_bars(kit, origin, plan, name):
             ob["P1"] = row["pile"]
             ob["Conflicto"] = j in row["conflicts"]
             ob["Reubicar"] = move
+            ob["Trazado_modificado"] = j in row.get("rerouted", [])
+            ob["Cruce_malla"] = j in row.get("meshHits", [])
+            ob["Cruce_fuste"] = j in row.get("shaftHits", [])
+            ob["Cruce_tirantes"] = j in row.get("tieHits", [])
             ob["Caso"] = row["case"]
             ob["As_tirante_mm2"] = row["area"]
             ob["Diametro_mm"] = row["db"]

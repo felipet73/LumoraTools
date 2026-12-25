@@ -74,7 +74,22 @@ def _review(scene, msg):
         cap = None
         if choice.get("key") == "PILE":
             group = choice["groups"][0]
+            from .metal_cap_design import profiles
+
+            props = scene.lumora_space
+            entries = ui.pile_options(props, project)
+            base = dict(pileD=round(props.pileD, 5), pileOptions=entries)
+            if entries:
+                from .metal_collective import DEFAULTS
+
+                base.update({k: getattr(props, k) for k in DEFAULTS})
             cap = dict(
+                routing=dict(
+                    base=base["pileD"],
+                    diameters=[spec["pileD"] for spec, _ in profiles(base)],
+                    documented=bool(entries),
+                ),
+                routed=any(r.get("route") for r in records.values()),
                 supports=len(group["names"]),
                 piles=group["count"],
                 thickness=round(choice["h"] * 1000),
@@ -176,7 +191,12 @@ def _review(scene, msg):
             raise LinkError("DESIGN_CAP")
         if cap is None and any(r.get("cap") for r in records.values()):
             raise LinkError("DESIGN_CAP")
-        data = redesign.prepare(options, project, changes, pairs, strategy, pedestal, cap)
+        route = msg.get("route")
+        if (route is not None and (not cap or route not in ("CLEARANCE", "COMPACT"))) or (
+            route is None and any(r.get("route") for r in records.values())
+        ):
+            raise LinkError("DESIGN_CAP")
+        data = redesign.prepare(options, project, changes, pairs, strategy, pedestal, cap, route)
         # No mutable shared study cache. Every candidate is solved from the original members.
         result = ui.space.calculate(bars, data)
         check = redesign.evaluate(result, summary, pairs)
@@ -191,6 +211,7 @@ def _review(scene, msg):
             encode(mix),
             encode(pedestal),
             encode(cap),
+            encode(route),
             strategy,
             after["revision"],
         )
@@ -202,6 +223,7 @@ def _review(scene, msg):
                 strategy=strategy,
                 **(dict(pedestal=pedestal) if pedestal else {}),
                 **(dict(cap=cap) if cap else {}),
+                **(dict(route=route) if route else {}),
             )
         if msg.get("proof") != proof:
             raise LinkError("CYCLE_STALE")

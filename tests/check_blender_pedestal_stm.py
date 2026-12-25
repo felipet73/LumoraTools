@@ -40,6 +40,9 @@ optimize = os.environ.get("FRAME_CAP") == "1"
 if optimize:
     assert study["cap"]["limit"] == 2000 and study["cap"]["supports"] == 4
     payload["cap"] = "MARGIN"
+    if os.environ.get("FRAME_ROUTE") == "1":
+        assert study["cap"]["routing"] == dict(base=750, diameters=[800, 850, 900], documented=False)
+        payload["route"] = "CLEARANCE"
 preview = call("trialDesign", **payload)
 (folder / "trial.json").write_text(
     json.dumps(dict(changes=changes, plan=plan, preview=preview), ensure_ascii=False)
@@ -74,12 +77,22 @@ assert (
 assert "diagram" not in path
 if optimize:
     opt = path["optimization"]
+    if payload.get("route"):
+        assert len(opt["diameters"]) == 4 and opt["diameter"] == 750
+        route = path["rebar"]["routing"]
+        assert route["after"]["pairs"] < route["before"]["pairs"] and route["rerouted"] > 0
     assert opt["selected"]["bearing"] < opt["before"]["bearing"] and opt["selected"]["h"] <= 2
     ties = [ob for ob in scene.objects if ob.get("lumora_cap_tie")]
     assert len(ties) == path["rebar"]["bars"] > 0 and all(ob.hide_viewport for ob in ties)
     scene.lumora_space.showCapTies = True
     scene.lumora_space.tieFilter = "MOVE"
     assert sum(not ob.hide_viewport for ob in ties) == path["rebar"]["relocate"] > 0
+    if payload.get("route"):
+        assert sum(bool(ob["Trazado_modificado"]) for ob in ties) == route["rerouted"]
+        for key in ("Cruce_tirantes", "Cruce_malla", "Cruce_fuste"):
+            scene.lumora_space.tieFilter = key
+            assert any(ob[key] for ob in ties)
+            assert all(ob.hide_viewport != bool(ob[key]) for ob in ties)
     scene.lumora_space.tieFilter = "ALL"
 objects = [ob for ob in scene.objects if ob.get("lumora_pile_stm")]
 assert objects and all(ob.hide_viewport for ob in objects)

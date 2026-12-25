@@ -489,9 +489,15 @@ def analyze(m, bases, o):
             else:
                 from .metal_cap_design import optimize
 
-                alternatives[chosen] = optimize(data, bases, choice, o, goals.pop())
+                routes = {o["cycleRecords"][b["name"]].get("route") for b in bases}
+                if len(routes) != 1:
+                    raise ValueError("Usa el mismo trazado para todos los apoyos.")
+                alternatives[chosen] = optimize(data, bases, choice, o, goals.pop(), routes.pop())
         except (ValueError, np.linalg.LinAlgError) as e:
             choice["pileSTM"] = dict(issues=[str(e)], rows=[])
+    effective = o
+    if chosen is not None:
+        effective = alternatives[chosen]["groups"][0].get("pileSpec", o)
     return dict(
         alternatives=alternatives,
         selected=chosen,
@@ -500,7 +506,7 @@ def analyze(m, bases, o):
         service=ns,
         ultimate=len(design),
         uplift=float(max(0, -F[ns:, :, 2].min())),
-        pileD=o["pileD"],
-        length=o["pileLength"],
+        pileD=effective["pileD"],
+        length=effective["pileLength"],
         error="" if valid else "Ninguna alternativa resuelve todos los controles de grupo",
     )

@@ -150,8 +150,7 @@ def rank(row, goal):
     return (max(1, row["peak"]), row["failures"], criterion, row["ratio"], row["volume"], row["steel"])
 
 
-def optimize(data, bases, original, o, goal):
-    from . import metal_cap_ties
+def layout_search(data, bases, original, o, goal):
 
     if goal not in GOALS:
         raise ValueError("Objetivo de encepado no válido.")
@@ -174,7 +173,7 @@ def optimize(data, bases, original, o, goal):
             best = key, dict(item, pileSTM=path), row
         return row
 
-    before = consider(original)
+    before = consider(original) if not original["error"] else None
     seen = set()
     # Bound the dense truss solves and RC checks on large layouts. Retain
     # candidates at every depth, including both limits of the project.
@@ -225,7 +224,74 @@ def optimize(data, bases, original, o, goal):
         limit=o["footMaxH"],
         edgeLimit=o["sharedEdge"],
     )
-    plan = metal_cap_ties.reinforce(path, out, o)
+    return out
+
+
+PILE_KEYS = tuple(k for k in group.DEFAULTS if k.startswith(("pile", "block")))
+
+
+def profiles(o):
+    """Only explicit project records can change the design. The fallback
+    isolates the effect of diameter with unchanged geotechnical limits."""
+    entries = o.get("pileOptions", [])
+
+    if not isinstance(entries, list) or len(entries) > 3:
+        raise ValueError("Se admiten hasta tres opciones de pilotes por proyecto.")
+    options = []
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != set(PILE_KEYS) | {"source"}:
+            raise ValueError("Completa todos los datos geotécnicos de cada diámetro.")
+        source = entry["source"]
+        if not isinstance(source, str) or not source.strip() or len(source) > 120:
+            raise ValueError("Indica la referencia del informe geotécnico.")
+        spec = {k: entry[k] for k in PILE_KEYS}
+        group.validate(dict(o, **spec))
+        if spec["pileD"] <= o["pileD"] or any(t[0]["pileD"] == spec["pileD"] for t in options):
+            raise ValueError("Usa diámetros distintos y mayores que el inicial.")
+        options.append((spec, source.strip()))
+    if not options:
+        for i in range(1, 4):
+            d = 50 * (int(o["pileD"] // 50) + i)
+            if d <= 2000:
+                options.append((dict(pileD=d), None))
+    return options
+
+
+def optimize(data, bases, original, o, goal, route=None):
+    from . import metal_cap_ties
+
+    out = layout_search(data, bases, original, o, goal)
+    selected = o
+    if route:
+        reference = out["pileSTM"]["optimization"]
+        initial = reference["selected"]
+        rows = [dict(diameter=o["pileD"], mode="BASE", metrics=initial)]
+        for spec, source in profiles(o):
+            alt = dict(o, **spec)
+            description = dict(diameter=spec["pileD"], mode="PROJECT" if source else "SCREEN")
+            rows.append(description)
+            if source:
+                description["source"] = source
+            start = group.search(data, "PILE", None, alt)
+            if start["error"] and "peak" not in start:
+                description["error"] = start["error"]
+                continue
+            try:
+                trial = layout_search(data, bases, start, alt, goal)
+            except (ValueError, np.linalg.LinAlgError) as exc:
+                description["error"] = start["error"] or str(exc)
+                continue
+            comparison = trial["pileSTM"]["optimization"]["selected"]
+            description["metrics"] = comparison
+            # A sensitivity run has no independent capacity evidence.
+            if source and rank(comparison, goal) < rank(out["pileSTM"]["optimization"]["selected"], goal):
+                out, selected = trial, alt
+                out["groups"][0]["pileSpec"] = dict(spec, source=source)
+        out["pileSTM"]["optimization"].update(
+            diameters=rows, diameter=selected["pileD"], baseDiameter=o["pileD"]
+        )
+    path = out["pileSTM"]
+    plan = metal_cap_ties.reinforce(path, out, selected, route=route)
     path["rebar"] = plan
     path["issues"].extend(plan["issues"])
     return out

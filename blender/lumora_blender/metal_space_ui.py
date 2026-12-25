@@ -68,6 +68,8 @@ def show_pile_path(self, context):
     for part in self.id_data.objects:
         if part.get("lumora_cap_tie"):
             visible = self.showCapTies and (not self.pathPile or self.pathPile == part["P1"])
+            if self.tieFilter in ("Cruce_malla", "Cruce_fuste", "Cruce_tirantes"):
+                visible = visible and part.get(self.tieFilter, False)
             if self.tieFilter == "MOVE":
                 visible = visible and part["Reubicar"]
             if self.tieFilter == "KEEP":
@@ -81,7 +83,69 @@ def show_pile_path(self, context):
         part.hide_viewport = part.hide_render = not visible
 
 
+class PileOption(bpy.types.PropertyGroup):
+    project: bpy.props.StringProperty()
+    source: bpy.props.StringProperty(name="Informe y página", maxlen=120)
+    pileD: bpy.props.FloatProperty(name="Diámetro (mm)", default=800, min=350, max=2000)
+    pileLength: bpy.props.FloatProperty(name="Longitud (m)", min=0, max=100)
+    pileArm: bpy.props.FloatProperty(name="Brazo lateral (m)", min=0, max=30)
+    pileTie: bpy.props.BoolProperty(name="Pilotes diseñados a tracción")
+    pileEfficiency: bpy.props.FloatProperty(name="Eficiencia de grupo", min=0, max=1)
+    pileC: bpy.props.FloatProperty(name="Compresión (kN)", min=0)
+    pileT: bpy.props.FloatProperty(name="Tracción (kN)", min=0)
+    pileV: bpy.props.FloatProperty(name="Lateral (kN)", min=0)
+    pileCs: bpy.props.FloatProperty(name="Compresión (kN)", min=0)
+    pileTs: bpy.props.FloatProperty(name="Tracción (kN)", min=0)
+    pileVs: bpy.props.FloatProperty(name="Lateral (kN)", min=0)
+    blockC: bpy.props.FloatProperty(name="Compresión (kN)", min=0)
+    blockT: bpy.props.FloatProperty(name="Tracción (kN)", min=0)
+    blockV: bpy.props.FloatProperty(name="Lateral (kN)", min=0)
+
+
+def pile_options(props, project):
+    from .metal_cap_design import PILE_KEYS
+
+    return [
+        dict(
+            source=row.source,
+            **{
+                k: round(getattr(row, k), 5) if isinstance(getattr(row, k), float) else getattr(row, k)
+                for k in PILE_KEYS
+            },
+        )
+        for row in props.pileOptions
+        if row.project == project
+    ]
+
+
+class LUMORA_OT_pile_option(bpy.types.Operator):
+    bl_idname = "lumora.pile_option"
+    bl_label = "Alternativa geotécnica de pilote"
+    bl_options = {"UNDO"}
+    index: bpy.props.IntProperty(default=-1)
+
+    def execute(self, context):
+        props = context.scene.lumora_space
+        project = props.cycleProject.strip()
+        if not project:
+            return {"CANCELLED"}
+        items = props.pileOptions
+        if self.index >= 0:
+            if self.index >= len(items) or items[self.index].project != project:
+                return {"CANCELLED"}
+            items.remove(self.index)
+        else:
+            current = [r.pileD for r in items if r.project == project]
+            if len(current) >= 3 or props.pileD >= 2000:
+                return {"CANCELLED"}
+            item = items.add()
+            item.project = project
+            item.pileD = min(2000, max([props.pileD, *current]) + 50)
+        return {"FINISHED"}
+
+
 class SpaceOptions(bpy.types.PropertyGroup):
+    pileOptions: bpy.props.CollectionProperty(type=PileOption)
     expanded: bpy.props.BoolProperty()
     data: bpy.props.BoolProperty(name="Cargas, estabilidad y pedestal")
     simpleWeb: bpy.props.BoolProperty(
@@ -258,7 +322,10 @@ class SpaceOptions(bpy.types.PropertyGroup):
         name="Barras",
         items=[
             ("ALL", "Todas", ""),
-            ("MOVE", "Por reubicar", "Interferencias entre tirantes"),
+            ("MOVE", "Por reubicar", "Interferencias pendientes"),
+            ("Cruce_tirantes", "Con otros tirantes", "Separación insuficiente"),
+            ("Cruce_malla", "Con la malla", "Solape físico"),
+            ("Cruce_fuste", "Con el fuste", "Solape con longitudinales"),
             ("KEEP", "Resto del trazado", "Sin el subconjunto por reubicar"),
         ],
         update=show_pile_path,
@@ -336,6 +403,13 @@ def read(scene, names):
         o.update(rx=o["site"]["rx"], ry=o["site"]["ry"])
     project = o["cycleProject"].strip()
     o["cycleRecords"] = metal_cyclic.parse(scene.get(metal_cyclic.storage(project)), project)
+    if o["sharedMode"] in ("AUTO", "PILE") and o.get("foundation") and project:
+        entries = pile_options(scene.lumora_space, project)
+        if entries:
+            from .metal_cap_design import profiles
+
+            o["pileOptions"] = entries
+            profiles(o)
     return bars, o
 
 
@@ -831,6 +905,37 @@ def draw(ui, ctx):
                         pile,
                         "Capacidades en cabeza para la longitud y diámetro indicados. Verifica el efecto de grupo y el anclaje al encepado.",
                     )
+                    project = props.cycleProject.strip()
+                    pile.label(text="Diámetros alternativos · IA")
+                    if not project:
+                        _line(pile, "Configura el código de proyecto para documentar alternativas.")
+                    else:
+                        options = [(i, r) for i, r in enumerate(props.pileOptions) if r.project == project]
+                        if not options:
+                            _line(
+                                pile,
+                                "Sin fichas solo se comparan diámetros con las capacidades iniciales, sin sustituir el pilote.",
+                            )
+                        for i, opt in options:
+                            card = pile.box()
+                            card.prop(opt, "source")
+                            for k in ("pileD", "pileLength", "pileArm", "pileEfficiency", "pileTie"):
+                                card.prop(opt, k)
+                            for label, keys in (
+                                ("Servicio", ("pileCs", "pileVs", "pileTs")),
+                                ("Diseño", ("pileC", "pileV", "pileT")),
+                                ("Bloque", ("blockC", "blockV", "blockT")),
+                            ):
+                                card.label(text=label)
+                                for k in keys[: 3 if opt.pileTie else 2]:
+                                    card.prop(opt, k)
+                            card.operator(
+                                "lumora.pile_option", text="Quitar alternativa", icon="REMOVE"
+                            ).index = i
+                        if len(options) < 3 and props.pileD < 2000:
+                            pile.operator(
+                                "lumora.pile_option", text="Añadir diámetro documentado", icon="ADD"
+                            )
     button(box, "CALCULATE", "Analizar y dimensionar", "DRIVER")
     if KEY not in scene:
         return
@@ -888,6 +993,18 @@ def draw(ui, ctx):
                         panel,
                         f"{opts['solved']} análisis 3D · {plan['bars']} barras inclinadas · {plan['kg']:.0f} kg",
                     )
+                    if plan.get("routing"):
+                        rt = plan["routing"]
+                        _line(
+                            panel,
+                            f"Trazado Ø{opts['diameter']:g} mm · {rt['before']['pairs']} a {rt['after']['pairs']} interferencias",
+                        )
+                        for variant in opts["diameters"]:
+                            tag = {"BASE": "Inicial", "PROJECT": "Proyecto", "SCREEN": "Simulación"}[
+                                variant["mode"]
+                            ]
+                            result = variant.get("error") or f"D/C {variant['metrics']['peak']:.4f}"
+                            _line(panel, f"{tag} Ø{variant['diameter']:g} mm · {result}")
                 for warning in path["issues"]:
                     _line(panel, warning, "ERROR")
             for g in row.get("groups", []):

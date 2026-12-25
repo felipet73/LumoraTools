@@ -92,6 +92,7 @@ def validate(layout, ref, o):
         "collectors",
         "tuning",
         "pathway",
+        "shaft",
         "breakout",
     } != {
         "supports",
@@ -195,7 +196,7 @@ def validate(layout, ref, o):
             ):
                 raise ValueError(name + " · revisar cajeados, bordes y separación de llaves y anclajes")
             prior.append((center, pocket))
-    if "pathway" in layout:
+    if "pathway" in layout or "shaft" in layout:
         from . import metal_reinforced_path
 
         metal_reinforced_path.validate(layout)
@@ -693,7 +694,7 @@ def calculate(bars, o, layout, *, reinforce=False):
         cases=nd,
         service=len(rows) - nd,
         pileD=o["pileD"],
-        pileLength=o["pileLength"],
+        pileLength=1000 * o["pileLength"],  # convert project metres to geometry mm once
         grout=o["grout"],
     )
 
@@ -726,7 +727,7 @@ def calculate(bars, o, layout, *, reinforce=False):
             warnings.append(
                 "Colectores de prueba. Verificar ángulos, zonas nodales, excentricidades y desarrollo cíclico. Sin crédito resistente."
             )
-        if "pathway" in layout:
+        if "pathway" in layout or "shaft" in layout:
             warnings.append(
                 "Trayectoria por bloques rígidos. Solo inspección. Verificar desarrollo, confinamiento, ductilidad, geotecnia y ciclos antes de dar crédito al refuerzo."
             )

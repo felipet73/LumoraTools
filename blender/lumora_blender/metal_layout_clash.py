@@ -20,9 +20,7 @@ def obstacles(r):
             tag = f"{name} · perno {j + 1}"
             base = H - breakout.depth(g)
             # Nominal forged head. Reserve one additional diameter below the embedment.
-            anchors.append(
-                dict(id=tag, kind="BOLT", db=d, points=[[x + a, y + b, base], [x + a, y + b, H]])
-            )
+            anchors.append(dict(id=tag, kind="BOLT", db=d, points=[[x + a, y + b, base], [x + a, y + b, H]]))
             anchors.append(
                 dict(
                     id=tag,
@@ -93,6 +91,19 @@ def audit(bars, anchors, pockets):
     kinds = np.array([r["kind"] for r in all_rows])[owners]
     hard = owners >= len(bars)
     low, high = np.minimum(a, b), np.maximum(a, b)
+    circle = np.zeros((len(lines), 3))
+    for idx, row in enumerate(bars):
+        if "ringCenter" in row:
+            xy, rad = row["ringCenter"], row["radius"]
+            pts = lines[idx]
+            if (
+                rad <= 0
+                or np.ptp(pts[:, 2]) > 1e-6
+                or not np.allclose(np.linalg.norm(pts[:, :2] - xy, axis=1), rad, atol=1e-6, rtol=0)
+            ):
+                raise ValueError("Geometría de cerco circular inconsistente.")
+            circle[idx] = [*xy, rad]
+    circular = circle[owners, 2] > 0
     hit = {}
     for name, lo, hi in pockets:
         # Include 25 mm construction clearance around the reserved opening.
@@ -105,9 +116,7 @@ def audit(bars, anchors, pockets):
             hit[(bars[owner]["id"], name)] = "Cajeado"
     for i, j in candidates(a, b, size + 35):
         select = (owners[i] != owners[j]) & ~hard[i]
-        select &= (np.maximum(low[i] - high[j], low[j] - high[i]) < (size[i] + size[j] + 65)[:, None]).all(
-            1
-        )
+        select &= (np.maximum(low[i] - high[j], low[j] - high[i]) < (size[i] + size[j] + 65)[:, None]).all(1)
         i, j = i[select], j[select]
         if not len(i):
             continue
@@ -120,6 +129,21 @@ def audit(bars, anchors, pockets):
         gap = np.where(hard[j], 25, gap)
         crossing = too_close(a[i], b[i], a[j], b[j], physical)
         close = too_close(a[i], b[i], a[j], b[j], physical + gap)
+        # A tangent longitudinal touches a circular hoop. The inner chord
+        # and its sagitta would incorrectly count both as penetration.
+        # Evaluate the exact distance to the full ring and finite vertical.
+        for u, v in ((i, j), (j, i)):
+            mask = circular[u] & vertical[v]
+            if not mask.any():
+                continue
+            link, bar = u[mask], v[mask]
+            geometry = circle[owners[link]]
+            dr = np.linalg.norm(a[bar, :2] - geometry[:, :2], axis=1) - geometry[:, 2]
+            z = a[link, 2]
+            dist = np.hypot(dr, z - np.clip(z, low[bar, 2], high[bar, 2]))
+            need = radius[link] + radius[bar] + pad[bar]
+            crossing[mask] = dist < need - 1e-6
+            close[mask] = dist < need + gap[mask] - 1e-6
         for k in np.flatnonzero(close):
             u, v = owners[i[k]], owners[j[k]]
             pair = (all_rows[u]["id"], all_rows[v]["id"])

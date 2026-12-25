@@ -435,9 +435,7 @@ def anchor_cycle(name, entry, doc, g, o, anchors, seat):
         if not record.get("demandSource") or not all(
             q["bolt"].get(k) == sample.get(k) for k in ("product", "lot", "report", "protocol")
         ):
-            issues.append(
-                "Reconfirmar producto, lote, informe y protocolo del proyecto para este encepado."
-            )
+            issues.append("Reconfirmar producto, lote, informe y protocolo del proyecto para este encepado.")
     for key, value in (
         ("headMM", g["breakout"]["head"]),
         ("penetrationMM", g["breakout"]["penetration"]),
@@ -569,7 +567,15 @@ def run(r, o, paths, local, reactions, labels):
             issues.append("Desarrollo insuficiente o fuera del fuste.")
         if starter and (starter["ratio"] > 1 or starter["ld"] > cap[4] - 180):
             issues.append("Revisar acero de arranque o desarrollo en el encepado.")
-        piles.append(dict(node=item, requiredMM=required, availableMM=available, issues=issues))
+        piles.append(
+            dict(
+                node=item,
+                requiredMM=required,
+                availableMM=available,
+                issues=issues,
+                pileFcMPa=pile_fc if report else None,
+            )
+        )
     transfer = nodal.audit(all_faces, r["graph"].pop("nodeBalance"), len(cases))
     summary = controls(all_faces)
     pending = sum(bool(v["cycle"]["issues"]) for v in supports.values())

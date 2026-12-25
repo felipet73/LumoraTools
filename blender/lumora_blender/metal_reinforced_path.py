@@ -11,6 +11,8 @@ import numpy as np
 from . import metal_layout_steel as steel, metal_layout_clash as clash
 from . import metal_collector_fit as fit, metal_deviated_ties as clearance
 
+from . import metal_shaft_cage as shaft
+
 MODES = {"ECONOMY": "Menor área", "COMPACT": "Menos arranques", "RESERVE": "Reserva de sección"}
 MU = 0.60
 
@@ -424,7 +426,9 @@ def check_development(r, existing, added):
 
 
 def validate(g):
-    plans = g["pathway"]
+    if "shaft" in g:
+        shaft.validate(g)
+    plans = g.get("pathway")
     if (
         "tuning" not in g
         or not isinstance(plans, list)
@@ -624,7 +628,11 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         piles.append(row)
     actual = [b for b in bars if b["id"] not in retired]
     check_development(r, actual, new)
-    all_bars = actual + trial["bars"] + new
+    base = actual + trial["bars"] + new
+    cage = shaft.design(r, piles, base, p[:, bottom], cases)
+    all_bars = [shaft.extend(b, cage["details"]) for b in base] + cage["bars"]
+    if len(set(b["id"] for b in all_bars)) != len(all_bars):
+        raise ValueError("Identificadores de armado repetidos.")
     seats = {frozenset([v["id"][:-1], v["id"]]) for v in trial["bars"] if v["kind"] == "HEAD"}
     hits = [v for v in clash.audit(all_bars, *clash.obstacles(r)) if frozenset([v["a"], v["b"]]) not in seats]
     if hits:
@@ -643,6 +651,13 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
 
     tag = set(g["pathway"])
     trace = trace_references(r, supports, field, piles, cases)
+    for item in trace:
+        if "state" in item:
+            index = item["state"]
+            forces = np.linalg.norm(p[index, bottom], axis=1)
+            ratios = forces / np.array([v["faceKN"] for v in cage["rows"]])
+            j = int(ratios.argmax())
+            item.update(nodePile=piles[j]["name"], nodeDC=float(ratios[j]))
     for f in [*supports, *piles, *field["faces"]]:
         f.pop("byCase")
         for v in f.get("entries", []):
@@ -673,11 +688,18 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         supports=list(map(pack, supports)),
         piles=list(map(pack, piles)),
         pendingFaces=proof["transfer"]["pending"],
-        pendingShafts=len(piles),
+        pendingShafts=cage["summary"]["pending"],
+        shaft=cage["summary"],
         approved=False,
     )
     return dict(
-        summary=summary, field=field, supports=supports, piles=piles, bars=new, retired=sorted(retired)
+        summary=summary,
+        field=field,
+        supports=supports,
+        piles=piles,
+        bars=new,
+        retired=sorted(retired),
+        shaft=cage,
     )
 
 
@@ -685,8 +707,9 @@ def rank(q):
     info = q["pathway"]
     return (
         info["failed"],
+        info["shaft"]["failed"],
         sum(bool(v["limits"]) for v in info["supports"]),
         q["blocked"],
         info["peak"],
-        info["kg"],
+        info["kg"] + info["shaft"]["kg"],
     )

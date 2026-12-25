@@ -88,6 +88,7 @@ def review(scene, msg, project, pid):
             canCoordinate=True,
             canEdgeDesign=True,
             canDirect=True,
+            canShaft=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -256,15 +257,26 @@ def preview(ctx, r, reinforced=False):
             kit.collection("Reacciones · " + r["graph"]["case"])
         for i, (x, y) in enumerate(g["piles"]):
             p = Vector((x, y, -h)) * 0.001
+            shaft = direct.get("pathway", {}).get("shaft") if direct and reinforced else None
+            depth = (
+                shaft["rows"][i]["modelMM"] + max(75, r["assumptions"]["coverMM"]) if shaft else r["pileD"]
+            )
             obj = kit.rod(
                 f"Cabeza de pilote {i + 1}",
                 p,
-                p - Vector((0, 0, r["pileD"] * 0.001)),
+                p - Vector((0, 0, depth * 0.001)),
                 r["pileD"] * 0.0005,
                 kit.concrete,
                 32,
                 "IfcPile",
             )
+            if shaft:
+                obj["Longitud_definida_modelo"] = shaft["rows"][i]["known"]
+                obj["Alcance"] = (
+                    "Geometría de ensayo de la zona de cabeza"
+                    if not shaft["rows"][i]["known"]
+                    else "Longitud del modelo"
+                )
             if reinforced:
                 obj["lumora_cover"] = True
             for key, val in r["piles"][i].items():

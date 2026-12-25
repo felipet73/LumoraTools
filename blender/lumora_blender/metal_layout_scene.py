@@ -45,6 +45,15 @@ def sweep(kit, bar, title, mat, virtual=False):
     return kit.part(title, verts, faces, center, mat, kind, 0, smooth=True)
 
 
+def shaft_info(ob, detail):
+    ob["Continuidad_virtual"] = True
+    ob["Z_extremo_mm"] = detail["endZ"]
+    ob["Holgura_lateral_mm"] = detail["lateralGapMM"]
+    ob["Desarrollo_fuste_mm"] = detail["ldMM"]
+    ob["Desarrollo_encepado_mm"] = detail["capLdMM"]
+    ob["Revisión_fuste"] = "Propuesta continua sin empalmes. Verificar ejecución y ciclos."
+
+
 def build(kit, r):
     design = r["steel"]
     s = kit.scene
@@ -92,10 +101,15 @@ def build(kit, r):
         from .metal_collector_fit import shifted
 
         bars = shifted(bars, changes)
-    retired = set(r.get("direct", {}).get("pathway", {}).get("retired", []))
+    from .metal_shaft_cage import extend
+
+    path = r.get("direct", {}).get("pathway", {})
+    details = path.get("shaft", {}).get("details", {})
+    retired = set(path.get("retired", []))
     for bar in bars:
         if bar["id"] in retired:
             continue
+        bar = extend(bar, details)
         host, kind = bar["owner"], bar["kind"]
         if last != host:
             kit.collection("Armado · " + host)
@@ -108,6 +122,8 @@ def build(kit, r):
             ob.data.materials[0] = material("Traba ajustada", (1.0, 0.24, 0.65))
         ob["layout_id"] = bar["id"]
         ob["Apoyo"] = host
+        if bar["id"] in details:
+            shaft_info(ob, details[bar["id"]])
         ob["Tipo_armadura"] = label
         ob["Diametro_mm"] = bar["db"]
         ob["Radio_eje_mm"] = bar["radius"]
@@ -291,6 +307,14 @@ def draw(box, scene):
             op.action = "STAGE"
             op.stage = idx
         row.operator("lumora.layout_pair", text="Todo").action = "ALL"
+        if shaft := path["summary"].get("shaft"):
+            row = box.row(align=True)
+            for j, v in enumerate(shaft["rows"]):
+                if j and j % 5 == 0:
+                    row = box.row(align=True)
+                op = row.operator("lumora.layout_pair", text=f"Fuste {j + 1}")
+                op.action = "STAGE"
+                op.stage = len(stages) - len(shaft["rows"]) + j
     if "layout_collectors" in scene:
         t = json.loads(scene["layout_collectors"])
         if fit := t.get("fitStudy"):
@@ -629,6 +653,27 @@ def path_label(box, info):
         box,
         f"Ensayo · sustituye {info['removed']} barras por {info['added']}. Se conserva el metrado original.",
     )
+    if cage := info.get("shaft"):
+        _line(
+            box,
+            f"{cage['bars']} barras prolongadas · {cage['rings']} cercos de ensayo · {cage['failed']} zonas excedidas",
+        )
+        _line(box, "Verde · fuste. Ámbar · transición. Sin crédito de cierre ni continuidad.")
+        for v in cage["rows"]:
+            label = "del modelo" if v["known"] else "provisional"
+            if "touched" in v:
+                _line(
+                    box,
+                    f"{v['touched']}/{v['bars']} en contacto · {v['restraint']} cercos auxiliares sin crédito",
+                )
+            _line(
+                box,
+                f"{v['name']} · {v['count']} Ø{v['diameter']} cada {v['pitchMM']:.1f} mm · {v['bridge']} de transición",
+            )
+            _line(
+                box,
+                f"Zona {label} {v['zoneMM']:.0f} mm · desarrollo {v['ldMM']} mm · D/C nudo {v['faceDC']:.3f} · cercos {v['hoopDC']:.3f}",
+            )
     _line(
         box,
         f"{info['references']} excesos de referencia. Revisar nudos, fustes, ciclos y suelo. Sin aprobación.",
@@ -637,6 +682,9 @@ def path_label(box, info):
 
 
 def reinforced_path(kit, path):
+    from .metal_shaft_cage import extend
+
+    cage = path.get("shaft")
     color = material("Arranques de ensayo", (0.72, 0.18, 0.93))
     scene = kit.scene
     stages = []
@@ -661,7 +709,11 @@ def reinforced_path(kit, path):
         for b in path["bars"]:
             if b["owner"] != row["name"]:
                 continue
+            if cage:
+                b = extend(b, cage["details"])
             obj = sweep(kit, b, f"{row['name']} · {b['id']} Ø{b['db']}", color, virtual=True)
+            if cage:
+                shaft_info(obj, cage["details"][b["id"]])
             obj["layout_id"] = b["id"]
             obj["Arranque_virtual"] = True
             obj["Desarrollo_por_lado_mm"] = b["ld"]
@@ -671,6 +723,35 @@ def reinforced_path(kit, path):
             obj["DC_arranques"] = row["steelDC"]
             obj["Caso"] = row["steelCase"]
             obj["Estado"] = "Comprobar continuidad en el fuste y confinamiento"
+    if cage:
+        amber = material("Cercos de transición", (1.0, 0.52, 0.05))
+        lime = material("Cercos de fuste", (0.25, 0.86, 0.32))
+        for row in cage["supports"]:
+            stage(dict(row, name="Nudo · " + row["name"]))
+        for row in cage["rows"]:
+            stage(dict(row, name="Fuste · " + row["name"]))
+            kit.collection("Confinamiento de ensayo · " + row["name"])
+            for b in cage["bars"]:
+                if b["owner"] != row["name"]:
+                    continue
+                node = b["zone"] == "NODE"
+                ob = sweep(
+                    kit, b, f"{row['name']} · {b['id']} Ø{b['db']}", amber if node else lime, virtual=True
+                )
+                ob["layout_id"] = b["id"]
+                ob["Cerco_virtual"] = True
+                ob["Apoyo"] = row["name"]
+                ob["Zona"] = (
+                    "Transición" if node else ("Apoyo radial" if b["zone"] == "RESTRAINT" else "Fuste")
+                )
+                ob["Diámetro_mm"] = b["db"]
+                ob["Paso_máximo_mm"] = row["bridgeMM"] if node else row["pitchMM"]
+                if b["zone"] == "RESTRAINT":
+                    ob["Alcance"] = "Apoyo de la corona sin aporte resistente"
+                else:
+                    ob["DC_cerco"] = row["bridgeDC"] if node else row["shaftDC"]
+                ob["DC_nudo"] = row["faceDC"]
+                ob["Cierre"] = "Anillo cerrado idealizado. Calificar unión y confinamiento sísmico."
     scene["layout_path"] = json.dumps(dict(summary=path["summary"], stages=stages), ensure_ascii=False)
     scene["layout_stage"] = 0
     scene["Estado"] = "Trayectoria de ensayo sin acreditar · cantidades del modelo original"

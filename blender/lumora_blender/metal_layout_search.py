@@ -603,7 +603,15 @@ def compare_nodes(
     for step in steps:
         if (
             not isinstance(step, dict)
-            or set(step) != expected
+            or (set(step) != expected and not (pathway and set(step) == expected | {"shaft"}))
+            or (
+                "shaft" in step
+                and (
+                    not isinstance(step["shaft"], list)
+                    or len(step["shaft"]) != len(g["piles"])
+                    or any(v not in tuple(reinforced.shaft.GOALS) for v in step["shaft"])
+                )
+            )
             or (
                 pathway
                 and (
@@ -672,6 +680,7 @@ def compare_nodes(
                     tuple(step["collectors"]),
                     tuple(step["tuning"]),
                     tuple(step.get("pathway", [])),
+                    tuple(step.get("shaft", [])),
                 )
                 if tuning
                 else (step["fan"], tuple(step["collectors"]))
@@ -719,6 +728,7 @@ def compare_nodes(
                             * len(g["piles"])
                             if pathway
                             else (),
+                            (),
                         )
                         if tuning
                         else ("FOCUS", (h,) * len(names))
@@ -795,6 +805,10 @@ def compare_nodes(
                 if tuning:
                     if pathway:
                         trial["pathway"] = list(fan[3])
+                        if fan[4]:
+                            trial["shaft"] = list(fan[4])
+                        else:
+                            trial.pop("shaft", None)
                     trial["tuning"] = dict(zip(names, fan[2]))
                     fan = fan[:2]
                 if collectors:

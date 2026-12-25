@@ -549,6 +549,20 @@ class ReinforcedTransfer(unittest.TestCase):
             force = np.array(f["forces"])
             moment = np.cross((np.array(f["xyz"]) - f["origin"]) / 1000, force)
             np.testing.assert_allclose(np.r_[force.sum(0), moment.sum(0)], f["net"], atol=1e-7)
+        cage = path["shaft"]
+        self.assertFalse(cage["summary"]["approved"])
+        self.assertEqual(cage["summary"]["pending"], len(path["piles"]))
+        self.assertTrue(all(v["nodePile"] and v["nodeDC"] > 0 for v in info["checks"]))
+        self.assertEqual(set(cage["details"]), {i for row in path["piles"] for i in row["ids"]})
+        self.assertEqual(len(cage["supports"]), len(g["supports"]))
+        self.assertTrue(all(v["legs"] == v["expected"] for v in cage["supports"]))
+        from analytical_addon import metal_shaft_cage
+
+        assembled = [metal_shaft_cage.extend(b, cage["details"]) for b in physical] + cage["bars"]
+        self.assertEqual(
+            {frozenset((v["a"], v["b"])) for v in clash.audit(assembled, *clash.obstacles(r))}, seats
+        )
+        self.assertTrue(all(b["zone"] in ("NODE", "SHAFT", "RESTRAINT") for b in cage["bars"]))
         json.dumps(path, allow_nan=False)
 
     def test_tuning_rejects_geometry_stiffness_and_approval_from_ai(self):
@@ -589,6 +603,12 @@ class ReinforcedTransfer(unittest.TestCase):
             with self.assertRaises(ValueError):
                 search.optimize(
                     self.bars, self.o, self.layout, self.result, **flags, steps=[dict(step, **patch)]
+                )
+        for bad in (None, [], ["PASS"] * len(g["piles"]), [dict(ld=2000)] * len(g["piles"])):
+            trial = dict(step, pathway=["COMPACT"] * len(g["piles"]), shaft=bad)
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars, self.o, self.layout, self.result, steps=[trial], pathway=True, **flags
                 )
         for flags in (dict(tuning=1), dict(tuning=True)):
             with self.assertRaises(ValueError):

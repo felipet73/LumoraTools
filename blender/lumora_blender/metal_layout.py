@@ -96,6 +96,7 @@ def validate(layout, ref, o):
         "angleGoal",
         "joint",
         "surface",
+        "embedded",
         "breakout",
     } != {
         "supports",
@@ -204,6 +205,7 @@ def validate(layout, ref, o):
         or "shaft" in layout
         or "angleGoal" in layout
         or "joint" in layout
+        or "embedded" in layout
         or "surface" in layout
     ):
         from . import metal_reinforced_path

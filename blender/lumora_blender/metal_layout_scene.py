@@ -313,7 +313,7 @@ def draw(box, scene):
             op.stage = idx
         row.operator("lumora.layout_pair", text="Todo").action = "ALL"
         for idx, v in enumerate(stages):
-            if v["name"].startswith(("Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")):
+            if v["name"].startswith(("Inserto · ", "Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")):
                 op = box.operator("lumora.layout_pair", text=v["name"] + " · aislar")
                 op.action = "STAGE"
                 op.stage = idx
@@ -686,6 +686,16 @@ def path_label(box, info):
             if v["edgeFloor"] > 1:
                 _line(box, f"Borde sin refuerzo · límite inferior D/C {v['edgeFloor']:.2f} > 1", "ERROR")
         _line(box, "Pasadores en turquesa · verificar adherencia, confinamiento y ciclos.")
+    if em := info.get("embedded"):
+        _line(box, f"Llaves distribuidas · {em['levels']} bandas · {em['trials']} pruebas")
+        _line(
+            box,
+            f"Insertos {em['kg']:.1f} kg · D/C local {em['peak']:.3f} · {em['pending']} rutas por resolver",
+        )
+        _line(box, "Sensibilidad al 75 % de rigidez en una banda. Revisar soldadura, contacto y ciclos.")
+        for row in em["rows"]:
+            route = "sin equilibrio" if row["pathDC"] is None else f"{row['pathDC']:.3f}"
+            _line(box, f"{row['name']} · D/C local {row['dc']:.3f} · ruta {route}")
     if cr := info.get("surface"):
         _line(
             box,
@@ -748,6 +758,39 @@ def path_label(box, info):
         f"{info['references']} excesos de referencia. Revisar nudos, fustes, ciclos y suelo. Sin aprobación.",
         "ERROR",
     )
+
+
+def insert_detail(kit, insert):
+    """Alternative metal replaces the single key mesh, never overlays it."""
+    name = insert["owner"]
+    land = material("Llave distribuida", (0.11, 0.59, 0.88))
+    stem = material("Núcleo embebido", (0.28, 0.34, 0.45))
+    high = material("Exceso de inserto", (0.98, 0.09, 0.025))
+    labels = {"ROOT": "Raíz soldada", "KEY": "Banda de apoyo", "STEM": "Núcleo"}
+    for v in insert["pieces"]:
+        mat = land if v["kind"] == "KEY" else stem
+        ob = kit.box(
+            v["id"] + " · " + labels[v["kind"]] + " · " + name,
+            Vector(v["xyz"]) * 0.001,
+            Vector(v["size"]) * 0.001,
+            high if v["dc"] > 1 else mat,
+            "IfcVirtualElement",
+            bevel=0.0,
+        )
+        ob["layout_id"] = v["id"]
+        ob["Apoyo"] = name
+        ob["Inserto_virtual"] = insert["index"]
+        ob["Estado"] = "Prediseño · verificar fabricación, contacto y ciclos"
+        ob["DC_zona"] = v["dc"]
+        ob["DC_acero"] = insert["steelDC"]
+        ob["DC_CJP"] = insert["weldDC"]
+        ob["DC_contacto_nominal"] = insert["nominalBearingDC"]
+        ob["DC_contacto_sensible"] = insert["bearingDC"]
+        ob["Caso_inserto"] = insert["case"]
+        if "share" in v:
+            ob["Fracción_nominal"] = v["share"]
+            ob["Fracción_máxima"] = v["peakShare"]
+            ob["Cortante_máximo_kN"] = v["peakKN"]
 
 
 def surface_detail(kit, study, stage):
@@ -870,6 +913,10 @@ def reinforced_path(kit, path):
                 obj["DC_desarrollo_junta"] = bar["developmentDC"]
     if study := path.get("surface"):
         surface_detail(kit, study, stage)
+    if em := path.get("embedded"):
+        for row in em["rows"]:
+            ids = [v["id"] for q in em["inserts"] if q["owner"] == row["name"] for v in q["pieces"]]
+            stage(dict(row, name="Inserto · " + row["name"]), ids)
     for face in path["field"]["faces"]:
         stage(face)
     for row in path["piles"]:

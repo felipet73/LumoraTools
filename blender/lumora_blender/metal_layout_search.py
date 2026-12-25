@@ -613,6 +613,18 @@ def compare_nodes(
                         expected | {"shaft", "angleGoal"},
                         expected | {"shaft", "angleGoal", "joint"},
                         expected | {"shaft", "angleGoal", "joint", "surface"},
+                        expected | {"shaft", "angleGoal", "joint", "surface", "embedded"},
+                    )
+                )
+            )
+            or (
+                "embedded" in step
+                and (
+                    not isinstance(step["embedded"], list)
+                    or len(step["embedded"]) != len(names)
+                    or any(
+                        not isinstance(v, str) or v not in reinforced.embedded.LEVELS
+                        for v in step["embedded"]
                     )
                 )
             )
@@ -713,6 +725,7 @@ def compare_nodes(
                     step.get("angleGoal", "COMBINED"),
                     tuple(step.get("joint", [])),
                     tuple(step.get("surface", [])),
+                    tuple(step.get("embedded", [])),
                 )
                 if tuning
                 else (step["fan"], tuple(step["collectors"]))
@@ -762,6 +775,7 @@ def compare_nodes(
                             else (),
                             (),
                             "COMBINED",
+                            (),
                             (),
                             (),
                         )
@@ -851,6 +865,20 @@ def compare_nodes(
                                 strict=True,
                             )
                         )
+                        hardware = reinforced.embedded
+                        if fan[8]:
+                            trial["embedded"] = dict(zip(names, fan[8], strict=True))
+                        else:
+                            # Older/small models retain the original path if a
+                            # distributed key cannot fit every pocket.
+                            limits = [hardware.available(trial["supports"][n]["keys"]) for n in names]
+                            trial.pop("embedded", None)
+                            if min(limits) >= 2:
+                                labels = {v: k for k, v in hardware.LEVELS.items()}
+                                trial["embedded"] = {
+                                    n: labels[min(limit, hardware.LEVELS[hardware.DEFAULTS[mode]])]
+                                    for n, limit, mode in zip(names, limits, fan[2], strict=True)
+                                }
                         if fan[4]:
                             trial["shaft"] = list(fan[4])
                         else:

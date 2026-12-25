@@ -466,6 +466,9 @@ class ReinforcedTransfer(unittest.TestCase):
         )
         direct.size_keys(g, self.result)
         g["pathway"] = ["ECONOMY"] * len(g["piles"])
+        g["joint"] = dict.fromkeys(names, "SHEAR")
+        g["surface"] = dict.fromkeys(names, "Y_FIRST")
+        g["embedded"] = dict.fromkeys(names, "DUAL")
         frozen = deepcopy(g)
         r = solver.calculate(self.bars, self.o, g, reinforce=True)
         self.assertEqual(g, frozen)
@@ -584,6 +587,14 @@ class ReinforcedTransfer(unittest.TestCase):
                     self.assertAlmostEqual(control["jointBefore"], control["jointDC"])
         from analytical_addon import metal_surface_transfer as surface
 
+        embedded = path["embedded"]
+        self.assertEqual(embedded["summary"], info["embedded"])
+        self.assertFalse(embedded["summary"]["approved"])
+        self.assertEqual(
+            embedded["summary"]["levels"], 2 * sum(len(v["keys"]) for v in g["supports"].values())
+        )
+        self.assertTrue(all(not x["resolved"] and "embeddedPathDC" in x for x in info["checks"]))
+        self.assertLess(embedded["summary"]["residual"], 1e-6)
         route = path["surface"]
         study = route["summary"]
         self.assertFalse(study["approved"])
@@ -696,6 +707,16 @@ class ReinforcedTransfer(unittest.TestCase):
                 joint=["SHEAR"] * len(names),
                 surface=bad,
             )
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars,
+                    self.o,
+                    self.layout,
+                    self.result,
+                    steps=[dict(trial, surface=["X_FIRST"] * len(names), embedded=bad)],
+                    pathway=True,
+                    **flags,
+                )
             with self.assertRaises(ValueError):
                 search.optimize(
                     self.bars, self.o, self.layout, self.result, steps=[trial], pathway=True, **flags

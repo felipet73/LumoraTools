@@ -92,6 +92,7 @@ def review(scene, msg, project, pid):
             canAngles=True,
             canJoint=True,
             canSurface=True,
+            canEmbedded=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -304,6 +305,10 @@ def preview(ctx, r, reinforced=False):
                 starter = audit["starters"].get(f"Pilote {i + 1}")
                 if starter:
                     obj["DC_acero_arranques"] = starter["ratio"]
+        inserts = {
+            (v["owner"], v["index"]): v
+            for v in r.get("direct", {}).get("pathway", {}).get("embedded", {}).get("inserts", [])
+        }
         H = g["depth"]
         t = g["thickness"]
         grout = r["grout"]
@@ -323,6 +328,9 @@ def preview(ctx, r, reinforced=False):
             ob["DC_mínimo_borde_sin_refuerzo"] = transfer["edgeFloor"]["ratio"]
             box("Placa · " + name, x, y, H + grout + t / 2, *row["plate"], t, kit.dark)
             for i, (u, v, a, b, k) in enumerate(row["keys"]):
+                if insert := inserts.get((name, i + 1)):
+                    metal_layout_scene.insert_detail(kit, insert)
+                    continue
                 ob = box(
                     f"Llave {i + 1} · " + name,
                     x + u,

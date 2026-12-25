@@ -58,7 +58,7 @@ def free(check, segments, d, head=False):
     return keep
 
 
-def lanes(check, host, ref, axis, db, height, cover, ld, span):
+def lanes(check, host, ref, axis, db, height, cover, ld, span, refine=False):
     """Straight bars with a circular forged head at each end."""
     q = 1 - axis
     center = ref + host["offset"]
@@ -71,7 +71,7 @@ def lanes(check, host, ref, axis, db, height, cover, ld, span):
         return
     keys = [np.array([*(ref + k[:2]), *k[2:]]) for k in host["keys"]]
     tip = min(height - k[4] for k in keys)
-    step = max(10, ceil(size[q] / 100))
+    step = max(5, ceil(size[q] / 200)) if refine else max(10, ceil(size[q] / 100))
     us = (
         np.arange(-int((size[q] - margin) * 0.74 / step), int((size[q] - margin) * 0.74 / step) + 1) * step
         + center[q]
@@ -79,7 +79,9 @@ def lanes(check, host, ref, axis, db, height, cover, ld, span):
     zs = np.arange(
         max(margin, tip - 220),
         height - margin + 1e-6,
-        max(10 if axis and db == 12 and span in (0.76, 0.78) else 15, ceil(height / 120)),
+        max(5, ceil(height / 240))
+        if refine
+        else max(10 if axis and db == 12 and span in (0.76, 0.78) else 15, ceil(height / 120)),
     )
     uv = np.array(np.meshgrid(us, zs)).reshape(2, -1).T
     ends = center[axis] + np.array([-reach, reach])
@@ -165,7 +167,7 @@ def balance(arms, initial):
     return best
 
 
-def arrange(pool, centers, actions, fy):
+def arrange(pool, centers, actions, fy, refine=False):
     """Same rod available to multiple wedges. Reserve simultaneous absolute forces."""
     if not pool:
         return None
@@ -177,11 +179,18 @@ def arrange(pool, centers, actions, fy):
     # Several reproducible packings. Keep clear spacing of four diameters
     # between parallel headed bars, and 27 mm clear between heads.
     dist = max(5 * db, 2.5 * db + 27)
-    for order in (
+    orders = (
         np.argsort(-uv[:, 1], kind="stable"),
         np.arange(len(pool)),
         np.argsort(np.min(np.linalg.norm(uv[:, None] - centers, axis=2), 1), kind="stable"),
-    ):
+    )
+    if refine:
+        # Start some packings close to the line of action. Prefer outer
+        # lanes in others, so that the centroid can resist reversed moments.
+        orders += tuple(
+            np.argsort(abs(uv[:, 1] - (centers[:, 1].mean() + z)), kind="stable") for z in (0, 75, 150)
+        )
+    for order in orders:
         ids = []
         remaining = np.ones(len(pool), bool)
         for i in order:
@@ -220,7 +229,7 @@ def arrange(pool, centers, actions, fy):
     return best
 
 
-def transverse(check, host, ref, axis, a, H, action, mode, uid, name, cases):
+def transverse(check, host, ref, axis, a, H, action, mode, uid, name, cases, refine=False):
     from .metal_reinforced_path import trial_bar
 
     fc, fy = a["fcMPa"], a["fyMPa"]
@@ -239,10 +248,17 @@ def transverse(check, host, ref, axis, a, H, action, mode, uid, name, cases):
             ld = development(db, fc, fy)
             pool = list(lanes(check, host, ref, axis, db, H, a["coverMM"], ld, span))
             pools.setdefault(db, []).append(pool)
+        if refine:
+            for db in pools:
+                if db == 20:
+                    continue
+                ld = development(db, fc, fy)
+                for span in (0.74, 0.76) if axis else (0.78, 0.84):
+                    pools[db].append(list(lanes(check, host, ref, axis, db, H, a["coverMM"], ld, span, True)))
         for db, pool in [
             (d, b) for d, groups in pools.items() for b in groups + [[v for group in groups for v in group]]
         ]:
-            sol = arrange(pool, centers, action, fy)
+            sol = arrange(pool, centers, action, fy, refine)
             if sol is None:
                 continue
             (missing, dc, n), group, weights, ratios, lost = sol
@@ -433,6 +449,7 @@ def design(r, physical, nodes, blocks, bottom, p, cases, junction, field, piles,
                 f"C{i}-",
                 name,
                 cases,
+                "embedded" in g,
             )
             axes.append(view)
             check.extra.extend(bars)

@@ -889,7 +889,11 @@ def draw(box, ctx):
             for reason in batch["reasons"][:3]:
                 _line(col, reason, "ERROR")
             _line(col, f"{batch['tried']} alternativas ensayadas · prediseño")
-            if batch.get("options") and batch["options"][0].get("nodeStudy"):
+            if batch.get("options") and batch["options"][0]["summary"].get("routing"):
+                _line(
+                    col, "Referencia con cierres XY. Los pilotes se conservan. Revisar herrajes y apoyos."
+                )
+            elif batch.get("options") and batch["options"][0].get("nodeStudy"):
                 _line(col, "Se mantienen pilotes y anclajes. Revalida el expediente al cambiar de armado.")
             elif batch["fixed"]:
                 _line(col, "Diámetro fijo por datos geotécnicos del proyecto.")
@@ -909,12 +913,13 @@ def draw(box, ctx):
                     )
                     _line(
                         card,
-                        f"{summary['recentered']} pedestales centrados · {summary['keyChanges']} llaves modificadas",
+                        f"Pedestales centrados · {summary['recentered']} | Placas · {summary['plateChanges']} | Llaves · {summary['keyChanges']}",
                     )
                     _line(
                         card,
                         f"{summary['extra']} trabas extra · {summary['pitchIssues']} intervalos por revisar",
                     )
+                    _line(card, f"D/C máxima · {batch['before']['peak']:.3f} → {d['peak']:.3f}")
                 if hooks := d.get("closures"):
                     transfer = d["transferFaces"]
                     _line(

@@ -600,14 +600,14 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
         assignments.append(
             (tuple(step["cages"]), tuple(step.get("closures", [])), tuple(step.get("coordination", [])))
         )
-    original = None
+    before = summarize(baseline)
     if coordination:
         # Compare like for like against fully modelled hooks, never the ideal loops.
         ref = deepcopy(g)
         ref["nodeCages"] = dict.fromkeys(names, "LIGHT")
         ref["seismicClosures"] = dict.fromkeys(names, "XY")
         ref.pop("coordination", None)
-        original = solver.calculate(bars, o, ref, reinforce=True)["steel"]["summary"]["clashes"]
+        before = summarize(solver.calculate(bars, o, ref, reinforce=True))
         proposals = dict.fromkeys(
             [
                 *assignments,
@@ -656,7 +656,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
                 )
                 title += " · " + (" / ".join(sorted(set(trial["seismicClosures"].values()))))
             if strategies:
-                summary["routing"] = changes(g, trial, route, original)
+                summary["routing"] = changes(g, trial, route, before["clashes"])
                 title = (
                     (
                         {
@@ -701,9 +701,7 @@ def compare_nodes(bars, o, baseline, steps, order, closures, coordination=False)
             v["summary"]["steelKg"],
         )
     )
-    return dict(
-        before=summarize(baseline), options=options, tried=len(proposals), fixed=True, reasons=reasons
-    )
+    return dict(before=before, options=options, tried=len(proposals), fixed=True, reasons=reasons)
 
 
 def optimize(

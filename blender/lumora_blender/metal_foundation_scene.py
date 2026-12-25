@@ -57,7 +57,7 @@ def joint(kit, loc, r):
     return kit.part("Zona nodal", points, faces, loc, kit.satin, "IfcBuildingElementProxy", 0, smooth=True)
 
 
-def build(kit, base, top, pending):
+def build(kit, base, top, pending, shared=False):
     if not hasattr(kit, "hairpin"):
         kit.hairpin = material(
             "Horquillas · latón de identificación", (0.85, 0.42, 0.065), 0.62, 0.27, 0.00013, 710
@@ -66,7 +66,7 @@ def build(kit, base, top, pending):
         kit.tension = material("Tracción · turquesa", (0.015, 0.62, 0.77), 0.22, 0.28)
     f = base["foundation"]
     hp, pad = f["hairpins"], f["pad"]
-    if "pins" in hp and (not hp["embed"] or "grid" in pad):
+    if "pins" in hp and (shared or not hp["embed"] or "grid" in pad):
         for i, pin in enumerate(hp["pins"], 1):
             ob = loop(kit, top, hp, pin, pending if hp["peak"] > 1 else kit.hairpin)
             ob["Horquilla_mm"] = hp["diameter"]
@@ -75,7 +75,7 @@ def build(kit, base, top, pending):
             ob["Traccion_kN"] = pin["tension"] / 1000
             ob["Caso"] = pin["case"]
             ob["Ld_mm"] = hp["ld"]
-    if "grid" not in pad:
+    if shared or "grid" not in pad:
         return
     kit.collection("Zapata · " + base["name"] + (" · revisar" if f["error"] else ""))
     L, h = pad["side"] / 1000, pad["thickness"] / 1000

@@ -15,6 +15,7 @@ from . import (
     metal_peac,
     metal_gusset,
     metal_foundation,
+    metal_collective,
 )
 from .metal_frame import DEFAULTS, validate
 from .structural_loads import checked, seismic
@@ -23,6 +24,7 @@ BASIS = "NEC-SE-CG/DS/AC 2015 · AISC 360-10 / 358-10 · Prediseño 3D"
 OPTIONS = dict(
     DEFAULTS,
     **metal_foundation.DEFAULTS,
+    **metal_collective.DEFAULTS,
     rx=3.0,
     ry=3.0,
     windY=6.0,
@@ -462,6 +464,8 @@ def calculate(bars, o):
         checked(o[key], key, 1, 8)
     if o.get("foundation"):
         metal_foundation.validate(o)
+        if o.get("sharedMode", "OFF") != "OFF":
+            metal_collective.validate(o)
     model, entries = solve(bars, o)
     if model["braces"]:
         mechanisms, actions = solve_once(bars, o, model["nodes"], model["fixed"], [], model)
@@ -581,11 +585,26 @@ def calculate(bars, o):
         reviews.append(
             "Pedestales · verificar desarrollo en zapata, confinamiento, región D, compatibilidad y transferencia de corte."
         )
+    shared = None
+    if o.get("foundation") and o.get("sharedMode", "OFF") != "OFF":
+        shared = metal_collective.analyze(model, bases, o)
+        reviews.append(
+            "Cimentación conjunta · revisar asentamientos, flexibilidad, zonas nodales, acciones laterales y compatibilidad sísmica."
+        )
+        if shared["error"]:
+            reviews.append(shared["error"])
+        if shared["local"]:
+            reviews.append(
+                "Persisten controles locales de transferencia pendientes en " + ", ".join(shared["local"])
+            )
     pending = sum("error" in j for j in joints) + sum(bool(p["issues"]) for p in panels)
-    pending += sum(b.get("peak", 2) > 1 or bool(b.get("foundation", {}).get("error")) for b in bases) + sum(
-        m["peak"] > 1 for m in members
-    )
+    pending += sum(m["peak"] > 1 for m in members)
+    if shared and shared["selected"] is not None:
+        pending += len(shared["local"])
+    else:
+        pending += sum(b.get("peak", 2) > 1 or bool(b.get("foundation", {}).get("error")) for b in bases)
     return dict(
+        shared=shared,
         basis=BASIS,
         capacity=capacity,
         model=model,

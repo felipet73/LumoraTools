@@ -145,6 +145,36 @@ class SpaceOptions(bpy.types.PropertyGroup):
     footThickness: bpy.props.FloatProperty(name="Espesor inicial (mm)", default=500, min=300, max=3000)
     footLimit: bpy.props.FloatProperty(name="Lado máximo (mm)", default=4400, min=600, max=8000)
     footMaxH: bpy.props.FloatProperty(name="Espesor máximo (mm)", default=1500, min=300, max=3000)
+    sharedMode: bpy.props.EnumProperty(
+        name="Cimentación",
+        items=[
+            ("OFF", "Solo zapatas aisladas", ""),
+            ("AUTO", "Comparar todas", "Priorizar el menor volumen en rango"),
+            *((k, v, "") for k, v in space.metal_collective.NAMES.items()),
+        ],
+        default="OFF",
+    )
+    sharedAxis: bpy.props.EnumProperty(
+        name="Agrupar por",
+        items=[("AUTO", "Ambos ejes", ""), ("X", "Pares en X", ""), ("Y", "Pares en Y", "")],
+    )
+    sharedEdge: bpy.props.FloatProperty(name="Eje a borde máx. (mm)", default=2700, min=500, max=6000)
+    sharedBeam: bpy.props.FloatProperty(name="Ancho máx. viga (mm)", default=1000, min=400, max=2000)
+    pileD: bpy.props.FloatProperty(name="Diámetro (mm)", default=750, min=350, max=2000)
+    pileLength: bpy.props.FloatProperty(name="Longitud (m)", min=0, max=100)
+    pileArm: bpy.props.FloatProperty(name="Brazo lateral (m)", min=0, max=30)
+    pileTie: bpy.props.BoolProperty(name="Pilotes diseñados a tracción")
+    pileEfficiency: bpy.props.FloatProperty(name="Eficiencia de grupo", min=0, max=1)
+    pileC: bpy.props.FloatProperty(name="Compresión (kN)", min=0)
+    pileT: bpy.props.FloatProperty(name="Tracción (kN)", min=0)
+    pileV: bpy.props.FloatProperty(name="Lateral (kN)", min=0)
+    pileCs: bpy.props.FloatProperty(name="Compresión (kN)", min=0)
+    pileTs: bpy.props.FloatProperty(name="Tracción (kN)", min=0)
+    pileVs: bpy.props.FloatProperty(name="Lateral (kN)", min=0)
+    blockC: bpy.props.FloatProperty(name="Compresión (kN)", min=0)
+    blockT: bpy.props.FloatProperty(name="Tracción (kN)", min=0)
+    blockV: bpy.props.FloatProperty(name="Lateral (kN)", min=0)
+    compareShared: bpy.props.BoolProperty(name="Ver casos y dimensiones")
     hideRebar: bpy.props.BoolProperty(name="Ocultar armadura física", update=hide_mesh)
     showSTM: bpy.props.BoolProperty(name="Bielas y tirantes", update=show_stm)
     compareBases: bpy.props.BoolProperty(name="Comparar grupos por apoyo")
@@ -188,6 +218,7 @@ def read(scene, names):
         o[key] = round(getattr(scene.lumora_space, key), 5)
     for key in (
         *space.metal_foundation.DEFAULTS,
+        *space.metal_collective.DEFAULTS,
         "anchorMode",
         "maxAnchors",
         "cover",
@@ -227,7 +258,7 @@ def _study(bars, options):
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/6", encode(bars), encode(o)) != record["source"]:
+    if identity("space/7", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
         return _study(encode(bars), encode(o))
@@ -318,7 +349,7 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/6", encode(bars), encode(o)),
+                        source=identity("space/7", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
@@ -414,6 +445,9 @@ def draw(ui, ctx):
                 "Llave de cortante",
                 "Zapata y horquillas",
                 "Bielas y tirantes",
+                "Cimentación conjunta",
+                "Armadura de cimentación",
+                "Reacciones en pilotes",
             ),
             1,
         ):
@@ -421,6 +455,11 @@ def draw(ui, ctx):
                 box.operator("lumora.metal", text=title, icon="CAMERA_DATA").view = i
         if any(ob.get("lumora_cover") for ob in scene.objects):
             box.prop(props, "exposeCage", toggle=True)
+        if any(ob.get("Pilote") for ob in scene.objects):
+            _line(
+                box,
+                "Reacciones de un mismo caso · naranja en tracción y azul en compresión. Selecciona el pilote para ver las fuerzas.",
+            )
         if any(ob.get("lumora_stm") for ob in scene.objects):
             box.prop(props, "showSTM", toggle=True)
             box.prop(props, "hideRebar", toggle=True)
@@ -559,6 +598,35 @@ def draw(ui, ctx):
                 "Indica presión admisible y fricción. Para comprobar FSIM añade presión última y L máxima / normal. Sin asentamientos.",
                 "INFO",
             )
+            pad.prop(props, "sharedMode")
+            mode = props.sharedMode
+            if mode != "OFF":
+                pad.prop(props, "sharedEdge")
+                if mode in ("AUTO", "BEAM", "COMBINED"):
+                    pad.prop(props, "sharedAxis")
+                if mode in ("AUTO", "BEAM"):
+                    pad.prop(props, "sharedBeam")
+                _line(
+                    pad,
+                    "La comparación usa el espesor inicial y máximo indicados arriba. Comprueba el desarrollo en la cimentación.",
+                )
+                if mode in ("AUTO", "PILE"):
+                    pile = pad.box()
+                    pile.label(text="Pilotes · estudio de suelo")
+                    for k in ("pileD", "pileLength", "pileArm", "pileEfficiency", "pileTie"):
+                        pile.prop(props, k)
+                    for title, keys in (
+                        ("Admisible por pilote", ("pileCs", "pileVs", "pileTs")),
+                        ("Diseño por pilote", ("pileC", "pileV", "pileT")),
+                        ("Diseño del bloque", ("blockC", "blockV", "blockT")),
+                    ):
+                        pile.label(text=title)
+                        for k in keys[: 3 if props.pileTie else 2]:
+                            pile.prop(props, k)
+                    _line(
+                        pile,
+                        "Capacidades en cabeza para la longitud y diámetro indicados. Verifica el efecto de grupo y el anclaje al encepado.",
+                    )
     button(box, "CALCULATE", "Analizar y dimensionar", "DRIVER")
     if KEY not in scene:
         return
@@ -579,6 +647,60 @@ def draw(ui, ctx):
     box.operator("lumora.space_pdf", text="Memoria 3D · PDF", icon="FILE_TICK")
     for reason in s["reviews"]:
         _line(box, reason, "ERROR")
+    if s.get("shared"):
+        study = s["shared"]
+        panel = box.box()
+        panel.label(text="Cimentación conjunta")
+        if "uplift" in study:
+            _line(
+                panel,
+                f"Levantamiento máximo {study['uplift']:.1f} kN · {study['ultimate']} casos simultáneos de resistencia",
+            )
+        panel.prop(props, "compareShared", toggle=True)
+        for i, row in enumerate(study["alternatives"]):
+            tag = "Prediseño · " if i == study["selected"] else ""
+            _line(
+                panel,
+                tag + row["title"] + " · " + (row["error"] or f"{row['volume']:.2f} m³"),
+                "ERROR" if row["error"] else "INFO",
+            )
+            if i != study["selected"] and not props.compareShared:
+                continue
+            if "h" in row:
+                _line(panel, f"{row['tested']} ensayos · h {row['h']:.2f} m · {row['case']}")
+                if row["beam"]:
+                    _line(panel, f"Viga de {row['beam']:.2f} m de ancho")
+            for g in row.get("groups", []):
+                _line(panel, " / ".join(g["names"]) + f" · {g['size'][0]:.2f} × {g['size'][1]:.2f} m")
+                if "qMin" in g:
+                    _line(
+                        panel,
+                        f"Servicio {g['qMin']:.1f} a {g['qMax']:.1f} kPa · Mín. factorizada {g['qUltimateMin']:.1f} kPa",
+                    )
+                if "count" in g:
+                    _line(
+                        panel,
+                        f"{g['count']} pilotes · {row['layout'][0]} × {row['layout'][1]} · Axil {g['minN']:.1f} a {g['maxN']:.1f} kN · V {g['maxV']:.1f} kN",
+                    )
+                    _line(panel, f"Tracción máxima · {g['case']}")
+                if "shaft" in g:
+                    bar = g["shaft"]
+                    _line(
+                        panel,
+                        f"Fuste {bar['count']} Ø{bar['db']} · estribos Ø12 cada {bar['step']} mm · ld {bar['ld']} mm",
+                    )
+                for k, mesh in enumerate(g.get("mesh", [])):
+                    _line(
+                        panel,
+                        f"{'XY'[k]} por cara · {mesh['count']} Ø{mesh['db']} cada {mesh['pitch']:.1f} mm",
+                    )
+                if props.compareShared:
+                    for label, v in g.get("checks", {}).items():
+                        _line(panel, f"{label} · {v['value']:.1%} · {v['case']}")
+        _line(
+            panel,
+            "Las zapatas aisladas se conservan para comparación. Verifica por separado los anclajes y pedestales.",
+        )
     if s["capacity"]:
         box.prop(props, "showCapacity", toggle=True)
         if props.showCapacity:

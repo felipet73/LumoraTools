@@ -22,7 +22,8 @@ scene.lumora_space.expanded = True
 op = bpy.ops.lumora.space_steel
 braced = os.environ.get("FRAME_BRACED") == "1"
 assert op(action="BRACED" if braced else "EXAMPLE") == {"FINISHED"}
-foundation = os.environ.get("FRAME_FOUNDATION") == "1"
+shared = os.environ.get("FRAME_SHARED")
+foundation = bool(shared) or os.environ.get("FRAME_FOUNDATION") == "1"
 if foundation:
     props = scene.lumora_space
     if not braced:
@@ -33,6 +34,24 @@ if foundation:
     props.soilUlt = 660
     props.soilMu = 0.5
     props.liveMax = 1.5
+if shared:
+    props.sharedMode = shared
+    props.footMaxH = 2000
+    # Illustrative head and block ratings, never set by the add-in.
+    props.pileD = 750
+    props.pileTie = True
+    props.pileLength = 16
+    props.pileArm = 0.8
+    props.pileEfficiency = 0.85
+    props.pileC = 4800
+    props.pileT = 3000
+    props.pileV = 1450
+    props.pileCs = 2100
+    props.pileTs = 1200
+    props.pileVs = 520
+    props.blockC = 40000
+    props.blockT = 22000
+    props.blockV = 12000
 scene.lumora_space.arm = 3.0
 assert op(action="CALCULATE") == {"FINISHED"}
 s = ui.inspect(scene)
@@ -43,7 +62,7 @@ if braced:
     assert sum(g.get("kind") == "MOMENT" and "error" not in g for g in s["joints"]) == 2, s["joints"]
     assert any("Calificar" in note for note in s["reviews"])
 else:
-    assert s["pending"] == 2 + int(foundation) and "Eje Y" in s["reviews"][0]
+    assert s["pending"] == 2 + int(foundation) + int(bool(shared)) and "Eje Y" in s["reviews"][0]
     assert len(s["torsion"]) == 10 and max(t["bimoment"] for t in s["torsion"]) > 0
     assert sum(j.get("kind") == "WEB" and "error" not in j for j in s["joints"]) == 2
     assert len([b for b in s["bases"] if b.get("peak", 2) <= 1]) == 4
@@ -56,7 +75,26 @@ for tag, key in (("Anclaje", "count"), ("Longitudinal_mm", "count"), ("Estribo_m
     assert sum(tag in ob for ob in view.objects) == sum(
         (b if tag == "Anclaje" else b["cage"])[key] for b in s["bases"]
     )
-if foundation:
+if shared:
+    info = s["shared"]
+    assert info["selected"] is not None, info["error"]
+    choice = info["alternatives"][info["selected"]]
+    assert not choice["error"]
+    assert not any(ob.get("Parrilla_mm") or ob.get("lumora_stm") for ob in view.objects)
+    assert bpy.ops.lumora.metal(view=13) == {"FINISHED"}
+    assert bpy.ops.lumora.metal(view=14) == {"FINISHED"}
+    assert any(ob.get("Cimentacion_conjunta") for ob in view.objects)
+    if braced:
+        assert len(info["local"]) == 4 and choice["key"] == "PILE"
+        piles = [ob for ob in view.objects if ob.get("Pilote")]
+        assert len(piles) == choice["groups"][0]["count"]
+        assert min(ob["Axial_kN"] for ob in piles) < 0 < max(ob["Axial_kN"] for ob in piles)
+        assert all(ob.hide_render for ob in piles)
+        assert bpy.ops.lumora.metal(view=15) == {"FINISHED"}
+        assert not any(ob.hide_render for ob in piles)
+    elif shared == "BEAM":
+        assert sum(ob.get("ifc_class") == "IfcBeam" and "Sistema" in ob for ob in view.objects) == 2
+elif foundation:
     assert all("foundation" in b for b in s["bases"])
     if braced:
         assert all("contacto" in b["foundation"]["error"] for b in s["bases"])
@@ -126,6 +164,8 @@ assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
 for prop in (
+    "sharedEdge",
+    "pileD",
     "footLimit",
     "footMaxH",
     "pedestalLimit",

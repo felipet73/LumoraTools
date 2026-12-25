@@ -1,4 +1,4 @@
-# Acero espacial en Blender 0.78
+# Acero espacial en Blender 0.79
 
 ## De la selección a la memoria
 
@@ -159,6 +159,30 @@ En la escena derivada usa **Zapata y horquillas** para ver el armado y **Bielas 
 **Alcance profesional.** El análisis complementa los controles de acero y anclajes de NEC-SE-AC §7.5 y AISC 360-10 J3. Se aplican filtros parciales de ACI 318-14, capítulos 13, 17, 22, 23 y 25. Confirmar la edición adoptada, NEC-SE-HM y las exigencias sísmicas. El profesional debe verificar nudos extendidos, fisuración y acero transversal, anclaje de tirantes, transferencia horizontal, juntas, irregularidades y compatibilidad con el suelo. No se modelan la interacción suelo-estructura, asentamientos, agua, relleno, linderos, taludes o interferencias con estructuras ajenas a la selección. Los estudios son preliminares y requieren revisión antes del uso en obra.
 
 Para reproducir los ejemplos con el script de comprobación, añade `FRAME_FOUNDATION=1`. Solo en ese ensayo se introducen 220 kPa admisibles, 660 kPa últimos, fricción 0,5 y L máxima / normal 1,5. El caso simple parte de 800 mm de lado y el arriostrado muestra las limitaciones por levantamiento. Los valores son ilustrativos.
+
+## Comparar cimentaciones para levantamiento
+
+En **Pórtico 3D · Uniones y cruces → Placa base y pedestal** selecciona anclajes optimizados, activa **Redimensionar pedestal y zapata** y elige **Cimentación → Comparar todas**. El modo inicial conserva las zapatas aisladas. Para estudiar una única tipología o dirección elígela y vuelve a calcular.
+
+1. Comprueba niveles, rigidez y combinaciones de la superestructura. Las caras inferiores de los pedestales y los nudos de apoyo deben tener cotas comunes. Si falla un mecanismo PEAC se suspende la selección del grupo.
+2. Define el espesor inicial y máximo, la distancia máxima del eje exterior al borde y el ancho límite de las vigas. El menor vuelo estudiado es el mayor entre la mitad del lado inicial de la zapata y medio lado del pedestal mayor más 0,25 m. El espesor mínimo reserva el desarrollo recto de barras y horquillas más 0,18 m.
+3. Para las alternativas superficiales utiliza los datos geotécnicos del estudio de zapata aislada. Para pilotes especifica diámetro, longitud, brazo lateral equivalente, eficiencia y capacidades de cabeza a compresión y carga lateral en servicio y diseño, además de los límites de diseño del bloque. **Pilotes diseñados a tracción** exige también las capacidades a extracción del pilote y del bloque. Sin habilitación se descartan las retículas con tracción. Una resistencia nula indica un dato ausente.
+4. Pulsa **Analizar y dimensionar → Ver casos y dimensiones**. El área de cimentaciones muestra la mejor prueba de cada sistema, incluidas las rechazadas. Entre las que pasan los controles de grupo se escoge la de menor volumen de hormigón, incluidos los fustes y excluidos los pedestales comunes. Los avisos de placas, anclajes, pedestales y horquillas siguen vigentes.
+5. Abre **Ver detalles y deformada**. Las vistas 13 y 14 muestran el conjunto y sus dos parrillas. La vista 15 colorea los pilotes para el mismo caso de máxima tracción, en naranja los traccionados y en azul los comprimidos. Selecciona el fuste para leer su axil, cortante y envolventes. En LumoraNet, abre **Cimentación conjunta** y pulsa el pilote en la planta para contrastar sus datos con el PDF.
+
+### Hipótesis del predimensionamiento
+
+- Se trasladan las seis componentes de cada reacción al plano inferior y al centro común, con sus signos. Cada fila conserva la simultaneidad de un caso de servicio, resistencia o mecanismo PEAC. Se incluye el peso de pedestales y cimentación a 24 kN/m³ con el factor de carga muerta. En pilotes se requieren capacidades netas disponibles en cabeza. El volumen económico incluye los fustes. Los límites NEC-SE-AC 7.5 por componentes de cada apoyo permanecen en el cálculo local. Sumar extremos independientes como si ocurrieran a la vez alteraría el equilibrio del conjunto.
+- Las zapatas combinadas agrupan pares consecutivos alineados por filas o columnas. Las vigas unen dos dados cuadrados con un tramo suspendido del mismo peralte. Se ensayan hasta cuatro vuelos, cinco espesores y cuatro anchos de viga, con una junta de estudio de 100 mm entre grupos. La losa rectangular reúne todos los apoyos. Se supone cimentación rígida y contacto completo bajo las superficies portantes. El cálculo integra la presión lineal biaxial con la inercia real de las áreas de contacto. La pérdida de contacto suspende esa alternativa. Se controla deslizamiento y giro por fricción, sin empuje pasivo.
+- El encepado común rígido se apoya exclusivamente en una retícula de 2 a 10 pilotes por dirección. La separación de estudio mínima es tres diámetros y se dejan 250 mm desde la cara exterior al borde. La carga axial se distribuye por compatibilidad elástica, con rigidez uniforme y momentos biaxiales. La fuerza horizontal se reparte como traslación y torsión del grupo. Se verifica el residuo de las tres fuerzas y los tres momentos.
+- Se filtra la interacción lineal entre axil y corte de cada cabeza en servicio y resistencia, con reducción por la eficiencia indicada. Para el bloque se comprueban las sumas de compresiones, extracciones y módulos de corte y su interacción de diseño. Se seleccionan barras longitudinales y aros del fuste con un filtro de compresión, tracción, flexión equivalente por el brazo lateral de proyecto, corte y desarrollo recto en el encepado. El diámetro y la longitud quedan ligados a la ficha geotécnica introducida. Para evaluar otra geometría se deben introducir sus capacidades.
+- Se integran las cargas a ambos lados de cortes X e Y, en las caras, cambios de sección y estaciones intermedias. Se usa una envolvente de sección completa con armado simétrico por cara. Se revisan flexión, tracción de amarre, cortante, punzonamiento y espacio para el perímetro. La viga se dimensiona con la envolvente longitudinal y se proponen estribos. En los pilotes se usa como filtro la mitad del perímetro circular de punzonamiento. Se requieren comprobaciones locales de bandas, bordes, esquinas y zonas de transferencia.
+
+### Límites y reproducción
+
+La referencia geotécnica es NEC-SE-GC §§6 a 8. Los controles de acero y transmisión local conservan NEC-SE-AC §7.5 y AISC 360-10 J3. Para hormigón se usan NEC-SE-HM y filtros parciales con ACI 318-14, especialmente capítulos 13, 17, 22 y 25. Confirmar ediciones aplicables, nivel freático, excavación, licuación, asentamientos, rigidez del suelo, respuesta lateral y cíclica, integridad y ensayos de pilotes, uniones, confinamiento sísmico, longitudes de desarrollo y compatibilidad constructiva. Los apoyos del pórtico siguen empotrados. Se requiere un modelo de interacción suelo-estructura y detalle profesional para el proyecto definitivo.
+
+Para reproducir los ensayos de Blender usa el script de comprobación indicado abajo con **FRAME_SHARED** en AUTO y **FRAME_BRACED** en 1. Para el pórtico simple usa **FRAME_BRACED** en 0 y **FRAME_SHARED** en COMBINED, BEAM o MAT. Las capacidades del archivo de prueba son supuestas exclusivamente para demostrar el procedimiento. En el arriostrado quedan pendientes los cuatro apoyos locales aun cuando exista un encepado en rango.
 
 ## Referencias y reproducción
 

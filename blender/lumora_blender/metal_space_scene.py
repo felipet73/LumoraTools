@@ -195,11 +195,17 @@ def build(scene, r):
                         "IfcPlate",
                         R,
                     )
+    study = r.get("shared")
+    choice = study["alternatives"][study["selected"]] if study and study["selected"] is not None else None
     anchor_view = cage_view = key_view = pad_view = None
     for base in r["bases"]:
         if "error" in base:
             continue
-        review = base["peak"] > 1 or base.get("foundation", {}).get("error")
+        review = (
+            base["name"] in study["local"]
+            if choice
+            else base["peak"] > 1 or base.get("foundation", {}).get("error")
+        )
         kit.collection("Base · " + base["name"] + (" · revisar" if review else ""))
         p = nodes[base["node"]]
         if anchor_view is None:
@@ -229,11 +235,13 @@ def build(scene, r):
         if "cage" in base:
             from . import metal_pedestal_scene
 
-            top = metal_pedestal_scene.build(kit, base, plate, p - Z * thick, grout, side, depth, pending)
+            top = metal_pedestal_scene.build(
+                kit, base, plate, p - Z * thick, grout, side, depth, pending, shared=bool(choice)
+            )
             if "foundation" in base:
                 from . import metal_foundation_scene
 
-                view = metal_foundation_scene.build(kit, base, top, pending)
+                view = metal_foundation_scene.build(kit, base, top, pending, shared=bool(choice))
                 if view and pad_view is None:
                     pad_view = view
                 kit.collection("Pernos · " + base["name"])
@@ -300,6 +308,13 @@ def build(scene, r):
         )
         / 1000
     )
+    if choice:
+        from . import metal_collective_scene
+
+        floor = (
+            metal_collective_scene.build(kit, study, choice, target, nodes[r["bases"][0]["node"]].z) - 0.025
+        )
+        kit.collection("Piso de estudio")
     kit.box("Piso de estudio", (0, 0, floor), (150, 150, 0.05), ground, "IfcSite")
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 128

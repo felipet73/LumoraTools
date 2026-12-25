@@ -43,7 +43,7 @@ def shell(kit, p, side, depth, key):
     return kit.part("Pedestal · cajeado", points, faces, p, kit.concrete, "IfcFooting")
 
 
-def build(kit, b, plate, p, grout, side, depth, pending):
+def build(kit, b, plate, p, grout, side, depth, pending, shared=False):
     if not hasattr(kit, "tie"):
         kit.tie = material("Estribos · acero azulado", (0.096, 0.25, 0.31), 0.68, 0.31, 0.00018, 860)
         kit.bar = material("Barra · acero laminado", (0.36, 0.20, 0.105), 0.76, 0.36, 0.00014, 780)
@@ -79,7 +79,7 @@ def build(kit, b, plate, p, grout, side, depth, pending):
         part["Altura_embebida_mm"] = key["height"]
         part["Corte_kN"] = round(key["direct"] / 1000, 3)
         part["Cajeado_mm"] = key["pocket"]
-    extend = c["ld"] / 1000 if "grid" in b.get("foundation", {}).get("pad", {}) else 0
+    extend = c["ld"] / 1000 if shared or "grid" in b.get("foundation", {}).get("pad", {}) else 0
     for x, y in layout(c["stations"], c["stations"], c["span"] / 2000, c["span"] / 2000):
         a = top + float(x) * X + float(y) * Y
         bar = kit.rod(

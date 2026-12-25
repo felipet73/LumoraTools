@@ -81,7 +81,7 @@ def camera(ctx, index):
         raise ValueError("Falta la cámara del puente")
     scene.camera = obj
     if scene.get("lumora_space_view"):
-        scene.lumora_space.exposeCage = index in (9,10,11,12)
+        scene.lumora_space.exposeCage = index in (9,10,11,12,14)
         scene.lumora_space.showSTM = index == 12
         scene.lumora_space.hideRebar = index == 12
     for area in ctx.screen.areas:

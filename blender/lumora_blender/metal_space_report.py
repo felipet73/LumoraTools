@@ -12,7 +12,7 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/6", encode(r)),
+        revision=identity("space/7", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],
@@ -41,6 +41,7 @@ def summary(r):
         passes=len(model["braceHistory"]),
         panels=r["panels"],
         bases=r["bases"],
+        shared=r.get("shared"),
     )
 
 
@@ -537,4 +538,8 @@ def document(r):
             ),
             MUTED,
         )
+    if r.get("shared"):
+        from .metal_collective_report import details as comparison
+
+        comparison(r["shared"], o, page, text)
     return pdf(pages)

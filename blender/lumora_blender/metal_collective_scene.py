@@ -1,0 +1,189 @@
+"""Model only the selected alternative. Sizes in metres, bar data in mm."""
+
+from math import cos, sin, pi, ceil
+import bpy
+from mathutils import Vector
+from .metal_scene import X, Y, Z, material
+
+
+def rebar(ob, name):
+    ob["Apoyo"] = name
+    ob["Cimentacion_conjunta"] = True
+    return ob
+
+
+def grid(kit, center, axis, span, h, mesh, name, layer=None):
+    along, across = (X, Y) if axis == 0 else (Y, X)
+    radius = mesh["db"] / 2000
+    reach = along * (span / 2 - 0.075)
+    for face in (0, 1):
+        depth = 0.097 + radius + (axis if layer is None else layer) * 0.038
+        z = depth if face == 0 else h - depth
+        for i in range(mesh["count"]):
+            p = center + Z * z + across * ((i - (mesh["count"] - 1) / 2) * mesh["pitch"] / 1000)
+            ob = kit.rod(
+                ("Inferior " if face == 0 else "Superior ") + "XY"[axis],
+                p - reach,
+                p + reach,
+                radius,
+                kit.tie,
+                12,
+                "IfcReinforcingBar",
+            )
+            rebar(ob, name)["Diametro_mm"] = mesh["db"]
+
+
+def links(kit, p, width, h, axis, length, step, name):
+    # Closed centerline outlines. Hooks and development require final detailing.
+    a, b = (X, Y) if axis == 0 else (Y, X)
+    count = ceil(length / step)
+    for j in range(count):
+        middle = p + a * (length * ((j + 0.5) / count - 0.5)) + Z * h / 2
+        corners = [
+            middle + i * b * (width / 2 - 0.083) + k * Z * (h / 2 - 0.083)
+            for i, k in ((1, 1), (-1, 1), (-1, -1), (1, -1))
+        ]
+        for u, v in zip(corners, corners[1:] + corners[:1]):
+            ob = kit.rod("Estribo de viga", u, v, 0.008, kit.bar, 10, "IfcReinforcingBar")
+            rebar(ob, name)["Estribo_viga_mm"] = 16
+
+
+def hoops(kit, center, length, diameter, step, name):
+    points, faces = [], []
+    count = ceil((length - 0.16) / step)
+    sides, facets = 32, 6
+    for i in range(count + 1):
+        z = -0.08 - (length - 0.16) * i / count
+        start = len(points)
+        for j in range(sides):
+            theta = 2 * pi * j / sides
+            for k in range(facets):
+                phi = 2 * pi * k / facets
+                r = diameter / 2 - 0.081 + 0.006 * cos(phi)
+                points.append((r * cos(theta), r * sin(theta), z + 0.006 * sin(phi)))
+                s = start + j * facets
+                t = start + (j + 1) % sides * facets
+                n = (k + 1) % facets
+                faces.append((s + k, t + k, t + n, s + n))
+    ob = kit.part(
+        "Confinamiento de fuste", points, faces, center, kit.tie, "IfcReinforcingBar", 0, smooth=True
+    )
+    rebar(ob, name)["Aros"] = count + 1
+    return ob
+
+
+def piles(kit, p, g, study, name):
+    length, D = study["length"], study["pileD"] / 1000
+    cage = g["shaft"]
+    tension = material("Pilotes · tracción", (0.82, 0.18, 0.048), 0.18, 0.40)
+    compression = material("Pilotes · compresión", (0.035, 0.28, 0.39), 0.20, 0.41)
+    template = None
+    for i, pile in enumerate(g["piles"], 1):
+        center = p + X * pile["x"] + Y * pile["y"]
+        axial = pile["axial"]
+        ob = kit.rod(
+            f"P{i} · {axial:+.1f} kN",
+            center - Z * length,
+            center,
+            D / 2,
+            tension if axial < 0 else compression,
+            48,
+            "IfcPile",
+            0.01,
+        )
+        ob["lumora_cover"] = True
+        ob["Pilote"] = i
+        ob["Caso"] = g["case"]
+        ob["Axial_kN"] = axial
+        ob["Corte_kN"] = pile["lateral"]
+        ob["Minimo_kN"] = pile["minN"]
+        ob["Maximo_kN"] = pile["maxN"]
+        ob["Caso_minimo"] = pile["case"]
+        ob["Corte_maximo_kN"] = pile["maxV"]
+        for j in range(cage["count"]):
+            a = 2 * pi * j / cage["count"]
+            loc = center + (X * cos(a) + Y * sin(a)) * cage["radius"] / 1000
+            bar = kit.rod(
+                f"Fuste P{i}",
+                loc - Z * (length - 0.075),
+                loc + Z * cage["ld"] / 1000,
+                cage["db"] / 2000,
+                kit.bar,
+                12,
+                "IfcReinforcingBar",
+            )
+            rebar(bar, name)["Desarrollo_mm"] = cage["ld"]
+        if template is None:
+            template = hoops(kit, center, length, D, cage["step"] / 1000, name)
+        else:
+            ob = template.copy()
+            kit.group.objects.link(ob)
+            ob.location = kit.origin + center / kit.scale
+
+
+def build(kit, study, choice, target, level):
+    h = choice["h"]
+    bottom = level - study["top"] - h
+    for g in choice["groups"]:
+        name = " · ".join(g["names"])
+        kit.collection(choice["title"] + " · " + name)
+        x, y = g["center"]
+        p = Vector((x - target.x, y - target.y, bottom))
+        for i, (cx, cy, w, length) in enumerate(g["rectangles"]):
+            beam = i == 2
+            ob = kit.box(
+                "Viga de cimentación" if beam else "Cimentación · " + name,
+                p + cx * X + cy * Y + h / 2 * Z,
+                (w, length, h),
+                kit.concrete,
+                "IfcBeam" if beam else ("IfcSlab" if choice["key"] == "MAT" else "IfcFooting"),
+            )
+            ob["lumora_cover"] = True
+            ob["Sistema"] = choice["title"]
+            ob["Apoyos"] = name
+            ob["Estado"] = "Prediseño · verificar anclajes y suelo"
+        if choice["beam"]:
+            k = 0 if choice["key"].endswith("X") else 1
+            grid(kit, p, k, g["size"][k], h, g["mesh"][k], name, 0)
+            links(kit, p, choice["beam"], h, k, g["rectangles"][2][k + 2], g["step"] / 1000, name)
+            for cx, cy, w, length in g["rectangles"][:2]:
+                loc = p + cx * X + cy * Y
+                grid(kit, loc, 1 - k, w, h, g["mesh"][1 - k], name, 1)
+                grid(kit, loc, k, w, h, g["padMesh"], name, 2)
+        else:
+            for k, m in enumerate(g["mesh"]):
+                grid(kit, p, k, g["size"][k], h, m, name)
+        if "piles" in g:
+            piles(kit, p, g, study, name)
+    origin = Vector(
+        (
+            sum(g["center"][0] for g in choice["groups"]) / len(choice["groups"]) - target.x,
+            sum(g["center"][1] for g in choice["groups"]) / len(choice["groups"]) - target.y,
+            bottom,
+        )
+    )
+    size = max(
+        max(g["size"]) + 2 * max(abs(g["center"][k] - origin[k] - target[k]) for k in range(2))
+        for g in choice["groups"]
+    )
+    look = origin + Z * h * 0.8
+    kit.camera("13 · Cimentación conjunta", look + Vector((0.85, -1.28, 0.87)) * size, look, 38)
+    kit.camera("14 · Parrillas y arranques", look + Vector((0.55, -1.12, 0.49)) * size * 1.16, look, 35)
+    if choice["layout"]:
+        length = study["length"]
+        look = origin - Z * (length * 0.32)
+        kit.camera(
+            "15 · Reacciones en pilotes",
+            look + Vector((0.78, -1.23, 0.4)) * max(size, length + 6) * 1.41,
+            look,
+            34,
+        )
+        lamp = bpy.data.lights.new("Relleno · cimentación", "AREA")
+        lamp.size = size
+        lamp.energy = 35 * size**2
+        ob = bpy.data.objects.new("Luz de fustes", lamp)
+        kit.scene.collection.objects.link(ob)
+        ob.location = look + Vector((0.58, -0.95, -0.05)) * size
+        ob.rotation_euler = (look - ob.location).to_track_quat("-Z", "Y").to_euler()
+        return bottom - length
+    return bottom

@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 import bpy
 from . import metal_cyclic as cycles, metal_cycle_sources as sources
-from . import metal_space_ui as ui
+from . import metal_space_ui as ui, metal_cycle_compare as vendors
 from .frame_exchange import encode
 from .frame_geometry import identity
 from .link import LinkError
@@ -60,12 +60,18 @@ def _review(scene, msg):
     op = msg["operation"]
     if op == "read":
         return dict(project=project, revision=rev, bound=bool(bound), supports=out)
-    if op not in ("preview", "apply") or msg.get("revision") != rev or msg.get("project") != project:
+    if (
+        op not in ("compare", "preview", "apply")
+        or msg.get("revision") != rev
+        or msg.get("project") != project
+    ):
         raise LinkError("CYCLE_STALE")
     changes = msg["changes"]
     if not isinstance(changes, list) or not 1 <= len(changes) <= 96:
         raise LinkError("CYCLE_INPUT")
-    seen = set()
+    compare = op == "compare" or "picks" in msg
+    if compare and (len(changes) > 24 or len(encode(changes).encode()) > 1024 * 1024):
+        raise LinkError("CYCLE_SIZE")
     for patch in changes:
         part = patch["component"]
         data = patch["record"]
@@ -75,12 +81,26 @@ def _review(scene, msg):
             raise LinkError("CYCLE_INPUT")
         for dest in patch["supports"]:
             name = dest["name"]
-            if name not in bases or (name, part) in seen:
+            if name not in bases:
                 raise LinkError("CYCLE_INPUT")
-            seen.add((name, part))
             detail = bases[name]["transfer"]["audit"]["cycles"]["detail"]
             if dest["detail"] != detail:
                 raise LinkError("CYCLE_STALE")
+        if len({d["name"] for d in patch["supports"]}) != len(patch["supports"]):
+            raise LinkError("CYCLE_INPUT")
+    if compare:
+        groups = vendors.compare(bases, project, records, changes)
+        if op == "compare":
+            return dict(groups=groups)
+        changes = vendors.select(groups, changes, msg["picks"])
+    seen = set()
+    for patch in changes:
+        part, data = patch["component"], patch["record"]
+        for dest in patch["supports"]:
+            name, detail = dest["name"], dest["detail"]
+            if (name, part) in seen:
+                raise LinkError("CYCLE_INPUT")
+            seen.add((name, part))
             if name not in records or records[name]["detail"] != detail:
                 records[name] = dict(
                     detail=detail, protocol=dict(bolt="", sleeve=""), bolt=None, sleeve=None

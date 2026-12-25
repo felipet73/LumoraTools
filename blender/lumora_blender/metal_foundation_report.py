@@ -533,7 +533,13 @@ def cyclic_sheet(b, page, text):
         y = 76 + index * 46
         text(p, y, title + "    /    " + row["state"], ORANGE if row["issues"] else TEAL)
         if "report" in row:
-            text(p, y + 7, f"{row['product']} · Lote {row['lot']} · {row['report']}")
+            text(
+                p,
+                y + 7,
+                f"{row.get('manufacturer', '')} {row['product']} · Lote {row['lot']} · {row['report']}".strip()[
+                    :120
+                ],
+            )
             text(
                 p,
                 y + 14,

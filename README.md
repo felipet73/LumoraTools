@@ -156,6 +156,10 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.87 · Comparar fabricantes de pernos y manguitos
+
+En **Acero → Pórtico 3D → Transferencia y anclaje cíclico** pulsa **Fichas y ensayos · Comparar fabricantes con IA**. Lee los apoyos y prepara una primera oferta con sus documentos del proyecto. **Añadir otro fabricante** conserva los apoyos y la demanda de la obra. Tras revisar las demás fichas y ensayos, pulsa **Comparar fabricantes con IA**. Puedes elegir un producto distinto por apoyo y descargar la comparación antes de recalcular. Consulta el [alcance de las propuestas y los controles](docs/acero-espacial.md#comparación-de-fabricantes).
+
 ### Blender 0.86 · Fichas y ensayos de LumoraCloud con IA
 
 En **Acero → Pórtico 3D → Transferencia y anclaje cíclico** configura el código de proyecto, calcula el modelo y abre **Fichas y ensayos · LumoraCloud + IA**. Selecciona la obra en Lumora y lee los apoyos. Puedes preparar un perno o manguito para varios apoyos, contrastar las citas del laboratorio con los requisitos de la obra y corregir el lote antes de recalcular. Consulta [cómo documentar la verificación](docs/acero-espacial.md#ensayos-desde-lumoracloud). Cada proyecto aporta sus documentos e historial de demanda. El especialista conserva la decisión de aprobación.

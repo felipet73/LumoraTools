@@ -103,6 +103,11 @@ def parse(raw, project):
                         lengthMM=number(d["lengthMM"], 1),
                         fyMPa=number(d["fyMPa"], 1),
                     )
+                for field in ("manufacturer", "testedManufacturer", "testedProduct", "testedGrade"):
+                    if field in d:
+                        record[field] = label(d[field])
+                if "testedDiameterMM" in d:
+                    record["testedDiameterMM"] = number(d["testedDiameterMM"], 1e-6)
                 if "evidence" in d:
                     record["evidence"] = sources.evidence(d["evidence"], key)
                 if "demandSource" in d:
@@ -170,6 +175,18 @@ def template(bases, project):
     return dict(schema=SCHEMA, project=label(project), supports=supports)
 
 
+DETAIL_LABELS = {
+    "grade": "grado del acero",
+    "diameterMM": "diámetro (mm)",
+    "embedMM": "empotramiento (mm)",
+    "threadTPI": "hilos por pulgada",
+    "product": "referencia",
+    "outerMM": "diámetro exterior (mm)",
+    "lengthMM": "longitud (mm)",
+    "fyMPa": "fluencia de la barra (MPa)",
+}
+
+
 def evaluate(sample, expected, protocol, required, low, limit=None):
     if not sample:
         return dict(state="Pendiente", issues=["Falta ficha de ensayo y demanda cíclica."])
@@ -178,7 +195,19 @@ def evaluate(sample, expected, protocol, required, low, limit=None):
         if v == "" or v is None:
             issues.append("Falta definir producto o envolvente del manguito.")
         elif isinstance(v, str) and sample[k] != v or not isinstance(v, str) and abs(v - sample[k]) > 1e-5:
-            issues.append("Incompatible con el detalle · " + k)
+            issues.append(f"Incompatible con el detalle · {DETAIL_LABELS.get(k, k)} · se requiere {v}")
+    for field, tested, title in (
+        ("manufacturer", "testedManufacturer", "fabricante"),
+        ("product", "testedProduct", "referencia"),
+        ("grade", "testedGrade", "grado"),
+    ):
+        if (
+            tested in sample
+            and sample.get(field, "").strip().casefold() != sample[tested].strip().casefold()
+        ):
+            issues.append("La ficha y el ensayo difieren en " + title + ".")
+    if "testedDiameterMM" in sample and abs(sample["testedDiameterMM"] - sample["diameterMM"]) > 1e-5:
+        issues.append("La ficha y el ensayo difieren en diámetro.")
     if "requiredGrade" in sample and sample["grade"] != sample["requiredGrade"]:
         issues.append("Grado ensayado diferente al requerido para la barra del cerco.")
     if protocol != sample["protocol"]:
@@ -214,6 +243,7 @@ def evaluate(sample, expected, protocol, required, low, limit=None):
         issues=issues,
         **(dict(sources=sources.sources(sample)) if "evidence" in sample else {}),
         **(dict(demandSource=sample["demandSource"]) if "demandSource" in sample else {}),
+        **(dict(manufacturer=sample["manufacturer"]) if "manufacturer" in sample else {}),
         product=sample["product"],
         grade=sample["grade"],
         lot=sample["lot"],

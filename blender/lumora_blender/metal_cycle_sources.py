@@ -26,7 +26,7 @@ def evidence(value, component):
         raise ValueError("Adjunta la evidencia de LumoraCloud")
     clean = []
     fields = set()
-    common = {"product", "grade", "diameterMM", "designKN"}
+    common = {"manufacturer", "product", "grade", "diameterMM", "designKN"}
     common.update(
         {"freeMM", "embedMM", "threadTPI"} if component == "bolt" else {"outerMM", "lengthMM", "fyMPa"}
     )
@@ -35,7 +35,19 @@ def evidence(value, component):
         demand.add("requiredGrade")
     allowed = {
         "sheet": common,
-        "test": common | {"protocol", "report", "lot", "slipMM", "residualKN", "test"},
+        "test": common
+        | {
+            "testedManufacturer",
+            "testedProduct",
+            "testedGrade",
+            "testedDiameterMM",
+            "protocol",
+            "report",
+            "lot",
+            "slipMM",
+            "residualKN",
+            "test",
+        },
         "demand": demand,
     }
     for row in refs:

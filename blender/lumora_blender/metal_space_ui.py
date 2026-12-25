@@ -727,7 +727,7 @@ def draw(ui, ctx):
                         "Dimensiones ilustrativas. Verifica el catálogo y la resistencia cíclica del manguito para el diámetro elegido.",
                     )
                 pad.operator(
-                    "lumora.open_ai", text="Fichas y ensayos · LumoraCloud + IA", icon="VIEWZOOM"
+                    "lumora.open_ai", text="Fichas y ensayos · Comparar fabricantes con IA", icon="VIEWZOOM"
                 ).cycle_tests = True
                 pad.operator("lumora.cycles_template", icon="EXPORT")
                 pad.operator("lumora.cycles_load", icon="IMPORT")
@@ -1039,6 +1039,8 @@ def draw(ui, ctx):
                                         card,
                                         f"Ciclos {data['testedCycles']} / {data['demandCycles']} · D/C {data['utilization']:.3f} · Deslizamiento/límite {data['slipRatio']:.3f}",
                                     )
+                                if data.get("manufacturer"):
+                                    _line(card, f"Fabricante · {data['manufacturer']}")
                                 for ref in data.get("sources", []):
                                     _line(
                                         card,

@@ -263,6 +263,9 @@ def layouts(F, o, d, b, cage, key):
             half_spans = {lo, hi, 20 * floor((lo + hi) / 40)}
             if "box" in key or o.get("optimizeClosures"):
                 half_spans.update([hi - 20, hi - 40])
+            if o.get("jointCage") == "FAN":
+                lo = 5 * ceil(max(max(d, b) / 2 + 2 * dia, 3 * dia * (n - 1), key["pocket"] / 2 + 200) / 5)
+                half_spans.update((lo, lo + 5, lo + 10, lo + 20))
             for x in sorted(half_spans):
                 if not lo <= x <= hi:
                     continue
@@ -298,7 +301,10 @@ def detail_options(c, grid, head, hef, o, key, demand, F, pins):
         ):
             continue
         if o.get("jointCage"):
-            from .metal_joint_cage import arrangements
+            if o["jointCage"] == "FAN":
+                from .metal_key_fan import arrangements
+            else:
+                from .metal_joint_cage import arrangements
 
             choices = arrangements(key, c, hp, o)
         else:
@@ -342,7 +348,9 @@ def closure_checks(T, pull, demand, hp, tie, key, dia, b, o):
         checks["Perno · resistencia documentada"] = float(T.max()) / (1000 * product["capacityKN"])
         checks["Perno · cobertura de la demanda"] = float(T.max()) / (1000 * product["limitKN"])
     if o.get("linkResistance"):
-        cap = min(tie["capacity"], key["bearing"], legs * o["linkResistance"] * 1000)
+        cap = min(tie["capacity"], legs * o["linkResistance"] * 1000)
+        if not tie.get("fan"):
+            cap = min(cap, key["bearing"])
         _, ut, uv = interaction(T, pull, demand, 2 * hp["capacity"], cap)
         checks["Cierre · T + V"] = ut + uv
         if o.get("vendor"):
@@ -420,10 +428,20 @@ def candidates(col, F, labels, o, cage, stock, cellular=False, reference=None):
                     ):
                         break
                     static = max((v, k) for k, v in design["checks"].items() if k not in RAW)
-                i, ut, uv = interaction(T, special["pull"], demand, 2 * hp["capacity"], cap)
+                from .metal_key_fan import demand as tie_demand
+
+                envelope = tie_demand(F, key, tie, demand)
+                if tie.get("fan"):
+                    # Independent contact and chord, never apply internal splitting
+                    # force as extra external pressure on the steel face.
+                    cap = tie["capacity"]
+                    _, ka, kv = interaction(T, special["pull"], demand, 2 * hp["capacity"], key["bearing"])
+                    if ka + kv > 1:
+                        continue
+                i, ut, uv = interaction(T, special["pull"], envelope, 2 * hp["capacity"], cap)
                 peak, critical = max(static, (ut + uv, "Transferencia · T + V"))
                 if o.get("optimizeClosures"):
-                    constraints = closure_checks(T, special["pull"], demand, hp, tie, key, dia, design, o)
+                    constraints = closure_checks(T, special["pull"], envelope, hp, tie, key, dia, design, o)
                     peak, critical = max((peak, critical), max((v, k) for k, v in constraints.items()))
                 mass = design["kg"] + tie["kg"] + hp["kg"] + N * special["bearing"] * dia * DENSITY
                 detail = None
@@ -461,7 +479,7 @@ def candidates(col, F, labels, o, cage, stock, cellular=False, reference=None):
                     v=uv,
                     ratio=ut + uv,
                     headForce=float(T[i].max()),
-                    lateral=float(demand[i]),
+                    lateral=float(envelope[i]),
                     lateralCapacity=cap,
                     kg=mass,
                     unreinforced=design["checks"][RAW[-1]],
@@ -474,7 +492,7 @@ def candidates(col, F, labels, o, cage, stock, cellular=False, reference=None):
                         summary.update(
                             closureKN=float(
                                 np.divide(
-                                    demand, 1 - tension, out=np.zeros_like(tension), where=tension < 1
+                                    envelope, 1 - tension, out=np.zeros_like(tension), where=tension < 1
                                 ).max()
                             )
                             / (2000 * tie["sleeve"]["count"]),

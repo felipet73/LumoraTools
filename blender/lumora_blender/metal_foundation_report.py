@@ -601,7 +601,30 @@ def pedestal_sheet(b, page, text):
         f"NEC-SE-AC §7.5 · NEC-SE-HM · AISC 360-10 J · ACI 318-14 caps. 17, 22, 23 y 25 · {s['tested']} alternativas geométricas · {s['passing']} dentro de los controles locales",
         TEAL,
     )
-    if "rows" in s:
+    if s.get("fan"):
+        fan = s["fan"]
+        text(
+            p,
+            42,
+            f"Abanico 3D · {fan['count']} U interiores Ø14 y {s['count']} U Ø{s['db']} · {s['rings']} cercos inferiores Ø{s['dt']} · {s['cases']} casos · residuo {s['residual']:.2e} N",
+            TEAL,
+        )
+        text(
+            p,
+            50,
+            f"Biela de apertura {fan['strutKN']:.1f} / {fan['capacityKN']:.1f} kN · Cordón superior {fan['chordKN']:.1f} kN · Desvío {fan['deviationKN']:.1f} kN · Caso {s['case']}",
+        )
+        text(
+            p,
+            58,
+            f"Cota de contacto {fan['contact']:g} mm · Centro de cercos {fan['z']:g} mm · Espesor requerido {s['required']} mm · Disponible {s.get('available') or 0:g} mm",
+        )
+        for i, row in enumerate(s["rows"]):
+            y = 66 + i * 5.3
+            p.text(12, y, row["name"], 8, INK, False, 117)
+            p.text(131, y, row["case"], 8, MUTED, False, 90)
+            p.text(226, y, f"D/C   {row['ratio']:.5f}", 8, ORANGE if row["ratio"] > 1 else TEAL, True)
+    elif "rows" in s:
         text(
             p,
             42,
@@ -685,6 +708,13 @@ def breakout_sheet(b, page, text):
         )
     for i, issue in enumerate(s["issues"][:4]):
         text(p, 153 + i * 7, issue, ORANGE)
+    if s.get("faceOnly") is not None:
+        text(
+            p,
+            146,
+            f"Referencia sin redistribución · solo cercos frente a la llave · T + V = {s['faceOnly']:.4f}. Verificar desvío antes de acreditar el resto.",
+            ORANGE,
+        )
     bound = return_space(b)
     if bound:
         text(

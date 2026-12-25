@@ -471,9 +471,15 @@ def preview(ctx, r):
         if "studyLimit" in r["options"]:
             s.name = "Lumora · SIMULACIÓN DE ANCHO"
             s["Simulacion_lado_maximo_mm"] = r["options"]["studyLimit"]
+        if "keyStudy" in r["options"]:
+            s.name = "Lumora · SIMULACIÓN DE TRANSFERENCIA"
+            s["Limite_pedestal_mm"] = r["options"]["pedestalLimit"]
+            s["Hormigon_original_MPa"] = r["options"]["keyStudy"]["original"]
+            s["Hormigon_simulado_MPa"] = r["options"]["fc"]
+            s["Estado"] = "Prediseño pendiente de revisión. No apto para construcción."
         metal_space_scene.build(s, r)
         ctx.window.scene = s
-        camera(ctx, 1)
+        camera(ctx, 20 if "Apoyo_critico" in s else 1)
     except Exception:
         ctx.window.scene = source
         bpy.data.scenes.remove(s)
@@ -620,11 +626,23 @@ def draw(ui, ctx):
                 "Anclaje crítico · bielas y tirantes 3D",
                 "Llave en cajón · sin tapa",
                 "Pie reforzado · chapas y CJP",
+                "Llave → cercos → encepado",
             ),
             1,
         ):
             if any(x.get("lumora_bridge_camera") == i for x in scene.objects if x.type == "CAMERA"):
                 box.operator("lumora.metal", text=title, icon="CAMERA_DATA").view = i
+        if scene.camera and scene.camera.get("lumora_bridge_camera") == 20:
+            _line(
+                box,
+                f"Solo simulación · {scene['Apoyo_critico']} · D/C regional {scene['DC_region_D']:.4f}",
+                "ERROR",
+            )
+            _line(
+                box,
+                "Coral · compresión. Turquesa · tracción. Selecciona una barra para ver su fuerza. Vuelve a Conjunto para revisar las armaduras.",
+            )
+            return
         if scene.camera and scene.camera.get("lumora_bridge_camera") in (17, 18):
             _line(box, "Vista aislada · vuelve a Conjunto para ver todos los componentes.")
             if scene.camera.get("lumora_bridge_camera") == 17:

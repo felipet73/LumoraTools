@@ -100,7 +100,9 @@ def _review(scene, msg):
                 saved=any(r.get("cap") for r in records.values()),
             )
         cage = dict(
-            limit=scene.lumora_space.pedestalLimit, saved=any(r.get("cage") for r in records.values())
+            strength=scene.lumora_space.fc,
+            limit=scene.lumora_space.pedestalLimit,
+            saved=any(r.get("cage") for r in records.values()),
         )
         return dict(project=project, revision=rev, bound=bool(bound), supports=out, cap=cap, cage=cage)
     designing = op in ("savedDesign", "planDesign", "trialDesign", "viewDesign", "applyDesign")
@@ -209,15 +211,30 @@ def _review(scene, msg):
                 cage is not None
                 and (
                     not pedestal
-                    or cage not in ("ECONOMY", "RESERVE")
+                    or cage not in ("ECONOMY", "RESERVE", "FAN")
                     or {p["name"] for p in pairs} != {b["name"] for b in summary["bases"]}
                 )
             )
         ):
             raise LinkError("DESIGN_CAGE")
-        if explore and op == "applyDesign":
+        fan = cage == "FAN"
+        strength = msg.get("fanStrength")
+        if fan:
+            if (
+                explore
+                or not cap
+                or type(strength) not in (float, int)
+                or not options["fc"] <= strength <= 55
+            ):
+                raise LinkError("DESIGN_CAGE")
+        elif strength is not None:
+            raise LinkError("DESIGN_CAGE")
+        if (fan or explore) and op == "applyDesign":
             raise LinkError("DESIGN_LIMIT")
         data = redesign.prepare(options, project, changes, pairs, strategy, pedestal, cap, route, cage)
+        if fan:
+            data["keyStudy"] = dict(original=options["fc"], strength=strength)
+            data["fc"] = strength
         if explore:
             data["pedestalLimit"] = 3000
             data["studyLimit"] = options["pedestalLimit"]
@@ -238,6 +255,7 @@ def _review(scene, msg):
             encode(route),
             encode(cage),
             encode(explore),
+            encode(strength),
             strategy,
             after["revision"],
         )
@@ -250,11 +268,18 @@ def _review(scene, msg):
                 **(dict(pedestal=pedestal) if pedestal else {}),
                 **(dict(cap=cap) if cap else {}),
                 **(dict(route=route) if route else {}),
+                **(dict(fanStrength=strength, originalStrength=options["fc"]) if fan else {}),
                 **(dict(cage=cage, explore=explore, sideLimit=options["pedestalLimit"]) if cage else {}),
             )
         if msg.get("proof") != proof:
             raise LinkError("CYCLE_STALE")
-        if check["issues"]:
+        # A failed fan may only be inspected. It can never be written back.
+        diagnostic = (
+            fan
+            and op == "viewDesign"
+            and all(d["after"] and (d["after"]["pedestalSTM"] or {}).get("fan") for d in check["details"])
+        )
+        if check["issues"] and not diagnostic:
             raise LinkError("DESIGN_FAILED")
         if op == "viewDesign":
             ui.preview(bpy.context, result)

@@ -230,7 +230,7 @@ def build(scene, r):
     study = r.get("shared")
     choice = study["alternatives"][study["selected"]] if study and study["selected"] is not None else None
     anchor_view = cage_view = key_view = pad_view = transfer_view = None
-    fan_view = None
+    fan_view = key_path_view = None
     for base in r["bases"]:
         if "error" in base:
             continue
@@ -273,6 +273,15 @@ def build(scene, r):
             )
             if base.get("transfer", {}).get("stm") and fan_view is None:
                 fan_view = top, base
+            region = base.get("transfer", {}).get("pedestalSTM") or {}
+            if region.get("fan") and (not key_path_view or region["peak"] > key_path_view[0]):
+                reach = depth + region["socket"] / 1000
+                key_path_view = (
+                    region["peak"],
+                    top - Z * (reach + region["fan"]["contact"] / 1000) / 2,
+                    max(side, reach),
+                    base["name"],
+                )
             if "transfer" in base and transfer_view is None:
                 transfer_view = top, side, depth
             if "foundation" in base:
@@ -454,6 +463,11 @@ def build(scene, r):
     if jacket_view:
         c, v, n, H = jacket_view
         kit.camera("19 · Pie reforzado", c + (0.95 * v - 1.62 * n + 0.5 * Z) * max(0.96, H), c, 38)
+    if key_path_view:
+        peak, p, size, support = key_path_view
+        scene["Apoyo_critico"] = support
+        scene["DC_region_D"] = peak
+        kit.camera("20 · Transferencia de la llave", p + Vector((1.45, -2.35, 1.20)) * size, p, 44)
     if transfer_view:
         top, side, depth = transfer_view
         p = top - Z * depth * 0.56

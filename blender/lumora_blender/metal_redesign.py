@@ -65,7 +65,7 @@ def design_options(o, row):
         if issues:
             raise ValueError(issues[0])
     if "cage" in row:
-        if row["cage"] not in ("ECONOMY", "RESERVE") or row.get("pedestal") not in (
+        if row["cage"] not in ("ECONOMY", "RESERVE", "FAN") or row.get("pedestal") not in (
             "MARGIN",
             "MASS",
             "DEPTH",
@@ -363,7 +363,12 @@ def evaluate(result, before, pairs):
     if any(opts["cycleRecords"][p["name"]].get("cage") for p in pairs):
         from .metal_joint_cage import takeoff
 
-        totals = dict(takeoff=dict(before=takeoff(before, opts["fc"]), after=takeoff(result, opts["fc"])))
+        totals = dict(
+            takeoff=dict(
+                before=takeoff(before, opts.get("keyStudy", {}).get("original", opts["fc"])),
+                after=takeoff(result, opts["fc"]),
+            )
+        )
     return dict(
         **totals,
         details=details,

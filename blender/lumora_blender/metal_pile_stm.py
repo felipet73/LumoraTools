@@ -98,21 +98,27 @@ def ends(data, bases, group, h):
         if study["issues"] or study["socket"] >= 1000 * h:
             raise ValueError("Resolver primero la región D de " + b["name"])
         z = study["z"]
-        q = pedestal.equilibrium(
-            F[:, i] * np.array([1e3] * 3 + [1e6] * 3),
-            z + b["grout"] + b["thickness"],
-            study["r"],
-            c["depth"] + study["socket"] - z,
-            study["a"],
-        )
-        # Exact action/reaction on all eight lower nodes. The pedestal
-        # dead load is additional to the actions of the steel structure.
-        ids = [4, 5, 6, 7, 12, 13, 14, 15]
-        pos = q["nodes"][ids] / 1000
+        local = F[:, i] * np.array([1e3] * 3 + [1e6] * 3)
+        if study.get("fan"):
+            from .metal_key_fan import cap_boundary
+
+            pos, nodal = cap_boundary(b, local)
+            pos /= 1000
+            nodal /= 1000
+        else:
+            q = pedestal.equilibrium(
+                local,
+                z + b["grout"] + b["thickness"],
+                study["r"],
+                c["depth"] + study["socket"] - z,
+                study["a"],
+            )
+            ids = [4, 5, 6, 7, 12, 13, 14, 15]
+            pos = q["nodes"][ids] / 1000
+            nodal = -q["forces"][:, ids, :] / 1000
         pos[:, :2] += xy[i]
         pos[:, 2] = h - study["socket"] / 1000
-        nodal = -q["forces"][:, ids, :] / 1000
-        nodal[:, :, 2] -= gamma[:, None] * data["ped"][i] / 8
+        nodal[:, :, 2] -= gamma[:, None] * data["ped"][i] / len(pos)
         loads.append(nodal)
         nodes.append(pos)
     # Uniform cap self-weight at centroids of a rectangular partition.
@@ -139,7 +145,7 @@ def ends(data, bases, group, h):
 def audit(data, bases, choice, group, o, *, detailing=False, nodal=False):
     labels = data["labels"][data["ns"] :]
     piles = group["count"]
-    if 8 * len(bases) + 2 * piles > 240:
+    if sum(16 if b["transfer"]["pedestalSTM"].get("fan") else 8 for b in bases) + 2 * piles > 240:
         raise ValueError("Dividir el modelo para verificar la región de más de 240 nudos.")
     nodes, loads, N, V = ends(data, bases, group, choice["h"])
     n = len(nodes) - piles

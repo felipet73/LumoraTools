@@ -645,6 +645,8 @@ def calculate(bars, o):
         notice = (
             f"Simulación hasta 3000 mm. Límite original {o['studyLimit']:g} mm. " if "studyLimit" in o else ""
         )
+        if "keyStudy" in o:
+            notice = f"Abanico en simulación con f'c {o['fc']:g} MPa. "
         reviews.append(
             notice
             + "Detalle especial · validar refuerzo de anclaje, transmisión de V y Mz a la llave, nudos y desarrollo antes de liberar los apoyos."

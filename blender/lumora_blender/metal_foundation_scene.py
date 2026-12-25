@@ -178,13 +178,17 @@ def pedestal_transfer(kit, base, top, study):
     """Centrelines of the supplementary cage and the corresponding analytical truss."""
     from .metal_pedestal_scene import hoop
 
-    if study["issues"]:
+    if study["issues"] and not study.get("fan"):
         return
 
     def annotate(ob):
         ob["Apoyo"] = base["name"]
         ob["Transferencia_pedestal"] = True
         ob["Estado"] = "Prediseño · requiere revisión estructural"
+        if study.get("fan"):
+            ob["DC_region_D"] = study["peak"]
+            if study["issues"]:
+                ob["Estado"] = "Pendiente · " + " · ".join(study["issues"])
         return ob
 
     cage = base["cage"]
@@ -204,7 +208,32 @@ def pedestal_transfer(kit, base, top, study):
                     ob.name = "U de transferencia · " + base["name"]
                     ob["Diametro_mm"] = study["db"]
                     ob["Desarrollo_mm"] = study["ld"]
-    for plane, level in (("Pedestal", study["z"]), ("Cimentación", cage["depth"] + study["socket"])):
+    levels = [("Cimentación", cage["depth"] + study["socket"])]
+    fan = study.get("fan")
+    if fan:
+        # The two layers of mechanically closed links already form the
+        # upper chord. Only add the distinct cap hoops and deviation bars.
+        interior = dict(
+            radius=49,
+            diameter=14,
+            crown=cage["cover"] + 7,
+            end=cage["depth"] + study["socket"] + study["band"] / 2 + fan["ld"],
+        )
+        for axis in (0, 1):
+            for side in (-1, 1):
+                for radial in fan["inner"]:
+                    for station in fan["centers"]:
+                        for sign in (-1, 1):
+                            pt = [side * radial, sign * station]
+                            pin = dict(center=pt[::-1] if axis else pt, axis=axis)
+                            bar = annotate(loop(kit, top, interior, pin, kit.hairpin))
+                            bar.name = "U interior de desvío · " + base["name"]
+                            bar["Desvio_llave"] = True
+                            bar["Diametro_mm"] = 14
+                            bar["Desarrollo_mm"] = fan["ld"]
+    else:
+        levels.insert(0, ("Pedestal", study["z"]))
+    for plane, level in levels:
         for j in range(study["rings"]):
             dz = level + (j - (study["rings"] - 1) / 2) * study["pitch"]
             ob = annotate(hoop(kit, top - Z * dz / 1000, study["hoop"] / 500, study["dt"] / 1000, kit.tie))
@@ -220,11 +249,26 @@ def pedestal_transfer(kit, base, top, study):
         ob["Caso"] = study["case"]
         ob.hide_render = ob.hide_viewport = True
 
+    active = {bar[end] for bar in diagram["bars"] for end in ("a", "b")}
     for j, point in enumerate(nodes):
+        if fan and j not in active:
+            continue
         ob = joint(kit, point, 0.034)
         analytical(ob)
         ob["Nudo"] = j
         ob["Fuerza_kN"] = [f / 1000 for f in diagram["loads"][j]]
+        if fan:
+            label = (
+                "Cerco exterior",
+                "Encepado",
+                "Horquillas",
+                "Base de horquillas",
+                "Cara de llave",
+                "Desvío",
+                "Anclaje interior",
+            )[j // 4]
+            ob["Zona"] = label
+            ob.name = f"{label} · N{j} · {base['name']}"
     for item in diagram["bars"]:
         i, j, force = item["a"], item["b"], item["force"]
         ob = kit.rod(
@@ -238,3 +282,12 @@ def pedestal_transfer(kit, base, top, study):
         )
         analytical(ob)
         ob["Axial_kN"] = force / 1000
+        if fan:
+            ob["Ruta_llave"] = True
+            ob["Nudos"] = f"{i}–{j}"
+            ob["Residuo_N"] = study["residual"]
+            if 20 <= i < 24 and j < 4:
+                ob["Biela_de_apertura"] = True
+                ob["Capacidad_preliminar_kN"] = fan["capacityKN"]
+                ob["DC_caso"] = abs(force) / (1000 * fan["capacityKN"])
+                ob.name = f"Biela de apertura {i}–{j} · {base['name']}"

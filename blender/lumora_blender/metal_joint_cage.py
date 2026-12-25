@@ -113,7 +113,7 @@ def search(col, F, labels, o, clear, baseline):
         t = b["transfer"]
         draft = dict(b, foundation=dict(hairpins=hp))
         s = stm.design(draft, actions, opts, o["regionGoal"], o["footMaxH"])
-        if s["issues"]:
+        if s["issues"] and not s.get("fan"):
             continue
         path = metal_breakout.review(draft, hp, F, t["_tensions"], labels, opts)
         peak = max(t["peak"], path["peak"], s["peak"])
@@ -122,7 +122,7 @@ def search(col, F, labels, o, clear, baseline):
         # the controlling unreinforced concrete excess.
         raw = max(r["ratio"] for r in t["audit"]["rows"] if r["group"] == "Hormigón")
         cost = (peak, mass) if o["jointCage"] == "RESERVE" else (mass, peak)
-        rank = (max(1, raw), *cost)
+        rank = (max(1, peak), max(1, raw), *cost)
         row = dict(
             side=opts["pedestal"],
             depth=opts["depth"],

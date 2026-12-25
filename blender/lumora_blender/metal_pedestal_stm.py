@@ -182,6 +182,10 @@ def design(base, actions, o, objective, limit):
     """
     if objective not in OBJECTIVES:
         raise ValueError("Objetivo de pedestal inválido")
+    if base["transfer"]["links"].get("fan"):
+        from .metal_key_fan import design as fan_design
+
+        return fan_design(base, actions, o, objective, limit)
     labels, loads = zip(*actions)
     F = np.asarray(loads, dtype=float)
     if not np.isfinite(F).all():
@@ -350,7 +354,7 @@ def reinforce(b, actions, o, objective):
     except ValueError as e:
         study = dict(objective=objective, tested=0, passing=0, issues=[str(e)])
     t["pedestalSTM"] = study
-    if study["issues"]:
+    if study["issues"] and not study.get("fan"):
         return
     hp = b["foundation"]["hairpins"]
     c = b["cage"]

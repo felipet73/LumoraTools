@@ -147,3 +147,41 @@ class NodalSearch(TestCase):
         fixed = [(mid + np.array([[0.0, -50.0, 0.0], [0.0, 50.0, 0.0]]), 20, "Malla")]
         self.assertFalse(route.collision_set([curve], [32], fixed))
         self.assertEqual(weave.audit([curve], fixed), {(0, 1)})
+
+    def test_repack_only_commits_complete_chains_on_one_pile(self):
+        # Tie 0 must take tie 1's slot. A cycle or a conflict on a different
+        # pile must leave both original paths intact.
+        for same, cycle in ((True, True), (True, False), (False, False)):
+            schedule = [dict(b=0, a=2), dict(b=0 if same else 1, a=3)]
+            free = {0: np.array([[0.0, 0.0], [100.0, 0.0]])}
+            keys = np.zeros((2, 4, 3))
+            poses = np.zeros((2, 28, 3))
+
+            def options(center, target, *args):
+                sample = np.full((1, 28, 3), target[0])
+                return sample, sample[:, :4], np.array([1.0])
+
+            def collisions(samples, poses, db):
+                if samples[0, 0, 0] == 2:
+                    return np.array([[False, True]])
+                return np.array([[cycle, False]])
+
+            with (
+                patch.object(weave, "candidates", options),
+                patch.object(weave, "hits", collisions),
+                patch.object(weave, "valid", return_value=[0]),
+            ):
+                count = weave.repack(
+                    keys,
+                    poses,
+                    [0],
+                    schedule,
+                    free,
+                    np.array([[i, 0, 0] for i in range(4)]),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            self.assertGreater(count, 0)
+            np.testing.assert_array_equal(keys[:, 0, 0], [2, 3] if same and not cycle else [0, 0])

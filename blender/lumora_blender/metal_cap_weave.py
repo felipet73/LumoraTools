@@ -271,6 +271,22 @@ def search(bars, lines, choice, o, fixed):
     if pairs:
         info["trials"] += polish(updated, curves, bars, pairs, fixed, extent, nodes)
         pairs = audit(curves, fixed)
+    # A blocked tie still has its complete baseline path. Try a short
+    # chain of exchanges on that same pile, never removing a tie to win.
+    if pairs and blocked and all(len(c) == 28 for c in curves):
+        retry = np.array(updated, dtype=float)
+        active = {i for pair in pairs for i in pair if i < size}
+        targets = sorted(order[i] for i in blocked if order[i] in active)
+        if targets:
+            info["trials"] += repack(
+                retry, np.array(curves), targets, [row for row, _ in bars], free, nodes, extent, a, b, dia
+            )
+            alt = [t.centerline(line, row["radius"]) for line, (row, _) in zip(retry, bars)]
+            check = audit(alt, fixed)
+            prior = cr.stats(pairs, size, fixed)
+            post = cr.stats(check, size, fixed)
+            if post["pairs"] < prior["pairs"] and all(post[k] <= prior[k] for k in prior):
+                pairs, curves, updated = check, alt, retry.tolist()
     after = cr.stats(pairs, size, fixed)
     if after["pairs"] >= before["pairs"] or any(
         after[key] > before[key] for key in ("affected", "fixed", "between")
@@ -328,4 +344,79 @@ def polish(updated, curves, bars, pairs, fixed, extent, nodes):
         if len(good):
             updated[i] = variants[good[0]]
             curves[i] = proposals[good[0]]
+    return trials
+
+
+def repack(keys, poses, blocked, schedule, free, nodes, extent, a, b, dia):
+    """Repack up to five ties on one shaft with bounded backtracking.
+
+    Each proposal can displace up to two neighbours in the same grid.
+    Restore all displaced poses on failure and commit keys on success only.
+    The caller rechecks the complete layout including unsuccessful ties.
+    """
+    rng = np.random.default_rng(200)
+    db = BAR
+    trials = 0
+    for i in blocked:
+        poses[i] = 1e7
+
+    def propose(i, choices):
+        nonlocal trials
+        row = schedule[i]
+        center = nodes[row["b"]]
+        grid = free[row["b"]]
+        solutions = {}
+        for batch in range(5):
+            vacant = np.linalg.norm((grid + center[:2])[:, None, :] - poses[:, 0, :2], axis=2).min(1) > 1
+            if not vacant.any() and not choices:
+                break
+            sel = grid if choices and (not vacant.any() or batch % 2 == 0) else grid[vacant]
+            samples, options, score = candidates(center, nodes[row["a"]], row, extent, rng, sel, 640)
+            trials += 640
+            if not len(samples):
+                continue
+            good = valid(samples, (a, b), dia, db)
+            if not len(good):
+                continue
+            bad = hits(samples[good], poses, db)
+            for j in np.argsort(score[good]):
+                k = good[j]
+                who = np.flatnonzero(bad[j])
+                if not len(who):
+                    return {None: (score[k], options[k], samples[k])}
+                group = tuple(who)
+                if (
+                    choices
+                    and len(who) <= 2
+                    and all(schedule[w]["b"] == row["b"] for w in who)
+                    and (group not in solutions or score[k] < solutions[group][0])
+                ):
+                    solutions[group] = (score[k], options[k], samples[k])
+        return solutions
+
+    def dfs(todo, level, used):
+        if not todo:
+            return True
+        if level == 0 or len(todo) > level or trials >= limit:
+            return False
+        i = todo[0]
+        options = propose(i, level > len(todo))
+        pairs = sorted(options.items(), key=lambda x: (len(x[0] or ()), x[1][0]))
+        for pair, (_, key, sample) in pairs:
+            conflicts = list(pair or ())
+            if any(j in used for j in conflicts):
+                continue
+            old = poses[conflicts].copy()
+            poses[i] = sample
+            poses[conflicts] = 1e7
+            if dfs(todo[1:] + conflicts, level - 1, used | {i}):
+                keys[i] = key
+                return True
+            poses[i] = 1e7
+            poses[conflicts] = old
+        return False
+
+    for i in blocked[:4]:
+        limit = trials + 125000
+        dfs([i], 5, set())
     return trials

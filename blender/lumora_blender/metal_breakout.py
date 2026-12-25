@@ -116,9 +116,18 @@ def review(b, hp, F, T, labels, o):
     # with only geometrically qualified rings. Both are diagnostic only.
     paths = sum(r["projection"] * r["rows"] for r in rings)
     eligible = sum(r["projection"] * r["rows"] for r in rings if r["developed"])
+    face_rows = eligible
     if eligible < paths:
         issues.append("Justificar el retorno y el anclaje del cerco de llave en ambos lados de la cuña.")
     demand = face_loads(F, k["side"])[2].sum((1, 2))
+    if links.get("fan"):
+        from .metal_key_fan import demand as tie_demand
+
+        # All layers participate in the explicit resultant chord. Keep
+        # the separate cutoff at the bottom of the key for the face-only check.
+        demand = tie_demand(F, k, links, demand)
+        paths = links["rows"] * len(rings)
+        eligible = links["rows"] * sum(r["developed"] for r in rings)
     pull = 0.7 * 0.75 * 8 * fc * pi / 4 * (t["head"] ** 2 - b["diameter"] ** 2)
     axial = T.max(1) / min(pull, 2 * hp["capacity"])
     rows = []
@@ -137,10 +146,18 @@ def review(b, hp, F, T, labels, o):
         add("Desarrollo inferior", [leg["ld"] / leg["lower"]])
         for row in rows[-2:]:
             row["case"] = "Geometría de cruce"
+    bearing = k["bearing"]
+    reference = {}
+    if links.get("fan"):
+        absolute = face_loads(F, k["side"])[2].sum((1, 2))
+        face_capacity = min(2 * face_rows * strength, bearing)
+        reference["faceOnly"] = float(np.max(axial + absolute / face_capacity)) if face_capacity else None
+        add("T + V de contacto en llave", axial + absolute / bearing)
+        bearing = links["capacity"]
     if strength and paths:
-        add("T + V · límite con retornos ideales", axial + demand / min(2 * paths * strength, k["bearing"]))
+        add("T + V · límite con retornos ideales", axial + demand / min(2 * paths * strength, bearing))
         if eligible:
-            add("T + V · retornos disponibles", axial + demand / min(2 * eligible * strength, k["bearing"]))
+            add("T + V · retornos disponibles", axial + demand / min(2 * eligible * strength, bearing))
         elif demand.max() > 0:
             issues.append("Sin cerco con anclaje verificable para el cortante de la llave.")
     return dict(
@@ -148,6 +165,7 @@ def review(b, hp, F, T, labels, o):
         issues=issues,
         leg=leg,
         rings=rings,
+        **reference,
         hook=hook,
         ld=ld,
         cases=len(labels),
@@ -174,6 +192,8 @@ def return_space(base):
         (3 * (study["hook"] + (2 - pi / 2) * radius) + face) / 4,
         (3 * (study["ld"] + radius) - face) / 5,
     )
+    if links.get("fan"):
+        return None
     if links.get("external"):
         # The nearest obstruction is now the supplementary U cage.
         cage = base["transfer"].get("pedestalSTM", {})

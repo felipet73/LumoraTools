@@ -193,18 +193,24 @@ def review(col, b, hp, F, T, labels, o):
     # required at each closure if it carries the full steel-leg force.
     tie = b["transfer"]["links"]
     legs = 2 * tie["rows"] * len(tie["spans"])
-    demand = faces.sum((1, 2))
+    from .metal_key_fan import demand as tie_demand
+
+    demand = tie_demand(F, k, tie, faces.sum((1, 2)))
     leg = float(demand.max() / legs)
     tension = np.maximum(pull, T.max(1) / (2 * hp["capacity"]))
     minimum = None
     if (tension < 1).all():
         need = demand / (1 - tension)
-        if need.max() <= min(tie["capacity"], k["bearing"]):
+        if need.max() <= tie["capacity"] and (faces.sum((1, 2)) / (1 - tension)).max() <= k["bearing"]:
             minimum = float(need.max() / legs / 1000)
     if minimum is None:
         missing.append("El cierre por sí solo no resuelve T + V. Cambiar la geometría de transferencia.")
     if o.get("linkResistance"):
-        limit = min(tie["capacity"], legs * o["linkResistance"] * 1000, k["bearing"])
+        limit = min(tie["capacity"], legs * o["linkResistance"] * 1000)
+        if tie.get("fan"):
+            add("Anclaje", "T + V de contacto en llave", tension + faces.sum((1, 2)) / k["bearing"])
+        else:
+            limit = min(limit, k["bearing"])
         add("Anclaje", "T + V con cierres ensayados", tension + demand / limit)
     else:
         missing.append("Falta resistencia de diseño del cierre de cada rama del cerco.")

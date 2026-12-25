@@ -89,14 +89,17 @@ def camera(ctx, index):
         scene.lumora_space.exposeCage = index in (9, 10, 11, 12, 14, 16, 17, 18)
         scene.lumora_space.showSTM = index == 12
         scene.lumora_space.hideRebar = index in (12, 17, 18)
-        if index in (17, 18):
+        if index in (17, 18, 20):
             for part in scene.objects:
                 if part.type != "MESH":
                     continue
                 part["lm_before_fan"] = [int(part.hide_viewport), int(part.hide_render)]
-                part.hide_viewport = part.hide_render = not part.get(
-                    "Abanico_3D" if index == 17 else "Cajon"
+                visible = (
+                    (part.get("lumora_stm") and part.get("Transferencia_pedestal"))
+                    if index == 20
+                    else part.get("Abanico_3D" if index == 17 else "Cajon")
                 )
+                part.hide_viewport = part.hide_render = not visible
         if index == 16:
             for part in scene.objects:
                 if part.get("ifc_class") == "IfcReinforcingBar" and part.get("Apoyo"):

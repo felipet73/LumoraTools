@@ -260,6 +260,13 @@ def profiles(o):
 def optimize(data, bases, original, o, goal, route=None):
     from . import metal_cap_ties
 
+    for base in bases:
+        study = base.get("transfer", {}).get("pedestalSTM") or {}
+        if study.get("fan") and study["issues"]:
+            raise ValueError(
+                f"Transferencia local pendiente en {base['name']} · {study['issues'][0]}. "
+                "Resolver todos los pedestales antes de comparar retículas de pilotes."
+            )
     out = layout_search(data, bases, original, o, goal)
     selected = o
     if route:

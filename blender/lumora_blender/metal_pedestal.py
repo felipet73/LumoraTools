@@ -229,8 +229,11 @@ def evaluate(col, labels, F, o, d, b, cage, cage_checks, grid, rod, hef, transfe
     stiff = E * area / hef * min(W, L) / (4700 * sqrt(fc))
     strip = min(2 * edge, 2 * x / (nx - 1), 2 * y / (ny - 1)) - hole
     m = max((W - 0.95 * d) / 2, (L - 0.80 * b) / 2, 0.25 * sqrt(d * b))
+    # A larger integral head changes pullout and mass, not the axial springs.
+    # Cache only within one trial layout, embedment and rod section.
+    state = special.get("state", {}) if special else {}
     t = stock[0]
-    while True:
+    while not state:
         arm = t + (key["arm"] if key else o["grout"])
         q, T = contact(W, L, centers, shift(F, arm), stiff, key["pocket"] if key else 0)
         tmax = T.max(1)
@@ -238,12 +241,22 @@ def evaluate(col, labels, F, o, d, b, cage, cage_checks, grid, rod, hef, transfe
         lug = abs(F[:, :2]).sum(1) * key["arm"] / key["side"] if key else 0
         if special:
             lug = special["demand"] * key["arm"] / key["side"]
-        req = np.sqrt(4 * (q * m * m / 2 + tmax * m / strip + lug) / (0.9 * fy))
+        moment = q * m * m / 2 + tmax * m / strip + lug
+        if key and "box" in key:
+            from .metal_anchor_stm import plate_moment
+
+            moment = plate_moment(key["box"], key["side"], W, x, strip, q, tmax, lug)
+        req = np.sqrt(4 * moment / (0.9 * fy))
         size = next((k for k in stock if k >= max(req)), stock[-1])
         if size <= t:
             break
         t = size
-    tension, edge_shear, pry = concrete(fc, B, H, centers, dia, hef, T)
+    if state:
+        t, arm, req, q, T, tension, edge_shear, pry = state["result"]
+        tmax = T.max(1)
+    else:
+        tension, edge_shear, pry = concrete(fc, B, H, centers, dia, hef, T)
+        state["result"] = t, arm, req, q, T, tension, edge_shear, pry
     bearing = special["bearing"] if special else (1.6**2 - 1) * gross
     pull = tmax / (0.70 * 0.75 * 8 * fc * bearing)
     # All concrete paths are treated as interacting. No anchor or key
@@ -271,7 +284,9 @@ def evaluate(col, labels, F, o, d, b, cage, cage_checks, grid, rod, hef, transfe
     if special:
         # Retain all unreinforced breakout checks. Expose the concurrent
         # arrays only to the sizing routine, never in the stored scene.
-        special.update(tensions=T, pull=pull)
+        special.update(
+            tensions=T, pull=pull, breakout=float((tension + key_checks["Llave · rotura de borde"]).max())
+        )
     indices = {k: int(np.argmax(v)) for k, v in checks.items()}
     peaks = {k: float(v[indices[k]]) for k, v in checks.items()}
     critical = max(peaks, key=peaks.get)

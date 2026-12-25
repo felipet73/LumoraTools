@@ -76,6 +76,36 @@ def build(kit, base, top, pending, shared=False):
             ob["Traccion_kN"] = pin["tension"] / 1000
             ob["Caso"] = pin["case"]
             ob["Ld_mm"] = hp["ld"]
+    if base.get("transfer", {}).get("stm"):
+        fan = base["transfer"]["stm"]["fan"]
+        nodes = [top + Vector(q) / 1000 for q in fan["nodes"]]
+        for i, node in enumerate(nodes):
+            ob = joint(kit, node, 0.035 if not i else 0.023)
+            ob["Nudo"] = i
+            ob["Apoyo"] = base["name"]
+            ob["Caso"] = fan["case"]
+            ob["Anclaje_asociado"] = fan["anchor"]
+            ob["Fz_kN"] = fan["tension"] / 1000 * (1 if i == 0 else -0.25 if i > 4 else 0)
+            ob["Abanico_3D"] = True
+            ob.hide_viewport = ob.hide_render = True
+        for bar in fan["bars"]:
+            i, j = bar["a"], bar["b"]
+            compression = bar["force"] < 0
+            ob = kit.rod(
+                ("Biela" if compression else "Tirante") + f" {i}–{j} · {bar['force'] / 1000:+.1f} kN",
+                nodes[i],
+                nodes[j],
+                0.014 if compression else 0.009,
+                kit.strut if compression else kit.tension,
+                24,
+                "IfcBuildingElementProxy",
+            )
+            ob["Apoyo"] = base["name"]
+            ob["Caso"] = fan["case"]
+            ob["Anclaje_asociado"] = fan["anchor"]
+            ob["Axial_kN"] = bar["force"] / 1000
+            ob["Abanico_3D"] = True
+            ob.hide_viewport = ob.hide_render = True
     if shared or "grid" not in pad:
         return
     kit.collection("Zapata · " + base["name"] + (" · revisar" if f["error"] else ""))

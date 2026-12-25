@@ -5,14 +5,16 @@ D-region screening model, not resistance credit in the unreinforced checks.
 The original local failures stay open for the engineer in charge.
 """
 
+from functools import lru_cache
 from math import ceil, floor, hypot, pi, sqrt
 
 import numpy as np
 
+from . import metal_anchor_stm as stm
 from .metal_pedestal import DENSITY, cage_design, evaluate, layout
 from .structural_loads import checked
 
-DEFAULTS = dict(resizeAnchors=False, maxRodIn=2.5, maxBasePlate=320, maxKeySide=1000)
+DEFAULTS = dict(resizeAnchors=False, optimizeSTM=False, maxRodIn=2.5, maxBasePlate=320, maxKeySide=1000)
 # Custom headed F1554 Gr.55, UNC. Verify availability and material certificates.
 RODS = ((1.5, 6), (1.75, 5), (2.0, 4.5), (2.25, 4.5), (2.5, 4))
 STEEL = (220, 400)  # required minimum Fy, Fu for special plate and key
@@ -22,6 +24,8 @@ RAW = ("Cono de tracción", "Llave · rotura de borde", "Hormigón · T + V")
 def validate(o):
     if type(o.get("resizeAnchors", False)) is not bool:
         raise ValueError("Selecciona el redimensionamiento de anclajes")
+    if type(o.get("optimizeSTM", False)) is not bool:
+        raise ValueError("Selecciona la optimización de bielas y tirantes 3D")
     if not o.get("resizeAnchors"):
         return
     if o["anchorMode"] not in ("AUTO", "KEY"):
@@ -192,7 +196,10 @@ def layouts(F, o, d, b, cage, key):
             head = ceil(2.25 * dia)
             lo = 20 * ceil(max(max(d, b) / 2 + 2 * dia, 3 * dia * (n - 1), key["pocket"] / 2 + 200) / 20)
             hi = 20 * floor(min(B / 2 - 6 * dia, (cage["span"] - cage["diameter"]) / 2 - 200) / 20)
-            for x in sorted({lo, hi, 20 * floor((lo + hi) / 40)}):
+            half_spans = {lo, hi, 20 * floor((lo + hi) / 40)}
+            if "box" in key:
+                half_spans.update([hi - 20, hi - 40])
+            for x in sorted(half_spans):
                 if not lo <= x <= hi:
                     continue
                 grid = (n, n, x, x, edge, layout(n, n, x, x))
@@ -203,7 +210,7 @@ def layouts(F, o, d, b, cage, key):
                         yield grid, rod, head, hef
 
 
-def detail_options(c, grid, head, hef, o, key, demand, F):
+def detail_options(c, grid, head, hef, o, key, demand, F, pins):
     # Necessary lower bound on Tmax for each load case, from equilibrium
     # about either plate edge. Include every possible stock thickness.
     _, _, x, _, edge, centers = grid
@@ -213,7 +220,10 @@ def detail_options(c, grid, head, hef, o, key, demand, F):
     moment = np.where(a * b <= 0, 0, np.minimum(abs(a), abs(b))).max(1)
     bound = np.maximum(0, moment / (x + edge) - F[:, 2]) / len(centers)
     for db in (16, 20, 22, 25, 28, 32):
-        hp = paired(c, centers, x, head, hef, o["fc"], db)
+        # Necessary capacity even if the entire face could be used.
+        if (bound / (0.75 * c["fy"] * pi * db**2) + demand / key["bearing"]).max() > 1:
+            continue
+        hp = pins(grid[0], x, head, hef, db)
         if not hp or hp["embed"] + 180 > o["footMaxH"]:
             continue
         for tie in links(key, o["cover"], c["fy"], hp["inside"]):
@@ -222,10 +232,38 @@ def detail_options(c, grid, head, hef, o, key, demand, F):
                 yield hp, tie, cap
 
 
-def candidates(col, F, labels, o, cage, stock):
+def details(c, grid, head, hef, o, key, demand, F, pins):
+    if "box" not in key:
+        for hp, tie, cap in detail_options(c, grid, head, hef, o, key, demand, F, pins):
+            yield hp, tie, cap, head, None
+        return
+    # Skip disks which cannot carry even the mean tension of the group
+    # at the most favourable allowed inclination to the vertical ties.
+    min_force = max(0, -F[:, 2].min()) / len(grid[-1])
+    # The shallowest permissible 3D fan has a vertical direction cosine
+    # no greater than cos(25°). Discard undersized head patches early.
+    for disk in range(240, 301, 10):
+        if 0.75 * 0.85 * 0.6 * o["fc"] * pi / 4 * disk**2 * (np.cos(np.deg2rad(25)) ** 2) < min_force:
+            continue
+        if disk < head:
+            continue
+        for hp, tie, cap in detail_options(c, grid, disk, hef, o, key, demand, F, pins):
+            for db in (14, 16, 20):
+                ring = stm.collars(c, hp, grid[-1], tie, hef, db)
+                if ring:
+                    yield hp, tie, cap, disk, ring
+
+
+def candidates(col, F, labels, o, cage, stock, cellular=False, reference=None):
     dim = col["section"][:2]
     d, b = dim[::-1] if col["web"] else dim
     c, cc = cage
+
+    # Independent of lug side and rod grade. Bound cache to a single pedestal.
+    @lru_cache(maxsize=384)
+    def pins(n, x, head, hef, db):
+        return paired(c, layout(n, n, x, x), x, head, hef, o["fc"], db)
+
     limit = int(o["maxKeySide"] // 20) * 20
     for side in sorted({*range(400, limit + 1, 80), limit}):
         if side + 200 >= c["side"] or 0.8 * side + 200 > c["depth"]:
@@ -234,24 +272,66 @@ def candidates(col, F, labels, o, cage, stock):
         key = transfer[0]
         if max(demand) > key["bearing"]:
             continue
+        if cellular:
+            section = stm.box_section(F, key, col, o["fc"], STEEL, stock[-1])
+            if not section:
+                continue
+            box, stress = section
+            key.update(box=box, kg=box["kg"])
+            transfer = (
+                key,
+                {
+                    "Llave · rotura de borde": transfer[1][RAW[1]],
+                    "Llave · apoyo local": transfer[1]["Llave · apoyo local"],
+                    **stress,
+                },
+            )
         for grid, rod, head, hef in layouts(F, o, d, b, c, key):
             design = None
+            state = {}
+            last = None
             n, _, _, _, _, centers = grid
             N = len(centers)
             inch, dia = rod[:2]
-            for hp, tie, cap in detail_options(c, grid, head, hef, o, key, demand, F):
-                if design is None:
+            for hp, tie, cap, disk, ring in details(c, grid, head, hef, o, key, demand, F, pins):
+                if disk != last:
+                    last = disk
                     special = dict(
-                        stock=stock, steel=STEEL, demand=demand, bearing=pi / 4 * (head**2 - dia**2)
+                        state=state,
+                        stock=stock,
+                        steel=STEEL,
+                        demand=demand,
+                        bearing=pi / 4 * (disk**2 - dia**2),
                     )
                     design = evaluate(
                         col, labels, F, o, d, b, c, cc, grid, rod, hef, transfer, special=special
                     )
                     T = special["tensions"]
+                    # All remaining disks use this same contact solution.
+                    # The breakout-only lower bound excludes disk pullout.
+                    if reference and (
+                        design["thickness"] >= reference["thickness"]
+                        or plate_volume(design) >= plate_volume(reference)
+                        or special["breakout"] > reference["transfer"]["unreinforced"]
+                    ):
+                        break
                     static = max((v, k) for k, v in design["checks"].items() if k not in RAW)
                 i, ut, uv = interaction(T, special["pull"], demand, 2 * hp["capacity"], cap)
                 peak, critical = max(static, (ut + uv, "Transferencia · T + V"))
                 mass = design["kg"] + tie["kg"] + hp["kg"] + N * special["bearing"] * dia * DENSITY
+                detail = None
+                if ring:
+                    fields, angle = stm.checks(T, hp, centers, ring, o["fc"], disk, dia)
+                    values = {k: float(v.max()) for k, v in fields.items()}
+                    peak, critical = max((peak, critical), max((v, k) for k, v in values.items()))
+                    mass += ring["kg"]
+                    detail = dict(
+                        box=box,
+                        collar=ring,
+                        angle=angle,
+                        checks=values,
+                        governs={k: labels[int(v.argmax())] for k, v in fields.items()},
+                    )
                 rank = (max(1, peak), mass, c["side"] ** 2 * c["depth"], peak)
                 summary = dict(
                     count=N,
@@ -265,7 +345,7 @@ def candidates(col, F, labels, o, cage, stock):
                     critical=critical,
                 )
                 trial = dict(
-                    head=head,
+                    head=disk,
                     links=tie,
                     peak=peak,
                     critical=critical,
@@ -280,10 +360,16 @@ def candidates(col, F, labels, o, cage, stock):
                     unreinforced=design["checks"][RAW[-1]],
                     pinPeak=float(T.max() / (2 * hp["capacity"])),
                 )
+                if detail:
+                    trial["stm"] = detail
                 yield rank, summary, design, trial, hp, T
 
 
-def search(col, F, labels, o, clear, baseline):
+def plate_volume(b):
+    return b["width"] * b["height"] * b["thickness"]
+
+
+def _search(col, F, labels, o, clear, baseline, cellular, reference=None):
     """Reopen all layouts at every block size, independent of the original shortlist."""
     from .metal_foundation import trials
 
@@ -300,9 +386,15 @@ def search(col, F, labels, o, clear, baseline):
             cage = cage_design(F, opts, plate=stock[-1])
             if not cage:
                 continue
-            for candidate in candidates(col, F, labels, opts, cage, stock):
+            for candidate in candidates(col, F, labels, opts, cage, stock, cellular, reference):
                 rank, summary = candidate[:2]
                 count += 1
+                if reference and (
+                    summary["kg"] >= reference["kg"]
+                    or candidate[3]["ratio"] > reference["transfer"]["ratio"]
+                    or candidate[3]["unreinforced"] > reference["transfer"]["unreinforced"]
+                ):
+                    continue
                 passing += int(summary["peak"] <= 1)
                 N = summary["count"]
                 if N not in winners or rank < winners[N][0]:
@@ -324,6 +416,22 @@ def search(col, F, labels, o, clear, baseline):
         previousCount=baseline["count"],
         previousRod=baseline["inches"],
     )
+    collar_kg = 0
+    if cellular:
+        st = trial["stm"]
+        collar_kg = st["collar"]["kg"]
+        index = int(T.max(0).argmax())
+        diagrams = []
+        for j, center in enumerate(design["centers"]):
+            row = int(T[:, j].argmax())
+            diagrams.append(
+                stm.fan(hp, np.array(center), j, st["collar"], design["hef"], T[row, j], labels[row])
+            )
+        st["fan"] = diagrams[index]
+        st["residual"] = max(x["residual"] for x in diagrams)
+        st["governs"]["Bielas · ángulo"] = "Geometría"
+        design["checks"].update(st["checks"])
+        design["governs"].update(st["governs"])
     # Additional nominal dead load net of displaced pedestal concrete.
     # Include the grout bed and exclude the cage already in the RC weight.
     pocket = design["key"]["side"]
@@ -331,8 +439,39 @@ def search(col, F, labels, o, clear, baseline):
         design["diameter"] ** 2 * design["hef"] + trial["head"] ** 2 * design["diameter"]
     )
     grout = (design["width"] * design["height"] - pocket**2) * o["grout"]
-    trial["dead"] = (trial["kg"] - hp["kg"] - trial["links"]["kg"] - design["cage"]["kg"]) * 9.81 + (
-        grout - embedded
-    ) * 24e-6
+    trial["dead"] = (
+        trial["kg"] - collar_kg - hp["kg"] - trial["links"]["kg"] - design["cage"]["kg"]
+    ) * 9.81 + (grout - embedded) * 24e-6
     design.update(transfer=trial, search=baseline["search"], kg=trial["kg"])
     return design, hp
+
+
+def search(col, F, labels, o, clear, baseline):
+    solid = _search(col, F, labels, o, clear, baseline, False)
+    if not o.get("optimizeSTM"):
+        return solid
+    ref = solid[0] if solid and solid[0]["transfer"]["peak"] <= 1 else None
+    alternative = _search(col, F, labels, o, clear, baseline, True, ref)
+    if alternative and alternative[0]["transfer"]["peak"] <= 1:
+        b = alternative[0]
+        st = b["transfer"]["stm"]
+        st.update(thickness=b["thickness"], width=b["width"], kg=b["kg"], plateKg=plate_volume(b) * DENSITY)
+        if ref:
+            st.update(
+                reference=dict(
+                    kg=ref["kg"],
+                    thickness=ref["thickness"],
+                    ratio=ref["transfer"]["ratio"],
+                    width=ref["width"],
+                    plateKg=plate_volume(ref) * DENSITY,
+                    unreinforced=ref["transfer"]["unreinforced"],
+                )
+            )
+        return alternative
+    if solid:
+        reason = "Sin geometría viable con ahorro de acero y espesor sin empeorar T + V"
+        if alternative:
+            a = alternative[0]["transfer"]
+            reason = f"{a['critical']} {a['peak']:.1%}"
+        solid[0]["transfer"]["stmNote"] = "Se conserva la llave maciza · " + reason
+    return solid

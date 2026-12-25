@@ -137,6 +137,10 @@ class SpaceOptions(bpy.types.PropertyGroup):
         name="Redimensionar anclajes y horquillas",
         description="Si falla el grupo, evaluar doble U y llave ajustada para corte y torsión. Requiere revisión del detalle especial",
     )
+    optimizeSTM: bpy.props.BoolProperty(
+        name="Optimizar con bielas y tirantes 3D",
+        description="Comparar la llave maciza con un cajón y diafragmas, collares y cuatro bielas por cabeza. Requiere revisión estructural",
+    )
     maxRodIn: bpy.props.FloatProperty(name="Perno máximo (pulg)", min=1.5, max=2.5, default=2.5)
     maxBasePlate: bpy.props.FloatProperty(name="Placa especial máx. (mm)", min=100, max=400, default=320)
     maxKeySide: bpy.props.FloatProperty(name="Lado máx. llave (mm)", min=400, max=1200, default=1000)
@@ -456,11 +460,26 @@ def draw(ui, ctx):
                 "Armadura de cimentación",
                 "Reacciones en pilotes",
                 "Doble horquilla y cercos de llave",
+                "Anclaje crítico · bielas y tirantes 3D",
+                "Llave en cajón · sin tapa",
             ),
             1,
         ):
             if any(x.get("lumora_bridge_camera") == i for x in scene.objects if x.type == "CAMERA"):
                 box.operator("lumora.metal", text=title, icon="CAMERA_DATA").view = i
+        if scene.camera and scene.camera.get("lumora_bridge_camera") in (17, 18):
+            _line(box, "Vista aislada · vuelve a Conjunto para ver todos los componentes.")
+            if scene.camera.get("lumora_bridge_camera") == 17:
+                _line(
+                    box,
+                    "Coral · compresión. Turquesa · tracción. El diagrama muestra el anclaje de mayor tracción por apoyo.",
+                )
+            else:
+                _line(
+                    box,
+                    "Se oculta la tapa para inspeccionar las paredes y los diafragmas soldados del cajón.",
+                )
+            return
         if any(ob.get("lumora_cover") for ob in scene.objects):
             box.prop(props, "exposeCage", toggle=True)
         if any(ob.get("Pilote") for ob in scene.objects):
@@ -608,6 +627,12 @@ def draw(ui, ctx):
             )
             pad.prop(props, "resizeAnchors", toggle=True)
             if props.resizeAnchors:
+                pad.prop(props, "optimizeSTM", toggle=True)
+                if props.optimizeSTM:
+                    _line(
+                        pad,
+                        "Compara masa y espesor con la llave maciza. Las comprobaciones sin refuerzo siguen visibles.",
+                    )
                 _line(pad, "Detalle especial · llave ajustada para V y Mz. Validar con el especialista.")
                 if props.anchorMode == "RODS":
                     _line(pad, "Selecciona anclajes con llave o modo automático.", "ERROR")
@@ -858,6 +883,27 @@ def draw(ui, ctx):
                         card,
                         f"{a['passing']} de {a['tested']} alternativas condicionadas · {a['kg']:.0f} kg",
                     )
+                    if a.get("stmNote"):
+                        _line(card, a["stmNote"], "INFO")
+                    if a.get("stm"):
+                        st = a["stm"]
+                        fan = st["fan"]
+                        _line(
+                            card,
+                            f"Cajón de {st['box']['wall']} mm · collar Ø{st['collar']['diameter']} · placa de {st['thickness']} mm",
+                        )
+                        if st.get("reference"):
+                            ref = st["reference"]
+                            _line(
+                                card,
+                                f"Ahorro estimado {ref['kg'] - st['kg']:.1f} kg · placa inicial {ref['thickness']} mm · T + V anterior {ref['ratio']:.2%}",
+                            )
+                        _line(
+                            card, f"Perno {fan['anchor']} · {fan['case']} · residuo {fan['residual']:.2g} N"
+                        )
+                        if props.compareBases:
+                            for label, ratio in st["checks"].items():
+                                _line(card, f"{label} {ratio:.2%} · {st['governs'][label]}")
                     if props.compareBases:
                         for v in a["options"]:
                             _line(

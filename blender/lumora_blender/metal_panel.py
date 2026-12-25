@@ -81,13 +81,28 @@ def camera(ctx, index):
         raise ValueError("Falta la cámara del puente")
     scene.camera = obj
     if scene.get("lumora_space_view"):
-        scene.lumora_space.exposeCage = index in (9, 10, 11, 12, 14, 16)
+        # Restore the exact pre-isolation visibility before changing views.
+        for part in scene.objects:
+            if "lm_before_fan" in part:
+                part.hide_viewport, part.hide_render = map(bool, part["lm_before_fan"])
+                del part["lm_before_fan"]
+        scene.lumora_space.exposeCage = index in (9, 10, 11, 12, 14, 16, 17, 18)
         scene.lumora_space.showSTM = index == 12
-        scene.lumora_space.hideRebar = index == 12
+        scene.lumora_space.hideRebar = index in (12, 17, 18)
+        if index in (17, 18):
+            for part in scene.objects:
+                if part.type != "MESH":
+                    continue
+                part["lm_before_fan"] = [int(part.hide_viewport), int(part.hide_render)]
+                part.hide_viewport = part.hide_render = not part.get(
+                    "Abanico_3D" if index == 17 else "Cajon"
+                )
         if index == 16:
             for part in scene.objects:
                 if part.get("ifc_class") == "IfcReinforcingBar" and part.get("Apoyo"):
-                    if not (part.get("Horquilla_mm") or part.get("Cerco_llave_mm")):
+                    if not (
+                        part.get("Horquilla_mm") or part.get("Cerco_llave_mm") or part.get("Collar_mm")
+                    ):
                         part.hide_viewport = part.hide_render = True
     for area in ctx.screen.areas:
         if area.type == "VIEW_3D":

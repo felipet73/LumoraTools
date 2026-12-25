@@ -5,10 +5,11 @@ from .metal_scene import X, Y, Z, material
 from .metal_pedestal import layout
 
 
-def hoop(kit, center, core, d, mat, bend=None):
+def hoop(kit, center, core, d, mat, bend=None, span_y=None):
     # Closed, rounded centreline. Closure, hook and crosstie detailing by engineer.
     bend = bend or 3.5 * d
     half = core / 2 - bend
+    half_y = (span_y or core) / 2 - bend
     points, faces = [], []
     steps, facets = 12, 12
     for k, (i, j) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
@@ -17,7 +18,7 @@ def hoop(kit, center, core, d, mat, bend=None):
             for m in range(facets):
                 phi = 2 * pi * m / facets
                 radius = bend + d / 2 * cos(phi)
-                points.append((i * half + radius * cos(a), j * half + radius * sin(a), d / 2 * sin(phi)))
+                points.append((i * half + radius * cos(a), j * half_y + radius * sin(a), d / 2 * sin(phi)))
     for k in range(0, len(points), facets):
         n = (k + facets) % len(points)
         for m in range(facets):
@@ -26,6 +27,53 @@ def hoop(kit, center, core, d, mat, bend=None):
     return kit.part(
         "Estribo · contorno teórico", points, faces, center, mat, "IfcReinforcingBar", 0, smooth=True
     )
+
+
+def cellular_key(kit, b, top, p, s, h):
+    st = b["transfer"]["stm"]
+    box = st["box"]
+    wall = box["wall"] / 1000
+    inner = s - 2 * wall
+    length = h - wall
+    center = p - Z * length / 2
+    flange = box["flange"] / 1000
+
+    def segment(name, x, y, w, d):
+        if box["web"]:
+            x, y, w, d = y, x, d, w
+        ob = kit.box(
+            name,
+            center + x * X + y * Y,
+            (w, d, length),
+            kit.satin if name.startswith("Diafragma") else kit.dark,
+        )
+        ob["Apoyo"] = b["name"]
+        ob["Pared_mm"] = box["wall"]
+        ob["Cajon"] = True
+        return ob
+
+    for sign in (-1, 1):
+        segment("Pared de llave", sign * (s - wall) / 2, 0, wall, s)
+        segment("Pared de llave", 0, sign * (s - wall) / 2, inner, wall)
+    for x in (-flange, 0, flange):
+        segment("Diafragma transversal", x, 0, wall, inner)
+    cuts = [-inner / 2, -flange, 0, flange, inner / 2]
+    for i, (left, right) in enumerate(zip(cuts, cuts[1:])):
+        a = left + (wall / 2 if i else 0)
+        z = right - (wall / 2 if i < 3 else 0)
+        segment("Diafragma del alma", (a + z) / 2, 0, z - a, wall)
+    lid = kit.box("Tapa de llave · CJP", p - Z * (h - wall / 2), (s, s, wall), kit.dark)
+    lid["Tapa_cajon"] = True
+    lid["Masa_cajon_kg"] = box["kg"]
+    ring = st["collar"]
+    for j, ((x, y), rise, (w, d)) in enumerate(zip(b["centers"], ring["rises"], ring["spans"]), 1):
+        loc = top + (x * X + y * Y + (rise - b["hef"]) * Z) / 1000
+        ob = hoop(kit, loc, w / 1000, ring["diameter"] / 1000, kit.tie, ring["bend"] / 1000, d / 1000)
+        ob.name = f"Collar de reparto · {j}"
+        ob["Collar_mm"] = ring["diameter"]
+        ob["Anclaje_asociado"] = j
+        ob["Apoyo"] = b["name"]
+    return lid
 
 
 def shell(kit, p, side, depth, key):
@@ -86,9 +134,12 @@ def build(kit, b, plate, p, grout, side, depth, pending, shared=False):
     if key:
         s = key["side"] / 1000
         h = key["height"] / 1000 + grout
-        part = kit.box(
-            "Llave maciza · CJP", p - Z * h / 2, (s, s, h), pending if b["peak"] > 1 else kit.line
-        )
+        if "box" in key:
+            part = cellular_key(kit, b, top, p, s, h)
+        else:
+            part = kit.box(
+                "Llave maciza · CJP", p - Z * h / 2, (s, s, h), pending if b["peak"] > 1 else kit.line
+            )
         part["Apoyo"] = b["name"]
         part["Llave_mm"] = key["side"]
         part["Altura_embebida_mm"] = key["height"]

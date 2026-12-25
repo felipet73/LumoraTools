@@ -9,6 +9,8 @@ def details(b, o, page, text):
     pad, hp = f["pad"], f["hairpins"]
     if "transfer" in b:
         transfer_sheet(b, page, text)
+        if b["transfer"].get("stm"):
+            anchor_sheet(b, page, text)
     p = page("Cimentación aislada    /    " + b["name"])
     text(
         p,
@@ -241,6 +243,86 @@ def transfer_sheet(b, page, text):
     text(
         p,
         187,
-        "El filtro de transferencia es una hipótesis de ingeniería. El especialista debe justificar las rutas resistentes y resolver los avisos locales.",
+        a.get("stmNote")
+        or "El filtro de transferencia es una hipótesis de ingeniería. El especialista debe justificar las rutas resistentes y resolver los avisos locales.",
+        ORANGE,
+    )
+
+
+def anchor_sheet(b, page, text):
+    st = b["transfer"]["stm"]
+    fan, ring, box = st["fan"], st["collar"], st["box"]
+    p = page("Anclaje · bielas y tirantes 3D    /    " + b["name"])
+    ref = st.get("reference")
+    if ref:
+        text(
+            p,
+            36,
+            f"Placa {ref['thickness']} a {st['thickness']} mm    /    Acero estimado {ref['kg']:.0f} a {st['kg']:.0f} kg    /    Ahorro {1 - st['kg'] / ref['kg']:.2%}    /    T + V de {ref['ratio']:.2%} a {b['transfer']['ratio']:.2%}",
+            TEAL,
+        )
+    else:
+        text(
+            p,
+            36,
+            f"Placa de {st['thickness']} mm    /    Acero estimado {st['kg']:.0f} kg    /    Sin referencia maciza dentro del filtro",
+            TEAL,
+        )
+    text(
+        p,
+        45,
+        f"Placa {b['width']:g} × {b['height']:g} mm · pared y diafragmas de {box['wall']} mm · masa {box['kg']:.1f} kg · presión de media cara {box['pressure']:.2f} MPa · collares Ø{ring['diameter']} mm ({ring['kg']:.1f} kg).",
+    )
+    text(
+        p,
+        54,
+        f"Anclaje {fan['anchor']}    /    {fan['case']}    /    Tracción {fan['tension'] / 1000:.2f} kN    /    Ángulo mínimo del grupo {st['angle']:.2f}°    /    Residuo máximo del abanico {fan['residual']:.2g} N",
+    )
+    p.box(12, 60, 81, 90, SOFT)
+    # Project the four branches and the full anchorage to the same scale.
+    points = [(x - 0.65 * y, 0.25 * x + 0.45 * y - z) for x, y, z in fan["nodes"]]
+    x, y = zip(*points)
+    scale = min(65 / (max(x) - min(x)), 76 / (max(y) - min(y)))
+    q = [(52 + scale * (a - (max(x) + min(x)) / 2), 68 + scale * (b - min(y))) for a, b in points]
+    for bar in fan["bars"]:
+        p.line(*q[bar["a"]], *q[bar["b"]], ORANGE if bar["force"] < 0 else TEAL, 0.85)
+    for i, (a, c) in enumerate(q):
+        p.circle(a, c, 1.05, INK, INK)
+        p.text(a + 1.6, c + 1, str(i), 8, INK, True)
+    p.text(100, 65, "BARRAS    /    kN", 10, TEAL, True)
+    for i, bar in enumerate(fan["bars"]):
+        name = "Biela" if bar["force"] < 0 else "Tirante"
+        p.text(
+            100,
+            73 + i * 6.5,
+            f"{name} {bar['a']}-{bar['b']}    {bar['force'] / 1000:+.2f}",
+            9,
+            ORANGE if bar["force"] < 0 else TEAL,
+        )
+    p.text(158, 65, "ENVOLVENTE DEL GRUPO", 10, TEAL, True)
+    for i, (k, u) in enumerate(st["checks"].items()):
+        p.text(158, 75 + i * 10, k, 9, INK, False, 55)
+        p.text(216, 75 + i * 10, f"{u:.2%}", 9, TEAL, True)
+        p.text(239, 75 + i * 10, st["governs"][k], 9, MUTED, False, 43)
+    text(
+        p,
+        160,
+        "El diagrama corresponde a la mayor tracción. Los máximos de la tabla pueden corresponder a otros anclajes o casos.",
+        MUTED,
+    )
+    text(
+        p,
+        169,
+        "Hipótesis · reparto simétrico entre cuatro ramas, cierres mecánicos, empotramiento en el cajón y contacto ajustado. ACI 318-14 caps. 17, 23 y 25.",
+    )
+    text(
+        p,
+        178,
+        "Revisar desarrollo, grietas y continuidad hasta la cimentación. Justificar rigidez local, soldadura, acceso, fatiga y respuesta cíclica del cajón.",
+    )
+    text(
+        p,
+        187,
+        "El equilibrio local no acredita la resistencia de todo el apoyo. Mantener la revisión de cono, borde y transferencia de corte y torsión.",
         ORANGE,
     )

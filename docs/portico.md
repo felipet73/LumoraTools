@@ -33,6 +33,8 @@ El cálculo se ejecuta en Blender con el NumPy que incluye Blender. Las aplicaci
 | Datos abiertos · JSON | Entradas, ejes, propiedades, polígonos, resultados, combinaciones y comparación. | La revisión identifica los datos de cálculo. Los índices del JSON empiezan en cero. |
 | ZIP | IFC4, memoria HTML, JSON completo y de intercambio, CSV de nudos, barras y acciones, dos scripts opcionales y LEEME.txt. | En CSV la numeración empieza en uno. Para otros programas conserva los identificadores estables y revisa unidades, ejes locales y signos. |
 
+Para **Tekla Structures** utiliza el IFC4 como modelo de referencia. Comprueba la geometría, las unidades, los ejes y el reconocimiento de objetos en la versión de destino. La transferencia de detalles de taller, componentes nativos, uniones y resultados a través de Tekla Open API queda pendiente. El paquete CSI se genera desde el pórtico analítico de edificación. El detalle de anclajes del estudio independiente de acero 3D se documenta en su propia memoria.
+
 Para **OpenSees** extrae el ZIP en una carpeta de confianza, revisa los scripts e instala OpenSeesPy en un Python externo compatible. Ejecuta en un proceso nuevo.
 
 ```sh

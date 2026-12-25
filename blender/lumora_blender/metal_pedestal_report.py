@@ -8,8 +8,10 @@ def details(b, p, page, text):
 
     info, c, key = b["search"], b["cage"], b["key"]
     proposal = b.get("transfer")
-    count = len(b["checks"])
-    for i, (name, u) in enumerate(sorted(b["checks"].items())):
+    extra = (proposal or {}).get("stm", {}).get("checks", {})
+    checks = [(k, v) for k, v in sorted(b["checks"].items()) if k not in extra]
+    count = len(checks)
+    for i, (name, u) in enumerate(checks):
         y = 85 + 96 * i / count
         color = ORANGE if u > 1 else TEAL
         p.text(12, y, name, 9, INK, False, 63)
@@ -65,7 +67,7 @@ def details(b, p, page, text):
     if key:
         lines.extend(
             [
-                f"Llave maciza {key['side']} × {key['side']} mm · embebida {key['height']} mm · cajeado {key['pocket']} mm · CJP E70",
+                f"Llave {'en cajón' if 'box' in key else 'maciza'} {key['side']} × {key['side']} mm · embebida {key['height']} mm · cajeado {key['pocket']} mm · CJP E70",
                 f"Corte directo máx. {key['direct'] / 1000:.2f} kN a la llave · "
                 + ("torsión también a la llave." if proposal else "solo torsión a las barras."),
                 f"Filtros de apoyo / borde {key['bearing'] / 1000:.1f} / {key['breakout'] / 1000:.1f} kN · verificar ACI 318-19 §17.11.",

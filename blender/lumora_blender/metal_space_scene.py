@@ -198,6 +198,7 @@ def build(scene, r):
     study = r.get("shared")
     choice = study["alternatives"][study["selected"]] if study and study["selected"] is not None else None
     anchor_view = cage_view = key_view = pad_view = transfer_view = None
+    fan_view = None
     for base in r["bases"]:
         if "error" in base:
             continue
@@ -238,6 +239,8 @@ def build(scene, r):
             top = metal_pedestal_scene.build(
                 kit, base, plate, p - Z * thick, grout, side, depth, pending, shared=bool(choice)
             )
+            if base.get("transfer", {}).get("stm") and fan_view is None:
+                fan_view = top, base
             if "transfer" in base and transfer_view is None:
                 transfer_view = top, side, depth
             if "foundation" in base:
@@ -391,6 +394,26 @@ def build(scene, r):
         scene.collection.objects.link(obj)
         obj.location = eye + Z * d * 0.6
         obj.rotation_euler = (p - obj.location).to_track_quat("-Z", "Y").to_euler()
+    if fan_view:
+        top, base = fan_view
+        fan = base["transfer"]["stm"]["fan"]
+        foot = top + Vector(fan["nodes"][0]) / 1000
+        rise = (fan["nodes"][1][2] - fan["nodes"][0][2]) / 1000
+        p = foot + Z * rise * 0.34
+        kit.camera(
+            "17 · Abanico de anclaje", p + Vector((1.55, -2.25, 1.1)) * max(0.72, 1.65 * rise), p, 48
+        )
+        size = base["key"]["side"] / 1000
+        p = top - Z * base["key"]["height"] / 2000
+        eye = p + Vector((0.35, -0.42, -3.85)) * size
+        kit.camera("18 · Cajón abierto", eye, p, 49)
+        light = bpy.data.lights.new("Cajón", "AREA")
+        light.size = size * 0.8
+        light.energy = size**2 * 42
+        lamp = bpy.data.objects.new("Cajón · relleno", light)
+        scene.collection.objects.link(lamp)
+        lamp.location = eye
+        lamp.rotation_euler = (p - eye).to_track_quat("-Z", "Y").to_euler()
     if transfer_view:
         top, side, depth = transfer_view
         p = top - Z * depth * 0.56

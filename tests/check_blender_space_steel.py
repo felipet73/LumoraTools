@@ -38,6 +38,7 @@ special = os.environ.get("FRAME_TRANSFER") == "1"
 if special:
     assert braced and shared
     props.resizeAnchors = True
+    props.optimizeSTM = os.getenv("FRAME_STM") == "1"
     props.pedestalLimit = 2400
     props.maxAnchors = 16
 if shared:
@@ -106,6 +107,17 @@ if shared:
                 a["rows"] * len(a["spans"]) for b in s["bases"] for a in [b["transfer"]["links"]]
             )
             assert all("Caso" in ob and "Cabeza_mm" in ob for ob in view.objects if ob.get("Anclaje"))
+            if props.optimizeSTM:
+                assert all(b["transfer"]["stm"]["reference"]["kg"] > b["kg"] for b in s["bases"])
+                assert sum("Collar_mm" in ob for ob in view.objects) == sum(b["count"] for b in s["bases"])
+                assert bpy.ops.lumora.metal(view=17) == {"FINISHED"}
+                fans = [ob for ob in view.objects if ob.get("Abanico_3D")]
+                assert len(fans) == 84 and not any(ob.hide_render for ob in fans)
+                assert abs(sum(ob.get("Fz_kN", 0) for ob in fans)) < 1e-6
+                assert bpy.ops.lumora.metal(view=18) == {"FINISHED"}
+                assert all(ob.hide_render for ob in fans)
+                assert sum(bool(ob.get("Cajon")) and not ob.hide_render for ob in view.objects) == 44
+                assert all(ob.hide_render for ob in view.objects if ob.get("Tapa_cajon"))
             assert bpy.ops.lumora.metal(view=16) == {"FINISHED"}
             assert all(
                 not ob.hide_render
@@ -113,6 +125,9 @@ if shared:
                 if ob.get("Horquilla_mm") or ob.get("Cerco_llave_mm")
             )
             assert all(ob.hide_render for ob in view.objects if ob.get("Longitudinal_mm"))
+            assert all(
+                not ob.hide_render for ob in view.objects if ob.get("Tapa_cajon") or ob.get("Collar_mm")
+            )
             assert bpy.ops.lumora.metal(view=14) == {"FINISHED"}
             assert all(not ob.hide_render for ob in view.objects if ob.get("Longitudinal_mm"))
         piles = [ob for ob in view.objects if ob.get("Pilote")]
@@ -192,6 +207,10 @@ info = frame_link.inspect(dict(product="ETABS"))
 assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
+if special and ctx.scene.lumora_space.optimizeSTM:
+    ctx.scene.lumora_space.optimizeSTM = False
+    assert frame_link.inspect(dict(product="ETABS")).get("spaceStale")
+    ctx.scene.lumora_space.optimizeSTM = True
 before = ctx.scene.lumora_space.resizeAnchors
 ctx.scene.lumora_space.resizeAnchors = not before
 assert frame_link.inspect(message)["spaceStale"]

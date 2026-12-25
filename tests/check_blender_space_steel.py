@@ -32,7 +32,7 @@ if braced:
     assert sum(g.get("kind") == "MOMENT" and "error" not in g for g in s["joints"]) == 2, s["joints"]
     assert any("Calificar" in note for note in s["reviews"])
 else:
-    assert s["pending"] == 1 and "Eje Y" in s["reviews"][0]
+    assert s["pending"] == 2 and "Eje Y" in s["reviews"][0]
     assert len(s["torsion"]) == 10 and max(t["bimoment"] for t in s["torsion"]) > 0
     assert sum(j.get("kind") == "WEB" and "error" not in j for j in s["joints"]) == 2
     assert len([b for b in s["bases"] if b.get("peak", 2) <= 1]) == 4
@@ -40,6 +40,18 @@ print(s["revision"], s["nodes"], s["cases"], s["pending"], s["bases"][0], flush=
 assert op(action="PREVIEW") == {"FINISHED"}
 view = ctx.scene
 assert view != scene
+assert all("search" in b and b["count"] == len(b["centers"]) for b in s["bases"])
+for tag, key in (("Anclaje", "count"), ("Longitudinal_mm", "count"), ("Estribo_mm", "ties")):
+    assert sum(tag in ob for ob in view.objects) == sum(
+        (b if tag == "Anclaje" else b["cage"])[key] for b in s["bases"]
+    )
+assert bpy.ops.lumora.metal(view=9) == {"FINISHED"}
+assert all(ob.hide_render and ob.hide_viewport for ob in view.objects if ob.get("lumora_cover"))
+if not braced:
+    assert sum("Llave_mm" in ob for ob in view.objects) == 4
+    assert bpy.ops.lumora.metal(view=10) == {"FINISHED"}
+assert bpy.ops.lumora.metal(view=3) == {"FINISHED"}
+assert not any(ob.hide_render or ob.hide_viewport for ob in view.objects if ob.get("lumora_cover"))
 if braced:
     assert len([ob for ob in view.objects if "Solape_mm" in ob]) == 8
     assert len([ob for ob in view.objects if "Eje_PEAC" in ob]) == 16
@@ -80,6 +92,12 @@ info = frame_link.inspect(dict(product="ETABS"))
 assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
+for prop in ("cover", "maxAnchors", "grout", "cageFy", "anchorMode"):
+    original = getattr(ctx.scene.lumora_space, prop)
+    setattr(ctx.scene.lumora_space, prop, "RODS" if prop == "anchorMode" else original - 1)
+    assert frame_link.inspect(message)["spaceStale"]
+    setattr(ctx.scene.lumora_space, prop, original)
+    assert frame_link.inspect(message)["space"]["revision"] == s["revision"]
 if braced:
     ctx.scene.lumora_space.gussetMax = 36
     assert frame_link.inspect(message)["spaceStale"]

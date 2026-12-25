@@ -80,6 +80,8 @@ def camera(ctx, index):
     if not obj:
         raise ValueError("Falta la cámara del puente")
     scene.camera = obj
+    if scene.get("lumora_space_view"):
+        scene.lumora_space.exposeCage = index in (9,10)
     for area in ctx.screen.areas:
         if area.type == "VIEW_3D":
             space = area.spaces.active

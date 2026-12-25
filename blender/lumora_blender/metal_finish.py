@@ -64,7 +64,13 @@ def fastener(kit, center, direction, d, grip):
             )
         else:
             kit.rod(
-                "Cabeza", face - 0.166 * d * v, face - 0.81 * d * v, 0.88 * d, kit.satin, 6, bevel=d * 0.038
+                "Cabeza",
+                face - 0.166 * d * v,
+                face - 0.81 * d * v,
+                0.88 * d,
+                kit.satin,
+                6,
+                bevel=d * 0.038,
             )
     start = grip / 2 + 0.945 * d
     obj = kit.rod(
@@ -92,8 +98,10 @@ def fastener(kit, center, direction, d, grip):
         "Rosca helicoidal", points, faces, p + start * v, kit.satin, "IfcMechanicalFastener", 0, rot, True
     )
 
+    return obj
 
-def perforated(kit, name, center, rot, width, height, thick, ys, zs, hole, mat):
+
+def perforated(kit, name, center, rot, width, height, thick, ys, zs, hole, mat, perimeter=False):
     """Fan each quarter of each bore to one corner of its rectangular cell."""
     points, faces = [], []
     ids = {}
@@ -113,9 +121,14 @@ def perforated(kit, name, center, rot, width, height, thick, ys, zs, hole, mat):
     for i, y in enumerate(ys):
         for j, z in enumerate(zs):
             corner = [(ny[i + u], nz[j + v]) for u, v in [(1, 1), (0, 1), (0, 0), (1, 0)]]
+            # Interior cells in a perimeter anchor group do not have bores.
+            blank = perimeter and 0 < i < len(ys) - 1 and 0 < j < len(zs) - 1
             sides = []
             for x in (-thick / 2, thick / 2):
                 outer = [node(x, b, c) for b, c in corner]
+                if blank:
+                    faces.append(tuple(outer))
+                    continue
                 ring = [
                     node(x, y + 0.5 * hole * cos(k * 2 * pi / n), z + 0.5 * hole * sin(k * 2 * pi / n))
                     for k in range(n)
@@ -126,6 +139,8 @@ def perforated(kit, name, center, rot, width, height, thick, ys, zs, hole, mat):
                     if k % (n // 4) == 0:
                         faces.append((outer[q - 1], outer[q], ring[k]))
                 sides.append((outer, ring))
+            if blank:
+                continue
             (a, r), (b, t) = sides
             faces.extend((r[k - 1], r[k], t[k], t[k - 1]) for k in range(n))
             for q, boundary in enumerate((i == len(ys) - 1, j == len(zs) - 1, i == 0, j == 0)):
@@ -175,7 +190,13 @@ def splice(kit, section, pattern, span=1.4, seam=0):
         kit.profile(p, p + s * span * X, h, b, tf, tw, kit.dark)
         for f in (-1, 1):
             bead(
-                kit, p + f * tw / 2 * Y - (h / 2 - tf - leg) * Z, Z, s * X, f * Y, h - 2 * tf - 2 * leg, leg
+                kit,
+                p + f * tw / 2 * Y - (h / 2 - tf - leg) * Z,
+                Z,
+                s * X,
+                f * Y,
+                h - 2 * tf - 2 * leg,
+                leg,
             )
             bead(kit, p + f * h / 2 * Z - b / 2 * Y, Y, s * X, f * Z, b, leg)
             for a in (-1, 1):

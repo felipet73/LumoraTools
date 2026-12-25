@@ -1,5 +1,6 @@
 """Blender steel space-frame adapter. Derived geometry is isolated from the source."""
 
+from functools import lru_cache
 import json
 from pathlib import Path
 import bpy
@@ -37,6 +38,12 @@ class EndOptions(bpy.types.PropertyGroup):
             ("MOMENT", "Momento al alma", "Diafragmas soldados y resorte de giro"),
         ],
     )
+
+
+def expose_cage(self, context):
+    for part in self.id_data.objects:
+        if part.get("lumora_cover"):
+            part.hide_viewport = part.hide_render = self.exposeCage
 
 
 class SpaceOptions(bpy.types.PropertyGroup):
@@ -99,6 +106,22 @@ class SpaceOptions(bpy.types.PropertyGroup):
     fc: bpy.props.FloatProperty(name="Pedestal · f'c (MPa)", default=28, min=17, max=55)
     pedestal: bpy.props.FloatProperty(name="Lado (mm)", default=1200, min=350, max=3000)
     depth: bpy.props.FloatProperty(name="Altura (mm)", default=600, min=250, max=3000)
+    anchorMode: bpy.props.EnumProperty(
+        name="Anclajes",
+        items=[
+            ("FOUR", "4 barras · básico", "Estudio clásico con cuatro anclajes, sin jaula ni llave"),
+            ("AUTO", "Optimizar · con y sin llave", "Compara grupos por masa estimada de acero"),
+            ("KEY", "Optimizar · con llave", "Todo el corte directo se transfiere a la llave"),
+            ("RODS", "Optimizar · sin llave", "Las barras reciben corte y torsión"),
+        ],
+        default="AUTO",
+    )
+    maxAnchors: bpy.props.IntProperty(name="Máx. barras de anclaje", min=4, max=16, default=12)
+    cover: bpy.props.FloatProperty(name="Recubrimiento (mm)", min=40, max=100, default=50)
+    grout: bpy.props.FloatProperty(name="Grout (mm)", min=0, max=75, default=25)
+    cageFy: bpy.props.FloatProperty(name="Armadura · fy (MPa)", min=280, max=420, default=420)
+    exposeCage: bpy.props.BoolProperty(name="Ocultar hormigón y grout", update=expose_cage)
+    compareBases: bpy.props.BoolProperty(name="Comparar grupos por apoyo")
     overlay: bpy.props.PointerProperty(type=bpy.types.Object)
     caption: bpy.props.StringProperty()
     step: bpy.props.IntProperty(name="Caso", min=1, default=1, update=metal_space_scene.update_motion)
@@ -138,6 +161,11 @@ def read(scene, names):
     for key in ("windY", "quakeY", "rx", "ry", "fc", "depth", "pedestal", "lb"):
         o[key] = round(getattr(scene.lumora_space, key), 5)
     for key in (
+        "anchorMode",
+        "maxAnchors",
+        "cover",
+        "grout",
+        "cageFy",
         "simpleWeb",
         "beamWarp",
         "columnWarp",
@@ -162,13 +190,20 @@ def read(scene, names):
     return bars, o
 
 
+@lru_cache(maxsize=1)
+def _study(bars, options):
+    # Immutable input and a single read-only result. A changed profile, load,
+    # pedestal or anchorage option invalidates both preview and export.
+    return space.calculate(json.loads(bars), json.loads(options))
+
+
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/4", encode(bars), encode(o)) != record["source"]:
+    if identity("space/5", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
-        return space.calculate(bars, o)
+        return _study(encode(bars), encode(o))
     return record["summary"]
 
 
@@ -178,6 +213,7 @@ def example(ctx, braced=False):
     shape = (0.58, 0.32, 0.026, 0.020) if braced else (0.42, 0.22, 0.018, 0.012)
     secondary_shape = (0.26, 0.18, 0.014, 0.010) if braced else (0.26, 0.15, 0.012, 0.009)
     s.lumora_space.braceAxes = "XY" if braced else "NONE"
+    s.lumora_space.anchorMode = "AUTO" if braced else "KEY"
     if braced:
         s.lumora_space.pedestal = max(1400, s.lumora_space.pedestal)
     for x in (0, 6):
@@ -251,11 +287,11 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
             else:
                 names = sorted(obj.name for obj in ctx.selected_objects)
                 bars, o = read(scene, names)
-                result = space.calculate(bars, o)
+                result = _study(encode(bars), encode(o))
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/4", encode(bars), encode(o)),
+                        source=identity("space/5", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
@@ -347,11 +383,15 @@ def draw(ui, ctx):
                 "Cruces sísmicas",
                 "Cartela soldada",
                 "Cruce central",
+                "Armadura y anclajes",
+                "Llave de cortante",
             ),
             1,
         ):
             if any(x.get("lumora_bridge_camera") == i for x in scene.objects if x.type == "CAMERA"):
                 box.operator("lumora.metal", text=title, icon="CAMERA_DATA").view = i
+        if any(ob.get("lumora_cover") for ob in scene.objects):
+            box.prop(props, "exposeCage", toggle=True)
         box.prop(props, "visible", toggle=True)
         if props.visible:
             box.prop(props, "step", text=f"Caso de {scene['lumora_space_cases']}")
@@ -451,8 +491,18 @@ def draw(ui, ctx):
             box.prop(m, "quake", text="EX (kN)")
             for key in ("quakeY", "rx", "ry"):
                 box.prop(props, key)
-        for key in ("fc", "pedestal", "depth"):
-            box.prop(props, key)
+    support = box.box()
+    support.label(text="Placa base y pedestal")
+    for key in ("fc", "pedestal", "depth", "anchorMode"):
+        support.prop(props, key)
+    if props.anchorMode != "FOUR":
+        for key in ("maxAnchors", "grout", "cover", "cageFy"):
+            support.prop(props, key)
+        _line(
+            support,
+            "Grupos de 4, 6, 8, 12 o 16 barras. La jaula del pedestal no sustituye la verificación del cono ni del borde.",
+        )
+
     button(box, "CALCULATE", "Analizar y dimensionar", "DRIVER")
     if KEY not in scene:
         return
@@ -508,7 +558,8 @@ def draw(ui, ctx):
                 f"T {w['torque'] / 1e6:.4f} kN·m · B {w['bimoment'] / 1e9:.4f} kN·m² · Giro {w['twist']:.4f}°",
             )
             _line(
-                item, f"Alabeo σ {w['sigmaW']:.2f} MPa · τ {w['tauW']:.2f} MPa · τ SV {w['tauSV']:.2f} MPa"
+                item,
+                f"Alabeo σ {w['sigmaW']:.2f} MPa · τ {w['tauW']:.2f} MPa · τ SV {w['tauSV']:.2f} MPa",
             )
             _line(item, f"{w['critical']} · {w['peak']:.2%} · {w['case']}")
     for j in s["joints"]:
@@ -548,6 +599,9 @@ def draw(ui, ctx):
             + " · ".join(p["issues"]),
             "ERROR" if p["issues"] else "INFO",
         )
+    box.label(text="Placas base y anclajes")
+    if any("search" in b for b in s["bases"]):
+        box.prop(props, "compareBases", toggle=True)
     for b in s["bases"]:
         _line(
             box,
@@ -557,7 +611,41 @@ def draw(ui, ctx):
                 b["error"]
                 if "error" in b
                 else ("Fuera de rango · " if b["peak"] > 1 else "")
-                + f"Base {b['width']}×{b['height']}×{b['thickness']} · 4×{b['inches']} pulg · Hef {b['hef']} mm · {b['peak']:.2%} · {b['critical']} · {b['case']}"
+                + f"Base {b['width']}×{b['height']}×{b['thickness']} · {b.get('count', 4)}×{b['inches']} pulg · Hef {b['hef']} mm · {b['peak']:.2%} · {b['critical']} · {b['case']}"
             ),
             "ERROR" if b.get("peak", 2) > 1 else "INFO",
         )
+
+        if "search" in b:
+            cage = b["cage"]
+            key = b["key"]
+            search = b["search"]
+            _line(
+                box,
+                f"Llave {key['side']}×{key['side']} mm · embebida {key['height']} mm"
+                if key
+                else "Corte y torsión por anclajes",
+            )
+            _line(
+                box,
+                f"Pedestal · {cage['count']} Ø{cage['diameter']} · {cage['ties']} estribos Ø{cage['link']} cada {cage['pitch']:.1f} mm",
+            )
+            _line(box, f"Desarrollo recto de referencia {cage['ld']} mm · verificar en zapata")
+            _line(
+                box,
+                f"{search['passing']} de {search['tested']} dentro de límites · {b['kg']:.1f} kg estimados",
+            )
+            if not search["passing"]:
+                _line(box, "Ningún grupo apto. Se muestra el menor exceso para revisión.", "ERROR")
+            if props.compareBases:
+                panel = box.box()
+                for a in search["alternatives"]:
+                    path = f"Llave {a['key']}" if a["key"] else "Sin llave"
+                    _line(
+                        panel,
+                        f"{path} · {a['count']}×{a['inches']} pulg · hef {a['hef']} mm · {a['kg']:.1f} kg · {a['peak']:.2%}",
+                        "ERROR" if a["peak"] > 1 else "INFO",
+                    )
+                for name, ratio in b["checks"].items():
+                    if ratio > 1:
+                        _line(panel, f"{name} · {ratio:.2%} · {b['governs'][name]}", "ERROR")

@@ -28,6 +28,11 @@ OPTIONS = dict(
     fc=28.0,
     pedestal=1200.0,
     depth=600.0,
+    anchorMode="FOUR",
+    maxAnchors=12,
+    cover=50.0,
+    grout=25.0,
+    cageFy=420.0,
     storage=False,
     simpleWeb=False,
     beamWarp="FREE",
@@ -531,11 +536,17 @@ def calculate(bars, o):
         ):
             bases.append(
                 dict(
-                    name=col["name"], node=node, error="Pedestales solapados · revisar cimentación conjunta"
+                    name=col["name"],
+                    node=node,
+                    error="Pedestales solapados · revisar cimentación conjunta",
                 )
             )
             continue
         bases.append(metal_base.design(col, actions, o))
+    if any("cage" in b for b in bases):
+        reviews.append(
+            "Pedestales · verificar desarrollo en zapata, confinamiento, región D, compatibilidad y transferencia de corte."
+        )
     pending = sum("error" in j for j in joints) + sum(bool(p["issues"]) for p in panels)
     pending += sum(b.get("peak", 2) > 1 for b in bases) + sum(m["peak"] > 1 for m in members)
     return dict(

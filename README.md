@@ -152,9 +152,11 @@ En **Vista 3D → N → Lumora → Estructuras · NEC y ACI → Pórtico** se ca
 
 Análisis preliminar de pórticos de hormigón de primer orden. Las losas distribuyen carga. Los muros rectangulares marcados como resistentes se idealizan con barras equivalentes. Requiere revisión profesional antes de tomar decisiones de diseño. Consulta [hipótesis, ejemplo e intercambio con otros programas](docs/portico.md).
 
-### Blender 0.76 · Acero espacial y diseño por capacidad de cruces sísmicas
+### Blender 0.77 · Placas base, llaves de cortante y armado de pedestales
 
 En **N → Lumora → Estructuras → Acero → Pórtico 3D · Uniones y cruces** selecciona perfiles I ortogonales de Lumora o inserta el ejemplo. Revisa las cargas, los arriostramientos y el pedestal. **Analizar y dimensionar** calcula las acciones simultáneas de cada apoyo y propone detalles para los extremos de las vigas compatibles. **Ver detalles y deformada** abre una escena de revisión independiente. La memoria PDF también se puede descargar desde el vínculo de Lumora.
+
+En **Placa base y pedestal** elige si deseas comparar grupos con y sin llave, exigir un mecanismo o mantener cuatro barras en modo básico. Ajusta el máximo de anclajes, grout, recubrimiento y fy. Tras calcular, abre **Comparar grupos por apoyo**. El ejemplo simple usa llave y el arriostrado compara ambos mecanismos. Las cámaras 09 y 10 permiten inspeccionar la jaula, los anclajes y la llave si existe. Se muestran candidatos de prediseño. Quedan pendientes el desarrollo en zapata, el confinamiento y la transferencia local del cortante.
 
 Prueba **Ejemplo con cruces X/Y**. En vigas al alma puedes asignar **Momento al alma** y justificar la rigidez de giro. Elige el eje de las cruces o ambos, limita el diámetro y ajusta la deriva objetivo. **Ajustar perfil activo** permite excluir un vano. El cálculo actualiza peso, rigidez y esfuerzos al cambiar los tubos. La unión al alma requiere calificación propia. En **Diseño por capacidad · PEAC** se muestran las cartelas, el cruce y los esfuerzos de columnas y apoyos bajo mecanismos de compresión esperada y pospandeo. El ejemplo señala cuatro bases fuera de rango y dos revisiones de calificación pendientes. Las cámaras **Cartela soldada** y **Cruce central** muestran las piezas propuestas. Consulta [hipótesis, controles y limitaciones](docs/acero-espacial.md).
 

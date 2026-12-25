@@ -1,4 +1,4 @@
-"""Preliminary rigid base on compression-only concrete and four headed rods.
+"""Preliminary rigid base on compression-only concrete and headed rods.
 Concurrent global actions, mm / N / MPa. No credit for friction or confinement.
 """
 
@@ -13,30 +13,38 @@ PLATES = (16, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 60, 64, 70, 75, 80, 90, 10
 SIGNS = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
 
 
-def contact(width, height, centers, loads, stiffness):
+def contact(width, height, centers, loads, stiffness, pocket=0):
     """Solve N, Mx, My equilibrium by active set on 16x16 equal cells.
     Reactions positive up, rods negative. Evaluate peak bearing at corners.
     """
     t = (np.arange(16) + 0.5) / 16 - 0.5
     xy = np.array(np.meshgrid(t * width, t * height)).reshape(2, -1).T
 
+    if pocket:
+        # Ignore cells even partially over the uncredited key pocket.
+        xy = xy[np.any(abs(xy) >= pocket / 2 + np.array([width, height]) / 32, axis=1)]
+        if not len(xy):
+            raise ValueError("Sin superficie de apoyo fuera del cajeado")
+
     def basis(points):
         return np.column_stack((np.ones(len(points)), points[:, 1], -points[:, 0]))
 
     A = basis(xy)
     B = basis(centers)
-    area = width * height / len(A)
+    area = width * height / 256
     ka = (A[:, :, None] * A[:, None, :] * area).reshape(len(A), 9)
-    kb = (B[:, :, None] * B[:, None, :] * stiffness).reshape(4, 9)
+    kb = (B[:, :, None] * B[:, None, :] * stiffness).reshape(len(centers), 9)
     k = (ka.sum(0) + kb.sum(0)).reshape(3, 3)
     z = np.linalg.solve(k, loads.T).T
+    rows = np.arange(len(z))
     for _ in range(24):
-        active = (z @ A.T >= 0) @ ka + (z @ B.T < 0) @ kb
-        trial = np.linalg.solve(active.reshape(-1, 3, 3), loads[..., None])[..., 0]
-        if np.allclose(z, trial, rtol=1e-9, atol=1e-12):
-            z = trial
+        prev = z[rows]
+        active = (prev @ A.T >= 0) @ ka + (prev @ B.T < 0) @ kb
+        trial = np.linalg.solve(active.reshape(-1, 3, 3), loads[rows, :, None])[..., 0]
+        z[rows] = trial
+        rows = rows[np.any(abs(prev - trial) > 1e-12 + 1e-9 * abs(trial), axis=1)]
+        if not len(rows):
             break
-        z = trial
     pressure = np.maximum(0, z @ A.T)
     tension = np.maximum(0, -z @ B.T) * stiffness
     balance = area * pressure @ A - tension @ B
@@ -44,6 +52,18 @@ def contact(width, height, centers, loads, stiffness):
         raise ValueError("Sin equilibrio de contacto en la placa")
     corners = basis(SIGNS * [width / 2, height / 2])
     return np.maximum(0, z @ corners.T).max(1), tension
+
+
+def union_area(lo, hi):
+    """Sweep rectangles clipped at the concrete edge, including disconnected strips."""
+    xs = sorted(set(lo[:, 0]) | set(hi[:, 0]))
+    area = 0.0
+    for a, b in zip(xs, xs[1:]):
+        top = -float("inf")
+        for c, d in sorted((y, v) for (x, y), (u, v) in zip(lo, hi) if x < b and u > a):
+            area += (b - a) * max(0.0, d - max(top, c))
+            top = max(top, d)
+    return area
 
 
 def concrete(fc, pedestal, depth, centers, d, hef, T):
@@ -57,19 +77,15 @@ def concrete(fc, pedestal, depth, centers, d, hef, T):
     nb = 10 * sqrt(fc) * hef**1.5
     tension = np.zeros(len(T))
     total = T.sum(1)
-    for mask in range(1, 16):
-        which = np.sum((T > 1.0e-6) * (1 << np.arange(4)), axis=1) == mask
-        if not which.any():
+    masks = (T > 0) @ (1 << np.arange(len(centers)))
+    for mask in np.unique(masks):
+        if not mask:
             continue
-        pts = centers[[(mask >> j) & 1 == 1 for j in range(4)]]
-        # Inclusion-exclusion, accounting for clipped and disjoint projections.
+        which = masks == mask
+        pts = centers[(mask & (1 << np.arange(len(centers)))) != 0]
         lo = np.maximum(-pedestal / 2, pts - sr)
         hi = np.minimum(pedestal / 2, pts + sr)
-        area = 0.0
-        for subset in range(1, 1 << len(pts)):
-            use = [j for j in range(len(pts)) if subset & (1 << j)]
-            overlap = np.maximum(0, hi[use].min(0) - lo[use].max(0))
-            area += (-1) ** (len(use) + 1) * overlap.prod()
+        area = union_area(lo, hi)
         e = np.abs((T[which] @ centers) / total[which, None] - pts.mean(0))
         psi = np.prod(1 / (1 + e / sr), axis=1)
         tension[which] = total[which] / (
@@ -89,6 +105,10 @@ def concrete(fc, pedestal, depth, centers, d, hef, T):
 
 
 def design(col, loadcases, o):
+    mode = o.get("anchorMode", "FOUR")
+    if mode not in ("FOUR", "AUTO", "KEY", "RODS"):
+        raise ValueError("Selecciona un modo de anclaje")
+
     fc = checked(o["fc"], "hormigón", 17, 55)
     block = checked(o["pedestal"], "lado del pedestal", 350, 3000)
     depth = checked(o["depth"], "altura del pedestal", 250, 3000)
@@ -100,6 +120,12 @@ def design(col, loadcases, o):
     F = np.asarray(forces)
     if not np.isfinite(F).all():
         raise ValueError("Reacciones no finitas")
+    if F.shape != (len(labels), 6):
+        raise ValueError("Se requieren seis componentes por reacción")
+    if mode != "FOUR":
+        from .metal_pedestal import optimize
+
+        return optimize(col, labels, F, o, d, b)
     candidates = []
     for inch, tpi in RODS:
         dia = 25.4 * inch

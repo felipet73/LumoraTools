@@ -195,7 +195,7 @@ def build(scene, r):
                         "IfcPlate",
                         R,
                     )
-    anchor_view = None
+    anchor_view = cage_view = key_view = None
     for base in r["bases"]:
         if "error" in base:
             continue
@@ -205,9 +205,10 @@ def build(scene, r):
             anchor_view = p
         thick = base["thickness"] / 1000
         d = base["diameter"] / 1000
-        ys = [-base["y"] / 1000, base["y"] / 1000]
-        xs = [-base["x"] / 1000, base["x"] / 1000]
-        perforated(
+        centers = base.get("centers") or [(i * base["x"], j * base["y"]) for i in (-1, 1) for j in (-1, 1)]
+        xs = sorted({v[0] / 1000 for v in centers})
+        ys = sorted({v[1] / 1000 for v in centers})
+        plate = perforated(
             kit,
             "Placa base",
             p - Z * thick / 2,
@@ -219,14 +220,29 @@ def build(scene, r):
             ys,
             base["hole"] / 1000,
             pending if base["peak"] > 1 else steel,
+            perimeter=True,
         )
         side = r["options"]["pedestal"] / 1000
         depth = r["options"]["depth"] / 1000
-        kit.box("Pedestal", p - Z * (thick + depth / 2), (side, side, depth), kit.concrete, "IfcFooting")
-        for x in xs:
-            for y in ys:
-                grip = thick + base["hef"] / 1000
-                fastener(kit, p + X * x + Y * y - Z * grip / 2, Z, d, grip)
+        grout = base.get("grout", 0) / 1000
+        if "cage" in base:
+            from . import metal_pedestal_scene
+
+            top = metal_pedestal_scene.build(kit, base, plate, p - Z * thick, grout, side, depth, pending)
+            if cage_view is None:
+                cage_view = (top - Z * depth / 2, max(side, depth))
+            if key_view is None and base["key"]:
+                key_view = (top - Z * base["key"]["height"] / 2000, side, depth)
+        else:
+            kit.box(
+                "Pedestal", p - Z * (thick + depth / 2), (side, side, depth), kit.concrete, "IfcFooting"
+            )
+        for x, y in centers:
+            grip = thick + grout + base["hef"] / 1000
+            rod = fastener(kit, p + (X * x + Y * y) / 1000 - Z * grip / 2, Z, d, grip)
+            rod["Anclaje"] = base["name"]
+            rod["Hef_mm"] = base["hef"]
+            rod["Grado"] = "F1554 Gr. 55"
     brace_view = lateral.braces(kit, r, nodes, pending)
     # Separate wire shape keys retain the same topology at all load steps.
     kit.collection("Análisis · deformada nodal")
@@ -261,7 +277,7 @@ def build(scene, r):
         min(n.z for n in nodes)
         - r["options"]["depth"] / 1000
         - 0.025
-        - max((b.get("thickness", 0) for b in r["bases"]), default=0) / 1000
+        - max((b.get("thickness", 0) + b.get("grout", 0) for b in r["bases"]), default=0) / 1000
     )
     kit.box("Piso de estudio", (0, 0, floor), (150, 150, 0.05), ground, "IfcSite")
     scene.render.engine = "CYCLES"
@@ -323,6 +339,20 @@ def build(scene, r):
         scene.collection.objects.link(obj)
         obj.location = eye + Z * d * 0.6
         obj.rotation_euler = (p - obj.location).to_track_quat("-Z", "Y").to_euler()
+    if cage_view:
+        p, size = cage_view
+        kit.camera("09 · Armadura y anclajes", p + Vector((1.16, -1.8, 0.52)) * size, p, 46)
+    if key_view:
+        p, side, depth = key_view
+        eye = p + Vector((0.17 * side, -0.30 * side, -0.42 * depth))
+        kit.camera("10 · Llave de cortante", eye, p, 48)
+        lamp = bpy.data.lights.new("Llave", "AREA")
+        lamp.size = 0.24
+        lamp.energy = 4
+        obj = bpy.data.objects.new("Inspección · luz", lamp)
+        scene.collection.objects.link(obj)
+        obj.location = eye
+        obj.rotation_euler = (p - eye).to_track_quat("-Z", "Y").to_euler()
     if anchor_view is not None:
         p = anchor_view
         kit.camera("03 · Placa base", p + Vector((0.86, -0.97, 0.67)), p, 56)

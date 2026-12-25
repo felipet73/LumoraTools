@@ -12,7 +12,7 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/4", encode(r)),
+        revision=identity("space/5", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],
@@ -60,7 +60,13 @@ def document(r):
         p.line(12, 194, 285, 194)
         p.text(12, 202, r["basis"], 9, MUTED)
         p.text(
-            181, 202, "Revisión profesional pendiente. Sin validez para construcción.", 9, ORANGE, True, 103
+            181,
+            202,
+            "Revisión profesional pendiente. Sin validez para construcción.",
+            9,
+            ORANGE,
+            True,
+            103,
         )
         return p
 
@@ -119,7 +125,10 @@ def document(r):
     )
     if s["capacity"] and s["capacity"]["failed"]:
         text(
-            p, 86, "ESTUDIO INCOMPLETO · Casos de capacidad sin resolver. No usar para dimensionar.", ORANGE
+            p,
+            86,
+            "ESTUDIO INCOMPLETO · Casos de capacidad sin resolver. No usar para dimensionar.",
+            ORANGE,
         )
     else:
         text(p, 86, "Hipótesis y verificaciones del especialista", TEAL)
@@ -473,13 +482,13 @@ def document(r):
         text(
             p,
             37,
-            f"Placa {b['width']} × {b['height']} × {b['thickness']} mm    4 anclajes de {b['inches']} pulg    Hef {b['hef']} mm    Taladro {b['hole']} mm    Borde mínimo al hormigón {b['edge']:g} mm",
+            f"Placa {b['width']} × {b['height']} × {b['thickness']} mm    {b.get('count', 4)} anclajes de {b['inches']} pulg    Hef {b['hef']} mm    Taladro {b['hole']} mm    Borde mínimo al hormigón {b['edge']:g} mm",
             TEAL,
         )
         text(
             p,
             46,
-            f"Centros (±{b['x']}, ±{b['y']}) mm    Área roscada {b['area']:.2f} mm²    Resistencia del acero por barra    T {b['ft'] / 1000:.2f} kN    V {b['fv'] / 1000:.2f} kN",
+            f"Extremos (±{b['x']}, ±{b['y']}) mm    Área roscada {b['area']:.2f} mm²    Resistencia del acero por barra    T {b['ft'] / 1000:.2f} kN    V {b['fv'] / 1000:.2f} kN",
         )
         text(
             p,
@@ -503,6 +512,11 @@ def document(r):
             )
             + "    (kN, kN m)",
         )
+        if "search" in b:
+            from .metal_pedestal_report import details
+
+            details(b, p, page, text)
+            continue
         for i, (key, u) in enumerate(b["checks"].items()):
             text(p, 87 + 9 * i, key, ORANGE if u > 1 else INK)
             textvalue = f"{u:.2%}"

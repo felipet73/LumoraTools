@@ -1,0 +1,102 @@
+"""Inspectable base hardware in the derived study scene. Positions in metres."""
+
+from math import cos, sin, pi
+from .metal_scene import X, Y, Z, material
+from .metal_pedestal import layout
+
+
+def hoop(kit, center, core, d, mat):
+    # Closed, rounded centreline. Closure, hook and crosstie detailing by engineer.
+    bend = 3.5 * d
+    half = core / 2 - bend
+    points, faces = [], []
+    steps, facets = 12, 12
+    for k, (i, j) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
+        for t in range(steps + 1):
+            a = (k + t / steps) * pi / 2
+            for m in range(facets):
+                phi = 2 * pi * m / facets
+                radius = bend + d / 2 * cos(phi)
+                points.append((i * half + radius * cos(a), j * half + radius * sin(a), d / 2 * sin(phi)))
+    for k in range(0, len(points), facets):
+        n = (k + facets) % len(points)
+        for m in range(facets):
+            j = (m + 1) % facets
+            faces.append((k + m, k + j, n + j, n + m))
+    return kit.part(
+        "Estribo · contorno teórico", points, faces, center, mat, "IfcReinforcingBar", 0, smooth=True
+    )
+
+
+def shell(kit, p, side, depth, key):
+    if not key:
+        return kit.box("Pedestal", p - Z * depth / 2, (side, side, depth), kit.concrete, "IfcFooting")
+    points, faces = [], []
+    recess = key["pocket"] / 1000
+    for size, z in ((side, -depth), (side, 0), (recess, 0), (recess, -(key["height"] + 25) / 1000)):
+        points.extend([(i * size / 2, j * size / 2, z) for i, j in ((1, 1), (-1, 1), (-1, -1), (1, -1))])
+    for k in (0, 4, 8):
+        for i in range(4):
+            j = (i + 1) % 4
+            faces.append((k + i, k + j, k + j + 4, k + i + 4))
+    faces.extend([(3, 2, 1, 0), (12, 13, 14, 15)])
+    return kit.part("Pedestal · cajeado", points, faces, p, kit.concrete, "IfcFooting")
+
+
+def build(kit, b, plate, p, grout, side, depth, pending):
+    if not hasattr(kit, "tie"):
+        kit.tie = material("Estribos · acero azulado", (0.096, 0.25, 0.31), 0.68, 0.31, 0.00018, 860)
+        kit.bar = material("Barra · acero laminado", (0.36, 0.20, 0.105), 0.76, 0.36, 0.00014, 780)
+        kit.mortar = material("Mortero sin retracción", (0.32, 0.35, 0.37), 0, 0.80, 0.0009, 320)
+    key, c = b["key"], b["cage"]
+    plate["Barras_anclaje"] = b["count"]
+    plate["Control_base"] = b["critical"]
+    plate["Utilizacion_base"] = b["peak"]
+    plate["Grupos_evaluados"] = b["search"]["tested"]
+    plate["Alternativas_en_rango"] = b["search"]["passing"]
+    top = p - Z * grout
+    concrete = shell(kit, top, side, depth, key)
+    concrete["lumora_cover"] = True
+    concrete["Apoyo"] = b["name"]
+    concrete["Cuantia"] = c["rho"]
+    if grout:
+        bed = kit.box(
+            "Grout · esquema",
+            p - Z * grout / 2,
+            (b["width"] / 1000, b["height"] / 1000, grout),
+            kit.mortar,
+            "IfcBuildingElementProxy",
+        )
+        bed["lumora_cover"] = True
+    if key:
+        s = key["side"] / 1000
+        h = key["height"] / 1000 + grout
+        part = kit.box(
+            "Llave maciza · CJP", p - Z * h / 2, (s, s, h), pending if b["peak"] > 1 else kit.line
+        )
+        part["Apoyo"] = b["name"]
+        part["Llave_mm"] = key["side"]
+        part["Altura_embebida_mm"] = key["height"]
+        part["Corte_kN"] = round(key["direct"] / 1000, 3)
+        part["Cajeado_mm"] = key["pocket"]
+    for x, y in layout(c["stations"], c["stations"], c["span"] / 2000, c["span"] / 2000):
+        a = top + float(x) * X + float(y) * Y
+        bar = kit.rod(
+            "Longitudinal de pedestal",
+            a - Z * depth,
+            a - Z * c["cover"] / 1000,
+            c["diameter"] / 2000,
+            kit.bar,
+            16,
+            "IfcReinforcingBar",
+        )
+        bar["Longitudinal_mm"] = c["diameter"]
+        bar["Ld_referencia_mm"] = c["ld"]
+        bar["Apoyo"] = b["name"]
+    for i in range(c["ties"]):
+        loc = top - Z * (c["cover"] + c["link"] / 2 + i * c["pitch"]) / 1000
+        tie = hoop(kit, loc, c["core"] / 1000, c["link"] / 1000, kit.tie)
+        tie["Apoyo"] = b["name"]
+        tie["Estribo_mm"] = c["link"]
+        tie["Paso_mm"] = c["pitch"]
+    return top

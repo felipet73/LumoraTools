@@ -11,6 +11,7 @@ from . import (
     metal_direct_stm as direct_stm,
     metal_deviated_ties as bent,
     metal_collectors as collector_stm,
+    metal_collector_fit as adaptive,
 )
 
 MOVES = ("ALIGN", "INSET_X", "INSET_Y", "SPREAD", "KEEP")
@@ -570,6 +571,7 @@ def compare_nodes(
     direct=False,
     deviated=False,
     collectors=False,
+    tuning=False,
 ):
     g = baseline["layout"]
     names = list(baseline["ref"])
@@ -598,6 +600,8 @@ def compare_nodes(
         expected.add("route")
     if collectors:
         expected.add("collectors")
+    if tuning:
+        expected.add("tuning")
     for step in steps:
         if (
             not isinstance(step, dict)
@@ -608,6 +612,14 @@ def compare_nodes(
                     not isinstance(step["collectors"], list)
                     or len(step["collectors"]) != len(names)
                     or any(v not in tuple(collector_stm.PLANS) for v in step["collectors"])
+                )
+            )
+            or (
+                tuning
+                and (
+                    not isinstance(step["tuning"], list)
+                    or len(step["tuning"]) != len(names)
+                    or any(v not in tuple(adaptive.OPTIONS) for v in step["tuning"])
                 )
             )
             or (deviated and step["route"] not in tuple(bent.ROUTES))
@@ -649,7 +661,9 @@ def compare_nodes(
                 tuple(step.get("coordination", [])),
                 step.get("head"),
                 tuple(step.get("collars", [])),
-                (step["fan"], tuple(step["collectors"]))
+                (step["fan"], tuple(step["collectors"]), tuple(step["tuning"]))
+                if tuning
+                else (step["fan"], tuple(step["collectors"]))
                 if collectors
                 else (step["fan"], step["route"])
                 if deviated
@@ -686,7 +700,9 @@ def compare_nodes(
                         uniform,
                         "DEEP" if direct else h,
                         ("PLUS_ONE" if h == "SEAT" else "PLUS_TWO",) * len(names),
-                        ("FOCUS", (h,) * len(names))
+                        ("FOCUS", ("BOX",) * len(names), (h,) * len(names))
+                        if tuning
+                        else ("FOCUS", (h,) * len(names))
                         if collectors
                         else (h, {"FOCUS": "RADIAL", "WIDE": "CW", "SPREAD": "CCW"}[h])
                         if deviated
@@ -695,7 +711,13 @@ def compare_nodes(
                         else None,
                     )
                     for h in (
-                        collector_stm.PLANS if collectors else direct_stm.FANS if direct else edge.OPTIONS
+                        adaptive.OPTIONS
+                        if tuning
+                        else collector_stm.PLANS
+                        if collectors
+                        else direct_stm.FANS
+                        if direct
+                        else edge.OPTIONS
                     )
                 ],
             ]
@@ -751,6 +773,9 @@ def compare_nodes(
             if direct:
                 if deviated:
                     fan, trial["tieRoute"] = fan
+                if tuning:
+                    trial["tuning"] = dict(zip(names, fan[2]))
+                    fan = fan[:2]
                 if collectors:
                     fan, plans = fan
                     trial["collectors"] = dict(zip(names, plans))
@@ -800,6 +825,8 @@ def compare_nodes(
                 title += " · " + summary["direct"]["mode"]
                 if collectors:
                     title += " · Colectores · " + summary["direct"]["collectors"]["mode"]
+                if tuning:
+                    title += " · " + summary["direct"]["collectors"]["fitStudy"]["goal"]
                 if deviated:
                     title += " · " + summary["direct"]["bent"]["mode"]
         except (ValueError, np.linalg.LinAlgError) as exc:
@@ -830,6 +857,7 @@ def compare_nodes(
             v["previewOnly"],
             v["summary"]["clashes"],
             v["summary"]["failed"],
+            adaptive.rank(v["summary"]["direct"]["collectors"]) if tuning else (),
             collector_stm.rank(v["summary"]["direct"]["collectors"]) if collectors else (),
             bent.rank(v["summary"]["direct"]["bent"]) if deviated else (),
             direct_stm.rank(v["summary"]["direct"]) if direct else (),
@@ -858,9 +886,12 @@ def optimize(
     direct=False,
     deviated=False,
     collectors=False,
+    tuning=False,
     order=None,
 ):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(tuning) is not bool or (tuning and collectors is not True):
+        raise ValueError("El ajuste requiere un estudio de colectores.")
     if type(collectors) is not bool or (collectors and (direct is not True or deviated)):
         raise ValueError("Requiere transferencia directa sin superponer otros tirantes.")
     if type(deviated) is not bool or (deviated and direct is not True):
@@ -888,6 +919,7 @@ def optimize(
             direct,
             deviated,
             collectors,
+            tuning,
         )
     if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
         raise ValueError("No combinar el estudio del encepado con otros cambios.")

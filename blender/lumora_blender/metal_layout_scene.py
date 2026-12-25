@@ -87,7 +87,12 @@ def build(kit, r):
         if ob.get("layout_id") in affected:
             ob.data.materials[0] = alert
     last = None
-    for bar in design["bars"]:
+    bars = design["bars"]
+    if changes := r.get("direct", {}).get("collectors", {}).get("changes"):
+        from .metal_collector_fit import shifted
+
+        bars = shifted(bars, changes)
+    for bar in bars:
         host, kind = bar["owner"], bar["kind"]
         if last != host:
             kit.collection("Armado · " + host)
@@ -95,6 +100,9 @@ def build(kit, r):
         label, finish = bands.get(bar.get("nodeBand"), (design["labels"][kind], palette[kind]))
         title = f"{bar['id']} · {label} Ø{bar['db']}"
         ob = sweep(kit, bar, title, alert if bar["conflict"] else finish)
+        if "adjustMM" in bar:
+            ob["Ajuste_traba_mm"] = bar["adjustMM"]
+            ob.data.materials[0] = material("Traba ajustada", (1.0, 0.24, 0.65))
         ob["layout_id"] = bar["id"]
         ob["Apoyo"] = host
         ob["Tipo_armadura"] = label
@@ -256,6 +264,15 @@ def draw(box, scene):
         _line(box, f"{i + 1}/{a['clashes']} · {p['reason']} · {p['a']} / {p['b']}")
     if "layout_collectors" in scene:
         t = json.loads(scene["layout_collectors"])
+        if fit := t.get("fitStudy"):
+            _line(
+                box,
+                f"{fit['goal']} · D/C acero {fit['steelDC']:.3f} · {fit['shifted']} trabas ajustadas en rosa · sin aprobar",
+            )
+            _line(
+                box,
+                f"Profundidades {fit['minDepthMM']:.0f}–{fit['maxDepthMM']:.0f} mm · comprobar excentricidades y rigidez",
+            )
         _line(
             box,
             f"{t['mode']} · {t['fit']}/{t['ties']} tirantes secundarios de ensayo · {t['pairs']} interferencias en lo trazado",
@@ -395,6 +412,9 @@ def direct_field(kit, direct, red, blue):
         if "radiusMM" in n:
             o["Radio_zona_mm"] = n["radiusMM"]
             o["Colector"] = n["owner"]
+            if "offsetMM" in n:
+                o["Ajuste_XYZ_mm"] = n["offsetMM"]
+                o["Profundidad_mm"] = -n["xyz"][2]
         o["Residual_kN"] = n["balance"]["residualKN"]
         if n["section"]["dc"] is not None:
             o["DC_cara_preliminar"] = n["section"]["dc"]
@@ -430,6 +450,12 @@ def direct_field(kit, direct, red, blue):
             o["Directa"] = direct_only
             if "role" in v:
                 o["Tramo"] = v["role"]
+                if "stiffnessKNmm" in v:
+                    o["EA_kN"] = v["eaN"] / 1000
+                    o["Rigidez_kN_mm"] = v["stiffnessKNmm"]
+                if "designKN" in v:
+                    o["Envolvente_kN"] = v["designKN"]
+                    o["Caso_envolvente"] = v["designCase"] or "—"
                 if "seat" in v:
                     seat = v["seat"]
                     o["Tirante_secundario"] = seat.get("reason") or f"{seat['count']} Ø{seat['db']} · ensayo"
@@ -548,5 +574,8 @@ def secondary(kit, trial):
             ob["Caso"] = b["case"]
             ob["Tracción_kN"] = b["forceKN"]
             ob["Diámetro_mm"] = b["db"]
+            if "stiffnessKNmm" in v:
+                ob["Rigidez_paquete_kN_mm"] = v["stiffnessKNmm"]
+                ob["Factor_gobernante"] = str(v["factor"] or "EA uniforme")
             ob["Momento_pendiente_kNm"] = v["seat"]["momentKNm"]
             ob["DC_preliminar"] = b["bearingDC"] if head else v["seat"]["steelDC"]

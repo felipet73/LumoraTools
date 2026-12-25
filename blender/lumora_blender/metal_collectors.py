@@ -35,7 +35,7 @@ def validate(g):
         raise ValueError("Reduce el número de colectores para no superar 240 nudos.")
 
 
-def network(r, base, blocks, bottom, gravity, depth, spread=0.36):
+def network(r, base, blocks, bottom, gravity, depth, spread=0.36, offsets=None):
     """Replace head and key rays. Keep pressure and joint bracing.
     Preserve upper plate, pedestal and cap weight nodes, without extra supports.
     """
@@ -72,7 +72,12 @@ def network(r, base, blocks, bottom, gravity, depth, spread=0.36):
         ring = []
         for j, p in enumerate(origin + points * span):
             ring.append(len(nodes))
-            nodes.append(dict(kind="Colector", owner=name, index=j + 1, xyz=[*p, -depth]))
+            xyz = np.array([*p, -depth], float)
+            if offsets is not None:
+                xyz += offsets[name, j + 1]
+                if not g["breakout"]["penetration"] + cover < -xyz[2] < h - cover:
+                    raise ValueError("Colector fuera de la franja de transferencia.")
+            nodes.append(dict(kind="Colector", owner=name, index=j + 1, xyz=xyz.tolist()))
         groups[name] = ring
         for i, v in enumerate(ring):
             join(v, ring[i - 1])
@@ -103,7 +108,7 @@ def network(r, base, blocks, bottom, gravity, depth, spread=0.36):
             # For upper nodes the segment must cross the joint inside the host.
             for j in near(i, ring, 2):
                 if xyz[i, 2] > 0:
-                    cut = xyz[i, :2] + (xyz[j, :2] - xyz[i, :2]) * xyz[i, 2] / (xyz[i, 2] + depth)
+                    cut = xyz[i, :2] + (xyz[j, :2] - xyz[i, :2]) * xyz[i, 2] / (xyz[i, 2] - xyz[j, 2])
                     if (abs(cut - origin) > np.array(host["size"]) / 2).any():
                         continue
                 join(i, j)
@@ -113,10 +118,32 @@ def network(r, base, blocks, bottom, gravity, depth, spread=0.36):
     return nodes, xyz, np.asarray(sorted(links)), groups
 
 
-def solve(r, base, blocks, bottom, gravity, P, cases, pick, depth, spread=0.36):
-    nodes, xyz, pairs, groups = network(r, base, blocks, bottom, gravity, depth, spread)
+def solve(
+    r,
+    base,
+    blocks,
+    bottom,
+    gravity,
+    P,
+    cases,
+    pick,
+    depth,
+    spread=0.36,
+    *,
+    offsets=None,
+    sections=None,
+    primary=None,
+):
+    nodes, xyz, pairs, groups = network(r, base, blocks, bottom, gravity, depth, spread, offsets)
     ext = np.pad(P, ((0, 0), (0, len(nodes) - len(base)), (0, 0)))
-    axial, axis, _ = direct.truss.resolve(xyz / 1000, pairs, ext / 1000)
+    ea = None
+    if sections is not None:
+        ea = np.full(len(pairs), primary, dtype=float)
+        for ix, (i, k) in enumerate(pairs):
+            if i >= len(base):
+                count, db = sections[int(i), int(k)]
+                ea[ix] = 200000 * count * pi * db**2 / 4
+    axial, axis, _ = direct.truss.resolve(xyz / 1000, pairs, ext / 1000, axial_rigidity=ea)
     direct.node_review(r, nodes, pairs, axis, axial, ext, cases)
     angles = direct.acute_angles(pairs, axial, axis, cases, nodes)
     fy, fc = (r["assumptions"][k] for k in ("fyMPa", "fcMPa"))
@@ -151,6 +178,10 @@ def solve(r, base, blocks, bottom, gravity, P, cases, pick, depth, spread=0.36):
             tieMM2=t * 1000 / (0.75 * fy),
             strutMM2=c * 1000 / (0.75 * 0.85 * 0.4 * fc),
         )
+        if ea is not None:
+            row.update(eaN=float(ea[j]), stiffnessKNmm=float(ea[j] / row["lengthMM"] / 1000))
+            if role == "RING":
+                row["stock"] = sections[i, k]
         if c > direct.EPS:
             areas = [direct.strut_end(nodes[n], abs(axis[j, 2])) for n in (i, k)]
             if all(x is not None and x > 0 for x in areas):
@@ -199,7 +230,8 @@ def bundle(r, check, nodes, v, j):
     a, b = nodes[v["i"]], nodes[v["j"]]
     x, y = np.array(a["xyz"]), np.array(b["xyz"])
     u = detail.unit(y - x)
-    basis = np.array([[-u[1], u[0], 0], [0, 0, 1.0]])
+    side = detail.unit(np.array([-u[1], u[0], 0.0]))
+    basis = np.stack((side, np.cross(u, side)))
     R = min(a["radiusMM"], b["radiusMM"])
     fc = r["assumptions"]["fcMPa"]
     local = check.local(np.array([x, y]), R + 110)
@@ -208,9 +240,24 @@ def bundle(r, check, nodes, v, j):
         n = ceil(v["tieMM2"] / (pi * db**2 / 4))
         if 0 < n <= 12:
             schedule.append(n)
-    for n in range(min(schedule, default=13), min(12, max(schedule, default=0) + 2) + 1):
-        db = min(db for db in DIAMETERS if n * pi * db**2 / 4 >= v["tieMM2"] - 1e-7)
-        force = v["tensionKN"] / n
+    choices = (
+        [v["stock"]]
+        if "stock" in v
+        else [
+            (n, min(db for db in DIAMETERS if n * pi * db**2 / 4 >= v["tieMM2"] - 1e-7))
+            for n in range(min(schedule, default=13), min(12, max(schedule, default=0) + 2) + 1)
+        ]
+    )
+    goal = r.get("layout", {}).get("tuning", {}).get(a["owner"])
+    if goal == "LIGHT":
+        choices.sort(key=lambda choice: choice[0] * choice[1] ** 2)
+    elif goal == "RESERVE":
+        choices.sort(key=lambda choice: choice[0] * pi * choice[1] ** 2 / 4 < 1.12 * v["tieMM2"])
+    for n, db in choices:
+        if n * pi * db**2 / 4 < v["tieMM2"] - 1e-7:
+            return [], dict(reason="Sección insuficiente en la sensibilidad de rigidez.")
+        demand = v.get("designKN", v["tensionKN"])
+        force = demand / n
         plate = detail.bearing(db, force, fc)
         rad = plate["diameter"] / 2
         # Seat on the far side of the resultant. Keep the cylinder and its
@@ -220,9 +267,10 @@ def bundle(r, check, nodes, v, j):
         if full + rad > R:
             continue
         zone = sqrt((R - rad) ** 2 - full**2)
-        param = np.arange(385)
+        samples = 900 if "tuning" in r.get("layout", {}) else 384
+        param = np.arange(samples + 1)
         theta = param * 2.399963229728653
-        xy = zone * np.sqrt(param / 384)[:, None] * np.stack((np.cos(theta), np.sin(theta)), 1)
+        xy = zone * np.sqrt(param / samples)[:, None] * np.stack((np.cos(theta), np.sin(theta)), 1)
         delta = xy @ basis
         line = np.stack((x - u * tail + delta, y + u * tail + delta), 1)
         top = np.stack((x - u * full + delta, line[:, 0]), 1)
@@ -255,7 +303,7 @@ def bundle(r, check, nodes, v, j):
         parts = []
         for k, m in enumerate(group, 1):
             tag = f"S{j}.{k}"
-            info = dict(owner=a["owner"], link=j, forceKN=force, case=v["tensionCase"])
+            info = dict(owner=a["owner"], link=j, forceKN=force, case=v.get("designCase", v["tensionCase"]))
             parts.append(
                 dict(
                     **info,
@@ -281,23 +329,33 @@ def bundle(r, check, nodes, v, j):
             count=n,
             db=db,
             eccMM=ecc,
-            momentKNm=ecc * v["tensionKN"] / 1000,
+            momentKNm=ecc * demand / 1000,
             steelDC=v["tieMM2"] / (n * pi * db**2 / 4),
             **plate,
         )
     return [], dict(reason="Sin paquete completo con las separaciones y asientos ensayados.")
 
 
-def route(r, t):
+def route(r, t, *, audit=True):
     check = detail.Clearance(r)
     q = t["summary"]
     nodes = t["nodes"]
     for item in q["rows"].values():
         item["fit"] = 0
     target = [
-        (i, v) for i, v in enumerate(t["links"], 1) if v["role"] == "RING" and v["tensionKN"] > direct.EPS
+        (i, v)
+        for i, v in enumerate(t["links"], 1)
+        if v["role"] == "RING" and v.get("designKN", v["tensionKN"]) > direct.EPS
     ]
-    for j, v in sorted(target, key=lambda p: -p[1]["tieMM2"]):
+
+    def priority(item):
+        v = item[1]
+        x_first = "tuning" in r["layout"] and abs(nodes[v["i"]]["xyz"][0] - nodes[v["j"]]["xyz"][0]) > abs(
+            nodes[v["i"]]["xyz"][1] - nodes[v["j"]]["xyz"][1]
+        )
+        return (not x_first, -v["tieMM2"])
+
+    for j, v in sorted(target, key=priority):
         parts, report = bundle(r, check, nodes, v, j)
         v["seat"] = report
         if parts:
@@ -305,17 +363,7 @@ def route(r, t):
             q["rows"][nodes[v["i"]]["owner"]]["fit"] += 1
     # The only permitted contacts are the seats on their own tie.
     trial = check.extra
-    names = {b["id"] for b in trial}
-    seats = {frozenset((b["id"][:-1], b["id"])) for b in trial if b["kind"] == "HEAD"}
-    hits = (
-        [
-            h
-            for h in clash.audit(trial + r["steel"]["bars"], *clash.obstacles(r))
-            if (h["a"] in names or h["b"] in names) and frozenset((h["a"], h["b"])) not in seats
-        ]
-        if trial
-        else []
-    )
+    hits = audit_detail(r, trial) if audit else []
     fit = sum(v["fit"] for v in q["rows"].values())
     q.update(
         fit=fit,
@@ -326,6 +374,20 @@ def route(r, t):
         bearingPeak=max((b["bearingDC"] for b in trial if b["kind"] == "HEAD"), default=None),
     )
     t.update(bars=trial, conflicts=hits)
+
+
+def audit_detail(r, trial):
+    names = {b["id"] for b in trial}
+    seats = {frozenset((b["id"][:-1], b["id"])) for b in trial if b["kind"] == "HEAD"}
+    return (
+        [
+            h
+            for h in clash.audit(trial + r["steel"]["bars"], *clash.obstacles(r))
+            if (h["a"] in names or h["b"] in names) and frozenset((h["a"], h["b"])) not in seats
+        ]
+        if trial
+        else []
+    )
 
 
 def rank(q):
@@ -350,10 +412,18 @@ def design(r, base, blocks, bottom, gravity, P, cases, pick, reference):
     head = g["breakout"]["penetration"]
     options = []
     failures = []
-    for ratio in (0.55, 0.63):
+    tuned = "tuning" in g
+    if tuned:
+        from . import metal_collector_fit as fit
+    for ratio, step in [(0.55, 0), (0.55, 5), (0.60, 10)] if tuned else [(0.55, 0), (0.63, 0)]:
         depth = round((head + ratio * (g["cap"][4] - head)) / 5) * 5
         try:
-            t = solve(r, base, blocks, bottom, gravity, P, cases, pick, depth)
+            args = (r, base, blocks, bottom, gravity, P, cases, pick)
+            t = solve(*args, depth)
+            if tuned:
+                offsets = fit.position(r, t, step)
+                t = fit.size(args, depth, offsets)
+                t["summary"]["fitStudy"]["step"] = step
         except (ValueError, np.linalg.LinAlgError) as exc:
             failures.append(str(exc))
             continue
@@ -381,11 +451,23 @@ def design(r, base, blocks, bottom, gravity, P, cases, pick, reference):
                 directKN=max((v["tensionKN"] for v in old), default=0.0),
             )
         q["missing"] = sum(v["missing"] for v in q["rows"].values())
-        route(r, t)
+        if not tuned:
+            route(r, t)
         options.append(t)
     if not options:
         raise ValueError("Colectores sin solución estable. " + failures[0])
-    best = min(options, key=lambda v: rank(v["summary"]))
+    if tuned:
+        for best in sorted(options, key=lambda v: fit.rank(v["summary"])):
+            try:
+                fit.audit(r, best)
+                break
+            except ValueError as exc:
+                failures.append(str(exc))
+                best["summary"]["pairs"] = len(best.get("conflicts", [])) or 1
+        else:
+            raise ValueError("Sin propuesta de ajuste libre de interferencias.")
+    else:
+        best = min(options, key=lambda v: rank(v["summary"]))
     best["summary"]["levels"] = [
         {
             k: t["summary"][k]
@@ -393,5 +475,14 @@ def design(r, base, blocks, bottom, gravity, P, cases, pick, reference):
         }
         for t in options
     ]
+    if tuned:
+        for level, opt in zip(best["summary"]["levels"], options):
+            detail = opt["summary"]["fitStudy"]
+            level.update(
+                {key: detail[key] for key in ("minDepthMM", "maxDepthMM", "moved", "step", "steelDC")}
+            )
+            level.update(checked=detail.get("checked", False), ties=opt["summary"]["ties"])
+        modes = set(g["tuning"].values())
+        best["summary"]["fitStudy"]["goal"] = fit.OPTIONS[next(iter(modes))] if len(modes) == 1 else "Mixto"
     best["summary"]["rejected"] = failures
     return best

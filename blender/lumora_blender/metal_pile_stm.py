@@ -8,8 +8,8 @@ import numpy as np
 from . import metal_pedestal_stm as pedestal
 
 
-def resolve(xyz, links, external, *, nodal=None):
-    """Minimum sum L*N² among equilibrated axial fields (equal EA).
+def resolve(xyz, links, external, *, nodal=None, axial_rigidity=None):
+    """Minimum sum L*N²/EA among equilibrated axial fields (default equal EA).
     No fixed nodes or artificial restraints. Reject incompatible free bodies.
     """
     xyz = np.asarray(xyz, float)
@@ -36,10 +36,16 @@ def resolve(xyz, links, external, *, nodal=None):
     A[v, :, idx] = -axis
     A = A.reshape(-1, len(pairs))
     b = -P.reshape(len(P), -1).T
-    sol, _, rank, _ = np.linalg.lstsq(A / np.sqrt(length), b, rcond=1.0e-10)
+    compliance = length
+    if axial_rigidity is not None:
+        ea = np.asarray(axial_rigidity, float)
+        if nodal is not None or ea.shape != length.shape or not np.isfinite(ea).all() or np.any(ea <= 0):
+            raise ValueError("Se requiere una rigidez axial positiva por tramo y un único campo compatible.")
+        compliance = length / ea
+    sol, _, rank, _ = np.linalg.lstsq(A / np.sqrt(compliance), b, rcond=1.0e-10)
     if rank < 3 * len(xyz) - 6:
         raise ValueError("La topología del encepado presenta un mecanismo.")
-    forces = sol.T / np.sqrt(length)
+    forces = sol.T / np.sqrt(compliance)
     if nodal is not None:
         from .metal_cap_nodes import redistribute
 

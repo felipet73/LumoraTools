@@ -458,6 +458,118 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertFalse(edge.enclose(dict(b, conflict=True), corners, 90, 110))
         self.assertFalse(edge.enclose(dict(b, points=b["points"][:-1]), corners, 90, 110))
 
+    def test_tuning_preserves_equilibrium_and_reference_controls(self):
+        from analytical_addon import metal_edge_route as edge, metal_direct_stm as direct
+        from analytical_addon import metal_collector_fit as fit
+
+        g = search.fit_cap(self.result, "Y")
+        names = list(g["supports"])
+        g.update(nodeCages=dict.fromkeys(names, "LIGHT"), seismicClosures=dict.fromkeys(names, "XY"))
+        search.distribute(g, dict.fromkeys(names, "CENTER"))
+        edge.propose(g, "DEEP", dict.fromkeys(names, "PLUS_TWO"))
+        g.update(
+            directFan="FOCUS", collectors=dict.fromkeys(names, "BOX"), tuning=dict.fromkeys(names, "BALANCED")
+        )
+        direct.size_keys(g, self.result)
+        frozen = deepcopy(g)
+        r = solver.calculate(self.bars, self.o, g, reinforce=True)
+        self.assertEqual(g, frozen)
+        t = r["direct"]["collectors"]
+        q = t["summary"]
+        a = q["fitStudy"]
+        self.assertFalse(q["approved"] or a["approved"])
+        self.assertEqual(r["steel"]["summary"]["failed"], 12)
+        self.assertTrue(a["checked"])
+        self.assertEqual(a["uniform"]["factor"], None)
+        self.assertEqual(len(a["states"]), 3)
+        self.assertGreater(a["moved"], 0)
+        self.assertLess(a["maxResidualKN"], 1e-5)
+        self.assertTrue(any(v["minDepthMM"] < v["maxDepthMM"] for v in q["levels"]))
+        self.assertGreater(q["fit"], 0)
+        self.assertEqual(q["fit"] + q["blocked"], q["ties"])
+        self.assertEqual(q["pairs"], 0)
+        for v in t["links"]:
+            self.assertAlmostEqual(v["stiffnessKNmm"] * v["lengthMM"] * 1000, v["eaN"], places=4)
+            if v["role"] == "RING":
+                self.assertGreaterEqual(v["designKN"], max(v["tensionKN"], v["uniformKN"]))
+                self.assertAlmostEqual(v["eaN"], v["sectionMM2"] * 200000, places=4)
+                if v.get("seat", {}).get("count"):
+                    self.assertLessEqual(v["seat"]["steelDC"], 1)
+                    self.assertEqual(tuple(v["stock"]), (v["seat"]["count"], v["seat"]["db"]))
+        sh = fit.shifted(r["steel"]["bars"], t["changes"])
+        for actual, original in zip(sh, r["steel"]["bars"]):
+            self.assertNotIn("adjustMM", original)
+            if "adjustMM" in actual:
+                self.assertEqual(original["band"], "CORE")
+                self.assertIn(actual["kind"], ("TIE_X", "TIE_Y"))
+                self.assertLessEqual(abs(actual["adjustMM"]), 6)
+                np.testing.assert_allclose(
+                    actual["points"], np.add(original["points"], [0, 0, actual["adjustMM"]])
+                )
+        seats = {frozenset((v["id"], v["id"][:-1])) for v in t["bars"] if v["kind"] == "HEAD"}
+        contacts = clash.audit(t["bars"] + sh, *clash.obstacles(r))
+        self.assertEqual({frozenset((v["a"], v["b"])) for v in contacts}, seats)
+        json.dumps(t, allow_nan=False)
+
+    def test_tuning_rejects_geometry_stiffness_and_approval_from_ai(self):
+        from analytical_addon import metal_collector_fit as fit
+
+        names = list(self.layout["supports"])
+        g = dict(self.layout, collectors=dict.fromkeys(names, "BOX"))
+        for bad in (None, {}, dict.fromkeys(names, "APPROVE"), dict.fromkeys(names, [])):
+            with self.assertRaises(ValueError):
+                fit.validate(dict(g, tuning=bad))
+        step = dict(
+            cages=["LIGHT"] * len(names),
+            closures=["XY"] * len(names),
+            coordination=["CENTER"] * len(names),
+            head="DEEP",
+            collars=["PLUS_TWO"] * len(names),
+            fan="FOCUS",
+            collectors=["BOX"] * len(names),
+            tuning=["RESERVE"] * len(names),
+        )
+        flags = dict(
+            nodes=True,
+            closures=True,
+            coordination=True,
+            edges=True,
+            direct=True,
+            collectors=True,
+            tuning=True,
+            order=names,
+        )
+        for patch in (
+            dict(tuning=[]),
+            dict(tuning=["PASS"] * len(names)),
+            dict(offsetMM=[0, 0, 0]),
+            dict(eaN=1),
+            dict(approved=True),
+        ):
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars, self.o, self.layout, self.result, **flags, steps=[dict(step, **patch)]
+                )
+        for flags in (dict(tuning=1), dict(tuning=True)):
+            with self.assertRaises(ValueError):
+                search.optimize(self.bars, self.o, self.layout, self.result, **flags)
+
+    def test_tuning_axial_rigidity_splits_parallel_load(self):
+        from analytical_addon import metal_pile_stm as stm
+
+        # Two parallel bars in an otherwise determinate tetrahedron.
+        xyz = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        links = np.array([[0, 1], [0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
+        loads = np.zeros((1, 4, 3))
+        loads[0, :2, 0] = [-80, 80]
+        f, _, _ = stm.resolve(xyz, links, loads, axial_rigidity=[1, 3, 1, 1, 1, 1, 1])
+        np.testing.assert_allclose(f[0], [20, 60, 0, 0, 0, 0, 0], atol=1e-7)
+        f, _, _ = stm.resolve(xyz, links, loads)
+        np.testing.assert_allclose(f[0, :2], [40, 40])
+        for ea in ([1] * 6, [0] * 7, [np.nan] * 7, [-1] * 7):
+            with self.assertRaises(ValueError):
+                stm.resolve(xyz, links, loads, axial_rigidity=ea)
+
     def test_collectors_replace_rays_preserving_actions_and_do_not_approve(self):
         from analytical_addon import metal_edge_route as edge, metal_direct_stm as direct
 

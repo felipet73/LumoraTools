@@ -164,6 +164,7 @@ def review(scene, msg, project, pid):
                 direct=msg.get("direct", False),
                 deviated=msg.get("deviated", False),
                 collectors=msg.get("collectors", False),
+                tuning=msg.get("tuning", False),
                 order=msg.get("order"),
             )
         )
@@ -429,6 +430,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 "DIRECT",
                 "DEVIATE",
                 "COLLECT",
+                "TUNE",
                 "FACES",
                 "STUDY",
                 "VIEW",
@@ -479,6 +481,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 "DIRECT",
                 "DEVIATE",
                 "COLLECT",
+                "TUNE",
             ):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
@@ -489,13 +492,16 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     hardware=self.hardware,
                     routes=self.hardware and self.routes,
                     fit=self.action == "FIT",
-                    nodes=self.action in ("NODES", "HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT"),
-                    closures=self.action in ("HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT"),
-                    coordination=self.action in ("JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT"),
-                    edges=self.action in ("EDGE", "DIRECT", "DEVIATE", "COLLECT"),
-                    direct=self.action in ("DIRECT", "DEVIATE", "COLLECT"),
+                    nodes=self.action
+                    in ("NODES", "HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE"),
+                    closures=self.action
+                    in ("HOOKS", "JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE"),
+                    coordination=self.action in ("JOINT", "EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE"),
+                    edges=self.action in ("EDGE", "DIRECT", "DEVIATE", "COLLECT", "TUNE"),
+                    direct=self.action in ("DIRECT", "DEVIATE", "COLLECT", "TUNE"),
                     deviated=self.action == "DEVIATE",
-                    collectors=self.action == "COLLECT",
+                    collectors=self.action in ("COLLECT", "TUNE"),
+                    tuning=self.action == "TUNE",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
@@ -787,6 +793,9 @@ def draw(box, ctx):
         box.operator(
             "lumora.support_layout", text="Colectores y tirantes secundarios", icon="NODETREE"
         ).action = "COLLECT"
+        box.operator(
+            "lumora.support_layout", text="Optimizar colectores, rigidez y armado", icon="MOD_BUILD"
+        ).action = "TUNE"
         _line(col, "Con IA · Fichas y ensayos → Diseñar transferencia con IA")
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
@@ -1009,6 +1018,23 @@ def draw(box, ctx):
                     )
                 if dt := d.get("direct"):
                     if ct := dt.get("collectors"):
+                        if fit := ct.get("fitStudy"):
+                            _line(
+                                card,
+                                f"{fit['goal']} · {fit['moved']} nudos ajustados · {fit['minDepthMM']:.0f}–{fit['maxDepthMM']:.0f} mm",
+                            )
+                            _line(
+                                card,
+                                f"D/C acero {fit['steelDC']:.3f} · {fit['shifted']} trabas reubicadas · {fit['kg']:.1f} kg de secundarios",
+                            )
+                            _line(
+                                card,
+                                f"Máxima tracción hacia pilote {fit['maxLegKN']:.1f} kN · 4 hipótesis de rigidez sin validar",
+                            )
+                            _line(
+                                card,
+                                "Se mantienen las verificaciones del hormigón y la revisión profesional.",
+                            )
                         _line(
                             card,
                             f"{ct['mode']} · {ct['count']} colectores a {ct['depthMM']} mm · D/C {ct['peak']:.3f}",

@@ -90,6 +90,7 @@ def validate(layout, ref, o):
         "directFan",
         "tieRoute",
         "collectors",
+        "tuning",
         "breakout",
     } != {
         "supports",
@@ -193,6 +194,10 @@ def validate(layout, ref, o):
             ):
                 raise ValueError(name + " · revisar cajeados, bordes y separación de llaves y anclajes")
             prior.append((center, pocket))
+    if "tuning" in layout:
+        from . import metal_collector_fit
+
+        metal_collector_fit.validate(layout)
     if "collectors" in layout:
         from . import metal_collectors
 

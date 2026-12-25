@@ -156,6 +156,12 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.98 · Optimización de cimentaciones y envío por lotes desde Revit
+
+En **Acero espacial → Cimentación por coordenadas → Optimizar pilotes y armado**, compara propuestas locales y usa **Ver en 3D** antes de **Usar en estudio**. Para incorporar ensayos sugeridos por IA abre **Fichas y ensayos → Cimentación por coordenadas → Calcular distribución → Optimizar con IA**. El rediseño de los herrajes y pedestales se activa por separado. Revisa los [límites de la búsqueda](docs/acero-espacial.md#optimización-de-cimentaciones-en-blender-098).
+
+Para enviar vistas grandes, actualiza también [Lumora para Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/30). En Blender, en Modo Objeto, copia el código para Revit y elige en Revit **Enviar a Blender → Modelo visible en 3D**. Cada bloque viaja por el vínculo local y solo se adjunta la colección al confirmar toda la transferencia. Mantén la misma escena y escala. Cerrar el vínculo descarta el envío incompleto. El almacenamiento temporal se libera tras cinco minutos sin actividad. La recepción inversa conserva sus límites.
+
 ### Blender 0.97 · Armado por coordenadas
 
 En **Acero espacial → Cimentación por coordenadas**, prepara los apoyos desde la selección o abre el estudio guardado. Revisa cargas y geometría, pulsa **Calcular** y **Generar armado 3D**. Se crea otra escena con barras editables para cada pedestal, llave, perno, malla y cabeza de pilote. **Anterior** y **Siguiente** aíslan pares en conflicto. **Conjunto** recupera la vista general.

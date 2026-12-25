@@ -5,13 +5,14 @@ from pathlib import Path
 import bpy
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
-from . import metal_layout as solver, metal_space_ui as ui, metal_layout_scene
+from . import metal_layout as solver, metal_space_ui as ui, metal_layout_scene, metal_layout_search as search
 from .frame_geometry import identity
 from .frame_exchange import encode
 from .link import LinkError
 
 KEY = "_lumora_support_layout"
 VIEW = "lumora_layout_view"
+TRIALS = "_lumora_layout_proposals"
 
 
 def inputs(scene, new=False):
@@ -40,11 +41,13 @@ def store(scene, names, layout, pid, project, result=None):
             worst=[v for v in result["steel"]["controls"] if v["ratio"] > 1][:3],
         )
     scene[KEY] = encode(record)
+    if TRIALS in scene:
+        del scene[TRIALS]
 
 
 def calculate(bars, o, layout):
     r = solver.calculate(bars, o, layout, reinforce=True)
-    r["source"] = identity("steel/layout/2", encode(bars), encode(o), encode(layout))
+    r["source"] = identity("steel/layout/3", encode(bars), encode(o), encode(layout))
     return r
 
 
@@ -60,7 +63,8 @@ def review(scene, msg, project, pid):
             revision=revision,
             layout=layout,
             ref=solver.reference(bars),
-            pileD=o["pileD"],
+            pileD=layout.get("pileDiameter", o["pileD"]),
+            canOptimize=True,
             project=project,
             saved=bool(saved),
             bound=bool(saved.get("projectId")),
@@ -80,6 +84,12 @@ def review(scene, msg, project, pid):
         return dict(result=result)
     if result["source"] != msg.get("source"):
         raise LinkError("LAYOUT_STALE")
+    if op == "layoutOptimize":
+        return dict(
+            search=search.optimize(
+                bars, o, layout, result, steps=msg.get("steps", []), hardware=msg.get("hardware", False)
+            )
+        )
     if op in ("layoutView", "layoutRebar"):
         preview(bpy.context, result, op == "layoutRebar")
     elif op == "layoutSave" and msg.get("confirm") is True:
@@ -203,8 +213,6 @@ def preview(ctx, r, reinforced=False):
             if area.type == "VIEW_3D":
                 area.spaces.active.shading.color_type = "MATERIAL"
     except Exception:
-        if reinforced:
-            metal_layout_scene.build(kit, r)
         ctx.window.scene = source
         bpy.data.scenes.remove(s)
         raise
@@ -214,19 +222,51 @@ class LUMORA_OT_layout(bpy.types.Operator):
     bl_idname = "lumora.support_layout"
     bl_label = "Geometría de cimentación"
     bl_options = {"UNDO"}
-    action: bpy.props.EnumProperty(items=[(x, x, "") for x in ("NEW", "STUDY", "VIEW", "REBAR")])
+    action: bpy.props.EnumProperty(
+        items=[(x, x, "") for x in ("NEW", "STUDY", "VIEW", "REBAR", "OPTIMIZE", "COMPARE", "ACCEPT")]
+    )
+    hardware: bpy.props.BoolProperty(
+        name="Incluir rediseño de pedestales, placas, llaves y pernos", default=False
+    )
+    candidate: bpy.props.IntProperty(default=0, min=0, max=3)
 
     def invoke(self, ctx, event):
-        if self.action == "NEW" and KEY in ctx.scene:
+        if self.action == "OPTIMIZE":
+            return ctx.window_manager.invoke_props_dialog(self, width=430)
+        if self.action == "ACCEPT" or self.action == "NEW" and KEY in ctx.scene:
             return ctx.window_manager.invoke_confirm(self, event)
         return self.execute(ctx)
+
+    def draw(self, ctx):
+        if self.action == "OPTIMIZE":
+            self.layout.prop(self, "hardware")
+            self.layout.label(text="Búsqueda local. Para usar IA abre Fichas y ensayos en Lumora.")
+            self.layout.label(text="Las propuestas requieren una nueva revisión geotécnica.")
 
     def execute(self, ctx):
         scene = ctx.scene
         try:
             if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
                 raise ValueError("Trabaja en modo Objeto en la escena de origen")
-            names, bars, o, l, _, saved = inputs(scene, self.action == "NEW")
+            names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
+            if self.action == "OPTIMIZE":
+                r = calculate(bars, o, l)
+                batch = search.optimize(bars, o, l, r, hardware=self.hardware)
+                store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
+                batch["revision"] = inputs(scene)[4]
+                scene[TRIALS] = encode(batch)
+                return {"FINISHED"}
+            if self.action in ("COMPARE", "ACCEPT"):
+                batch = json.loads(scene.get(TRIALS, "{}"))
+                if batch.get("revision") != revision or self.candidate >= len(batch["options"]):
+                    raise ValueError("Cambió el estudio. Recalcula las alternativas.")
+                l = batch["options"][self.candidate]["layout"]
+                r = calculate(bars, o, l)
+                if self.action == "COMPARE":
+                    preview(ctx, r, True)
+                else:
+                    store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
+                return {"FINISHED"}
             if self.action == "NEW":
                 store(scene, names, l, None, "")
             else:
@@ -354,10 +394,16 @@ def draw(box, ctx):
     col.operator("lumora.support_layout", text="Generar armado 3D", icon="MOD_WIREFRAME").action = "REBAR"
     col.operator("lumora.export_support_layout", text="Estudio JSON", icon="EXPORT")
     _line(col, "Estudio independiente. Requiere revisión técnica.")
+    col.operator(
+        "lumora.support_layout", text="Optimizar pilotes y armado", icon="MOD_BUILD"
+    ).action = "OPTIMIZE"
+    dia = record["layout"].get("pileDiameter")
+    if dia is not None:
+        _line(col, f"Diámetro de estudio Ø{dia:g} mm. Revalidar el suelo y las capacidades.")
     if "metrics" in record:
         try:
             _, bars, o, g, _, _ = inputs(scene)
-            if identity("steel/layout/2", encode(bars), encode(o), encode(g)) != record["source"]:
+            if identity("steel/layout/3", encode(bars), encode(o), encode(g)) != record["source"]:
                 raise ValueError("Cambió el modelo")
         except ui.ERRORS:
             _line(col, "Estudio desactualizado. Verifica los perfiles y vuelve a calcular.", "ERROR")
@@ -372,6 +418,32 @@ def draw(box, ctx):
             _line(col, f"{v['owner']} · {v['name']} · {v['ratio']:.2f} · {v['case']}", "ERROR")
         for issue in record["unresolved"]:
             _line(col, issue, "ERROR")
+        if TRIALS in scene:
+            batch = json.loads(scene[TRIALS])
+            _line(col, f"{batch['tried']} alternativas ensayadas · prediseño")
+            if batch["fixed"]:
+                _line(col, "Diámetro fijo por datos geotécnicos del proyecto.")
+            if not batch["options"]:
+                _line(col, "Sin mejora admisible. " + " ".join(batch["reasons"][:1]))
+            for i, option in enumerate(batch["options"]):
+                card = col.box()
+                d = option["summary"]
+                _line(
+                    card,
+                    f"{i + 1} · {option['move']} · Ø{d['pileD']:g} mm · {option['shifted']} desplazados hasta {option['displacement']:.0f} mm",
+                )
+                if option["hardware"]:
+                    _line(card, f"Rediseña pedestales, placas, llaves y {d['anchors']} pernos.", "ERROR")
+                _line(
+                    card,
+                    f"{d['clashes']} interferencias · {d['kg']:.0f} kg · {d['failed']}/{d['controls']} excedidos · D/C {d['peak']:.2f}",
+                )
+                _line(card, d["critical"] + " · revisión pendiente", "ERROR")
+                row = card.row(align=True)
+                for action, title in (("COMPARE", "Ver en 3D"), ("ACCEPT", "Usar en estudio")):
+                    op = row.operator("lumora.support_layout", text=title)
+                    op.action = action
+                    op.candidate = i
         a = record["metrics"]
         col.label(text=f"Último cálculo · D/C local {a['peak']:.3f}")
         col.label(

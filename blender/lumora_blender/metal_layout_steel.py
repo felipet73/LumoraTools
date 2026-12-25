@@ -369,7 +369,14 @@ def local_bars(name, spec, xy, r, plan, issues):
         force = sum(v["value"] for v in item.values()) * 1000
         layers = max(1, ceil((k - 2 * c) / 125) + 1)
         db = next((d for d in (12, 16, 20) if 2 * layers * area(d) * 0.75 * fy >= force), 20)
-        layers = min(layers, max(1, 1 + floor((k - c - db) / (db + 27))))
+        if g.get("denseRings"):
+            # The alternative study can add physical rings at each key.
+            # Keep a 1 mm allowance for the chord envelopes of both bends.
+            needed = ceil(force / (0.75 * fy * 2 * area(db)))
+            available = max(1, 1 + floor((k - c - db) / (db + 28)))
+            layers = min(available, max(layers, needed))
+        else:
+            layers = min(layers, max(1, 1 + floor((k - c - db) / (db + 27))))
         bend = (2.5 if db <= 16 else 3.5) * db
         margin = max(25 + db / 2, bend - (bend - db / 2 - 25) / sqrt(2)) + 1
         span = np.array([w, l]) + 50 + 2 * margin

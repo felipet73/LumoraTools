@@ -76,7 +76,7 @@ def separation(xy):
 
 
 def validate(layout, ref, o):
-    if not isinstance(layout, dict) or set(layout) != {
+    if not isinstance(layout, dict) or set(layout) - {"pileDiameter", "denseRings"} != {
         "supports",
         "depth",
         "thickness",
@@ -87,6 +87,8 @@ def validate(layout, ref, o):
         "piles",
     }:
         raise ValueError("Formato de geometría incompleto")
+    if type(layout.get("denseRings", False)) is not bool:
+        raise ValueError("Modo de cercos inválido")
     supports = layout["supports"]
     if not isinstance(supports, dict) or set(supports) != set(ref):
         raise ValueError("La lista de apoyos debe coincidir con las columnas del modelo")
@@ -103,7 +105,7 @@ def validate(layout, ref, o):
     checked(layout["cap"][4], "Espesor del encepado", 300, o["footMaxH"])
     if np.any(cap[2:4] <= 0):
         raise ValueError("Dimensiones de encepado no positivas")
-    D = o["pileD"]
+    D = checked(layout.get("pileDiameter", o["pileD"]), "Diámetro de pilote", 350, 2000)
     piles = points(layout["piles"], "Pilotes", 3, 80)
     if len(piles) + 4 * len(ref) + 1 > 240:
         raise ValueError("Más de 240 nudos en el encepado")
@@ -354,8 +356,30 @@ def wrench(F, points, arm):
     state = dict(
         total=F[:, 2], first=np.column_stack((-F[:, 4], F[:, 3])) - arm * F[:, :2], V=F[:, :2], torque=F[:, 5]
     )
-    axial, shear, _ = group.pile_vectors(points, state)
-    return np.concatenate((shear, axial[:, :, None]), axis=2)
+    # The group equilibrium tolerance is in kN and kN·m. Evaluate it
+    # in the solver's native units even for large eccentric reactions.
+    state = {k: v / (1e6 if k in ("first", "torque") else 1000) for k, v in state.items()}
+    axial, shear, _ = group.pile_vectors(points / 1000, state)
+    return np.concatenate((shear, axial[:, :, None]), axis=2) * 1000
+
+
+def has_ratings(o):
+    return any(
+        o.get(key)
+        for key in (
+            "pileTie",
+            "pileEfficiency",
+            "pileC",
+            "pileT",
+            "pileV",
+            "pileCs",
+            "pileTs",
+            "pileVs",
+            "blockC",
+            "blockT",
+            "blockV",
+        )
+    )
 
 
 def calculate(bars, o, layout, *, reinforce=False):
@@ -366,6 +390,13 @@ def calculate(bars, o, layout, *, reinforce=False):
     for key in ("rx", "ry"):
         checked(o[key], key, 1, 8)
     validate(layout, ref, opt)
+    if "pileDiameter" in layout:
+        if layout["pileDiameter"] != o["pileD"] and has_ratings(o):
+            raise ValueError(
+                "El diámetro alternativo requiere su propio estudio geotécnico. Actualiza datos y diámetro en el proyecto."
+            )
+        opt["pileD"] = layout["pileDiameter"]
+        o = opt
     model, entries = space.frame_actions(bars, opt)
     if model["failed"]:
         raise ValueError("El análisis espacial no convergió")

@@ -601,3 +601,21 @@ Para aprobar una solución, el especialista debe confirmar las ediciones aplicab
 **Pruebas**
 
 Ejecuta `python -m unittest discover -s tests -p 'test_metal_layout*.py'` con NumPy y `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_layout.py`. Se ensayan configuraciones sintéticas de uno a cuatro apoyos, una distribución con ocho llaves, 32 anclajes y 80 pilotes, interferencias intencionadas, masa, desfases, recubrimientos, límites de desarrollo, guardado, reapertura y selección de pares.
+
+### Optimización de cimentaciones en Blender 0.98
+
+- Abre el estudio por coordenadas y recalcula. **Optimizar pilotes y armado** ensaya alineación próxima a los apoyos y al centro, desplazamientos por eje y diámetros comerciales en pasos de 50 mm hasta 2.000 mm. Conserva el número de pilotes. Al existir capacidades geotécnicas, eficiencia de grupo o tracción autorizada, se mantiene el diámetro del proyecto. El diámetro alternativo se guarda solo en el estudio. Para asignar nuevas capacidades, configura ese diámetro y los datos correspondientes en el proyecto. Los cambios de posición requieren volver a comprobar grupo, suelo y asentamientos.
+- **Incluir rediseño de pedestales, placas, llaves y pernos** permite ensayar dos variantes de detalle para grupos de hasta ocho anclajes y dos llaves por apoyo dentro de los límites del proyecto. Mantiene ejes, desfases y cantidad de llaves. Examina el espacio del pedestal, espesores, cajeados, anclajes UNC y capas de cercos. Las distribuciones mayores siguen admitiendo búsqueda de pilotes y mallas con su conexión original.
+- En Lumora, **Optimizar con IA** envía solo indicadores agregados para proponer hasta cuatro ensayos adicionales. El modelo elige un movimiento, un porcentaje de diámetro de 100 a 175 y un desplazamiento relativo de hasta 50 %. Blender valida los parámetros, regenera el armado y recalcula el pórtico y la cimentación para cada geometría distinta. **Buscar sin IA** utiliza las propuestas locales. La búsqueda es acotada y no garantiza un óptimo global.
+- Se descartan alternativas que empeoran el número de controles excedidos, la suma de excesos sobre la unidad o la relación demanda/capacidad máxima. También se descartan los nuevos levantamientos y las soluciones con barras omitidas por falta de espacio. Se priorizan menos interferencias, menos controles excedidos, menor relación máxima y menor exceso acumulado. La masa desempata. Se conservan hasta cuatro opciones para comparar. Revisa el caso crítico de cada elemento porque las acciones individuales pueden aumentar.
+- **Ver en 3D** crea una escena separada. **Usar en estudio** recalcula y sustituye el estudio por coordenadas tras confirmación. En la web se puede elegir una alternativa en borrador y guardar después. Los cambios de revisión invalidan las propuestas antiguas. Guarda el .blend para conservarlas.
+
+La referencia sintética de la nave tiene cuatro apoyos y 18 interferencias. El rediseño puede eliminar esos pares, pero quedan excedencias de interacción en el borde, rotura del hormigón y anclajes. La tracción de pilotes requiere autorización geotécnica. No se acredita resistencia adicional de los cercos ni de las horquillas frente a rotura del hormigón. Sigue pendiente la revisión profesional conforme a la NEC, AISC y ACI.
+
+Pruebas reproducibles con NumPy y Blender
+
+```sh
+python -m unittest discover -s tests -p 'test_metal_layout*.py'
+blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_layout.py
+blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_revit_batches.py
+```

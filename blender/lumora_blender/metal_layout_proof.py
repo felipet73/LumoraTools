@@ -8,7 +8,12 @@ from math import ceil, pi, sqrt, isclose
 import json
 import numpy as np
 
-from . import metal_cyclic as cycles, metal_cycle_sources as sources
+from . import (
+    metal_cap_cloud as cloud,
+    metal_cap_faces as nodal,
+    metal_cyclic as cycles,
+    metal_cycle_sources as sources,
+)
 from .frame_geometry import identity
 from .frame_exchange import encode
 from .metal_anchor_transfer import RODS
@@ -113,7 +118,7 @@ def optional(v, hi=1e8):
 
 def validate(doc, g, ref, o, pid=None):
     base = template(g, ref, o, pid)
-    fields(doc, base)
+    fields(doc, set(base) | ({"cloud"} if "cloud" in doc else set()))
     if doc["schema"] != SCHEMA or doc["project"] != base["project"] or doc["geometry"] != base["geometry"]:
         raise ValueError(
             "El expediente corresponde a otro proyecto o geometría. Exporta una plantilla actual."
@@ -178,6 +183,7 @@ def validate(doc, g, ref, o, pid=None):
             cycles.label(c["qualification"])
             if c["source"] == "file":
                 file_record(c, doc, name)
+    cloud.resolve(doc, pid)
     return doc
 
 
@@ -409,6 +415,8 @@ def anchor_cycle(name, entry, doc, g, o, anchors, seat):
         requiredFreeMM=8 * g["diameter"],
         ratio=None,
     )
+    if q.get("missing"):
+        return dict(**out, issues=["Evidencia incompleta · " + ", ".join(q["missing"])])
     if not q.get("qualification"):
         return dict(**out, issues=["Falta calificación del anclaje embebido y su historial."])
     if q["source"] == "project":
@@ -458,14 +466,18 @@ def run(r, o, paths, local, reactions, labels):
     if doc:
         try:
             validate(doc, g, r["ref"], o, o.get("layoutPid"))
+            doc = cloud.resolve(doc, o.get("layoutPid"))
         except (ValueError, KeyError, TypeError, IndexError):
             stale = True
             doc = None
     geo = geotech(doc, r, o, reactions, labels)
     nodes = r["graph"].pop("nodeForces")
+    members, external, cases = r["graph"].pop("nodeSections")
     fc = o["fc"]
     cap = g["cap"]
     coverage = max(75, o["cover"])
+    penetration = g["breakout"]["penetration"]
+    head_height = min(penetration / 2, cap[4] - penetration - coverage)
     report = bool(doc and doc["nodeReport"])
     cursor = 0
     supports = {}
@@ -504,6 +516,21 @@ def run(r, o, paths, local, reactions, labels):
                 )
                 cursor += 1
         footprints(faces[: len(bolts)], g["diameter"], dist, free)
+        joint_radius = nodal.joint_radius(s, bolts, g["diameter"])
+        for i, node in enumerate(faces):
+            ix = cursor - len(faces) + i
+            anchor = i < len(bolts)
+            # First evaluate an independent equal split at the nearest bisector.
+            bore = g["diameter"] / 2 if anchor else 0
+            radius = max(0, min(free[i], dist[i].min() / 2)) if anchor else joint_radius
+            vectors = paths[name]["loads" if anchor else "joint"][:, node["index"] - 1]
+            args = (members[ix], np.vstack((external[:, ix], vectors)), cases + local[name][1], fc)
+            nodal.effective(node, *args, radius, head_height if anchor else penetration / 2, bore)
+            if anchor and not node["outside"]:
+                # A separate variable-diameter layout, never evidence of confinement.
+                trial = {}
+                nodal.effective(trial, *args, node["proposedMM"] / 2, head_height, bore)
+                node["trial"] = trial["computed"]
         all_faces += faces
         supports[name] = dict(nodes=faces, cycle=cycle, **controls(faces))
     piles = []
@@ -511,6 +538,16 @@ def run(r, o, paths, local, reactions, labels):
         entry = doc["piles"][j] if doc else {}
         area = entry.get("faceMM2") if report else None
         item = face(peak, area, pi * r["pileD"] ** 2 / 4, min(fc, entry.get("pileFcMPa") or fc))
+        ix = j - len(g["piles"])
+        nodal.effective(
+            item,
+            members[ix],
+            external[:, ix],
+            cases,
+            min(fc, entry.get("pileFcMPa") or fc),
+            r["pileD"] / 2,
+            (cap[4] - penetration - coverage) / 2,
+        )
         all_faces.append(item)
         starter = r["seismic"]["starters"].get(f"Pilote {j + 1}")
         # Straight bars, normal weight and uncoated. Assume no Ktr.
@@ -538,6 +575,9 @@ def run(r, o, paths, local, reactions, labels):
         conditions.append("Expediente desactualizado o de otro proyecto. Reimportar la evidencia.")
     if geo["issues"]:
         conditions.append("Revisar tracción geotécnica y factores cíclicos.")
+    calculated = nodal.summary(all_faces)
+    if calculated["excess"]:
+        conditions.append("Revisar secciones normales insuficientes en las zonas nodales propuestas.")
     if summary["pending"] or summary["failed"]:
         conditions.append("Completar o revisar las caras nodales.")
     if any(p["issues"] for p in piles):
@@ -556,6 +596,8 @@ def run(r, o, paths, local, reactions, labels):
         stale=stale,
         geotech=geo,
         nodes=summary,
+        computed=calculated,
+        sources=cloud.summary(doc.get("cloud", [])) if doc else [],
         piles=piles,
         supports=supports,
         cyclicPending=pending,

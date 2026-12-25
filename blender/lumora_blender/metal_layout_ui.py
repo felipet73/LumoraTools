@@ -89,6 +89,28 @@ def review(scene, msg, project, pid):
         )
     if revision != msg.get("revision"):
         raise LinkError("LAYOUT_STALE")
+    if op == "layoutCloud":
+        if not saved or msg.get("geometry") != proof.signature(layout, solver.reference(bars), o):
+            raise LinkError("LAYOUT_STALE")
+        try:
+            base = o.get("layoutProof") or proof.template(layout, solver.reference(bars), o, pid)
+            proof.validate(base, layout, solver.reference(bars), o, pid)
+            doc = proof.cloud.merge(base, msg["records"], pid)
+            raw = encode(doc)
+            proof.validate(proof.read(raw), layout, solver.reference(bars), o, pid)
+            token = identity("cap/cloud/1", revision, raw)
+            if msg.get("confirm") is True:
+                if msg.get("token") != token:
+                    raise LinkError("LAYOUT_STALE")
+                attach(scene, raw, pid)
+                return dict(revision=inputs(scene)[4])
+            result = calculate(bars, dict(o, layoutProof=doc, layoutPid=pid), layout)
+            info = result["seismic"]["proof"]
+            if not info["attached"]:
+                raise ValueError("El expediente no corresponde a esta geometría.")
+            return dict(token=token, preview=info)
+        except (TypeError, ValueError, KeyError, IndexError) as exc:
+            return dict(issue=str(exc)[:240])
     if op == "layoutProof":
         if not saved or msg.get("confirm") is not True:
             raise LinkError("LAYOUT_STALE")
@@ -225,6 +247,7 @@ def preview(ctx, r, reinforced=False):
                 pile = info["piles"][i]
                 soil = info["geotech"]["design"]["piles"][i]
                 obj["Área_nodal_requerida_mm2"] = pile["node"]["requiredMM2"]
+                nodal_properties(obj, pile["node"])
                 obj["Estado_arranque"] = " · ".join(pile["issues"]) or "Comprobar detalle"
                 obj["Tracción_de_diseño_kN"] = soil["peakKN"]
                 if soil["ratio"] is not None:
@@ -288,6 +311,7 @@ def preview(ctx, r, reinforced=False):
                     face = report["nodes"][i]
                     ob["Área_nodal_requerida_mm2"] = face["requiredMM2"]
                     ob["Diámetro_zona_propuesta_mm"] = face["proposedMM"]
+                    nodal_properties(ob, face)
                     ob["Caso_nodal"] = face["case"]
                     ob["Ensayo_cíclico"] = (
                         " · ".join(report["cycle"]["issues"]) or "Dentro del ensayo declarado"
@@ -302,11 +326,12 @@ def preview(ctx, r, reinforced=False):
                             center - Vector((0, 0, 0.008)),
                             center + Vector((0, 0, 0.008)),
                             face["proposedMM"] * 0.0005,
-                            red if face["outside"] else ring,
+                            red if face["outside"] or (face["computed"]["ratio"] or 0) > 1 else ring,
                             24,
                             "IfcVirtualElement",
                             0,
                         )
+                        nodal_properties(disc, face)
                         disc["lumora_stm"] = True
                         disc["Área_requerida_mm2"] = face["requiredMM2"]
                         disc["Supera_reparto_uniforme"] = face["symmetricExcess"]
@@ -543,6 +568,19 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+def nodal_properties(obj, node):
+    a = node["computed"]
+    obj["Área_efectiva_estimada_mm2"] = a["areaMM2"]
+    obj["Área_requerida_mismo_caso_mm2"] = a["requiredMM2"]
+    obj["Caso_sección_normal"] = a["case"]
+    if trial := node.get("trial"):
+        obj["Área_propuesta_estimada_mm2"] = trial["areaMM2"]
+        if trial["ratio"] is not None:
+            obj["DC_zona_propuesta"] = trial["ratio"]
+    if a["ratio"] is not None:
+        obj["DC_sección_preliminar"] = a["ratio"]
+
+
 def attach(scene, raw, pid=None):
     names, bars, o, g, _, saved = inputs(scene)
     project = o["cycleProject"].strip()
@@ -594,16 +632,20 @@ class LUMORA_OT_layout_export(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.export_support_layout"
     bl_label = "Recalcular y exportar estudio"
     blank: bpy.props.BoolProperty(default=False, options={"HIDDEN"})
+    dossier: bpy.props.BoolProperty(default=False, options={"HIDDEN"})
     filename_ext = ".json"
 
     def execute(self, ctx):
         try:
             _, bars, o, g, _, saved = inputs(ctx.scene)
-            data = (
-                proof.template(g, solver.reference(bars), o, saved.get("projectId"))
-                if self.blank
-                else calculate(bars, o, g)
-            )
+            if self.dossier:
+                if not o.get("layoutProof"):
+                    raise ValueError("La escena no tiene expediente.")
+                data = proof.validate(o["layoutProof"], g, solver.reference(bars), o, saved.get("projectId"))
+            elif self.blank:
+                data = proof.template(g, solver.reference(bars), o, saved.get("projectId"))
+            else:
+                data = calculate(bars, o, g)
             Path(self.filepath).write_text(
                 json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf8"
             )
@@ -623,7 +665,9 @@ def draw(box, ctx):
     if KEY not in scene:
         return
     record = json.loads(scene[KEY])
-    col.operator("lumora.edit_support_layout", text="Encepado, pilotes y datos comunes", icon="PREFERENCES")
+    col.operator(
+        "lumora.edit_support_layout", text="Encepado, pilotes y datos comunes", icon="PREFERENCES"
+    )
     for name in record["layout"]["supports"]:
         col.operator("lumora.edit_support_layout", text=name, icon="EDIT").support = name
     row = col.row(align=True)
@@ -632,9 +676,9 @@ def draw(box, ctx):
     col.operator("lumora.support_layout", text="Generar armado 3D", icon="MOD_WIREFRAME").action = "REBAR"
     col.operator("lumora.export_support_layout", text="Estudio JSON", icon="EXPORT")
     _line(col, "Estudio independiente. Requiere revisión técnica.")
-    col.operator(
-        "lumora.support_layout", text="Optimizar pilotes y armado", icon="MOD_BUILD"
-    ).action = "OPTIMIZE"
+    col.operator("lumora.support_layout", text="Optimizar pilotes y armado", icon="MOD_BUILD").action = (
+        "OPTIMIZE"
+    )
     if record["layout"].get("breakout", {}).get("mode") == "CAP":
         col.operator(
             "lumora.support_layout", text="Comparar encepados por punzonamiento", icon="MOD_ARRAY"
@@ -642,6 +686,10 @@ def draw(box, ctx):
         row = col.row(align=True)
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
+        if proof.KEY in scene:
+            col.operator(
+                "lumora.export_support_layout", text="Exportar expediente con citas", icon="EXPORT"
+            ).dossier = True
         _line(col, "IA en Lumora · Fichas y ensayos · Verificar sismo y pilotes.")
     dia = record["layout"].get("pileDiameter")
     if dia is not None:
@@ -658,15 +706,32 @@ def draw(box, ctx):
             panel = col.box()
             report = audit["proof"]
             nodes = report["nodes"]
+            if c := report.get("computed"):
+                _line(
+                    panel, f"Sección normal · {c['calculated']} caras · {c['excess']} excesos preliminares"
+                )
+                _line(panel, f"Reparto variable · {c['trialExcess']} excesos preliminares")
+                _line(panel, "LumoraCloud · Fichas y ensayos → Extraer evidencia con IA")
+                for src in report.get("sources", []):
+                    _line(
+                        panel,
+                        f"{src['source']['name']} · v{src['source']['version']} · pág. {', '.join(map(str,src['pages']))}",
+                    )
+                for name, item in report["supports"].items():
+                    worst = max(item["nodes"], key=lambda n: n["computed"]["ratio"] or 0)
+                    measured = worst["computed"]
+                    _line(
+                        panel,
+                        f"{name} · {worst['kind']} {worst['index']} · {measured['areaMM2']:.0f} mm² estimados",
+                    )
+
             _line(
                 panel,
                 "Expediente por proyecto · "
                 + (
                     "desactualizado"
                     if report["stale"]
-                    else "cargado"
-                    if report["attached"]
-                    else "sin cargar"
+                    else "cargado" if report["attached"] else "sin cargar"
                 ),
             )
             _line(

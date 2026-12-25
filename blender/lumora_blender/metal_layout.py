@@ -9,7 +9,7 @@ from . import metal_base as plate, metal_collective as group, metal_pile_stm as 
 from . import metal_space as space, metal_peac, metal_member
 from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
 from .structural_loads import checked
-from . import metal_layout_proof as proof
+from . import metal_layout_proof as proof, metal_cap_faces as faces
 
 
 def reference(bars):
@@ -247,7 +247,12 @@ def field(nodes, external, upper, labels, fy, fc, pick=None, review_nodes=False)
         transfer.append(float(np.cumsum(flow, axis=0).max() * 1000 / (0.75 * fy)))
     return dict(
         **(
-            dict(nodeForces=proof.node_forces(pairs, compression, external, labels)) if review_nodes else {}
+            dict(
+                nodeForces=proof.node_forces(pairs, compression, external, labels),
+                nodeSections=faces.directions(pairs, compression, axis, external, labels),
+            )
+            if review_nodes
+            else {}
         ),
         transferMM2=transfer,
         case=labels[critical],
@@ -336,7 +341,8 @@ def support(F, labels, s, layout, o, section, path=None, origin=None):
         edge_ratio += (v / resistance).sum(1)
         items.append(
             dict(
-                xKN=envelope(v[:, 0] / 1000, labels, "value"), yKN=envelope(v[:, 1] / 1000, labels, "value")
+                xKN=envelope(v[:, 0] / 1000, labels, "value"),
+                yKN=envelope(v[:, 1] / 1000, labels, "value"),
             )
         )
     axial = np.maximum(cone, pull)
@@ -541,7 +547,9 @@ def calculate(bars, o, layout, *, reinforce=False):
         top.extend([[x, y, h] for x, y in points + xy])
         forces.append(-lower[:nd])
     external = np.concatenate(forces, axis=1)
-    discrete = (np.array(top), external.copy()) if layout.get("breakout", {}).get("mode") == "CAP" else None
+    discrete = (
+        (np.array(top), external.copy()) if layout.get("breakout", {}).get("mode") == "CAP" else None
+    )
     center = [0, 0, h]
     if center not in top:
         top.append(center)

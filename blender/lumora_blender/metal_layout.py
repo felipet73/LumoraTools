@@ -76,7 +76,7 @@ def separation(xy):
 
 
 def validate(layout, ref, o):
-    if not isinstance(layout, dict) or set(layout) - {"pileDiameter", "denseRings"} != {
+    if not isinstance(layout, dict) or set(layout) - {"pileDiameter", "denseRings", "pairedPins"} != {
         "supports",
         "depth",
         "thickness",
@@ -87,6 +87,8 @@ def validate(layout, ref, o):
         "piles",
     }:
         raise ValueError("Formato de geometría incompleto")
+    if type(layout.get("pairedPins", False)) is not bool:
+        raise ValueError("Modo de horquillas inválido")
     if type(layout.get("denseRings", False)) is not bool:
         raise ValueError("Modo de cercos inválido")
     supports = layout["supports"]
@@ -301,9 +303,28 @@ def support(F, labels, s, layout, o, section):
         resistance = 0.70 * 0.75 * 0.9 * 3.7 * sqrt(fc) * gap**1.5 * projected / (4.5 * gap**2)
         edge_ratio += (v / resistance).sum(1)
         items.append(
-            dict(xKN=envelope(v[:, 0] / 1000, labels, "value"), yKN=envelope(v[:, 1] / 1000, labels, "value"))
+            dict(
+                xKN=envelope(v[:, 0] / 1000, labels, "value"), yKN=envelope(v[:, 1] / 1000, labels, "value")
+            )
         )
-    checks["Hormigón · interacción y borde"] = np.maximum(cone, pull) + edge_ratio
+    axial = np.maximum(cone, pull)
+    interaction = axial + edge_ratio
+    checks["Hormigón · interacción y borde"] = interaction
+    # For this *unreinforced* edge model each projection factor <= 1,
+    # gap <= B_limit/2, and sum_i ||V_i||_1 >= ||V||_1. This bound holds
+    # for any number of keys and anchor positions under the same reactions.
+    direct = abs(F[:, :2]).sum(1)
+    upper = 0.70 * 0.75 * 0.9 * 3.7 * sqrt(fc) * (o["pedestalLimit"] / 2) ** 1.5
+    j = int(interaction.argmax())
+    transfer = dict(
+        case=labels[j],
+        tensionRatio=float(axial[j]),
+        edgeRatio=float(edge_ratio[j]),
+        edgeFloor=envelope(direct / upper, labels),
+        shearL1KN=float(direct.max() / 1000),
+        rodKN=float(T.max() / 1000),
+        pedestalLimitMM=o["pedestalLimit"],
+    )
     # Positive bilinear weights preserve the first moments of all active
     # contact cells on four equivalent plate nodes, not physical bearing pads.
     corners = plate.SIGNS * width / 2
@@ -329,16 +350,23 @@ def support(F, labels, s, layout, o, section):
         return np.column_stack((plan, np.broadcast_to(z, len(plan))))
 
     nodes = np.vstack(
-        (level(corners, H), level(bolts, H - embed), level(keys[:, :2], H - keys[:, 4] / 2), level(bottom, 0))
+        (
+            level(corners, H),
+            level(bolts, H - embed),
+            level(keys[:, :2], H - keys[:, 4] / 2),
+            level(bottom, 0),
+        )
     )
     graph = field(nodes, loads, len(nodes) - 4, labels, o["cageFy"], fc)
     return (
         dict(
             checks={name: envelope(value, labels) for name, value in checks.items()},
             keys=items,
+            transfer=transfer,
             anchors=[
                 dict(
-                    tensionKN=envelope(t / 1000, labels, "value"), shearKN=envelope(v / 1000, labels, "value")
+                    tensionKN=envelope(t / 1000, labels, "value"),
+                    shearKN=envelope(v / 1000, labels, "value"),
                 )
                 for t, v in zip(T.T, shear.T)
             ],
@@ -354,7 +382,10 @@ def support(F, labels, s, layout, o, section):
 def wrench(F, points, arm):
     # Signed forces at a rectangular or arbitrary group, referred to (0,0).
     state = dict(
-        total=F[:, 2], first=np.column_stack((-F[:, 4], F[:, 3])) - arm * F[:, :2], V=F[:, :2], torque=F[:, 5]
+        total=F[:, 2],
+        first=np.column_stack((-F[:, 4], F[:, 3])) - arm * F[:, :2],
+        V=F[:, :2],
+        torque=F[:, 5],
     )
     # The group equilibrium tolerance is in kN and kN·m. Evaluate it
     # in the solver's native units even for large eccentric reactions.
@@ -497,6 +528,12 @@ def calculate(bars, o, layout, *, reinforce=False):
         shallow=sum(g["shallow"] for g in graphs),
         residualKN=max(g["residualKN"] for g in graphs),
     )
+    limited = sum(v["transfer"]["edgeFloor"]["ratio"] > 1 for v in supports.values())
+    if limited:
+        warnings.append(
+            f"{limited} apoyos exceden la cota de borde incluso con la máxima distancia teórica. "
+            "Se necesita otra vía de transferencia verificada."
+        )
     if not o.get("liveMax"):
         warnings.append("Falta la sobrecarga máxima de servicio del proyecto.")
     if metrics["shallow"]:

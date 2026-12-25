@@ -83,6 +83,8 @@ def build(kit, r):
             ob["Llave"] = bar["key"]
         if "anchor" in bar:
             ob["Perno"] = bar["anchor"]
+            if "developmentMM" in bar:
+                ob["Desarrollo_requerido_mm"] = bar["developmentMM"]
         if "face" in bar:
             ob["Cara"] = bar["face"]
 

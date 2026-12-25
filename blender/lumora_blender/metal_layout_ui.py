@@ -5,7 +5,12 @@ from pathlib import Path
 import bpy
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
-from . import metal_layout as solver, metal_space_ui as ui, metal_layout_scene, metal_layout_search as search
+from . import (
+    metal_layout as solver,
+    metal_space_ui as ui,
+    metal_layout_scene,
+    metal_layout_search as search,
+)
 from .frame_geometry import identity
 from .frame_exchange import encode
 from .link import LinkError
@@ -25,7 +30,7 @@ def inputs(scene, new=False):
         names = sorted(o.name for o in bpy.context.selected_objects)
     bars, o = ui.read(scene, names)
     layout = saved["layout"] if saved else solver.template(bars, o)
-    revision = identity("layout/1", encode(bars), encode(o), encode(saved), encode(layout))
+    revision = identity("layout/2", encode(bars), encode(o), encode(saved), encode(layout))
     return names, bars, o, layout, revision, saved
 
 
@@ -37,6 +42,8 @@ def store(scene, names, layout, pid, project, result=None):
             warnings=result["warnings"],
             source=result["source"],
             reinforcement=result["steel"]["summary"],
+            mass=result["steel"]["mass"],
+            transfer={name: v["transfer"] for name, v in result["supports"].items()},
             unresolved=result["steel"]["issues"][:5],
             worst=[v for v in result["steel"]["controls"] if v["ratio"] > 1][:3],
         )
@@ -47,7 +54,7 @@ def store(scene, names, layout, pid, project, result=None):
 
 def calculate(bars, o, layout):
     r = solver.calculate(bars, o, layout, reinforce=True)
-    r["source"] = identity("steel/layout/3", encode(bars), encode(o), encode(layout))
+    r["source"] = identity("steel/layout/4", encode(bars), encode(o), encode(layout))
     return r
 
 
@@ -65,6 +72,9 @@ def review(scene, msg, project, pid):
             ref=solver.reference(bars),
             pileD=layout.get("pileDiameter", o["pileD"]),
             canOptimize=True,
+            transferLimit=(
+                min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
+            ),
             project=project,
             saved=bool(saved),
             bound=bool(saved.get("projectId")),
@@ -165,14 +175,28 @@ def preview(ctx, r, reinforced=False):
             x, y = r["ref"][name]["xy"]
             dx, dy = row["offset"]
             loc = r["supports"][name]
-            ob = box("Pedestal · " + name, x + dx, y + dy, H / 2, *row["size"], H, kit.concrete, "IfcColumn")
+            ob = box(
+                "Pedestal · " + name, x + dx, y + dy, H / 2, *row["size"], H, kit.concrete, "IfcColumn"
+            )
             ob["lumora_cover"] = True
             ob["Apoyo"] = name
             ob["Tracción_MPa"] = loc["tensionMPa"]["value"]
+            transfer = loc["transfer"]
+            ob["Caso_interacción"] = transfer["case"]
+            ob["DC_tracción"] = transfer["tensionRatio"]
+            ob["DC_cortante"] = transfer["edgeRatio"]
+            ob["DC_mínimo_borde_sin_refuerzo"] = transfer["edgeFloor"]["ratio"]
             box("Placa · " + name, x, y, H + grout + t / 2, *row["plate"], t, kit.dark)
             for i, (u, v, a, b, k) in enumerate(row["keys"]):
                 ob = box(
-                    f"Llave {i + 1} · " + name, x + u, y + v, H + (grout - k) / 2, a, b, k + grout, kit.satin
+                    f"Llave {i + 1} · " + name,
+                    x + u,
+                    y + v,
+                    H + (grout - k) / 2,
+                    a,
+                    b,
+                    k + grout,
+                    kit.satin,
                 )
                 ob["layout_id"] = f"{name} · cajeado {i + 1}"
                 for key, val in loc["keys"][i].items():
@@ -241,6 +265,9 @@ class LUMORA_OT_layout(bpy.types.Operator):
         if self.action == "OPTIMIZE":
             self.layout.prop(self, "hardware")
             self.layout.label(text="Búsqueda local. Para usar IA abre Fichas y ensayos en Lumora.")
+            if self.hardware:
+                self.layout.label(text="Compara filas, perímetro y horquillas opuestas.")
+                self.layout.label(text="El acero total incluye placas, llaves, pernos y armado.")
             self.layout.label(text="Las propuestas requieren una nueva revisión geotécnica.")
 
     def execute(self, ctx):
@@ -306,6 +333,7 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
     diameter: bpy.props.FloatProperty(name="Diámetro del anclaje")
     area: bpy.props.FloatProperty(name="Área de rosca (mm²)")
     embed: bpy.props.FloatProperty(name="Anclaje efectivo")
+    pairedPins: bpy.props.BoolProperty(name="Horquillas opuestas y cercos dimensionados")
 
     def invoke(self, ctx, event):
         g = json.loads(ctx.scene[KEY])["layout"]
@@ -315,6 +343,7 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
             self.anchors, self.keys = list_text(a["anchors"]), list_text(a["keys"])
         else:
             self.cap, self.piles = list_text([g["cap"]]), list_text(g["piles"])
+            self.pairedPins = g.get("pairedPins", False)
             for k in ("depth", "thickness", "diameter", "area", "embed"):
                 setattr(self, k, g[k])
         return ctx.window_manager.invoke_props_dialog(self, width=500)
@@ -333,6 +362,7 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
             col.label(text="Centro de la planta · Encepado X Y ancho fondo espesor")
             col.prop(self, "cap")
             col.label(text="Pilotes X Y")
+            col.prop(self, "pairedPins")
             for k in ("piles", "depth", "thickness", "diameter", "area", "embed"):
                 col.prop(self, k)
 
@@ -350,6 +380,7 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
             else:
                 g["cap"] = [float(v) for v in self.cap.split()]
                 g["piles"] = parse(self.piles)
+                g["pairedPins"] = self.pairedPins
                 for k in ("depth", "thickness", "diameter", "area", "embed"):
                     g[k] = getattr(self, k)
             solver.validate(g, solver.reference(bars), o)
@@ -403,7 +434,7 @@ def draw(box, ctx):
     if "metrics" in record:
         try:
             _, bars, o, g, _, _ = inputs(scene)
-            if identity("steel/layout/3", encode(bars), encode(o), encode(g)) != record["source"]:
+            if identity("steel/layout/4", encode(bars), encode(o), encode(g)) != record["source"]:
                 raise ValueError("Cambió el modelo")
         except ui.ERRORS:
             _line(col, "Estudio desactualizado. Verifica los perfiles y vuelve a calcular.", "ERROR")
@@ -414,6 +445,19 @@ def draw(box, ctx):
             col,
             f"{steel['clashes']} interferencias · {steel['failed']} de {steel['controls']} controles excedidos. Revisión NEC, AISC y ACI pendiente.",
         )
+        if "mass" in record:
+            _line(col, f"Armado, placas, llaves y pernos · {record['mass']['total']:.0f} kg")
+            for host, route in record["transfer"].items():
+                _line(
+                    col,
+                    f"{host} · {route['case']} · D/C de tracción {route['tensionRatio']:.2f} + cortante {route['edgeRatio']:.2f}",
+                )
+                if route["edgeFloor"]["ratio"] > 1:
+                    _line(
+                        col,
+                        f"D/C de borde ≥ {route['edgeFloor']['ratio']:.2f} sin acreditar refuerzo. Revisar transferencia.",
+                        "ERROR",
+                    )
         for v in record["worst"]:
             _line(col, f"{v['owner']} · {v['name']} · {v['ratio']:.2f} · {v['case']}", "ERROR")
         for issue in record["unresolved"]:
@@ -438,6 +482,21 @@ def draw(box, ctx):
                     card,
                     f"{d['clashes']} interferencias · {d['kg']:.0f} kg · {d['failed']}/{d['controls']} excedidos · D/C {d['peak']:.2f}",
                 )
+                if option.get("pattern"):
+                    _line(
+                        card,
+                        f"{option['pattern']} · {option['transfer']['count']} pernos por apoyo · dos horquillas por perno",
+                    )
+                if "steelKg" in d:
+                    delta = d["steelKg"] - batch["before"]["steelKg"]
+                    _line(
+                        card,
+                        f"Acero total {d['steelKg']:.0f} kg ({delta:+.0f} kg) · Pernos D/C {d['boltPeak']:.2f}",
+                    )
+                    _line(
+                        card,
+                        f"Tracción máx. {d['rodKN']:.0f} kN · {d['concretePending']} apoyos con exceso en hormigón",
+                    )
                 _line(card, d["critical"] + " · revisión pendiente", "ERROR")
                 row = card.row(align=True)
                 for action, title in (("COMPARE", "Ver en 3D"), ("ACCEPT", "Usar en estudio")):

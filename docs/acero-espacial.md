@@ -619,3 +619,23 @@ python -m unittest discover -s tests -p 'test_metal_layout*.py'
 blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_layout.py
 blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_revit_batches.py
 ```
+
+### Transferencia al hormigón y anclajes en Blender 0.99
+
+1. Abre el estudio en la escena de origen y vuelve a calcularlo. Las propuestas de versiones anteriores quedan invalidadas. Se conserva la geometría guardada.
+2. En **Cimentación por coordenadas → Optimizar pilotes y armado**, activa **Incluir rediseño de pedestales, placas, llaves y pernos**. En Lumora, abre **Fichas y ensayos → Cimentación por coordenadas**, lee la geometría, calcula la distribución y elige **Optimizar con IA** o **Buscar sin IA**.
+3. Compara los controles, la masa y la tracción por perno. **Ver en 3D** genera otra escena. Vuelve al origen para comparar o guardar en el estudio. Los objetos muestran la combinación de interacción, el reparto de demanda y el desarrollo previsto de cada horquilla. Guarda el archivo de Blender para conservar el estudio.
+
+El asistente recibe indicadores agregados y propone hasta cuatro ensayos de pilotes y conexiones. Puede elegir filas X, filas Y o perímetro con 8, 10 o 12 pernos y dar prioridad al borde, al equilibrio entre demanda y masa o al ahorro. Blender añade ensayos locales. Respeta los límites del proyecto, conserva el número de llaves y los desfases y recalcula la estructura. Las alternativas nuevas admiten una o dos llaves por apoyo, un patrón común de pernos, y modos AUTO o KEY. Si el grupo existente tiene más pernos o llaves de los que admite la alternativa, se descarta. Para otras geometrías se mantiene la edición manual. La búsqueda es discreta y no asegura un mínimo global.
+
+El área frontal inicial de la llave se estima con la envolvente de la suma de valores absolutos del cortante en ambos ejes y la presión de apoyo de referencia. La verificación posterior incluye la torsión y las acciones simultáneas. Se modelan dos horquillas opuestas por perno, con cuatro ramas en total. Se ensayan orientaciones, se comprueban área, distancia a la cabeza, longitud superior y desarrollo recto bajo la cabeza y se auditan las trayectorias. Los cercos locales se dimensionan por separado. Las capacidades del hormigón sin refuerzo se mantienen como controles independientes. El modelo no acredita el cierre de los cercos, la adherencia cíclica, la capacidad de nudos ni la sustitución de la resistencia a rotura por refuerzo suplementario.
+
+En el control preliminar de borde, la proyección de cada llave tiene un factor máximo de 1 y la distancia al borde no supera la mitad del lado máximo B. Por equilibrio, la suma de valores absolutos de las componentes de las llaves alcanza al menos |Vx| + |Vy| en cada combinación. De ahí se obtiene la cota inferior, con fuerzas en N, B en mm y resistencia en MPa.
+
+    D/C ≥ máx(|Vx| + |Vy|) / [0,70 × 0,75 × 0,9 × 3,7 × √f'c × (B/2)^1,5]
+
+La cota solo corresponde a esta formulación, con las mismas reacciones y transferencia lateral íntegra por llaves. La combinación de la cota puede diferir de la que gobierna la interacción. Esta última suma tracción y cortante de una misma combinación. Se descartan propuestas que agraven una excedencia de interacción, cono o pernos en cualquier apoyo. Se presenta además una opción de menor masa entre las que igualan los mejores recuentos de interferencias y controles excedidos.
+
+El acero total estimado suma el armado, las placas brutas sin descontar taladros, las llaves macizas incluyendo el tramo de mortero y los pernos con cabeza nominal. Densidad de 7.850 kg/m³. Excluye soldaduras, tuercas, arandelas, cierres sin modelar, desperdicio y acero ajeno al detalle. El peso propio del cálculo de cimentación conserva los términos existentes de hormigón. La cuantificación de acero sirve para comparar alternativas.
+
+**Ejemplo sintético de cuatro apoyos.** Desde el rediseño 0.98 con ocho pernos por apoyo y cinco pilotes de 1.050 mm, las tres opciones perimetrales con doce pernos dejan ocho controles excedidos y cero interferencias detectadas. La cota de borde es 10,65 para B de 2.000 mm. Siguen pendientes los cuatro apoyos. Revisar una vía resistente adicional, los perímetros de punzonamiento, nudos, cargas de servicio y el levantamiento con las capacidades geotécnicas de proyecto. Prediseño de referencia NEC 2015, ACI 318-14 y AISC 360-10 sujeto a comprobación profesional de las ediciones aplicables.

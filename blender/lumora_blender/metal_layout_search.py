@@ -1,7 +1,7 @@
 """Bounded, replayable proposals. AI can choose moves, never capacities or pass/fail."""
 
 from copy import deepcopy
-from math import pi
+from math import ceil, pi, sqrt
 import numpy as np
 from . import metal_layout as solver
 from .metal_anchor_transfer import RODS
@@ -10,21 +10,104 @@ MOVES = ("ALIGN", "INSET_X", "INSET_Y", "SPREAD", "KEEP")
 LABEL = dict(ALIGN="Alinear", INSET_X="Acercar X", INSET_Y="Acercar Y", SPREAD="Separar", KEEP="Mantener")
 
 
-def validate_steps(steps):
+PATTERNS = ("PERIMETER", "ROWS_X", "ROWS_Y")
+GOALS = ("EDGE", "BALANCED", "STEEL")
+DESIGN_LABEL = dict(PERIMETER="Perímetro", ROWS_X="Filas X", ROWS_Y="Filas Y")
+
+
+def anchor_points(pattern, n, x, y):
+    if pattern == "ROWS_Y":
+        return [[sign * x, float(v)] for v in np.linspace(-y, y, n // 2) for sign in (-1, 1)]
+    perimeter = pattern == "PERIMETER"
+    points = [[float(u), sign * y] for u in np.linspace(-x, x, n // 2 - perimeter) for sign in (-1, 1)]
+    if perimeter:
+        points.extend([[-x, 0], [x, 0]])
+    return points
+
+
+def transfer_candidate(l, baseline, o, pattern, n, goal):
+    """Seed discrete trials, never replace contact, steel or breakout checks.
+    Use full reactions to scale key area. Torque and effective bearing are
+    recomputed by the solver for each support after moving the keys.
+    """
+    if n > o["maxAnchors"] or o["anchorMode"] not in ("AUTO", "KEY"):
+        raise ValueError("Revisa el número de anclajes y el permiso de usar llaves.")
+    stock = [(inch * 25.4, tpi) for inch, tpi in RODS if inch <= o["maxRodIn"]]
+    if not stock:
+        raise ValueError("Sin pernos disponibles dentro del límite del proyecto.")
+    d, tpi = stock[-2 if goal != "EDGE" and len(stock) > 1 else -1]
+    H = o["depthLimit"]
+    # Search proportions, not prescribed dimensions. Slightly shorter
+    # pedestals and a smaller blank in the low-mass trial.
+    depth = H if goal != "STEEL" else 5 * round(0.96 * H / 5)
+    fraction = 0.16 if pattern == "PERIMETER" else 0.185
+    t = min(350, o["maxBasePlate"], 5 * round(H * fraction / 5))
+    embed = min(depth - d - 75, max(6 * d, 5 * round(0.517 * H / 5)))
+    l.update(
+        denseRings=True,
+        pairedPins=True,
+        depth=depth,
+        thickness=t,
+        diameter=d,
+        area=pi / 4 * (d - 0.9743 * 25.4 / tpi) ** 2,
+        embed=embed,
+    )
+    cap = np.array(l["cap"])
+    for name, s in l["supports"].items():
+        if len(s["anchors"]) > n or len(s["keys"]) > 2:
+            raise ValueError("La propuesta reduciría el grupo de anclajes o requiere más de dos llaves.")
+        center = np.add(baseline["ref"][name]["xy"], s["offset"])
+        available = np.minimum(o["pedestalLimit"], cap[2:4] - 2 * abs(center - cap[:2]))
+        dual = len(s["keys"]) == 2
+        full = dual or any(s["offset"]) or goal == "EDGE"
+        ratio = 1 if full else 0.95
+        s["size"] = (5 * np.floor(available * ratio / 5)).tolist()
+        x = 5 * round(available[0] * 0.29 / 5)
+        y = 5 * round(available[1] * (0.29 if goal == "EDGE" else 0.27) / 5)
+        s["plate"] = [2 * x + 4 * d, 2 * y + 4 * d]
+        s["anchors"] = anchor_points(pattern, n, x, y)
+        q = baseline["supports"][name]["transfer"]["shearL1KN"] * 1000
+        area = q / (0.65 * 0.85 * o["fc"] * len(s["keys"]))
+        if dual:
+            side = min(o["maxKeySide"], max(100, 5 * round(0.85 * sqrt(area) / 5)))
+            shift = 5 * ceil((side / 2 + 110) / 5)
+            height = max(100, 5 * ceil(area * 1.36 / (side * 5)))
+            vector = (0, shift) if pattern == "ROWS_Y" else (shift, 0)
+            s["keys"] = [[sign * vector[0], sign * vector[1], side, side, height] for sign in (-1, 1)]
+        else:
+            factor = 1.115 if goal != "STEEL" else 1.07
+            side = min(o["maxKeySide"], max(100, 5 * round(factor * sqrt(area) / 5)))
+            height = max(100, 5 * ceil(area * 1.035 / (side * 5)))
+            s["keys"] = [[0, 0, side, side, height]]
+
+
+def validate_steps(steps, hardware=False):
     if not isinstance(steps, list) or len(steps) > 4:
         raise ValueError("Plan de búsqueda inválido")
     for step in steps:
         if (
             not isinstance(step, dict)
-            or set(step) != {"move", "diameterPct", "shiftPct"}
+            or set(step) - {"transfer"} != {"move", "diameterPct", "shiftPct"}
             or step["move"] not in MOVES
             or type(step["diameterPct"]) is not int
             or not 100 <= step["diameterPct"] <= 175
             or type(step["shiftPct"]) is not int
             or not 0 <= step["shiftPct"] <= 50
-            or (step["move"] in ("ALIGN","KEEP") and step["shiftPct"] != 0)
+            or (step["move"] in ("ALIGN", "KEEP") and step["shiftPct"] != 0)
         ):
             raise ValueError("La IA propuso un cambio fuera de los límites")
+        if "transfer" in step:
+            trial = step["transfer"]
+            if (
+                not hardware
+                or not isinstance(trial, dict)
+                or set(trial) != {"pattern", "count", "goal"}
+                or trial["pattern"] not in PATTERNS
+                or type(trial["count"]) is not int
+                or trial["count"] not in (8, 10, 12)
+                or trial["goal"] not in GOALS
+            ):
+                raise ValueError("El cambio de anclajes requiere autorización y parámetros válidos.")
     return steps
 
 
@@ -51,8 +134,10 @@ def move_piles(points, reference, diameter, mode, shift):
 
 def base_candidate(l, ref, o, compact):
     """Optional new steel hardware and pedestal. Preserve offsets and key count."""
-    rod = [(inch * 25.4, tpi) for inch, tpi in RODS if inch <= o["maxRodIn"] and inch * 25.4 >= l["diameter"]]
-    if not rod or o["maxAnchors"] < 8:
+    rod = [
+        (inch * 25.4, tpi) for inch, tpi in RODS if inch <= o["maxRodIn"] and inch * 25.4 >= l["diameter"]
+    ]
+    if not rod or o["maxAnchors"] < 8 or o["anchorMode"] not in ("AUTO", "KEY"):
         raise ValueError("Faltan opciones comerciales dentro del límite del proyecto")
     d, tpi = rod[-1]
     H = o["depthLimit"]
@@ -94,6 +179,16 @@ def summarize(r):
         "overload": sum(max(0, v["ratio"] - 1) for v in steel["controls"]),
         "issues": len(r["warnings"]),
         "anchors": r["metrics"]["anchors"],
+        "steelKg": steel["mass"]["total"],
+        "rodKN": max(v["transfer"]["rodKN"] for v in r["supports"].values()),
+        "edgeFloor": max(v["transfer"]["edgeFloor"]["ratio"] for v in r["supports"].values()),
+        "edgePeak": max(
+            v["checks"]["Hormigón · interacción y borde"]["ratio"] for v in r["supports"].values()
+        ),
+        "boltPeak": max(v["checks"]["Pernos · tracción y corte"]["ratio"] for v in r["supports"].values()),
+        "concretePending": sum(
+            v["checks"]["Hormigón · interacción y borde"]["ratio"] > 1 for v in r["supports"].values()
+        ),
         "mats": [[m["count"], m["db"]] for m in steel["mats"]],
         "moved": steel["route"]["moved"],
         "critical": steel["controls"][0]["name"],
@@ -102,7 +197,7 @@ def summarize(r):
 
 def optimize(bars, o, layout, baseline, *, steps=None, hardware=False):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
-    supplied = validate_steps([] if steps is None else steps)
+    supplied = validate_steps([] if steps is None else steps, hardware)
     if type(hardware) is not bool:
         raise ValueError("Confirma el alcance de la búsqueda")
     old = summarize(baseline)
@@ -118,27 +213,51 @@ def optimize(bars, o, layout, baseline, *, steps=None, hardware=False):
         ("KEEP", 140, 0, "Local"),
         ("ALIGN", 155, 0, "Local"),
     ]
-    queue = [(p, 0) for p in plans]
+    queue = [(p, None) for i, p in enumerate(plans) if i >= len(supplied) or "transfer" not in supplied[i]]
     if hardware:
-        queue += [
-            (p, b)
-            for p in [*plans[: len(supplied)], ("ALIGN", 140, 0, "Local"), ("ALIGN", 155, 0, "Local")]
-            for b in (1, 2)
-        ]
+        # Older clients send only pile moves. As before, also pair those
+        # moves with local hardware when the user enabled connection design.
+        for step, p in zip(supplied, plans):
+            if "transfer" in step:
+                queue.append((p, step["transfer"]))
+            elif o["maxAnchors"] >= 8:
+                queue.append(
+                    (
+                        p,
+                        dict(
+                            pattern="PERIMETER", count=min(12, int(o["maxAnchors"]) // 2 * 2), goal="EDGE"
+                        ),
+                    )
+                )
+        # Start from the current pile diameter when the group already has
+        # clear routes. Otherwise reuse the wider aligned trial.
+        align = ("ALIGN", 140 if old["clashes"] else 100, 0, "Local")
+        count = min(12, int(o["maxAnchors"]) // 2 * 2)
+        if count >= 8:
+            for goal in GOALS:
+                queue.append((align, dict(pattern="PERIMETER", count=count, goal=goal)))
+            for pattern in ("ROWS_X", "ROWS_Y"):
+                queue.append((align, dict(pattern=pattern, count=min(10, count), goal="BALANCED")))
+        if not layout.get("pairedPins"):
+            queue.extend((align, base) for base in (1, 2))
     pool = []
     seen = [layout]
     rejected = []
 
     def rank(a):
-        return (a["clashes"], a["failed"], a["peak"], a["overload"], a["kg"])
+        return (a["clashes"], a["failed"], a["peak"], a["overload"], a["steelKg"])
 
     for (move, pct, shift, source), base in queue:
         l = deepcopy(layout)
-        diameter = before if fixed or pct == 100 else min(2000, max(before, round(before * pct / 5000) * 50))
+        diameter = (
+            before if fixed or pct == 100 else min(2000, max(before, round(before * pct / 5000) * 50))
+        )
         l["pileDiameter"] = diameter
         l["piles"] = move_piles(layout["piles"], ref, before, move, shift)
         try:
-            if base:
+            if isinstance(base, dict):
+                transfer_candidate(l, baseline, o, base["pattern"], base["count"], base["goal"])
+            elif base:
                 base_candidate(l, ref, o, base == 2)
             if l in seen:
                 continue
@@ -152,6 +271,18 @@ def optimize(bars, o, layout, baseline, *, steps=None, hardware=False):
         # limits, losing geotechnical checks or introducing uplift.
         if (
             a["incomplete"] > old["incomplete"]
+            or a["clashes"] > old["clashes"]
+            or a["concretePending"] > old["concretePending"]
+            or any(
+                v["checks"][check]["ratio"]
+                > max(1, baseline["supports"][name]["checks"][check]["ratio"]) + 1e-6
+                for name, v in r["supports"].items()
+                for check in (
+                    "Hormigón · interacción y borde",
+                    "Hormigón · cono y extracción",
+                    "Pernos · tracción y corte",
+                )
+            )
             or a["failed"] > old["failed"]
             or a["overload"] > old["overload"] + 1e-6
             or a["peak"] > old["peak"] + 1e-6
@@ -171,6 +302,8 @@ def optimize(bars, o, layout, baseline, *, steps=None, hardware=False):
                 summary=a,
                 hardware=bool(base),
                 source=source,
+                pattern=DESIGN_LABEL[base["pattern"]] if isinstance(base, dict) else "",
+                transfer=base if isinstance(base, dict) else None,
                 move=LABEL[move],
                 displacement=float(delta.max()),
                 shifted=int((delta > 0.01).sum()),
@@ -179,7 +312,21 @@ def optimize(bars, o, layout, baseline, *, steps=None, hardware=False):
         )
     pool.sort(key=lambda row: rank(row["summary"]))
     choices = pool[:4]
-    if len(choices)==4 and all(x["hardware"] for x in choices):
+    if choices:
+        # Compare a low-mass option with the same number of outstanding
+        # checks and clashes. Never trade a higher failure count for steel.
+        best = rank(choices[0]["summary"])[:2]
+        lean = min(
+            (row for row in pool if rank(row["summary"])[:2] == best),
+            key=lambda row: row["summary"]["steelKg"],
+        )
+        if lean not in choices[:3]:
+            if lean in choices:
+                choices.remove(lean)
+            else:
+                choices.pop()
+            choices.insert(2, lean)
+    if len(choices) == 4 and all(x["hardware"] for x in choices):
         simple = next((x for x in pool if not x["hardware"]), None)
         if simple:
             choices[-1] = simple

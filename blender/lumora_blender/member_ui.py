@@ -55,6 +55,7 @@ def insert(ctx, data, local, *, offset=None, scope=None):
             obj["Perfil"] = row["profile"]
             obj["Material de origen"] = row["material"] or ""
             obj["Identificador"] = row["id"]
+            obj["Cargas de intercambio"] = json.dumps(row.get("loads", []), ensure_ascii=False)
             if scope:
                 from . import member_sync
 
@@ -153,3 +154,137 @@ class LUMORA_OT_copy_axis(bpy.types.Operator):
             return {"CANCELLED"}
         self.report({"INFO"}, "Posición copiada en Blender. Compara y confirma en " + target)
         return {"FINISHED"}
+
+
+class LUMORA_OT_assign_member(bpy.types.Operator):
+    bl_idname = "lumora.assign_member"
+    bl_label = "Editar barras vinculadas"
+    bl_description = "Usa la barra activa como referencia de perfil o material para las demás seleccionadas en el lote. Para cargas, elige una sola barra"
+    bl_options = {"UNDO"}
+    operation: bpy.props.EnumProperty(
+        name="Asignar",
+        items=[
+            ("profile", "Perfil I", "ETABS incluye el material efectivo"),
+            ("material", "Material estructural", "Conservar el acabado visual"),
+            ("load", "Carga uniforme", "Editar una magnitud existente"),
+        ],
+    )
+    index: bpy.props.IntProperty(name="N.º de carga", min=1, max=64, default=1)
+    value: bpy.props.FloatProperty(name="Magnitud", min=-1e7, max=1e7, precision=5)
+
+    def invoke(self, ctx, event):
+        from . import member_sync as sync
+        from .link import LinkError
+
+        try:
+            sheet, found, _ = sync.inspect()
+            self.revision = sheet["revision"]
+            self.ids = [key for key, (obj, _, _) in found.items() if obj in ctx.selected_objects]
+            self.source = sheet["source"]
+            self.active = next(
+                r for r in sheet["rows"] if r["id"] in self.ids and found[r["id"]][0] == ctx.active_object
+            )
+            if len(self.ids) != len(ctx.selected_objects):
+                raise ValueError()
+            self.loads = (self.active["blender"] or {}).get("loads", [])
+            if len(self.ids) == 1:
+                self.operation = "load"
+            if self.loads:
+                self.value = self.loads[0]["value"]
+            return ctx.window_manager.invoke_props_dialog(self, width=430)
+        except (LinkError, StopIteration, ValueError):
+            self.report(
+                {"WARNING"}, "Compara en el complemento de origen y selecciona barras de ese modelo."
+            )
+            return {"CANCELLED"}
+
+    def draw(self, ctx):
+        col = self.layout
+        col.prop(self, "operation")
+        if self.operation == "load":
+            col.label(
+                text="Una barra · " + ("kN/m" if self.source == "ETABS" else "Unidades locales de Tekla")
+            )
+            for i, t in enumerate(self.loads, 1):
+                col.label(text=f"{i} · {t['pattern']} · {t['axis']} = {t['value']:g}")
+            if self.loads:
+                col.prop(self, "index")
+                col.prop(self, "value")
+            else:
+                col.label(text="Sin cargas compatibles", icon="INFO")
+        else:
+            donor = self.active["native"]
+            col.label(text=f"Origen · {donor['name']} · {donor['profile']} · {donor['material'] or '—'}")
+            col.label(text=f"Se actualizarán {len(self.ids) - 1} barras en Blender")
+            if self.operation == "profile" and self.source == "ETABS":
+                col.label(text="Incluye el material de la sección y su sustitución.")
+        col.label(text="Confirma la devolución en " + self.source, icon="INFO")
+
+    def execute(self, ctx):
+        from . import member_sync as sync
+        from .link import LinkError
+
+        try:
+            if not hasattr(self, "revision"):
+                raise ValueError()
+            donor = self.active["id"]
+            req = dict(
+                operation=self.operation,
+                donor=donor,
+                revision=self.revision,
+                ids=[x for x in self.ids if x != donor],
+            )
+            if self.operation == "load":
+                if len(self.ids) != 1 or self.index > len(self.loads):
+                    raise ValueError()
+                req.update(ids=[donor], key=self.loads[self.index - 1]["key"], value=self.value)
+            sync.assign(req)
+            self.report({"INFO"}, "Compara otra vez y confirma en " + self.source)
+            return {"FINISHED"}
+        except (ValueError, KeyError, LinkError):
+            self.report({"WARNING"}, "Revisa la selección, la carga y los cambios pendientes del lote.")
+            return {"CANCELLED"}
+
+
+class LUMORA_OT_relay_member(bpy.types.Operator):
+    bl_idname = "lumora.relay_member"
+    bl_label = "Copiar asignación entre programas"
+    bl_description = (
+        "Compara en destino, selecciona sus barras y activa al final la barra del otro programa"
+    )
+    bl_options = {"UNDO"}
+    operation: bpy.props.EnumProperty(items=[("profile", "Perfil I", ""), ("material", "Material", "")])
+
+    def invoke(self, ctx, event):
+        from .member_sync import equivalent_donor
+        from .link import LinkError
+
+        try:
+            self.request, self.donor, self.target = equivalent_donor(ctx, self.operation)
+            return ctx.window_manager.invoke_props_dialog(self, width=425)
+        except (LinkError, ValueError, KeyError, TypeError) as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+    def draw(self, ctx):
+        self.layout.label(text=f"{len(self.request['ids'])} barras en Blender · {self.target}")
+        if self.operation == "profile":
+            self.layout.label(text=f"Perfil equivalente · {self.donor['profile']}")
+        self.layout.label(text="Material de referencia · " + self.donor["material"])
+        if self.operation == "profile" and self.target == "Tekla":
+            self.layout.label(text="Se conserva el material de cada destino.")
+        self.layout.label(text="Verifica el grado y catálogo antes de confirmar.", icon="INFO")
+
+    def execute(self, ctx):
+        from .member_sync import equivalent_donor, assign
+        from .link import LinkError
+
+        try:
+            if not hasattr(self, "request") or equivalent_donor(ctx, self.operation)[0] != self.request:
+                raise ValueError()
+            assign(self.request)
+            self.report({"INFO"}, "Revisa las barras y confirma en " + self.target)
+            return {"FINISHED"}
+        except (LinkError, ValueError, KeyError, TypeError):
+            self.report({"WARNING"}, "Vuelve a comparar y revisa la selección en destino.")
+            return {"CANCELLED"}

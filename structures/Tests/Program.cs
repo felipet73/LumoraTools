@@ -25,12 +25,22 @@ if (column.normal[1] != 1 || axis.CsiNormal(0)[1] != -1 || Math.Abs(axis.CsiNorm
     throw new Exception("Rotación incorrecta");
 foreach (var host in new[] { "Tekla", "ETABS" })
 {
+    column.loads = new[] { new LineLoad { key = "LL", pattern = "LL", axis = host == "Tekla" ? "LZ" : "G", value = 9.5 } };
+    var terms = new[] { new Factor { combo = "U", caseName = "D", factor = 1.2 } };
+    Reject(() => Factor.Validate(new[] { terms[0], terms[0] }));
+    Reject(() => Factor.Match(terms, Array.Empty<Factor>()));
+    Reject(() => LineLoad.Validate(new[] { column.loads[0], column.loads[0] }));
     var packet = new Packet { source = host, model = "Pórtico 01", members = new[] { column, axis } };
     using var stream = new MemoryStream();
     packet.Save(stream);
     stream.Position = 0;
     var result = Packet.Read(stream, host, packet.model);
     Packet.Match(column, result.members[0]);
+    result.members[0].loads[0].value = 5;
+    Assignment.Check(column, result.members[0], packet.members, host);
+    Reject(() => Sync.Match(column, result.members[0]));
+    result.members[0].loads[0].axis = "LX";
+    Reject(() => Assignment.Check(column, result.members[0], packet.members, host));
     Reject(() => result.Validate(host, "Otro"));
     Reject(() => result.Validate("Otro", packet.model));
     result.members[0].end[2] += 1;
@@ -92,6 +102,16 @@ foreach (var host in new[] { "Tekla", "ETABS" })
         link.Call<Review>("Pull", new Request { revision = accepted.revision, ids = ids }).Check(desired);
         var refreshed = link.Call<Review>("Stage", new Request { packet = desired });
         if (refreshed.rows.Any(x => x.state != "same")) throw new Exception("Faltó actualizar la referencia");
+        var staged = link.Call<Review>("Stage", new Request { packet = desired, terms = terms });
+        var received = link.Call<Review>("Factors", new Request { operation = "receive", revision = staged.revision });
+        Factor.Match(terms, received.book.blender);
+        var edited = link.Call<Review>("Factors", new Request { operation = "edit", revision = received.revision, combo = "U", caseName = "D", factor = 1.45 });
+        var published = link.Call<Request>("Factors", new Request { operation = "fetch", revision = edited.revision });
+        if (published.terms.Single().factor != 1.45) throw new Exception("Factor");
+        var adjusted = link.Call<Review>("Assign", new Request { ids = new[] { "A1" }, operation = "load", key = "LL", value = 2.75, revision = edited.revision });
+        var changed = adjusted.rows.First(x => x.id == "A1");
+        Assignment.Check(changed.native, changed.blender, desired.members, host);
+        if (changed.state != "outgoing" || changed.blender.loads[0].value != 2.75) throw new Exception("Carga");
         Console.WriteLine("OK · vínculo nativo · " + host);
     }
     if (args.Length > 0) File.WriteAllBytes(Path.Combine(args[0], host + ".json"), stream.ToArray());

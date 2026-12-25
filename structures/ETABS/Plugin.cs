@@ -21,7 +21,7 @@ namespace LumoraETABS
                 var api = new Frames(SapModel);
                 using (var form = new Form())
                 {
-                    Lumora.Structures.Panel.Bind(form, "ETABS", api.Model, api.Export, api.Select, api.PathOfModel, api.Apply);
+                    Lumora.Structures.Panel.Bind(form, "ETABS", api.Model, api.Export, api.Select, api.PathOfModel, api.Apply, api.Factors, api.ApplyFactors);
                     form.ShowDialog();
                 }
                 result = 0;
@@ -31,7 +31,7 @@ namespace LumoraETABS
         }
     }
 
-    internal class Frames
+    internal partial class Frames
     {
         readonly cSapModel m;
         public Frames(cSapModel model) { m = model; }
@@ -68,7 +68,7 @@ namespace LumoraETABS
             Check(m.FrameObj.GetGUID(name, ref id));
             Check(m.FrameObj.GetPoints(name, ref i, ref j));
             Check(m.FrameObj.GetSection(name, ref section, ref auto));
-            var row = new Member { id = id, name = name, profile = section, start = Point(i, scale), end = Point(j, scale) };
+            var row = new Member { id = id, name = name, loads = Loads(name, scale), profile = section, start = Point(i, scale), end = Point(j, scale) };
             eFramePropType type = 0;
             double angle = 0;
             bool advanced = false;
@@ -78,7 +78,12 @@ namespace LumoraETABS
             double d = 0, w = 0, tf = 0, tw = 0, wb = 0, tb = 0;
             int color = 0;
             Check(m.PropFrame.GetISection(section, ref file, ref mat, ref d, ref w, ref tf, ref tw, ref wb, ref tb, ref color, ref notes, ref guid));
-            row.material = mat;
+            string overwrite = "";
+            Check(m.FrameObj.GetMaterialOverwrite(name, ref overwrite));
+            if (!string.IsNullOrWhiteSpace(overwrite) && !string.Equals(overwrite, "None", StringComparison.OrdinalIgnoreCase))
+                row.overrideName = overwrite;
+            row.material = row.overrideName ?? mat;
+            if (!string.IsNullOrWhiteSpace(auto) && auto != "N/A" && auto != "None") return row;
             if (Math.Max(Math.Abs(w - wb), Math.Abs(tf - tb)) * scale < 0.001)
             {
                 row.section = new[] { d * scale, w * scale, tw * scale, tf * scale };
@@ -104,7 +109,7 @@ namespace LumoraETABS
             int count = 0;
             string[] names = null;
             double[] x = null, y = null, z = null;
-            Check(m.PointObj.GetAllPoints(ref count, ref names, ref x, ref y, ref z, "Global"));
+            if (changes.Any(c => Assignment.AxisChanged(c.native, c.blender))) Check(m.PointObj.GetAllPoints(ref count, ref names, ref x, ref y, ref z, "Global"));
             string Joint(double[] point)
             {
                 var matches = Enumerable.Range(0, count).Where(i =>
@@ -122,6 +127,7 @@ namespace LumoraETABS
                 var a = change.native;
                 var b = change.blender;
                 Sync.Match(a, Read(a.name, scale));
+                if (!Assignment.AxisChanged(a, b)) continue;
                 string i = "", j = "";
                 Check(m.FrameObj.GetPoints(a.name, ref i, ref j));
                 original[a.id] = new[] { i, j };
@@ -143,8 +149,9 @@ namespace LumoraETABS
             Sync.Apply(changes, (change, undo) =>
             {
                 var row = undo ? change.native : change.blender;
-                var pair = (undo ? original : target)[row.id];
-                Check(m.EditFrame.ChangeConnectivity(row.name, pair[0], pair[1]));
+                if ((undo ? original : target).TryGetValue(row.id, out var pair))
+                    Check(m.EditFrame.ChangeConnectivity(row.name, pair[0], pair[1]));
+                Assign(undo ? change.blender : change.native, row, scale);
                 Sync.Match(row, Read(row.name, scale));
             }, () => Check(m.View.RefreshView()), change => Sync.Match(change.native, Read(change.native.name, scale)));
             return changes.Select(change => Read(change.native.name, scale)).ToArray();

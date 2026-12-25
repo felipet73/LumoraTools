@@ -8,13 +8,15 @@ namespace Lumora.Structures
 {
     public sealed class Member
     {
-        public string id, name, profile, material;
+        public string id, name, profile, material, overrideName;
+        public LineLoad[] loads;
         public double[] start, end;
         // Optional idealized symmetric I. Height, width, web, flange in mm.
         public double[] section, normal;
 
         public void Validate()
         {
+            LineLoad.Validate(loads);
             if (string.IsNullOrWhiteSpace(id) || id.Length > 128 || string.IsNullOrWhiteSpace(name)
                 || name.Length > 256 || string.IsNullOrWhiteSpace(profile) || profile.Length > 256
                 || (material ?? "").Length > 256) throw new InvalidDataException("Identificación incompleta.");

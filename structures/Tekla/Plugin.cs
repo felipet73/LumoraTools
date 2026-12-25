@@ -25,12 +25,12 @@ namespace LumoraTekla
         public override bool Run(List<InputDefinition> input) => true;
     }
 
-    public class ExchangeForm : PluginFormBase
+    public partial class ExchangeForm : PluginFormBase
     {
         public ExchangeForm()
         {
             Name = "LumoraBlender";
-            Lumora.Structures.Panel.Bind(this, "Tekla", NameOfModel, Export, SelectMembers, () => Active().GetInfo().ModelPath, Apply);
+            Lumora.Structures.Panel.Bind(this, "Tekla", NameOfModel, Export, SelectMembers, () => Active().GetInfo().ModelPath, Apply, Factors, ApplyFactors);
         }
 
         static Model Active()
@@ -41,7 +41,7 @@ namespace LumoraTekla
         }
         static string NameOfModel() => Active().GetInfo().ModelName;
         static double[] Point3(Point p) => new[] { p.X, p.Y, p.Z };
-        static Member Read(Model m, Beam beam, TransformationPlane plane)
+        static Member Read(Model m, Beam beam, TransformationPlane plane, ILookup<int, LineLoad> loads = null)
         {
             var line = beam.GetCenterLine(false);
             if (line == null || line.Count != 2)
@@ -55,6 +55,7 @@ namespace LumoraTekla
                 start = Point3(toGlobal.Transform((Point)line[0])),
                 end = Point3(toGlobal.Transform((Point)line[1])),
                 profile = beam.Profile.ProfileString,
+                loads = (loads ?? Loads(m))[beam.Identifier.ID].ToArray(),
                 material = beam.Material.MaterialString
             };
             string kind = "";
@@ -77,11 +78,12 @@ namespace LumoraTekla
             var plane = model.GetWorkPlaneHandler().GetCurrentTransformationPlane();
             var items = new Selector().GetSelectedObjects();
             var members = new List<Member>();
+            var loads = Loads(model);
             while (items.MoveNext())
             {
                 if (!(items.Current is Beam beam) || members.Count >= 5000)
                     throw new InvalidDataException("Selecciona hasta 5000 vigas o columnas rectas de Tekla.");
-                members.Add(Read(model, beam, plane));
+                members.Add(Read(model, beam, plane, loads));
             }
             return members.ToArray();
         }
@@ -110,9 +112,16 @@ namespace LumoraTekla
                 var beam = Get(change.id);
                 var pair = originals[change.id];
                 var row = undo ? change.native : change.blender;
-                beam.StartPoint = Move(pair.Item1, change.native.start, row.start);
-                beam.EndPoint = Move(pair.Item2, change.native.end, row.end);
-                if (!beam.Modify()) throw new InvalidOperationException("Tekla rechazó " + row.name);
+                var before = undo ? change.blender : change.native;
+                if (Assignment.AxisChanged(before, row) || row.profile != before.profile || row.material != before.material)
+                {
+                    if (row.profile != before.profile) beam.Profile.ProfileString = row.profile;
+                    if (row.material != before.material) beam.Material.MaterialString = row.material;
+                    beam.StartPoint = Move(pair.Item1, change.native.start, row.start);
+                    beam.EndPoint = Move(pair.Item2, change.native.end, row.end);
+                    if (!beam.Modify()) throw new InvalidOperationException("Tekla rechazó " + row.name);
+                }
+                Assign(m, before, row);
                 Sync.Match(row, Read(m, Get(row.id), plane));
             }, () => { if (!m.CommitChanges()) throw new InvalidOperationException("Tekla no confirmó el lote."); }, change => Sync.Match(change.native, Read(m, Get(change.id), plane)));
             return changes.Select(change => Read(m, Get(change.id), plane)).ToArray();
@@ -122,12 +131,13 @@ namespace LumoraTekla
             var model = Active();
             var plane = model.GetWorkPlaneHandler().GetCurrentTransformationPlane();
             var selection = new ArrayList();
+            var loads = Loads(model);
             foreach (var row in rows)
             {
                 var id = model.GetIdentifierByGUID(row.id);
                 if (id == null || !(model.SelectModelObject(id) is Beam beam))
                     throw new InvalidDataException("No se encuentra " + row.name + ".");
-                Packet.Match(row, Read(model, beam, plane));
+                Packet.Match(row, Read(model, beam, plane, loads));
                 selection.Add(beam);
             }
             if (!new Selector().Select(selection)) throw new InvalidOperationException("Tekla rechazó la selección.");

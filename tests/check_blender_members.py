@@ -32,7 +32,9 @@ for source in ("Tekla", "ETABS"):
     col.location.z += 500
     back = folder / (source + "-subset.json")
     assert bpy.ops.lumora.members_out(filepath=str(back)) == {"FINISHED"}
-    assert json.loads(back.read_text())["members"] == json.loads(path.read_text())["members"][:1]
+    from lumora_blender.member_exchange import packet
+
+    assert json.loads(back.read_text())["members"] == packet(json.loads(path.read_text()))["members"][:1]
     from lumora_blender import member_sync as sync
     from lumora_blender.link import LinkError
     from copy import deepcopy
@@ -96,5 +98,53 @@ for source in ("Tekla", "ETABS"):
         assert sync.review({})["rows"][0]["state"] == "blocked"
     sync.reset()
     fails(lambda: sync.review({}), "MEMBER_SESSION")
+    batch = deepcopy(data)
+    donor = dict(batch["members"][0], id="C3", profile="I 500", material="A36", section=[500, 280, 15, 22])
+    batch["members"].append(donor)
+    terms = [dict(combo="U1", caseName="D", factor=1.2)]
+    req = dict(packet=batch, scope=("c" if local else "d") * 64, terms=terms if not local else [])
+    result = sync.stage(req)
+
+    def edit(func, **opts):
+        global result
+        result = func(dict(revision=result["revision"], **opts))
+
+    edit(sync.pull, ids=["A1", "C3"])
+    if not local:
+        cross = next(x for x in ctx.selected_objects if x["Identificador"] == "C3")
+    else:
+        for obj in ctx.selected_objects:
+            obj.select_set(obj["Identificador"] == "A1")
+        cross.select_set(True)
+        ctx.view_layer.objects.active = cross
+        relay, match, host = sync.equivalent_donor(ctx, "profile")
+        assert host == "ETABS" and relay["ids"] == ["A1"] and match["id"] == "C3"
+    edit(sync.assign, operation="profile", ids=["A1"], donor="C3")
+    assert result["rows"][0]["state"] == "outgoing"
+    assert result["rows"][0]["blender"]["section"] == donor["section"]
+    assert result["rows"][0]["base"]["profile"] != donor["profile"]
+    edit(sync.assign, operation="material", ids=["A1"], donor="C3")
+    edit(sync.assign, operation="load", ids=["A1"], key="LL", value=-3.25)
+    row = sync.fetch(dict(revision=result["revision"], ids=["A1"]))["members"][0]
+    assert row["material"] == "A36" and row["loads"][0]["value"] == -3.25
+    edit(sync.factors, operation="receive")
+    if not local:
+        edit(sync.factors, operation="edit", combo="U1", caseName="D", factor=1.35)
+        result = sync.stage(dict(req, terms=[dict(terms[0], factor=1.6)]))
+        assert result["book"]["state"] == "conflict"
+        fails(
+            lambda: sync.factors(dict(operation="receive", revision=result["revision"])), "MEMBER_SELECTION"
+        )
+    else:
+        # ETABS must first have matching cases. Tekla may store an initial reference.
+        fails(
+            lambda: sync.factors(dict(operation="copy", fromScope="d" * 64, revision=result["revision"])),
+            "MEMBER_COMBO",
+        )
+        result = sync.stage(dict(req, terms=terms))
+        edit(sync.factors, operation="receive")
+        edit(sync.factors, operation="copy", fromScope="d" * 64)
+        assert result["book"]["blender"][0]["factor"] == 1.35
+    sync.reset()
 print("OK · ETABS y Tekla · ida y selección original")
 addon.unregister()

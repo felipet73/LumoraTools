@@ -1,5 +1,6 @@
 """Supplemental support sheets. All dimensions in mm, forces in kN."""
 
+from math import ceil
 from .sheet_pdf import INK, TEAL, MUTED, ORANGE, SOFT
 
 
@@ -220,6 +221,15 @@ def transfer_sheet(b, page, text):
             f"{v['count']} × {v['inches']} pulg    /    hef {v['hef']} mm    /    llave {v['key']} mm    /    {v['kg']:.0f} kg    /    {v['critical']} {v['peak']:.2%}",
             ORANGE if v["peak"] > 1 else INK,
         )
+    if "optimization" in a:
+        opt = a["optimization"]
+        s = tie["sleeve"]
+        text(
+            p,
+            143,
+            f"{s['count']} manguitos Ø{s['od']} × {s['length']} mm · Separación libre {s['clearance']:.1f} mm · Cierre por rama {ceil(opt['lightest']['closureKN'] * 100) / 100:.2f} a {ceil(opt['chosen']['closureKN'] * 100) / 100:.2f} kN · +{opt['chosen']['kg'] - opt['lightest']['kg']:.1f} kg sobre el mínimo.",
+            TEAL,
+        )
     text(
         p,
         151,
@@ -393,7 +403,6 @@ def audit_sheet(b, page, text):
 
 
 def jacket_sheet(b, page, text):
-    from math import ceil
 
     a = b["transfer"]["audit"]
     j = a["jacket"]

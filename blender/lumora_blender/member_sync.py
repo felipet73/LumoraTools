@@ -11,6 +11,7 @@ import bpy
 from mathutils import Vector
 
 from .link import LinkError
+from . import member_actions as actions
 from .member_exchange import KEY, packet
 
 _session = {}
@@ -50,7 +51,9 @@ def stamp(obj, scope, offset, scale):
 
 def same(a, b):
     return (
-        all(a[k] == b[k] for k in ("id", "profile", "name", "material"))
+        actions.load_match(a.get("loads", []), b.get("loads", []))
+        and a.get("overrideName") == b.get("overrideName")
+        and all(a[k] == b[k] for k in ("id", "profile", "name", "material"))
         and all(math.dist(a[k], b[k]) <= 0.05 for k in ("start", "end"))
         and all(
             (a[k] is None and b[k] is None) or (a[k] and b[k] and math.dist(a[k], b[k]) <= tol)
@@ -97,7 +100,7 @@ def local_row(ob, base, meta, scale):
         normal = None
         points = [v.co for v in ob.data.vertices]
     a, b = ([x * scale + o for x, o in zip(matrix @ point, meta["offset"])] for point in points)
-    return dict(base, start=a, end=b, normal=normal)
+    return dict(meta.get("assignment", base), start=a, end=b, normal=normal)
 
 
 def stage(msg):
@@ -106,13 +109,14 @@ def stage(msg):
         raise LinkError("MEMBER_MODEL")
     try:
         data = packet(msg.get("packet"))
+        factors = actions.terms(msg["terms"]) if msg.get("terms") is not None else None
     except (TypeError, ValueError, OverflowError) as exc:
         raise LinkError("MEMBER_PACKET") from exc
     if len(data["members"]) > 500:
         raise LinkError("MEMBER_LIMIT")
     ctx = bpy.context
     reset()
-    _session.update(scene=ctx.scene, scope=scope, data=data)
+    _session.update(scene=ctx.scene, scope=scope, data=data, terms=factors)
     return review(msg)
 
 
@@ -160,20 +164,14 @@ def inspect():
             try:
                 local = local_row(ob, base, meta, scale)
                 packet(dict(data, members=[local]))
-                if same(local, remote):
-                    state = "same" if same(base, remote) else "aligned"
-                elif same(base, local):
-                    state = "incoming"
-                elif same(base, remote):
-                    state = "outgoing"
-                else:
-                    state = "conflict"
+                state = actions.change_state(base, local, remote, same)
             except (ValueError, TypeError, KeyError, ArithmeticError):
                 state = "blocked"
                 local = None
         rows.append(dict(id=key, state=state, native=remote, blender=local, base=base))
-    revision = digest([_session["scope"], offset, scale, rows])
-    return dict(source=source, model=model, revision=revision, rows=rows), found, offset
+    book = actions.book(ctx.scene, _session["scope"], _session["terms"], source)
+    revision = digest([_session["scope"], offset, scale, rows, book])
+    return dict(source=source, model=model, revision=revision, rows=rows, book=book), found, offset
 
 
 def review(msg):
@@ -208,9 +206,14 @@ def fetch(msg):
 
 
 def pull(msg):
-    from .member_ui import insert
 
     rows, found, offset = selection(msg, {"incoming", "new", "conflict", "aligned"})
+    return apply_rows(msg, rows, found, offset)
+
+
+def apply_rows(msg, rows, found, offset, assign=False):
+    from .member_ui import insert
+
     ctx = bpy.context
     for row in rows:
         if row["id"] in found:
@@ -231,6 +234,11 @@ def pull(msg):
             touched.append(new)
             continue
         old = found[key][0]
+        if assign:
+            meta = json.loads(new[STAMP])
+            meta["assignment"] = json.loads(new[KEY])["members"][0]
+            new[STAMP] = json.dumps(meta)
+            new[KEY] = old[KEY]
         mesh = old.data
         new.data.materials.clear()
         for mat in mesh.materials:
@@ -254,6 +262,7 @@ def pull(msg):
             STAMP,
             "Perfil",
             "Material de origen",
+            "Cargas de intercambio",
             "Canto_mm",
             "Ancho_mm",
             "Ala_mm",
@@ -372,3 +381,116 @@ def copy_axis(ctx):
         ctx.view_layer.update()
         raise
     return dst
+
+
+def equivalent_donor(ctx, operation):
+    """Look up a native counterpart in the destination batch. Do not infer grades from geometry."""
+    report, found, _ = inspect()
+    source = ctx.active_object
+    if not source or source not in ctx.selected_objects or STAMP not in source or KEY not in source:
+        raise ValueError("Activa una barra vinculada del otro programa.")
+    data = packet(json.loads(source[KEY]))
+    if data["source"] == report["source"]:
+        raise ValueError("Compara primero en la aplicación de destino.")
+    peer = local_row(
+        source, data["members"][0], json.loads(source[STAMP]), ctx.scene.unit_settings.scale_length * 1000
+    )
+    ids = [
+        r["id"] for r in report["rows"] if r["id"] in found and found[r["id"]][0] in ctx.selected_objects
+    ]
+    if len(ids) != len(ctx.selected_objects) - 1 or not ids:
+        raise ValueError("Selecciona los destinos del lote y una barra activa del otro programa.")
+    matches = {}
+    for row in report["rows"]:
+        item = row["native"]
+        if not item["material"] or item["material"] != peer["material"]:
+            continue
+        if operation == "profile":
+            if (
+                not peer["section"]
+                or not item["section"]
+                or math.dist(item["section"], peer["section"]) > 0.001
+            ):
+                continue
+        key = (item["profile"], item.get("overrideName")) if operation == "profile" else item["material"]
+        matches[key] = item
+    if len(matches) != 1:
+        raise ValueError(
+            "Incluye en destino una referencia inequívoca del mismo material y, si corresponde, de la misma sección I."
+        )
+    donor = next(iter(matches.values()))
+    return (
+        dict(ids=ids, donor=donor["id"], revision=report["revision"], operation=operation),
+        donor,
+        report["source"],
+    )
+
+
+def assign(msg):
+    rows, found, offset = selection(msg, {"same", "outgoing"})
+    source = _session["data"]["source"]
+    donor = next((r for r in _session["data"]["members"] if r["id"] == msg.get("donor")), None)
+    if msg.get("operation") in ("profile", "material") and any(
+        any(math.dist(r["native"][k], r["blender"][k]) > 0.05 for k in ("start", "end")) for r in rows
+    ):
+        raise LinkError("MEMBER_ASSIGNMENT")
+    try:
+        changes = [
+            dict(
+                r,
+                native=actions.edit(
+                    r["blender"], source, donor, msg.get("operation"), msg.get("value"), msg.get("key")
+                ),
+            )
+            for r in rows
+        ]
+    except (ValueError, TypeError) as exc:
+        raise LinkError("MEMBER_ASSIGNMENT") from exc
+    return apply_rows(msg, changes, found, offset, True)
+
+
+def factors(msg):
+    report = review(msg)
+    book = report["book"]
+    scope = _session["scope"]
+    if not book or msg.get("revision") != report["revision"] or msg.get("scope", scope) != scope:
+        raise LinkError("MEMBER_STALE")
+    state, remote, local = book["state"], book["native"], book["blender"]
+    op = msg.get("operation")
+    if state == "conflict" and msg.get("overwrite") is not True:
+        raise LinkError("MEMBER_SELECTION")
+    if op == "receive" and state in ("incoming", "conflict", "new", "aligned"):
+        actions.set_book(bpy.context.scene, scope, remote, remote, report)
+    elif op == "fetch" and state in ("outgoing", "conflict"):
+        return dict(terms=local)
+    elif op in ("edit", "copy") and state in ("same", "outgoing"):
+        try:
+            if op == "edit":
+                term = next(
+                    t
+                    for t in local
+                    if t["combo"] == msg.get("combo") and t["caseName"] == msg.get("caseName")
+                )
+                term["factor"] = msg.get("factor")
+                if not term["factor"]:
+                    raise ValueError()
+            else:
+                other = msg.get("fromScope")
+                if not isinstance(other, str) or not re.fullmatch("[0-9a-f]{64}", other) or other == scope:
+                    raise ValueError()
+                local = next(p["terms"] for p in book["peers"] if p["scope"] == other)
+                if (
+                    not local
+                    or not actions.compatible_terms(remote, local)
+                    and not (report["source"] == "Tekla" and not remote)
+                ):
+                    raise ValueError()
+            actions.set_book(bpy.context.scene, scope, remote, local, report)
+        except (KeyError, TypeError, ValueError, StopIteration) as exc:
+            raise LinkError("MEMBER_COMBO") from exc
+    else:
+        raise LinkError("MEMBER_SELECTION")
+    return review(msg)
+
+
+HANDLERS.update(memberAssign=assign, memberFactors=factors)

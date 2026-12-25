@@ -154,9 +154,11 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 ### Tekla Structures y ETABS dentro del programa
 
-Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver cambios de eje desde el complemento de origen. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
+Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
-### Blender 0.83 · Anclajes, bielas y tirantes 3D y cimentaciones
+### Blender 0.84 · Anclajes, bielas y tirantes 3D y cimentaciones
+
+En **Optimizar anclajes y cierres** indica las dimensiones del manguito y el margen de acero. Compara la demanda de cierre, el rango por perno y la interacción de tracción y cortante. [Consulta cómo interpretar el resultado](docs/acero-espacial.md#optimizar-anclajes-y-cierres).
 
 Activa **Reforzar el pie de las columnas** para [ensayar dos chapas, reubicar las cartelas y recalcular](docs/acero-espacial.md#pie-reforzado-con-chapas-laterales). La vista 19 muestra el pie. Los controles son preliminares y las verificaciones del hormigón y del anclaje siguen abiertas.
 

@@ -7,17 +7,17 @@ namespace Lumora.Structures
 {
     internal static class Panel
     {
-        public static void Bind(Form form, string host, Func<string> model, Func<Member[]> export, Action<Member[]> select, Func<string> path, Func<Change[], Member[]> apply)
+        public static void Bind(Form form, string host, Func<string> model, Func<Member[]> export, Action<Member[]> select, Func<string> path, Func<Change[], Member[]> apply, Func<Factor[]> factors, Action<Factor[], Factor[]> applyFactors)
         {
             form.Text = "Lumora · " + host;
             form.AutoScaleMode = AutoScaleMode.Font;
-            form.ClientSize = new System.Drawing.Size(810, 555);
+            form.ClientSize = new System.Drawing.Size(810, 615);
             form.FormBorderStyle = FormBorderStyle.FixedDialog;
             form.MaximizeBox = false;
             var tip = new Label { Left = 18, Top = 16, Width = 430, Height = 48, Text = "Selecciona barras rectas en el modelo. Abre el JSON en Blender desde Pórtico 3D. Para localizar una selección de vuelta, usa el mismo modelo." };
             var save = new Button { Left = 18, Top = 74, Width = 209, Height = 42, Text = "Guardar selección JSON" };
             var find = new Button { Left = 239, Top = 74, Width = 210, Height = 42, Text = "Localizar selección de Blender" };
-            var status = new Label { Left = 18, Top = 483, Width = 771, Height = 66, Text = "Intercambio local · Ejes globales en milímetros. Los elementos sin sección I compatible se envían como ejes." };
+            var status = new Label { Left = 18, Top = 540, Width = 771, Height = 66, Text = "Intercambio local · Ejes globales en milímetros. Los elementos sin sección I compatible se envían como ejes." };
             form.Controls.AddRange(new Control[] { tip, save, find, status });
             var label = new Label { Left = 470, Top = 16, Width = 315, Height = 24, Text = "Vínculo local · Copiar código en Blender" };
             var code = new TextBox { Left = 470, Top = 42, Width = 317, UseSystemPasswordChar = true };
@@ -40,11 +40,17 @@ namespace Lumora.Structures
             table.Columns[2].Width = 117;
             table.Columns[3].Width = table.Columns[4].Width = 210;
             var send = new Button { Left = 18, Top = 432, Width = 375, Height = 40, Text = "Aplicar filas en Blender", Enabled = false };
-            var receive = new Button { Left = 406, Top = 432, Width = 381, Height = 40, Text = "Aplicar ejes en " + host, Enabled = false };
+            var receive = new Button { Left = 406, Top = 432, Width = 381, Height = 40, Text = "Aplicar barras en " + host, Enabled = false };
             form.Controls.AddRange(new Control[] { label, code, compare, table, send, receive });
             Review review = null;
             Sync link = null;
-            string Axis(Member m) => m == null ? "—" : string.Join(" → ", new[] { m.start, m.end }.Select(p => "(" + string.Join(", ", p.Select(x => x.ToString("0.##"))) + ")"));
+            var import = new Button { Left = 18, Top = 483, Width = 375, Height = 40, Enabled = false };
+            var publish = new Button { Left = 406, Top = 483, Width = 381, Height = 40, Enabled = false, Text = host == "Tekla" ? "Guardar referencia en Tekla" : "Aplicar factores en ETABS" };
+            form.Controls.AddRange(new Control[] { import, publish });
+            table.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            table.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+            string Axis(Member m) => m == null ? "—" : m.profile + " · " + m.material + (m.overrideName == null ? "" : " (sustitución)") + "\n" +
+                string.Join("", (m.loads ?? Array.Empty<LineLoad>()).Select(t => $"{t.pattern} {t.axis} = {t.value:G9} " + (host == "ETABS" ? "kN/m" : "ud. nativa") + "\n")) + string.Join(" → ", new[] { m.start, m.end }.Select(p => "(" + string.Join(", ", p.Select(x => x.ToString("0.##"))) + ")"));
             string State(string value)
             {
                 switch (value)
@@ -67,7 +73,7 @@ namespace Lumora.Structures
             }
             void Clear()
             {
-                send.Enabled = receive.Enabled = false;
+                send.Enabled = receive.Enabled = import.Enabled = publish.Enabled = false;
                 table.Rows.Clear();
                 review = null; link = null;
             }
@@ -84,6 +90,10 @@ namespace Lumora.Structures
                 }
                 table.ClearSelection();
                 send.Enabled = receive.Enabled = true;
+                var state = result.book?.state;
+                import.Text = "Factores → Blender · " + State(state);
+                import.Enabled = new[] { "new", "incoming", "conflict", "aligned" }.Contains(state);
+                publish.Enabled = state == "outgoing" || state == "conflict";
             }
             code.TextChanged += (s, e) => Clear();
             compare.Click += (s, e) =>
@@ -93,8 +103,8 @@ namespace Lumora.Structures
                 {
                     link = new Sync(code.Text, host, path());
                     var live = Live();
-                    ShowRows(link.Call<Review>("Stage", new Request { packet = live }), live);
-                    status.Text = "Elige filas con Ctrl o Mayús. Los conflictos requieren confirmación. Solo se modifican ejes en el programa de origen.";
+                    ShowRows(link.Call<Review>("Stage", new Request { packet = live, terms = factors() }), live);
+                    status.Text = "Elige filas con Ctrl o Mayús. Los conflictos requieren confirmación. Compara perfiles, materiales y cargas. Los factores afectan al modelo completo.";
                 }
                 catch (Exception ex) { Clear(); status.Text = ex.Message; }
             };
@@ -126,7 +136,7 @@ namespace Lumora.Structures
                         foreach (var change in changes)
                         {
                             Sync.Match(change.blender, byId[change.id]);
-                            Sync.CheckAxis(change.native, change.blender);
+                            Assignment.Check(change.native, change.blender, current.members, host);
                         }
                         review.Check(Live());
                         var applied = apply(changes);
@@ -136,7 +146,7 @@ namespace Lumora.Structures
                             Sync.Match(byId[row.id], row);
                             current.members[Array.FindIndex(current.members, x => x.id == row.id)] = row;
                         }
-                        var aligned = link.Call<Review>("Stage", new Request { packet = current });
+                        var aligned = link.Call<Review>("Stage", new Request { packet = current, terms = factors() });
                         aligned.Check(current);
                         var ids = aligned.rows.Where(x => request.ids.Contains(x.id) && x.state == "aligned").Select(x => x.id).ToArray();
                         if (aligned.rows.Any(x => request.ids.Contains(x.id) && x.state != "aligned" && x.state != "same"))
@@ -151,6 +161,59 @@ namespace Lumora.Structures
             }
             send.Click += (s, e) => Transfer(false);
             receive.Click += (s, e) => Transfer(true);
+            void Combinations(bool toHost)
+            {
+                bool written = false;
+                try
+                {
+                    var book = review.book;
+                    var target = toHost ? host : "Blender";
+                    var old = toHost ? book.native : book.blender;
+                    var next = toHost ? book.blender : book.native;
+                    Factor.Validate(old); Factor.Validate(next);
+                    string Summary(Factor[] terms) => string.Join("\r\n", terms.Select(x => $"{x.combo} · {x.caseName} × {x.factor:G12}"));
+                    using (var dialog = new Form { Width = 680, Height = 480, Text = "Combinaciones del modelo · " + State(book.state), StartPosition = FormStartPosition.CenterParent })
+                    {
+                        var ok = new Button { Text = "Confirmar en " + target, DialogResult = DialogResult.OK, Dock = DockStyle.Bottom, Height = 40 };
+                        var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Dock = DockStyle.Bottom, Height = 40 };
+                        dialog.Controls.Add(new TextBox
+                        {
+                            ReadOnly = true,
+                            Multiline = true,
+                            ScrollBars = ScrollBars.Both,
+                            WordWrap = false,
+                            Dock = DockStyle.Fill,
+                            Text = (host == "Tekla" ? "Solo referencia de proyecto. Sin efecto sobre el cálculo de Tekla." : "Afecta a todo el modelo. Recalcula sobre una copia.") +
+                           "\r\nAntes en " + target + "\r\n" + Summary(old) + "\r\nDespués en " + target + "\r\n" + Summary(next)
+                        });
+                        dialog.Controls.Add(ok); dialog.Controls.Add(cancel); dialog.CancelButton = cancel;
+                        if (dialog.ShowDialog(form) != DialogResult.OK) return;
+                    }
+                    var current = Live();
+                    if (new Sync(code.Text, host, path()).scope != link.scope) throw new InvalidDataException("Cambió el archivo.");
+                    review.Check(current);
+                    Factor.Match(book.native, factors());
+                    var req = new Request { revision = review.revision, operation = "fetch", overwrite = book.state == "conflict" };
+                    if (toHost)
+                    {
+                        var proposed = link.Call<Request>("Factors", req);
+                        Factor.Match(book.blender, proposed.terms);
+                        applyFactors(book.native, book.blender);
+                        written = true;
+                        var staged = link.Call<Review>("Stage", new Request { packet = current, terms = factors() });
+                        staged.Check(current);
+                        Factor.Match(book.blender, staged.book.native);
+                        if (staged.book.state != "aligned") throw new InvalidDataException("Revisa los cambios simultáneos.");
+                        req.revision = staged.revision; req.overwrite = false;
+                    }
+                    req.operation = "receive";
+                    ShowRows(link.Call<Review>("Factors", req), current);
+                    status.Text = "Factores confirmados en " + target + ". Guarda la copia y revisa el cálculo.";
+                }
+                catch (Exception ex) { Clear(); status.Text = (written ? "Se escribió el modelo. Vuelve a comparar. " : "") + ex.Message; }
+            }
+            import.Click += (s, e) => Combinations(false);
+            publish.Click += (s, e) => Combinations(true);
             const string filter = "Selección Lumora (*.json)|*.json";
             save.Click += (s, e) =>
             {

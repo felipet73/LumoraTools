@@ -103,7 +103,11 @@ def collars(cage, hp, centers, tie, hef, diameter):
     limit = (cage["span"] - cage["diameter"]) / 2
     outside = (abs(centers) + spans).max(1) + db / 2
     inside = (abs(centers) - spans).max(1) - db / 2
-    if outside.max() + cover > limit or inside.min() < tie["spans"][-1] / 2 + tie["diameter"] / 2 + cover:
+    if (
+        outside.max() + cover > limit
+        or inside.min()
+        < tie["spans"][-1] / 2 + tie.get("sleeve", {}).get("od", tie["diameter"]) / 2 + cover
+    ):
         return
     # The collar must clear neighbouring vertical legs even when staggered.
     delta = abs(centers[:, None, :] - centers[None, :, :])

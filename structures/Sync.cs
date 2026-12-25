@@ -18,6 +18,7 @@ namespace Lumora.Structures
     {
         public string source, model, revision;
         public Change[] rows;
+        public FactorBook book;
 
         public void Check(Packet live)
         {
@@ -40,6 +41,10 @@ namespace Lumora.Structures
         public Packet packet;
         public string[] ids;
         public double[] delta;
+        public string operation;
+        public Factor[] terms;
+        public string donor, key, combo, caseName;
+        public double value, factor;
         public bool overwrite;
     }
     public sealed class Reply<T>
@@ -101,6 +106,7 @@ namespace Lumora.Structures
             actual.Validate();
             Packet.Match(expected, actual);
             if (!Near(expected.start, actual.start, 0.05) || !Near(expected.end, actual.end, 0.05) ||
+                expected.overrideName != actual.overrideName || !LineLoad.Same(expected.loads, actual.loads) ||
                 expected.name != actual.name || expected.material != actual.material ||
                 !Near(expected.section, actual.section, 0.001) || !Near(expected.normal, actual.normal, 1e-5))
                 throw new InvalidDataException("Cambió el modelo. Vuelve a comparar " + expected.name);
@@ -131,7 +137,7 @@ namespace Lumora.Structures
                 foreach (var change in changes.Take(count).Reverse())
                     try { write(change, true); } catch { failed = true; }
                 try { commit(); } catch { failed = true; }
-                throw new InvalidOperationException((failed ? "Reversión incompleta. Revisa la copia y los nudos. " : "Se repusieron los ejes. Verifica el modelo. ") + ex.Message, ex);
+                throw new InvalidOperationException((failed ? "Reversión incompleta. Revisa la copia y los nudos. " : "Se repusieron las barras. Verifica el modelo. ") + ex.Message, ex);
             }
         }
     }

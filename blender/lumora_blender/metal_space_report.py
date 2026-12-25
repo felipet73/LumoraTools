@@ -12,7 +12,7 @@ def summary(r):
     o = r["options"]
     eq = model["eq"]
     return dict(
-        revision=identity("space/9", encode(r)),
+        revision=identity("space/10", encode(r)),
         basis=r["basis"],
         kg=r["kg"],
         grade=o["grade"],

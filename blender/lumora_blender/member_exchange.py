@@ -1,6 +1,7 @@
 """Local, read-only member exchange for Tekla Structures and ETABS."""
 
 import json
+from . import member_actions as actions
 from math import dist, isfinite, hypot
 
 SCHEMA = "lumora.members/1"
@@ -65,6 +66,12 @@ def packet(data):
                 for k in ("id", "name", "profile", "material", "start", "end", "section", "normal")
             }
         )
+        if row.get("loads") is not None:
+            result[-1]["loads"] = actions.loads(row["loads"], data["source"])
+        if row.get("overrideName"):
+            if data["source"] != "ETABS" or row["overrideName"] != row.get("material"):
+                raise ValueError("Material sustituido incompatible")
+            result[-1]["overrideName"] = row["overrideName"]
     return dict(schema=SCHEMA, units="mm", source=data["source"], model=data["model"], members=result)
 
 

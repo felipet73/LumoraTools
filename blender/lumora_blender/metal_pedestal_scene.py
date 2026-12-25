@@ -124,13 +124,52 @@ def build(kit, b, plate, p, grout, side, depth, pending, shared=False):
         links = a["links"]
         for j in range(links["rows"]):
             loc = top - Z * (links["first"] + j * links["pitch"]) / 1000
-            for span in links["spans"]:
+            for ring, span in enumerate(links["spans"]):
                 link = hoop(kit, loc, span / 1000, links["diameter"] / 1000, kit.tie, links["bend"] / 1000)
                 link.name = f"Cerco de llave · {j + 1} · {span:g} mm"
                 link["Apoyo"] = b["name"]
                 link["Cerco_llave_mm"] = links["diameter"]
                 link["Paso_mm"] = links["pitch"]
                 link["Caso_TV"] = a["case"]
+                if "sleeve" in links:
+                    sleeve = links["sleeve"]
+                    radial = (X, Y, -X, -Y)[(j + 2 * ring) % 4]
+                    middle = loc + radial * (span / 2000)
+                    axis = Z.cross(radial)
+                    half = axis * (sleeve["length"] / 2000)
+                    # Hollow sleeve around a continuous idealized centreline.
+                    vertices = []
+                    faces = []
+                    for step in range(24):
+                        angle = step * pi / 12
+                        radius = Z * cos(angle) + radial * sin(angle)
+                        for face, diam in (
+                            (-half, links["diameter"]),
+                            (-half, sleeve["od"]),
+                            (half, sleeve["od"]),
+                            (half, links["diameter"]),
+                        ):
+                            vertices.append(face + radius * (diam / 2000))
+                        for m in range(4):
+                            n = (m + 1) % 4
+                            i = step * 4
+                            k = ((step + 1) % 24) * 4
+                            faces.append((i + m, i + n, k + n, k + m))
+                    part = kit.part(
+                        "Manguito · cierre alternado",
+                        vertices,
+                        faces,
+                        middle,
+                        kit.line,
+                        "IfcMechanicalFastener",
+                        0.00035,
+                    )
+                    part["Apoyo"] = b["name"]
+                    part["Manguito_mm"] = sleeve["od"]
+                    part["Longitud_mm"] = sleeve["length"]
+                    part["Estado"] = "Pendiente de calificación cíclica"
+                    if a["audit"]["minimumKN"] is not None:
+                        part["Demanda_rama_kN"] = a["audit"]["minimumKN"]
     if key:
         s = key["side"] / 1000
         h = key["height"] / 1000 + grout

@@ -146,3 +146,32 @@ class Transfer(unittest.TestCase):
         b = trial([("G", [0, 0, 140000, 0, 0, 0])])
         self.assertNotIn("transfer", b)
         self.assertLessEqual(b["peak"], 1)
+
+
+class Closures(unittest.TestCase):
+    def test_couplers_and_limits(self):
+        key = dict(pocket=880, height=640, bearing=1e8)
+        opts = dict(optimizeClosures=True, sleeveOD=1.4, sleeveLength=6)
+        layouts = list(tr.links(key, 50, 420, 900, opts))
+        self.assertTrue(any(len(x["spans"]) == 3 for x in layouts))
+        for link in layouts:
+            sleeve = link["sleeve"]
+            self.assertGreater(sleeve["kg"], 0)
+            self.assertEqual(sleeve["count"], len(link["spans"]) * link["rows"])
+            self.assertGreaterEqual(sleeve["clearance"], max(25, link["diameter"]))
+        self.assertFalse(list(tr.links(key, 50, 420, 900, dict(opts, sleeveLength=100))))
+        t = np.array([[0.0, 4000], [5000, 0.0]])
+        checks = tr.closure_checks(
+            t,
+            np.zeros(2),
+            np.array([100000.0, 5000.0]),
+            dict(capacity=1e6),
+            layouts[0],
+            key,
+            50,
+            dict(area=500, hef=800, grout=50, thickness=200),
+            dict(cyclicRange=4, stretchLength=300, linkResistance=1),
+        )
+        self.assertAlmostEqual(checks["Rango por perno"], 1.25)
+        self.assertAlmostEqual(checks["Longitud libre"], 4 / 3)
+        self.assertGreater(checks["Cierre · T + V"], 1)

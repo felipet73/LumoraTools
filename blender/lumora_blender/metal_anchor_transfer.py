@@ -18,6 +18,10 @@ DEFAULTS = dict(
     **audit.DEFAULTS,
     resizeAnchors=False,
     optimizeSTM=False,
+    optimizeClosures=False,
+    closureBudget=2.0,
+    sleeveOD=1.4,
+    sleeveLength=6.0,
     maxRodIn=2.5,
     maxBasePlate=320,
     maxKeySide=1000,
@@ -30,6 +34,12 @@ RAW = ("Cono de tracción", "Llave · rotura de borde", "Hormigón · T + V")
 
 def validate(o):
     audit.validate(o)
+    if type(o.get("optimizeClosures", False)) is not bool:
+        raise ValueError("Indica si se optimizan cierres")
+    if o.get("optimizeClosures"):
+        checked(o["closureBudget"], "Sobremasa permitida", 0, 25)
+        checked(o["sleeveOD"], "Diámetro de manguito", 1.1, 3)
+        checked(o["sleeveLength"], "Longitud de manguito", 3, 20)
     if type(o.get("resizeAnchors", False)) is not bool:
         raise ValueError("Selecciona el redimensionamiento de anclajes")
     if type(o.get("optimizeSTM", False)) is not bool:
@@ -82,7 +92,7 @@ def lug(F, o, side):
     return (key, checks), demand
 
 
-def links(key, cover, fy, inside):
+def links(key, cover, fy, inside, o=None):
     """Dedicated closed links around the keyed pocket, with mechanical closure.
     Keep clear of the pocket at rounded corners and of the innermost U.
     """
@@ -90,17 +100,26 @@ def links(key, cover, fy, inside):
         bend = (3.5 if db <= 25 else 4.5) * db
         gap = max(25, db)
         half = ceil(key["pocket"] / 2 + bend * (1 - 1 / sqrt(2)) + (gap + db / 2) / sqrt(2))
-        first = cover + db / 2
+        hardware = o and o.get("optimizeClosures")
+        od = ceil(db * o["sleeveOD"]) if hardware else db
+        length = ceil(db * o["sleeveLength"]) if hardware else 0
+        # Adjacent levels and rings put closures on different faces.
+        # Keep a full clear gap from the next bar and from sleeves two pitches away.
+        spacing = max(gap + (db + od) / 2, (gap + od) / 2)
+        if hardware and (half < key["pocket"] / 2 + gap + od / 2 or half - bend < length / 2 + gap + od):
+            continue
+        first = cover + od / 2
         height = key["height"] - 2 * first
-        rows = 1 + floor(height / (db + gap))
+        rows = 1 + floor(height / spacing)
         if rows < 2:
             continue
         area = pi * db**2 / 4
-        for rings in (1, 2):
-            spans = [2 * (half + i * (db + gap)) for i in range(rings)]
-            if spans[-1] / 2 + db / 2 + gap > inside:
+        for rings in (1, 2, 3) if hardware else (1, 2):
+            spans = [2 * (half + i * ceil(spacing)) for i in range(rings)]
+            if spans[-1] / 2 + od / 2 + gap > inside:
                 continue
-            length = sum(4 * s - (8 - 2 * pi) * bend for s in spans)
+            extra = rows * rings * pi / 4 * (od**2 - db**2) * length * DENSITY
+            perimeter = sum(4 * s - (8 - 2 * pi) * bend for s in spans)
             yield dict(
                 diameter=db,
                 bend=bend,
@@ -109,7 +128,21 @@ def links(key, cover, fy, inside):
                 first=first,
                 pitch=height / (rows - 1),
                 capacity=0.75 * fy * 2 * area * rows * rings,
-                kg=rows * length * area * DENSITY,
+                kg=rows * perimeter * area * DENSITY + extra,
+                **(
+                    dict(
+                        sleeve=dict(
+                            od=od,
+                            length=length,
+                            kg=extra,
+                            count=rows * rings,
+                            clearance=min(height / (rows - 1), ceil(spacing) if rings > 1 else 1e9)
+                            - (db + od) / 2,
+                        )
+                    )
+                    if hardware
+                    else {}
+                ),
             )
 
 
@@ -205,7 +238,7 @@ def layouts(F, o, d, b, cage, key):
             lo = 20 * ceil(max(max(d, b) / 2 + 2 * dia, 3 * dia * (n - 1), key["pocket"] / 2 + 200) / 20)
             hi = 20 * floor(min(B / 2 - 6 * dia, (cage["span"] - cage["diameter"]) / 2 - 200) / 20)
             half_spans = {lo, hi, 20 * floor((lo + hi) / 40)}
-            if "box" in key:
+            if "box" in key or o.get("optimizeClosures"):
                 half_spans.update([hi - 20, hi - 40])
             for x in sorted(half_spans):
                 if not lo <= x <= hi:
@@ -240,7 +273,7 @@ def detail_options(c, grid, head, hef, o, key, demand, F, pins):
             or hp["embed"] + 180 > o["footMaxH"]
         ):
             continue
-        for tie in links(key, o["cover"], c["fy"], hp["inside"]):
+        for tie in links(key, o["cover"], c["fy"], hp["inside"], o):
             cap = min(tie["capacity"], key["bearing"])
             if (bound / (2 * hp["capacity"]) + demand / cap).max() <= 1:
                 yield hp, tie, cap
@@ -266,6 +299,23 @@ def details(c, grid, head, hef, o, key, demand, F, pins):
                 ring = stm.collars(c, hp, grid[-1], tie, hef, db)
                 if ring:
                     yield hp, tie, cap, disk, ring
+
+
+def closure_checks(T, pull, demand, hp, tie, key, dia, b, o):
+    """Actual concurrent forces. Never infer a test resistance from a required value."""
+    legs = 2 * tie["rows"] * len(tie["spans"])
+    checks = {"Rosca · fluencia": float(T.max()) / (0.9 * 379 * b["area"])}
+    if o.get("linkResistance"):
+        cap = min(tie["capacity"], key["bearing"], legs * o["linkResistance"] * 1000)
+        _, ut, uv = interaction(T, pull, demand, 2 * hp["capacity"], cap)
+        checks["Cierre · T + V"] = ut + uv
+    if o.get("cyclicRange"):
+        checks["Rango por perno"] = float(np.ptp(T, axis=0).max()) / (1000 * o["cyclicRange"])
+    if o.get("stretchLength"):
+        checks["Longitud libre"] = max(
+            8 * dia / o["stretchLength"], o["stretchLength"] / (b["hef"] + b["grout"] + b["thickness"])
+        )
+    return checks
 
 
 def candidates(col, F, labels, o, cage, stock, cellular=False, reference=None):
@@ -332,6 +382,9 @@ def candidates(col, F, labels, o, cage, stock, cellular=False, reference=None):
                     static = max((v, k) for k, v in design["checks"].items() if k not in RAW)
                 i, ut, uv = interaction(T, special["pull"], demand, 2 * hp["capacity"], cap)
                 peak, critical = max(static, (ut + uv, "Transferencia · T + V"))
+                if o.get("optimizeClosures"):
+                    constraints = closure_checks(T, special["pull"], demand, hp, tie, key, dia, design, o)
+                    peak, critical = max((peak, critical), max((v, k) for k, v in constraints.items()))
                 mass = design["kg"] + tie["kg"] + hp["kg"] + N * special["bearing"] * dia * DENSITY
                 detail = None
                 if ring:
@@ -374,6 +427,23 @@ def candidates(col, F, labels, o, cage, stock, cellular=False, reference=None):
                     unreinforced=design["checks"][RAW[-1]],
                     pinPeak=float(T.max() / (2 * hp["capacity"])),
                 )
+                if o.get("optimizeClosures"):
+                    trial["closureChecks"] = constraints
+                    if peak <= 1:
+                        tension = np.maximum(special["pull"], T.max(1) / (2 * hp["capacity"]))
+                        summary.update(
+                            closureKN=float(
+                                np.divide(
+                                    demand, 1 - tension, out=np.zeros_like(tension), where=tension < 1
+                                ).max()
+                            )
+                            / (2000 * tie["sleeve"]["count"]),
+                            rangeKN=float(np.ptp(T, axis=0).max()) / 1000,
+                            ratio=ut + uv,
+                            diameter=tie["diameter"],
+                            rings=len(tie["spans"]),
+                            rows=tie["rows"],
+                        )
                 if detail:
                     trial["stm"] = detail
                 yield rank, summary, design, trial, hp, T
@@ -390,6 +460,7 @@ def _search(col, F, labels, o, clear, baseline, cellular, reference=None):
     stock = tuple(range(100, int(o["maxBasePlate"]) + 1, 10))
     count = passing = 0
     winners = {}
+    frontier = []
     for B in trials(o["pedestal"], o["pedestalLimit"]):
         if B > clear:
             continue
@@ -410,12 +481,35 @@ def _search(col, F, labels, o, clear, baseline, cellular, reference=None):
                 ):
                     continue
                 passing += int(summary["peak"] <= 1)
+                if "closureKN" in summary:
+                    values = tuple(summary[k] for k in ("kg", "closureKN", "rangeKN", "ratio"))
+                    if not any(all(x <= y for x, y in zip(point, values)) for point, _ in frontier):
+                        frontier = [
+                            (point, row)
+                            for point, row in frontier
+                            if not all(x <= y for x, y in zip(values, point))
+                        ]
+                        frontier.append((values, candidate))
                 N = summary["count"]
                 if N not in winners or rank < winners[N][0]:
                     winners[N] = candidate
     if not winners:
         return None
     results = sorted(winners.values(), key=lambda r: r[0])
+    if frontier:
+        cheap = results[0][1]
+        limit = cheap["kg"] * (1 + o["closureBudget"] / 100)
+        # Never sacrifice cyclic demand or the reinforced T+V ratio of the lightest passing layout.
+        pool = [
+            r
+            for (kg, closure, cyclic, ratio), r in frontier
+            if kg <= limit and cyclic <= cheap["rangeKN"] and ratio <= cheap["ratio"]
+        ]
+        best = min(pool, key=lambda r: (r[1]["closureKN"], r[1]["rangeKN"], r[1]["kg"]))
+        best[3]["optimization"] = dict(
+            budget=o["closureBudget"], lightest=cheap, chosen=best[1], eligible=len(pool)
+        )
+        results = [best] + [r for r in results if r[1]["count"] != best[1]["count"]]
     _, _, design, trial, hp, T = results[0]
     for u in hp["pins"]:
         forces = T[:, u["anchor"] - 1] / 2

@@ -41,6 +41,7 @@ if special:
     props.optimizeSTM = os.getenv("FRAME_STM") == "1"
     props.pedestalLimit = 2400
     props.maxAnchors = 16
+    props.optimizeClosures = os.getenv("FRAME_CLOSURES") == "1"
     props.jacket = os.getenv("FRAME_JACKET") == "1"
     if props.jacket:
         props.jacketSide = float(os.getenv("FRAME_SIDE", "55"))
@@ -99,6 +100,15 @@ if shared:
     if braced:
         assert len(info["local"]) == 4 and choice["key"] == "PILE"
         if special:
+            if props.optimizeClosures:
+                assert sum("Manguito_mm" in ob for ob in view.objects) == sum(
+                    b["transfer"]["links"]["sleeve"]["count"] for b in s["bases"]
+                )
+                assert all(
+                    b["transfer"]["optimization"]["chosen"]["closureKN"]
+                    <= b["transfer"]["optimization"]["lightest"]["closureKN"]
+                    for b in s["bases"]
+                )
             if props.jacket:
                 assert sum("Chapa_lateral_mm" in ob for ob in view.objects) == 8
                 assert sum("CJP_lateral_mm" in ob for ob in view.objects) == 16
@@ -108,6 +118,13 @@ if shared:
                 assert audit["available"] == 1000 * choice["h"]
                 assert audit["margin"] >= props.hookReserve
                 assert audit["synthetic"] == 64 and audit["missing"]
+                if props.optimizeClosures:
+                    result = b["transfer"]["optimization"]
+                    best, light = result["chosen"], result["lightest"]
+                    assert best["kg"] <= light["kg"] * (1 + result["budget"] / 100)
+                    assert all(best[k] <= light[k] for k in ("ratio", "rangeKN", "closureKN"))
+                    assert abs(best["closureKN"] - audit["minimumKN"]) < 1e-6
+                    assert b["transfer"]["links"]["sleeve"]["clearance"] >= 25
                 assert any(r["ratio"] > 1 for r in audit["rows"] if r["group"] == "Hormigón")
             assert all(
                 0 < b["transfer"]["ratio"] <= 1 < b["checks"]["Hormigón · T + V"] for b in s["bases"]
@@ -148,6 +165,10 @@ if shared:
                     "stm" in b["transfer"] or "stmNote" in b["transfer"] for b in s["bases"]
                 )
             assert bpy.ops.lumora.metal(view=16) == {"FINISHED"}
+            if props.optimizeClosures:
+                sleeves = [x for x in view.objects if x.get("Manguito_mm")]
+                assert len(sleeves) == sum(b["transfer"]["links"]["sleeve"]["count"] for b in s["bases"])
+                assert all(not x.hide_render and x.get("Demanda_rama_kN", 0) > 0 for x in sleeves)
             assert all(
                 not ob.hide_render
                 for ob in view.objects
@@ -240,6 +261,10 @@ if special and ctx.scene.lumora_space.optimizeSTM:
     for key in (
         "jacket",
         "jacketSide",
+        "optimizeClosures",
+        "closureBudget",
+        "sleeveOD",
+        "sleeveLength",
         "jacketHeight",
         "hookReserve",
         "cyclicRange",

@@ -1,5 +1,6 @@
 """Blender steel space-frame adapter. Derived geometry is isolated from the source."""
 
+from math import ceil
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -48,7 +49,7 @@ def expose_cage(self, context):
 
 def hide_mesh(self, context):
     for part in self.id_data.objects:
-        if part.get("Apoyo") and part.get("ifc_class") == "IfcReinforcingBar":
+        if part.get("Apoyo") and (part.get("ifc_class") == "IfcReinforcingBar" or part.get("Manguito_mm")):
             part.hide_viewport = part.hide_render = self.hideRebar
 
 
@@ -150,6 +151,10 @@ class SpaceOptions(bpy.types.PropertyGroup):
         max=100,
         description="Margen adicional del proyecto sobre el desarrollo teórico. Vuelve a buscar geometrías",
     )
+    optimizeClosures: bpy.props.BoolProperty(name="Optimizar anclajes y cierres")
+    sleeveOD: bpy.props.FloatProperty(name="Ø exterior / Ø barra", min=1.1, max=3, default=1.4)
+    sleeveLength: bpy.props.FloatProperty(name="Longitud / Ø barra", min=3, max=20, default=6)
+    closureBudget: bpy.props.FloatProperty(name="Acero adicional máximo (%)", min=0, max=25, default=2)
     linkResistance: bpy.props.FloatProperty(
         name="Cierre del cerco (kN/rama)",
         min=0,
@@ -300,7 +305,7 @@ def _study(bars, options):
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/9", encode(bars), encode(o)) != record["source"]:
+    if identity("space/10", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
         return _study(encode(bars), encode(o))
@@ -391,7 +396,7 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/9", encode(bars), encode(o)),
+                        source=identity("space/10", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
@@ -558,6 +563,10 @@ def draw(ui, ctx):
         "Pega el código de vínculo en el complemento de origen para comparar y sincronizar las barras.",
     )
     exchange.operator("lumora.copy_member_axis", icon="ARROW_LEFTRIGHT")
+    exchange.operator("lumora.assign_member", icon="MODIFIER")
+    matches = exchange.row(align=True)
+    matches.operator("lumora.relay_member", text="Copiar perfil").operation = "profile"
+    matches.operator("lumora.relay_member", text="Copiar material").operation = "material"
     exchange.operator("lumora.members_in", text="Importar barras JSON", icon="IMPORT")
     exchange.operator("lumora.members_out", text="Localizar selección en origen", icon="EXPORT")
     _line(exchange, "Solo ejes y perfiles I. La selección de vuelta usa las referencias originales.")
@@ -684,6 +693,14 @@ def draw(ui, ctx):
                     pad,
                     "Cierre, rango y longitud en cero quedan pendientes. Introduce datos justificados del proyecto.",
                 )
+                pad.prop(props, "optimizeClosures", toggle=True)
+                if props.optimizeClosures:
+                    for k in ("sleeveOD", "sleeveLength", "closureBudget"):
+                        pad.prop(props, k)
+                    _line(
+                        pad,
+                        "Dimensiones ilustrativas. Verifica el catálogo y la resistencia cíclica del manguito para el diámetro elegido.",
+                    )
                 pad.prop(props, "optimizeSTM", toggle=True)
                 if props.optimizeSTM:
                     _line(
@@ -961,6 +978,18 @@ def draw(ui, ctx):
                                     f"{row['name']} · {row['ratio']:.1%} · {row['case']}",
                                     "ERROR" if row["ratio"] > 1 else "INFO",
                                 )
+                        if "optimization" in a:
+                            opt = a["optimization"]
+                            initial, selected = opt["lightest"], opt["chosen"]
+                            sleeve = a["links"]["sleeve"]
+                            _line(
+                                card,
+                                f"Cierres · {sleeve['count']} manguitos Ø{sleeve['od']} × {sleeve['length']} mm · separación libre {sleeve['clearance']:.1f} mm",
+                            )
+                            _line(
+                                card,
+                                f"Demanda por rama de {ceil(initial['closureKN'] * 100) / 100:.2f} a {ceil(selected['closureKN'] * 100) / 100:.2f} kN · +{selected['kg'] - initial['kg']:.1f} kg",
+                            )
                         detail = audit.get("jacket")
                         if detail:
                             _line(
@@ -974,7 +1003,7 @@ def draw(ui, ctx):
                         if audit.get("minimumKN") is not None:
                             _line(
                                 card,
-                                f"T + V requiere ≥ {audit['minimumKN']:.2f} kN/rama · 8d = {audit['freeLength']:.1f} mm",
+                                f"T + V requiere ≥ {ceil(audit['minimumKN'] * 100) / 100:.2f} kN/rama · 8d = {audit['freeLength']:.1f} mm",
                             )
                         if audit["option"]:
                             alt = audit["option"]

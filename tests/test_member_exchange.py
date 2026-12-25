@@ -41,3 +41,25 @@ class Exchange(unittest.TestCase):
         for updates in (dict(model="B"), dict(source="Tekla"), {}):
             with self.assertRaises(ValueError):
                 subset([json.dumps(data), json.dumps(dict(data, **updates))])
+
+    def test_loads_and_terms(self):
+        from analytical_addon import member_actions as a
+
+        item = dict(key="LL", pattern="LL", axis="G", value=12.5)
+        for invalid in (
+            [item, item],
+            [dict(item, value=True)],
+            [dict(item, value=float("inf"))],
+            [dict(item, axis="LX")],
+        ):
+            with self.assertRaises(ValueError):
+                packet(dict(data, members=[dict(bar, loads=invalid)]))
+        t = dict(combo="U", caseName="DEAD", factor=1.2)
+        for invalid in ([t, t], [dict(t, factor=False)], [dict(t, factor=101)]):
+            with self.assertRaises(ValueError):
+                a.terms(invalid)
+        scene = {}
+        a.set_book(scene, "a" * 64, [t], [dict(t, factor=1.4)], data)
+        self.assertEqual(a.book(scene, "a" * 64, [dict(t, factor=1.6)], "ETABS")["state"], "conflict")
+        self.assertEqual(len(a.book(scene, "b" * 64, [], "Tekla")["peers"]), 1)
+        self.assertFalse(a.book(scene, "b" * 64, [dict(t, combo="Otro")], "ETABS")["peers"])

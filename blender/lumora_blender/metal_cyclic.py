@@ -119,6 +119,10 @@ def parse(raw, project):
                 ):
                     raise ValueError("Rediseño de anclajes incompleto")
                 item["redesign"] = entry["redesign"]
+            if "pedestal" in entry:
+                if "redesign" not in item or entry["pedestal"] not in ("MASS", "MARGIN", "DEPTH"):
+                    raise ValueError("Objetivo del refuerzo de pedestal no válido")
+                item["pedestal"] = entry["pedestal"]
             clean[label(name)] = item
         sources.project_id(clean)
         return clean

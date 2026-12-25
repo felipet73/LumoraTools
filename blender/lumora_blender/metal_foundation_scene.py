@@ -76,6 +76,8 @@ def build(kit, base, top, pending, shared=False):
             ob["Traccion_kN"] = pin["tension"] / 1000
             ob["Caso"] = pin["case"]
             ob["Ld_mm"] = hp["ld"]
+    if base.get("transfer", {}).get("pedestalSTM"):
+        pedestal_transfer(kit, base, top, base["transfer"]["pedestalSTM"])
     if base.get("transfer", {}).get("stm"):
         fan = base["transfer"]["stm"]["fan"]
         nodes = [top + Vector(q) / 1000 for q in fan["nodes"]]
@@ -170,3 +172,69 @@ def build(kit, base, top, pending, shared=False):
         ob["Axial_kN"] = bar["force"] / 1000
         ob.hide_viewport = ob.hide_render = True
     return bottom + Z * (0.68 * h), max(L, 1.55 * h)
+
+
+def pedestal_transfer(kit, base, top, study):
+    """Centrelines of the supplementary cage and the corresponding analytical truss."""
+    from .metal_pedestal_scene import hoop
+
+    if study["issues"]:
+        return
+
+    def annotate(ob):
+        ob["Apoyo"] = base["name"]
+        ob["Transferencia_pedestal"] = True
+        ob["Estado"] = "Prediseño · requiere revisión estructural"
+        return ob
+
+    cage = base["cage"]
+    dimensions = dict(
+        radius=study["bend"],
+        diameter=study["db"],
+        crown=cage["cover"] + study["db"] / 2,
+        end=cage["depth"] + study["socket"] + study["band"] / 2 + study["ld"],
+    )
+    for axis in (0, 1):
+        for side in (-1, 1):
+            for sign in (-1, 1):
+                for distance in study["stations"]:
+                    xy = [side * study["offset"], sign * distance]
+                    pin = dict(center=xy if not axis else xy[::-1], axis=axis)
+                    ob = annotate(loop(kit, top, dimensions, pin, kit.hairpin))
+                    ob.name = "U de transferencia · " + base["name"]
+                    ob["Diametro_mm"] = study["db"]
+                    ob["Desarrollo_mm"] = study["ld"]
+    for plane, level in (("Pedestal", study["z"]), ("Cimentación", cage["depth"] + study["socket"])):
+        for j in range(study["rings"]):
+            dz = level + (j - (study["rings"] - 1) / 2) * study["pitch"]
+            ob = annotate(hoop(kit, top - Z * dz / 1000, study["hoop"] / 500, study["dt"] / 1000, kit.tie))
+            ob.name = "Cerco de transferencia · " + plane
+            ob["Diametro_mm"] = study["dt"]
+            ob["Paso_mm"] = study["pitch"]
+    diagram = study["diagram"]
+    nodes = [top + Vector(pt) / 1000 for pt in diagram["nodes"]]
+
+    def analytical(ob):
+        annotate(ob)
+        ob["lumora_stm"] = True
+        ob["Caso"] = study["case"]
+        ob.hide_render = ob.hide_viewport = True
+
+    for j, point in enumerate(nodes):
+        ob = joint(kit, point, 0.034)
+        analytical(ob)
+        ob["Nudo"] = j
+        ob["Fuerza_kN"] = [f / 1000 for f in diagram["loads"][j]]
+    for item in diagram["bars"]:
+        i, j, force = item["a"], item["b"], item["force"]
+        ob = kit.rod(
+            ("Biela" if force < 0 else "Tirante") + f" · Región D {i}–{j}",
+            nodes[i],
+            nodes[j],
+            0.025 if force < 0 else 0.016,
+            kit.strut if force < 0 else kit.tension,
+            16,
+            "IfcBuildingElementProxy",
+        )
+        analytical(ob)
+        ob["Axial_kN"] = force / 1000

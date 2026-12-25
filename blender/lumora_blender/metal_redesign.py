@@ -161,13 +161,19 @@ def resolve(runs, index, mix=None):
     return [runs[i][slot] for slot, i in enumerate(mix)]
 
 
-def prepare(o, project, changes, pairs, strategy):
+def prepare(o, project, changes, pairs, strategy, pedestal=None):
     if strategy not in ("MASS", "MARGIN"):
         raise ValueError("Objetivo no admitido")
     revised = deepcopy(o)
     for pair in pairs:
         left, right = (_record(changes[pair[k]]) for k in PARTS)
         row = dict(blueprint(left, right), redesign=strategy, detail="trial")
+        if pedestal is not None:
+            if pedestal not in ("MASS", "MARGIN", "DEPTH"):
+                raise ValueError("Objetivo de pedestal no admitido")
+            row["pedestal"] = pedestal
+        elif o["cycleRecords"].get(pair["name"], {}).get("pedestal"):
+            raise ValueError("Incluye los pedestales previamente reforzados")
         design_options(o, row)
         revised["cycleRecords"][pair["name"]] = row
     if len(encode(revised["cycleRecords"]).encode()) > 1024 * 1024 - 4096:
@@ -193,6 +199,9 @@ def current(base):
     sleeve = t["links"]["sleeve"]
     return dict(
         kg=base["kg"],
+        pedestalSTM={k: v for k, v in t["pedestalSTM"].items() if k != "diagram"}
+        if "pedestalSTM" in t
+        else None,
         count=base["count"],
         diameter=base["diameter"],
         embed=base["hef"],
@@ -200,6 +209,7 @@ def current(base):
         key=base["key"]["side"],
         side=base["cage"]["side"],
         depth=base["cage"]["depth"],
+        footing=a.get("available"),
         sleeves=sleeve["count"],
         outer=sleeve["od"],
         length=sleeve["length"],
@@ -258,6 +268,13 @@ def evaluate(result, before, pairs):
         for key in PARTS:
             local.extend(check[key]["issues"])
         controls = [new["peak"]]
+        if opts["cycleRecords"][name].get("pedestal"):
+            stm = new["pedestalSTM"]
+            if stm is None:
+                local.append("Falta el cálculo de la región D.")
+            else:
+                local.extend(stm["issues"])
+                controls.append(stm.get("peak", 2))
         for row in audit["rows"]:
             if row["group"] == "Hormigón" and row["name"] != "Extracción de cabeza":
                 if row["ratio"] > 1:

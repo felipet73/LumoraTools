@@ -16,6 +16,7 @@ from . import (
     metal_gusset,
     metal_foundation,
     metal_collective,
+    metal_pedestal_stm,
     metal_anchor_audit,
     metal_cyclic,
     metal_jacket,
@@ -614,6 +615,8 @@ def calculate(bars, o):
                     col, actions, options, service, factors, clear, bool(model["failed"])
                 )
             )
+            if record and record.get("pedestal") and "transfer" in bases[-1]:
+                metal_pedestal_stm.reinforce(bases[-1], actions, options, record["pedestal"])
         else:
             bases.append(metal_base.design(col, actions, o))
     if o.get("foundation"):
@@ -651,6 +654,10 @@ def calculate(bars, o):
     for b in bases:
         if "transfer" in b:
             metal_anchor_audit.finish(b, shared)
+            metal_pedestal_stm.finish(b, shared)
+            truss = b["transfer"].get("pedestalSTM")
+            if truss and truss["issues"]:
+                reviews.append(b["name"] + " · Región D · " + " · ".join(truss["issues"]))
             record = o.get("cycleRecords", {}).get(b["name"])
             if record and record.get("redesign"):
                 b["transfer"]["redesign"] = record["redesign"]

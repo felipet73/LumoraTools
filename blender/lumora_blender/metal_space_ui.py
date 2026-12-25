@@ -977,6 +977,25 @@ def draw(ui, ctx):
                             + ("Margen" if a["redesign"] == "MARGIN" else "Masa")
                             + " · pendiente de revisión",
                         )
+                    region = a.get("pedestalSTM")
+                    if region:
+                        _line(
+                            card,
+                            "Región D · pedestal a cimentación · "
+                            + str(region["tested"])
+                            + " alternativas",
+                        )
+                        if "rows" in region:
+                            _line(
+                                card,
+                                f"{region['count']} U Ø{region['db']} · {region['rings']} cercos Ø{region['dt']} cada {region['pitch']} mm por zona · +{region['kg']:.1f} kg",
+                            )
+                            _line(
+                                card,
+                                f"{region['control']} · D/C {region['peak']:.5f} · espesor {region['available'] or 0:g} / {region['required']} mm",
+                            )
+                        for issue in region["issues"]:
+                            _line(card, issue, "ERROR")
                     tie = a["links"]
                     _line(card, "Detalle especial · pendiente de validar", "ERROR")
                     _line(

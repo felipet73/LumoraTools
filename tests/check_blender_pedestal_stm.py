@@ -1,0 +1,75 @@
+"""Headless follow-up on the synthetic .blend from check_blender_cycle_cloud, FRAME_REDESIGN=1."""
+
+import json
+import sys
+import os
+from pathlib import Path
+import bpy
+
+sys.path.insert(0, os.environ.get("FRAME_ADDON", str(Path(__file__).resolve().parents[1] / "blender")))
+import lumora_blender as addon
+from lumora_blender import cycle_link, metal_space_ui as ui
+from lumora_blender.link import LinkError
+
+addon.register()
+folder = Path(os.environ["FRAME_CLOUD_TEST"])
+bpy.ops.wm.open_mainfile(filepath=os.environ.get("FRAME_PEDESTAL", str(folder / "redesign.blend")))
+source = bpy.context.scene
+prior = source[ui.KEY]
+
+
+def call(op, **kw):
+    return cycle_link.review(dict(operation=op, projectId="10000000-0000-4000-8000-000000000001", **kw))
+
+
+study = call("read")
+request = dict(project=study["project"], revision=study["revision"])
+names = [item["name"] for item in study["supports"]]
+assert len(names) == 4
+try:
+    call("savedDesign", supports=["Unknown"], **request)
+except LinkError as e:
+    assert e.code == "DESIGN_RECORDS"
+else:
+    raise AssertionError("unknown support")
+changes = call("savedDesign", supports=names, **request)["changes"]
+plan = call("planDesign", changes=changes, **request)
+assert len(plan["runs"]) == 1, plan
+payload = dict(request, changes=changes, index=0, strategy="MARGIN", pedestal="MARGIN")
+preview = call("trialDesign", **payload)
+(folder / "trial.json").write_text(
+    json.dumps(dict(changes=changes, plan=plan, preview=preview), ensure_ascii=False)
+)
+print("Trial", preview["issues"], len(preview["concreteAlerts"]), preview["pending"], flush=True)
+assert source[ui.KEY] == prior and not preview["issues"] and len(preview["concreteAlerts"]) == 12
+for d in preview["details"]:
+    region = d["after"]["pedestalSTM"]
+    assert not region["issues"] and region["required"] <= region["available"] and region["peak"] <= 1
+    assert region["passing"] and region["residual"] < 1e-4
+    print(d["name"], region["peak"], region["kg"], region["cases"], flush=True)
+payload.update(proof=preview["proof"])
+view = call("viewDesign", **payload)
+assert source[ui.KEY] == prior
+scene = bpy.context.scene
+parts = [ob for ob in scene.objects if ob.get("Transferencia_pedestal")]
+diagram = [ob for ob in parts if ob.get("lumora_stm")]
+assert len(parts) - len(diagram) == sum(
+    d["after"]["pedestalSTM"]["count"] + 2 * d["after"]["pedestalSTM"]["rings"] for d in preview["details"]
+)
+assert {ob["Apoyo"] for ob in diagram} == set(names)
+scene.lumora_space.showSTM = True
+assert all(not ob.hide_viewport for ob in diagram)
+print("3D", len(parts), len(diagram), flush=True)
+bpy.context.window.scene = source
+bpy.data.scenes.remove(scene)
+result = call("applyDesign", confirmed=True, **payload)["space"]
+assert result["revision"] == view["view"] and result["revision"] != study["revision"]
+assert all(x["anchorage"]["hasStudy"] and not x["stale"] for x in call("read")["supports"])
+path = folder / "pedestal.blend"
+bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True)
+bpy.ops.wm.open_mainfile(filepath=str(path))
+r = ui.inspect(bpy.context.scene, True)
+assert ui.report.summary(r)["revision"] == view["view"]
+assert set(result["shared"]["local"]) == set(names)
+(folder / "pedestal.pdf").write_bytes(ui.report.document(r))
+print("OK · repeatable 3D study, stored records and PDF")

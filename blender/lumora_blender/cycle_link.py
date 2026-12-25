@@ -51,6 +51,14 @@ def _review(scene, msg):
                 expected=cycles.detail(b),
                 peak=c["boltPeak"],
                 minimum=audit["minimumKN"],
+                anchorage=dict(
+                    required=audit["required"],
+                    available=audit.get("available"),
+                    hasStudy=bool(records.get(name, {}).get("pedestal")),
+                    joint=max(
+                        (row["ratio"] for row in audit["rows"] if row["group"] == "Junta"), default=0
+                    ),
+                ),
                 stale=c["stale"],
                 present=[k for k in ("bolt", "sleeve") if records.get(name, {}).get(k)],
                 bolt=c["bolt"],
@@ -60,13 +68,48 @@ def _review(scene, msg):
     op = msg["operation"]
     if op == "read":
         return dict(project=project, revision=rev, bound=bool(bound), supports=out)
-    designing = op in ("planDesign", "trialDesign", "viewDesign", "applyDesign")
+    designing = op in ("savedDesign", "planDesign", "trialDesign", "viewDesign", "applyDesign")
     if (
         (not designing and op not in ("compare", "preview", "apply"))
         or msg.get("revision") != rev
         or msg.get("project") != project
     ):
         raise LinkError("CYCLE_STALE")
+    if op == "savedDesign":
+        names = msg.get("supports")
+        if (
+            not bound
+            or not isinstance(names, list)
+            or not 1 <= len(names) <= 48
+            or len(set(names)) != len(names)
+        ):
+            raise LinkError("DESIGN_RECORDS")
+        grouped = {}
+        for name in names:
+            row = records.get(name)
+            if (
+                not row
+                or name not in bases
+                or row["detail"] != bases[name]["transfer"]["audit"]["cycles"]["detail"]
+            ):
+                raise LinkError("DESIGN_RECORDS")
+            for part in redesign.PARTS:
+                item = row[part]
+                if not item or item.get("evidence", {}).get("projectId") != pid:
+                    raise LinkError("DESIGN_RECORDS")
+                rec = deepcopy(item)
+                patch = dict(
+                    component=part,
+                    record=rec,
+                    requiredProtocol=row["protocol"][part],
+                    demandSource=rec.pop("demandSource", row["demandSource"]),
+                )
+                grouped.setdefault(encode(patch), dict(patch, supports=[]))["supports"].append(
+                    dict(name=name, detail=row["detail"])
+                )
+        if len(grouped) > 24:
+            raise LinkError("CYCLE_SIZE")
+        return dict(changes=list(grouped.values()))
     changes = msg["changes"]
     if not isinstance(changes, list) or not 1 <= len(changes) <= 96:
         raise LinkError("CYCLE_INPUT")
@@ -105,7 +148,10 @@ def _review(scene, msg):
         strategy = msg["strategy"]
         if mix is not None and strategy != "MARGIN":
             raise LinkError("CYCLE_INPUT")
-        data = redesign.prepare(options, project, changes, pairs, strategy)
+        pedestal = msg.get("pedestal")
+        if not pedestal and any(records.get(pair["name"], {}).get("pedestal") for pair in pairs):
+            raise LinkError("DESIGN_PEDESTAL")
+        data = redesign.prepare(options, project, changes, pairs, strategy, pedestal)
         # No mutable shared study cache. Every candidate is solved from the original members.
         result = ui.space.calculate(bars, data)
         check = redesign.evaluate(result, summary, pairs)
@@ -118,11 +164,18 @@ def _review(scene, msg):
             encode(changes),
             index,
             encode(mix),
+            encode(pedestal),
             strategy,
             after["revision"],
         )
         if op == "trialDesign":
-            return dict(check, proof=proof, index=index, strategy=strategy)
+            return dict(
+                check,
+                proof=proof,
+                index=index,
+                strategy=strategy,
+                **(dict(pedestal=pedestal) if pedestal else {}),
+            )
         if msg.get("proof") != proof:
             raise LinkError("CYCLE_STALE")
         if check["issues"]:

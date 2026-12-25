@@ -10,6 +10,8 @@ def details(b, o, page, text):
     pad, hp = f["pad"], f["hairpins"]
     if "transfer" in b:
         transfer_sheet(b, page, text)
+        if b["transfer"].get("pedestalSTM"):
+            pedestal_sheet(b, page, text)
         if b["transfer"].get("audit"):
             audit_sheet(b, page, text)
             if b["transfer"]["audit"].get("jacket"):
@@ -570,4 +572,55 @@ def cyclic_sheet(b, page, text):
         186,
         "Este filtro documental no califica el conjunto. Se mantienen las alertas de rotura y transferencia a cimentación.",
         ORANGE,
+    )
+
+
+def pedestal_sheet(b, page, text):
+    s = b["transfer"]["pedestalSTM"]
+    p = page("Región D del pedestal    /    " + b["name"])
+    text(
+        p,
+        34,
+        f"NEC-SE-AC §7.5 · NEC-SE-HM · AISC 360-10 J · ACI 318-14 caps. 17, 22, 23 y 25 · {s['tested']} alternativas geométricas · {s['passing']} dentro de los controles locales",
+        TEAL,
+    )
+    if "rows" in s:
+        text(
+            p,
+            42,
+            f"U adicionales {s['count']} Ø{s['db']} · desarrollo {s['ld']} mm · {s['rings']} cercos Ø{s['dt']} cada {s['pitch']} mm por zona · aumento {s['kg']:.1f} kg · {s['cases']} casos locales",
+        )
+        text(
+            p,
+            50,
+            f"Longitudinales ld {s['vertical']} mm · horquillas ld {s['pin']} mm · espesor mínimo {s['required']} mm · seleccionado {s['available'] or 0:g} mm · {s.get('foundation', 'Sin solución')}",
+        )
+        text(
+            p,
+            58,
+            f"Bielas {s['angle']:.1f} grados · ancho neto {s['width']:.0f} × {s['thickness']:.0f} mm · banda nodal {s['band']} mm · residuo equivalente {s['residual']:.2e} N · diagrama {s['case']}",
+        )
+        for i, row in enumerate(s["rows"]):
+            y = 69 + i * 7
+            p.text(12, y, row["name"], 9, INK, False, 117)
+            p.text(131, y, row["case"], 9, MUTED, False, 90)
+            p.text(226, y, f"D/C   {row['ratio']:.5f}", 9, ORANGE if row["ratio"] > 1 else TEAL, True)
+    text(
+        p,
+        165,
+        " · ".join(s["issues"])
+        or "Transferencia preliminar. Mantener la revisión de rotura de cono y borde, adherencia, fisuración, compatibilidad y calificación cíclica.",
+        ORANGE,
+    )
+    text(
+        p,
+        174,
+        "Modelo de resultantes en cuatro caras entre llave y cimentación. Los extremos independientes de capacidad solo se aplican localmente.",
+        MUTED,
+    )
+    text(
+        p,
+        183,
+        "Revisar nudos, interceptación de las fisuras, anclajes, cierres, congestión y compatibilidad con mallas y pilotes antes de construir.",
+        MUTED,
     )

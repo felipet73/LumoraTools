@@ -423,6 +423,12 @@ def analyze(m, bases, o):
     if not np.isfinite(F).all():
         raise ValueError("Acciones no finitas")
     ld = max(max(b["cage"]["ld"], b["foundation"]["hairpins"].get("embed", 0)) for b in bases) / 1000
+    ld = max(
+        ld,
+        max(
+            (b.get("transfer", {}).get("pedestalSTM", {}).get("required", 180) - 180) / 1000 for b in bases
+        ),
+    )
     data = dict(
         positions=coords[:, :2],
         F=F,

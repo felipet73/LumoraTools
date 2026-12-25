@@ -186,7 +186,7 @@ def size(args, depth, offsets):
         moved=sum(any(v["offsetMM"]) for v in cols),
         maxLegKN=max([same["summary"]["legKN"]] + [v["legKN"] for v in cases]),
         maxPeak=max([same["summary"]["peak"]] + [v["peak"] for v in cases]),
-        maxResidualKN=max(v["residualKN"] for v in cases),
+        maxResidualKN=max([same["summary"]["residualKN"]] + [v["residualKN"] for v in cases]),
         approved=False,
     )
     if any(v["role"] == "RING" and v["factor"] is not None for v in t["links"]):

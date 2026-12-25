@@ -459,6 +459,8 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertFalse(edge.enclose(dict(b, points=b["points"][:-1]), corners, 90, 110))
 
     def test_tuning_preserves_equilibrium_and_reference_controls(self):
+        from unittest.mock import patch
+        from analytical_addon import metal_collectors as co
         from analytical_addon import metal_edge_route as edge, metal_direct_stm as direct
         from analytical_addon import metal_collector_fit as fit
 
@@ -484,6 +486,21 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertEqual(len(a["states"]), 3)
         self.assertGreater(a["moved"], 0)
         self.assertLess(a["maxResidualKN"], 1e-5)
+        self.assertEqual(a["maxResidualKN"], max(v["residualKN"] for v in [*a["states"], a["uniform"]]))
+        offset = {(n["owner"], n["index"]): n["offsetMM"] for n in t["nodes"] if n["kind"] == "Colector"}
+        # Lower just one node so that the cap bottom governs the available disk.
+        first = next(iter(offset))
+        cover = max(75, r["assumptions"]["coverMM"])
+        offset[first] = [0, 0, q["depthMM"] - g["cap"][4] + cover + 50]
+        base = r["direct"]["nodes"]
+        bottom = [i for i, n in enumerate(base) if n["kind"] == "Pilote"]
+
+        with patch.object(direct, "topology", return_value=(None, [])):
+            block = next(i for i, n in enumerate(base) if n["owner"] == first[0] and n["kind"] == "Anclaje")
+            shifted, _, _, _ = co.network(
+                r, base, [([block], [], [], [])], bottom, [], q["depthMM"], offsets=offset
+            )
+        self.assertAlmostEqual(shifted[len(base)]["radiusMM"], 50)
         self.assertTrue(any(v["minDepthMM"] < v["maxDepthMM"] for v in q["levels"]))
         self.assertGreater(q["fit"], 0)
         self.assertEqual(q["fit"] + q["blocked"], q["ties"])

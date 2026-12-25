@@ -90,9 +90,13 @@ def network(r, base, blocks, bottom, gravity, depth, spread=0.36, offsets=None):
     for i in ids:
         dist = np.linalg.norm(xyz - xyz[i], axis=1)
         dist[i] = np.inf
+        local_depth = -xyz[i, 2]
         radius = float(
             min(
-                dist.min() / 2, depth - cover, h - depth - cover, min(half - abs(xyz[i, :2] - center)) - cover
+                dist.min() / 2,
+                local_depth - cover,
+                h - local_depth - cover,
+                min(half - abs(xyz[i, :2] - center)) - cover,
             )
         )
         if radius < 40:

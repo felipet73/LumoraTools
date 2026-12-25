@@ -249,6 +249,8 @@ def layouts(F, o, d, b, cage, key):
             if inch > o["maxRodIn"]:
                 continue
             dia = 25.4 * inch
+            if o.get("vendor") and abs(dia - o["vendor"]["diameterMM"]) > 1e-5:
+                continue
             area = pi / 4 * (dia - 0.9743 * 25.4 / tpi) ** 2
             gross = pi * dia**2 / 4
             if -F[:, 2].min() > N * min(0.9 * 379 * area, 0.75 * 0.75 * 517 * gross):
@@ -269,7 +271,8 @@ def layouts(F, o, d, b, cage, key):
                 high = 20 * floor(min(H - max(75, o["cover"]) - dia, 2.5 * (B / 2 - x)) / 20)
                 mid = 20 * floor((high + low) / 40)
                 extra = 10 * ceil(o.get("hookReserve", 0) / 10)
-                for hef in sorted({low, high, mid, mid + extra}):
+                depths = {o["vendor"]["embedMM"]} if o.get("vendor") else {low, high, mid, mid + extra}
+                for hef in sorted(depths):
                     if low <= hef <= high:
                         yield grid, rod, head, hef
 
@@ -326,10 +329,18 @@ def closure_checks(T, pull, demand, hp, tie, key, dia, b, o):
     """Actual concurrent forces. Never infer a test resistance from a required value."""
     legs = 2 * tie["rows"] * len(tie["spans"])
     checks = {"Rosca · fluencia": float(T.max()) / (0.9 * 379 * b["area"])}
+    if o.get("vendor"):
+        product = o["vendor"]
+        checks["Perno · resistencia documentada"] = float(T.max()) / (1000 * product["capacityKN"])
+        checks["Perno · cobertura de la demanda"] = float(T.max()) / (1000 * product["limitKN"])
     if o.get("linkResistance"):
         cap = min(tie["capacity"], key["bearing"], legs * o["linkResistance"] * 1000)
         _, ut, uv = interaction(T, pull, demand, 2 * hp["capacity"], cap)
         checks["Cierre · T + V"] = ut + uv
+        if o.get("vendor"):
+            limit = min(cap, legs * o["vendor"]["closureKN"] * 1000)
+            _, ut, uv = interaction(T, pull, demand, 2 * hp["capacity"], limit)
+            checks["Cierre · cobertura de la demanda"] = ut + uv
     if o.get("cyclicRange"):
         checks["Rango por perno"] = float(np.ptp(T, axis=0).max()) / (1000 * o["cyclicRange"])
     if o.get("stretchLength"):
@@ -502,7 +513,9 @@ def _search(col, F, labels, o, clear, baseline, cellular, reference=None):
                 ):
                     continue
                 passing += int(summary["peak"] <= 1)
-                if "closureKN" in summary:
+                if o.get("vendor") and o["vendor"]["strategy"] == "MARGIN":
+                    rank = (summary["peak"], *rank[1:])
+                if "closureKN" in summary and not o.get("vendor"):
                     values = tuple(summary[k] for k in ("kg", "closureKN", "rangeKN", "ratio"))
                     if not any(all(x <= y for x, y in zip(point, values)) for point, _ in frontier):
                         frontier = [
@@ -582,6 +595,14 @@ def search(col, F, labels, o, clear, baseline):
         return solid
     ref = solid[0] if solid and solid[0]["transfer"]["peak"] <= 1 else None
     alternative = _search(col, F, labels, o, clear, baseline, True, ref)
+    if (
+        alternative
+        and ref
+        and o.get("vendor")
+        and o["vendor"]["strategy"] == "MARGIN"
+        and alternative[0]["transfer"]["peak"] > ref["transfer"]["peak"]
+    ):
+        return solid
     if alternative and alternative[0]["transfer"]["peak"] <= 1:
         b = alternative[0]
         st = b["transfer"]["stm"]

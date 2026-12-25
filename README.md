@@ -156,6 +156,10 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.88 · Rediseñar conexiones a partir de fichas y ensayos
+
+En **Acero → Pórtico 3D → Transferencia y anclaje cíclico** activa el redimensionamiento de anclajes y la optimización de cierres. Calcula el modelo y abre **Fichas y ensayos · Rediseñar con IA**. Prepara ofertas de ambos componentes por apoyo. **Rediseñar y recalcular con IA** contrasta sus combinaciones en el pórtico, con revisión de resultados y vista 3D antes de guardar el estudio. La [guía de rediseño](docs/acero-espacial.md#rediseño-de-conexiones-comerciales) explica las restricciones de catálogo, los documentos necesarios y los controles pendientes. Los cuatro apoyos del ejemplo siguen requiriendo justificación de la transferencia y revisión profesional.
+
 ### Blender 0.87 · Comparar fabricantes de pernos y manguitos
 
 En **Acero → Pórtico 3D → Transferencia y anclaje cíclico** pulsa **Fichas y ensayos · Comparar fabricantes con IA**. Lee los apoyos y prepara una primera oferta con sus documentos del proyecto. **Añadir otro fabricante** conserva los apoyos y la demanda de la obra. Tras revisar las demás fichas y ensayos, pulsa **Comparar fabricantes con IA**. Puedes elegir un producto distinto por apoyo y descargar la comparación antes de recalcular. Consulta el [alcance de las propuestas y los controles](docs/acero-espacial.md#comparación-de-fabricantes).

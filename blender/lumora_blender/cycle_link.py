@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 import bpy
 from . import metal_cyclic as cycles, metal_cycle_sources as sources
-from . import metal_space_ui as ui, metal_cycle_compare as vendors
+from . import metal_space_ui as ui, metal_cycle_compare as vendors, metal_redesign as redesign
 from .frame_exchange import encode
 from .frame_geometry import identity
 from .link import LinkError
@@ -60,8 +60,9 @@ def _review(scene, msg):
     op = msg["operation"]
     if op == "read":
         return dict(project=project, revision=rev, bound=bool(bound), supports=out)
+    designing = op in ("planDesign", "trialDesign", "viewDesign", "applyDesign")
     if (
-        op not in ("compare", "preview", "apply")
+        (not designing and op not in ("compare", "preview", "apply"))
         or msg.get("revision") != rev
         or msg.get("project") != project
     ):
@@ -69,7 +70,7 @@ def _review(scene, msg):
     changes = msg["changes"]
     if not isinstance(changes, list) or not 1 <= len(changes) <= 96:
         raise LinkError("CYCLE_INPUT")
-    compare = op == "compare" or "picks" in msg
+    compare = designing or op == "compare" or "picks" in msg
     if compare and (len(changes) > 24 or len(encode(changes).encode()) > 1024 * 1024):
         raise LinkError("CYCLE_SIZE")
     for patch in changes:
@@ -88,6 +89,52 @@ def _review(scene, msg):
                 raise LinkError("CYCLE_STALE")
         if len({d["name"] for d in patch["supports"]}) != len(patch["supports"]):
             raise LinkError("CYCLE_INPUT")
+    if designing:
+        saved = json.loads(scene[ui.KEY])
+        bars, options = ui.read(scene, saved["names"])
+        if not options.get("optimizeClosures") or not options.get("resizeAnchors"):
+            raise LinkError("DESIGN_OPTIONS")
+        plan = redesign.plan(bases, project, records, changes, options)
+        if op == "planDesign":
+            return plan
+        if op == "applyDesign" and msg.get("confirmed") is not True:
+            raise LinkError("CYCLE_STALE")
+        index = msg["index"]
+        mix = msg.get("mix")
+        pairs = redesign.resolve(plan["runs"], index, mix)
+        strategy = msg["strategy"]
+        if mix is not None and strategy != "MARGIN":
+            raise LinkError("CYCLE_INPUT")
+        data = redesign.prepare(options, project, changes, pairs, strategy)
+        # No mutable shared study cache. Every candidate is solved from the original members.
+        result = ui.space.calculate(bars, data)
+        check = redesign.evaluate(result, summary, pairs)
+        after = ui.report.summary(result)
+        proof = identity(
+            "cycles/redesign",
+            rev,
+            pid,
+            raw,
+            encode(changes),
+            index,
+            encode(mix),
+            strategy,
+            after["revision"],
+        )
+        if op == "trialDesign":
+            return dict(check, proof=proof, index=index, strategy=strategy)
+        if msg.get("proof") != proof:
+            raise LinkError("CYCLE_STALE")
+        if check["issues"]:
+            raise LinkError("DESIGN_FAILED")
+        if op == "viewDesign":
+            ui.preview(bpy.context, result)
+            return dict(view=after["revision"])
+        updated = encode(dict(schema=cycles.SCHEMA, project=project, supports=data["cycleRecords"]))
+        if len(updated.encode()) > 1024 * 1024 or cycles.parse(updated, project) != data["cycleRecords"]:
+            raise LinkError("CYCLE_SIZE")
+        saved.update(source=identity("space/11", encode(bars), encode(data)), summary=after)
+        return _save(scene, key, raw, updated, saved)
     if compare:
         groups = vendors.compare(bases, project, records, changes)
         if op == "compare":
@@ -101,6 +148,8 @@ def _review(scene, msg):
             if (name, part) in seen:
                 raise LinkError("CYCLE_INPUT")
             seen.add((name, part))
+            if records.get(name, {}).get("redesign"):
+                raise LinkError("DESIGN_REQUIRED")
             if name not in records or records[name]["detail"] != detail:
                 records[name] = dict(
                     detail=detail, protocol=dict(bolt="", sleeve=""), bolt=None, sleeve=None
@@ -136,6 +185,10 @@ def _review(scene, msg):
     bars, options = encode(bars), encode(options)
     result = ui.report.summary(ui._study(bars, options))
     saved.update(source=identity("space/11", bars, options), summary=result)
+    return _save(scene, key, raw, updated, saved)
+
+
+def _save(scene, key, raw, updated, saved):
     new_study = encode(saved)
     try:
         scene[key] = updated
@@ -146,4 +199,4 @@ def _review(scene, msg):
         else:
             scene[key] = raw
         raise
-    return dict(space=result)
+    return dict(space=saved["summary"])

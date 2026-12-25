@@ -603,8 +603,16 @@ def calculate(bars, o):
             )
             service = [(s["case"], s["reactions"][idx], s["fs"]) for s in model["service"]]
             factors = [c["deadFactor"] for c in model["cases"] if c["design"]]
+            options = o
+            record = o.get("cycleRecords", {}).get(col["name"])
+            if record and record.get("redesign"):
+                from .metal_redesign import design_options
+
+                options = design_options(o, record)
             bases.append(
-                metal_foundation.resize(col, actions, o, service, factors, clear, bool(model["failed"]))
+                metal_foundation.resize(
+                    col, actions, options, service, factors, clear, bool(model["failed"])
+                )
             )
         else:
             bases.append(metal_base.design(col, actions, o))
@@ -643,6 +651,9 @@ def calculate(bars, o):
     for b in bases:
         if "transfer" in b:
             metal_anchor_audit.finish(b, shared)
+            record = o.get("cycleRecords", {}).get(b["name"])
+            if record and record.get("redesign"):
+                b["transfer"]["redesign"] = record["redesign"]
             b["transfer"]["audit"]["cycles"] = metal_cyclic.review(
                 b, o.get("cycleRecords", {}), o.get("cycleProject", "").strip()
             )

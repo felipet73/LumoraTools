@@ -727,7 +727,7 @@ def draw(ui, ctx):
                         "Dimensiones ilustrativas. Verifica el catálogo y la resistencia cíclica del manguito para el diámetro elegido.",
                     )
                 pad.operator(
-                    "lumora.open_ai", text="Fichas y ensayos · Comparar fabricantes con IA", icon="VIEWZOOM"
+                    "lumora.open_ai", text="Fichas y ensayos · Rediseñar con IA", icon="VIEWZOOM"
                 ).cycle_tests = True
                 pad.operator("lumora.cycles_template", icon="EXPORT")
                 pad.operator("lumora.cycles_load", icon="IMPORT")
@@ -970,6 +970,13 @@ def draw(ui, ctx):
                     _line(card, f["resizeNote"], "ERROR")
                 if b.get("transfer"):
                     a = b["transfer"]
+                    if a.get("redesign"):
+                        _line(
+                            card,
+                            "Rediseño comercial · "
+                            + ("Margen" if a["redesign"] == "MARGIN" else "Masa")
+                            + " · pendiente de revisión",
+                        )
                     tie = a["links"]
                     _line(card, "Detalle especial · pendiente de validar", "ERROR")
                     _line(

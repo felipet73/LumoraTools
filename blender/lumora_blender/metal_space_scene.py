@@ -305,6 +305,11 @@ def build(scene, r):
                 rod["Cabeza_mm"] = base["transfer"]["head"]
                 rod["Traccion_kN"] = 2 * pin["tension"] / 1000
                 rod["Caso"] = pin["case"]
+                record = base["transfer"]["audit"].get("cycles", {}).get("bolt", {})
+                if record.get("manufacturer"):
+                    rod["Fabricante"] = record["manufacturer"]
+                    rod["Referencia"] = record["product"]
+                    rod["Lote"] = record["lot"]
                 rod["Numero"] = k
                 rod["Apoyo"] = base["name"]
             rod["Anclaje"] = base["name"]

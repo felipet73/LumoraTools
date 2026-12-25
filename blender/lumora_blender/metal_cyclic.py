@@ -113,6 +113,12 @@ def parse(raw, project):
                 if "demandSource" in d:
                     record["demandSource"] = label(d["demandSource"])
                 item[key] = record
+            if "redesign" in entry:
+                if entry["redesign"] not in ("MARGIN", "MASS") or not all(
+                    item[k] and item[k].get("evidence") for k in ("bolt", "sleeve")
+                ):
+                    raise ValueError("Rediseño de anclajes incompleto")
+                item["redesign"] = entry["redesign"]
             clean[label(name)] = item
         sources.project_id(clean)
         return clean

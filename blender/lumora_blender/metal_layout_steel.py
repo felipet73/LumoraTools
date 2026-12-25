@@ -6,6 +6,7 @@ from collections import Counter
 from math import ceil, floor, pi, sqrt
 import numpy as np
 
+from . import metal_layout_breakout as breakout
 from . import metal_collective_rc as rc, metal_layout_clash as clash
 
 RODS = (16, 18, 20, 22, 25, 28, 32, 36)
@@ -33,7 +34,7 @@ def area(db):
 
 
 def development(db, fy, fc, cb, top=False):
-    # Uncoated straight bars in normal-weight concrete, Ktr = 0, no size reduction.
+    # Normal-weight concrete, uncoated bars. cb includes Ktr only in the explicit confinement trial.
     return ceil(max(300, (1.3 if top else 1) * fy * db / (1.1 * sqrt(fc) * min(2.5, cb / db))))
 
 
@@ -50,6 +51,42 @@ def forces(F, offset, height):
     return F[:, 3:] + np.cross([-offset[0], -offset[1], height], F[:, :3])
 
 
+def grid_axis(width, n, db, bolts, diameter):
+    # Move opposing bars together. Symmetry about each section axis
+    # preserves the centroid, principal axes and the uniaxial stress law.
+    base = np.linspace(-width / 2, width / 2, n + 1)
+    offsets = np.arange(-60, 61, 3)
+    x = base[: n // 2 + 1, None] + offsets
+    # Search spacing only. Actual development is recalculated with the selected coordinates.
+    gap = max(min(width / n, db**2 / 9), db + max(41, 1.5 * db))
+    passages = diameter / 2 + 44
+    target = (bolts[:, None] + np.array([-passages, passages])).ravel()
+    target = np.unique(-abs(target))
+    penalty = np.sum(abs(x[:, :, None] - target) < db / 2 + 19, axis=2)
+    cost = abs(x - base[: len(x), None]) + 1e4 * penalty
+    cost[0, offsets != 0] = np.inf
+    if n % 2 == 0:
+        cost[-1, offsets != 0] = np.inf
+    else:
+        cost[-1, (x[-1] > -gap / 2) | (x[-1] < -100)] = np.inf
+    diff = width / n + offsets[:, None] - offsets
+    allowed = (diff >= gap) & (diff <= 200)
+    back = []
+    for i in range(1, len(x)):
+        a = np.where(allowed, cost[i - 1], np.inf)
+        back.append(a.argmin(1))
+        cost[i] += a.min(1)
+    j = cost[-1].argmin()
+    if not np.isfinite(cost[-1, j]):
+        return base
+    for i in reversed(range(len(x))):
+        base[i] = x[i, j]
+        base[n - i] = -base[i]
+        if i:
+            j = back[i - 1][j]
+    return base
+
+
 def perimeter(span, counts):
     a, b = span / 2
     x = np.linspace(-a, a, counts[0] + 1)
@@ -57,7 +94,7 @@ def perimeter(span, counts):
     return np.array([(u, v) for u in x for v in (-b, b)] + [(u, v) for v in y for u in (-a, a)])
 
 
-def pedestal(s, F, labels, r, vertical):
+def pedestal(s, F, labels, r, vertical, path=None):
     g = r["layout"]
     fy, fc, c = [r["assumptions"][k] for k in ("fyMPa", "fcMPa", "coverMM")]
     H = g["depth"]
@@ -66,11 +103,12 @@ def pedestal(s, F, labels, r, vertical):
     seat = g["thickness"] + r["grout"]
     M = np.maximum(abs(forces(F, s["offset"], seat)), abs(forces(F, s["offset"], H + seat)))
     torque = M[:, 2]
+    cache = {}
     best = None
-    for lk in (12, 16, 20, 22, 25):
+    for lk in (12, 16, 20, 22, 25, 28, 32, 36) if path else (12, 16, 20, 22, 25):
         core = side - 2 * c - lk
         ao = 0.85 * core.prod()
-        R = 3.5 * lk
+        R = (4.5 if lk > 25 else 3.5) * lk
         if min(core) <= 2 * R or H <= 2 * c + lk:
             continue
         # Two legs only. No credit for unmodelled internal crossties.
@@ -91,8 +129,15 @@ def pedestal(s, F, labels, r, vertical):
                 area(lk) * 0.75 * fy / max(1, q.max()),
             )
             reach = H - 2 * c - lk
-            minimum = lk + 27
+            minimum = lk + (max(27, lk) + 2 if path else 27)
             intervals = max(1, min(floor(reach / minimum), ceil(reach / max(1, pitch_limit))))
+            if path:
+                # Reserve the ordinary shear + torsion demand before assigning
+                # the same layers to the key-zone breakout force.
+                for intervals in range(intervals, floor(reach / minimum) + 1):
+                    active, lateral = breakout.rings(s, H, c, lk, intervals + 1, path["lateral"], fy)
+                    if np.max(lateral + q * reach / intervals / (0.75 * area(lk) * fy)) <= 1:
+                        break
             pitch = reach / intervals
             if pitch < minimum:
                 continue
@@ -112,7 +157,28 @@ def pedestal(s, F, labels, r, vertical):
                     )
                 )
                 counts = [nx, int(n - nx)]
-                xy = perimeter(span, counts)
+                spacing = min(span / counts)
+                if path and db >= 28 and lk >= 25:
+                    axes = []
+                    for k in range(2):
+                        key = (k, span[k], counts[k], db)
+                        if key not in cache:
+                            cache[key] = grid_axis(
+                                span[k],
+                                counts[k],
+                                db,
+                                np.array(s["anchors"])[:, k] - s["offset"][k],
+                                g["diameter"],
+                            )
+                        axes.append(cache[key])
+                    x, y = axes
+                    xy = np.array(
+                        [(u, v) for u in x for v in y[[0, -1]]]
+                        + [(u, v) for v in y[1:-1] for u in x[[0, -1]]]
+                    )
+                    spacing = min(np.diff(x).min(), np.diff(y).min())
+                else:
+                    xy = perimeter(span, counts)
                 steel = len(xy) * area(db)
                 J = (xy**2).sum(0) * area(db)
                 stress = (M[:, 1::-1] * (span / (2 * J))).sum(1)
@@ -124,7 +190,6 @@ def pedestal(s, F, labels, r, vertical):
                 ) + stress / (0.65 * fy)
                 transverse = q * pitch / (0.75 * area(lk) * fy)
                 diagonal = q * 2 * max(d) / (0.75 * 0.66 * sqrt(fc) * min(side) * min(d))
-                spacing = min(span / counts)
                 ld = development(db, fy, fc, min(spacing / 2, min(side - span) / 2))
                 embed = min(ld, g["cap"][4] - max(75, c) - db)
                 values = {
@@ -137,11 +202,18 @@ def pedestal(s, F, labels, r, vertical):
                     "Separación de cercos": pitch / min(100, 6 * db, min(side) / 4, min(d) / 2),
                     "Desarrollo en encepado": ld / max(1, embed),
                 }
+                if path:
+                    values["Zona de rotura · cercos y V + T"] = lateral + transverse
+                    values["Junta · fricción y reserva longitudinal"] = breakout.joint(
+                        F, s, tension, steel, fy, fc
+                    )
                 peak = max(float(np.max(v)) for v in values.values())
                 volume = steel * (H - c + embed) + (intervals + 1) * area(lk) * (
                     2 * core.sum() - (8 - 2 * pi) * R
                 )
-                rank = (max(1, peak), volume + 160000 * len(xy))
+                # Prefer fewer congested vertical runs after the strength screen;
+                # this fabrication penalty is excluded from the actual take-off.
+                rank = (max(1, peak), volume + (7000000 if path else 160000) * len(xy))
                 if best is None or rank < best[0]:
                     best = (
                         rank,
@@ -162,7 +234,9 @@ def pedestal(s, F, labels, r, vertical):
                         values,
                     )
                 # These terms cannot improve by adding more longitudinal bars.
-                if max(tension.max(), compression.max()) <= 1:
+                if max(tension.max(), compression.max()) <= 1 and (
+                    not path or values["Junta · fricción y reserva longitudinal"].max() <= 1
+                ):
                     break
     if not best:
         raise ValueError("No cabe una jaula perimetral con la cuantía y separación mínimas.")
@@ -170,11 +244,15 @@ def pedestal(s, F, labels, r, vertical):
     tests = {}
     for name, val in values.items():
         check(tests, name, val, labels, "NEC-SE-HM · ACI 10, 18, 22, 25")
+    if path:
+        spec["activeLinks"] = breakout.rings(s, H, c, spec["link"], spec["levels"], path["lateral"], fy)[0]
+        for name, val in path["checks"].items():
+            check(tests, name, val, labels, "NEC-SE-HM / SE-AC · ACI 17 · AISC 360 J · hipótesis de cabeza")
     spec["checks"] = tests
     return spec, xy
 
 
-def cap_actions(r, F, gamma, reactions, labels):
+def cap_actions(r, F, gamma, reactions, labels, discrete=None):
     """Centroid-based pedestal resultants for rigid-cap plane cuts in kN and m."""
     g = r["layout"]
     cx, cy, w, l, h = g["cap"]
@@ -205,9 +283,23 @@ def cap_actions(r, F, gamma, reactions, labels):
         V, M = rc.sections(dict(ns=0, xy=centers / 1000), a, state, rect, h / 1000, k, cuts)
         if max(abs(V[:, [0, -1]]).max(), abs(M[:, [0, -1]]).max()) > 1e-4:
             raise ValueError("No se equilibran las secciones del encepado.")
+        largest_gap = np.diff(cuts).max()
+        if discrete is not None:
+            xyz, ext = discrete
+            # At a cut through a pedestal group retain BOTH envelopes.
+            # Horizontal head forces contribute with their actual lever.
+            locations = xyz[:, k] / 1000
+            cuts = np.unique(np.r_[cuts, locations - 1e-7, locations + 1e-7])
+            loads = dict(
+                load=-ext[:, :, 2] / 1000, offset=ext[:, :, :2] * xyz[None, :, 2:3] / 1e6, factor=gamma
+            )
+            v, m = rc.sections(dict(ns=0, xy=xyz[:, :2] / 1000), loads, state, rect, h / 1000, k, cuts)
+            if max(abs(v[:, [0, -1]]).max(), abs(m[:, [0, -1]]).max()) > 1e-4:
+                raise ValueError("No se equilibran las cabezas embebidas en el encepado.")
+            V, M = np.hstack((V, v)), np.hstack((M, m))
         # Include both sides of every resultant. Between discontinuities
         # the maximum interpolation error of the uniform weight is wL²/8.
-        error = 24 * (h / 1000) * rect[0, 3 - k] * gamma * np.diff(cuts).max() ** 2 / 8
+        error = 24 * (h / 1000) * rect[0, 3 - k] * gamma * largest_gap**2 / 8
         result.append((abs(M).max(1) + error, abs(V).max(1), abs(F[:, :, k]).sum(1)))
     return result
 
@@ -244,10 +336,12 @@ def mesh(r, actions, labels, plan):
         base = min(choices)[3]
         selected = None
         for cost, db, n, steel in sorted(choices):
-            if n > 2000 or (selected is not None and (cost[0] > 1 or steel > 1.05 * base)):
+            if n > 2000 or (
+                selected is not None and (cost[0] > 1 or steel > (1.25 if "breakout" in g else 1.05) * base)
+            ):
                 continue
             depth = cover + db / 2 + (mats[0]["db"] + 2 if k else 0)
-            routed, hits = route_faces(g, k, n, db, depth, cover, fy, fc, plan)
+            routed, hits = route_faces(g, k, n, db, depth, cover, fy, fc, plan, r["ref"])
             block = steel * fy / (0.85 * fc * bw)
             peak = max(
                 cost[0],
@@ -353,7 +447,7 @@ def conflict_count(locations, other, db):
 def paired_pins(name, r, plan, spec, start, anchors, center, origin, room):
     """Two opposed U bars per rod. Keep breakout independent of the tie screen."""
     g = r["layout"]
-    H, d, embed = g["depth"], g["diameter"], g["embed"]
+    H, d, embed = g["depth"], g["diameter"], breakout.depth(g)
     s = g["supports"][name]
     fy, fc, c = [r["assumptions"][k] for k in ("fyMPa", "fcMPa", "coverMM")]
     pending = []
@@ -367,7 +461,9 @@ def paired_pins(name, r, plan, spec, start, anchors, center, origin, room):
         demand = force["value"] * 1000
         db = next((b for b in RODS if 4 * area(b) * 0.75 * fy >= demand), RODS[-1])
         radius = (3.5 if db <= 25 else 4.5) * db
-        sep = 0.8 * d + db / 2 + max(28, db + 2)
+        sep = breakout.head(g) / 2 + db / 2 + max(28, db + 2)
+        if "breakout" in g:
+            radius = sep = max(radius, sep, 108)
         loc = p + normal[:, None] * np.array([-sep, sep])[None, :, None]
         ends = loc[:, :, None] + tangent[:, None, None] * np.array([-radius, radius])[:, None]
         points = ends.reshape(len(normal), 4, 2)
@@ -378,11 +474,15 @@ def paired_pins(name, r, plan, spec, start, anchors, center, origin, room):
             delta = other - loc
             v = np.maximum(0, abs((delta * tangent[:, None]).sum(2)) - radius)
             dist = np.hypot(v, (delta * normal[:, None]).sum(2))
-            penalty += 100 * (dist < 0.8 * d + db / 2 + 26).any(1)
+            penalty += 100 * (dist < breakout.head(g) / 2 + db / 2 + 26).any(1)
         for x, y, w, l, k in s["keys"]:
             # Bounding box around the entire pair, including the local rings.
             gap = np.maximum(0, abs(loc - origin - [x, y]) - radius * abs(tangent[:, None]))
-            penalty += 100 * (gap < np.array([w, l]) / 2 + 120 + db / 2).all(2).any(1)
+            penalty += 100 * (gap < np.array([w, l]) / 2 + (88 if "breakout" in g else 120) + db / 2).all(
+                2
+            ).any(1)
+        if "breakout" in g:
+            penalty += 5 * (np.arange(16) % 8 != 0)
         j = int(penalty.argmin())
         if penalty[j] >= 10000:
             raise ValueError(f"{name} · sin espacio para un par de horquillas con recubrimiento.")
@@ -396,13 +496,15 @@ def paired_pins(name, r, plan, spec, start, anchors, center, origin, room):
         cb = min(c + db / 2, float(distances.min()) / 2)
         ld = development(db, fy, fc, cb)
         lower = H - embed - d
+        if "breakout" in g:
+            lower = min(0, lower)
         bottom = max(-room, lower - ld)
         hook = ceil(max(150, 8 * db, 0.24 * fy * db / sqrt(fc)))
         upper = embed - dist / 1.5 - c
         ratio = max(
             force["value"] * 1000 / (0.75 * 4 * area(db) * fy),
             ld / max(1, lower - bottom),
-            2 * dist / embed,
+            2 * dist / (g.get("breakout", {}).get("penetration") or embed),
             max(hook, radius + db / 2) / max(1, upper),
         )
         for point in pair:
@@ -413,6 +515,69 @@ def paired_pins(name, r, plan, spec, start, anchors, center, origin, room):
             case=force["case"],
             basis="ACI 17, 23, 25 · área y desarrollo preliminar del par",
         )
+
+
+def confinement(plan, start, center, name, spec, r):
+    """Detail a confined development zone entirely between the two mats.
+
+    Conservative geometric trial. Ignore the first and last strips in the
+    cap and assume two legs crossing a face. Closure and the actual splitting
+    plane must be verified before taking any confinement credit.
+    """
+    g = r["layout"]
+    db = spec["db"]
+    fy, fc, c = [r["assumptions"][k] for k in ("fyMPa", "fcMPa", "coverMM")]
+    pts = verticals(plan[start:])[:, :2]
+    n = spec["count"]
+    dist = np.linalg.norm(pts[:n, None] - pts[None], axis=2)
+    dist[np.arange(n), np.arange(n)] = np.inf
+    cb = min(dist.min() / 2, c + db / 2)
+    plain = development(db, fy, fc, cb)
+    margin = max(75, c) + 105
+    room = g["cap"][4] - 2 * margin
+    options = []
+    if plain > spec["embed"] and room >= 300:
+        for lk in (16, 20, 22, 25, 28, 32):
+            if lk > spec["link"]:
+                continue
+            # Count bars on the longer face of the actual cage.
+            face = max(len(np.unique(pts[:n, k])) for k in (0, 1))
+            for intervals in range(ceil(room / 100), floor(room / (lk + max(lk, 27) + 2)) + 1):
+                pitch = room / intervals
+                ktr = 40 * 2 * area(lk) / (pitch * face)
+                ld = development(db, fy, fc, cb + ktr)
+                options.append(
+                    (max(1, ld / room), area(lk) * (intervals + 1), lk, intervals, pitch, ktr, ld)
+                )
+                if ld <= room:
+                    break
+    available = g["cap"][4] - margin
+    detail = dict(cbMM=float(cb), plainMM=plain, ktrMM=0, levels=0)
+    ld = plain
+    if options and min(options)[0] <= max(1, plain / max(1, available)):
+        _, _, lk, intervals, pitch, ktr, ld = min(options)
+        bend = (4.5 if lk > 25 else 3.5) * lk
+        for z in np.linspace(-margin, -margin - room, intervals + 1):
+            add(plan, "LINK", name, lk, loop(center, spec["core"], z, bend), bend)["capTie"] = True
+        detail.update(ktrMM=float(ktr), levels=intervals + 1, link=lk, pitch=pitch, faceBars=face)
+        available = room
+        end = margin + room
+    else:
+        end = max(spec["embed"], min(ld, available))
+        available = end
+    for b in plan[start : start + n]:
+        delta = end - spec["embed"]
+        b["points"][0][2] = -end
+        b["lengthMM"] += delta
+        b["kg"] += delta * area(db) * DENSITY
+    spec.update(embed=end, ld=ld, confinement=dict(detail, availableMM=available))
+    check(
+        spec["checks"],
+        "Desarrollo en encepado",
+        ld / max(1, available),
+        [],
+        "ACI 25 · plano de hendimiento y cierre por confirmar",
+    )
 
 
 def local_bars(name, spec, xy, r, plan, issues):
@@ -429,8 +594,9 @@ def local_bars(name, spec, xy, r, plan, issues):
     start = len(plan)
     for x, y in center + xy:
         add(plan, "LONG", name, db, [[x, y, -spec["embed"]], [x, y, H - c]])
+    bend = (4.5 if lk > 25 else 3.5) * lk
     for z in np.linspace(c + lk / 2, H - c - lk / 2, spec["levels"]):
-        add(plan, "LINK", name, lk, loop(center, spec["core"], z, 3.5 * lk), 3.5 * lk)
+        add(plan, "LINK", name, lk, loop(center, spec["core"], z, bend), bend)
     # Local collars around each pocket. Count both legs only in their own plane.
     collars = []
     for i, (x, y, w, l, k) in enumerate(s["keys"]):
@@ -498,7 +664,7 @@ def local_bars(name, spec, xy, r, plan, issues):
         directions = np.arange(16) * pi / 8
         normals = np.column_stack((np.cos(directions), np.sin(directions)))
         tangents = normals[:, ::-1] * [-1, 1]
-        loc = p + normals * (0.8 * d + db / 2 + 28)
+        loc = p + normals * (breakout.head(g) / 2 + db / 2 + 28)
         legs = loc[:, None] + tangents[:, None] * np.array([1, -1])[None, :, None] * radius
         penalty = conflict_count(legs, verticals(plan[start:]), db)
         penalty += 1000000 * np.sum(
@@ -523,6 +689,8 @@ def local_bars(name, spec, xy, r, plan, issues):
             case=force["case"],
             basis="ACI 17, 23, 25 · área y anclaje recto",
         )
+    if "breakout" in g:
+        confinement(plan, start, center, name, spec, r)
     for b in plan[start:]:
         p = np.array(b["points"])
         if (abs(p[:, :2] - center) + b["db"] / 2 > np.array(s["size"]) / 2 - c + 0.001).any():
@@ -569,12 +737,22 @@ def mesh_stations(n, db, width, cover, obstacles):
     return np.array(result[::-1]), int(np.count_nonzero(np.abs(result[::-1] - base) > 0.01))
 
 
-def route_faces(g, k, n, db, depth, cover, fy, fc, plan):
+def route_faces(g, k, n, db, depth, cover, fy, fc, plan, ref):
     cx, cy, w, l, h = g["cap"]
     faces = []
     hits = 0
     for z, face in ((-h + depth, "Inferior"), (-depth, "Superior")):
         obs = verticals(plan, z)
+        if g.get("breakout", {}).get("mode") == "CAP":
+            below = g["breakout"]["penetration"]
+            if -z <= below + g["diameter"] + db / 2 + 25:
+                diameter = breakout.head(g) if -z + db / 2 + 25 >= below else g["diameter"]
+                reserve = [
+                    [x, y, diameter + 50]
+                    for name, s in g["supports"].items()
+                    for x, y in np.add(ref[name]["xy"], s["anchors"])
+                ]
+                obs = np.vstack((obs, reserve))
         loc = obs[:, 1 - k] - (cx, cy)[1 - k]
         stations, moved = mesh_stations(n, db, (l, w)[k], cover, zip(loc, obs[:, 2]))
         margin = (db + obs[:, 2]) / 2 + 1
@@ -600,7 +778,39 @@ def route_faces(g, k, n, db, depth, cover, fy, fc, plan):
     return faces, hits
 
 
-def cap_bars(r, actions, reactions, labels, o, plan, tests, issues):
+def finish_pins(r, plan, supports):
+    """After the starters have been placed, re-evaluate clear development
+    including adjacent cages. Lengthen each physical pair before mat routing.
+    """
+    g = r["layout"]
+    c, fy, fc = [r["assumptions"][k] for k in ("coverMM", "fyMPa", "fcMPa")]
+    room = g["cap"][4] - max(c, 75) - 40
+    start = min(0, g["depth"] - breakout.depth(g) - g["diameter"])
+    legs = verticals(plan)
+    pairs = {}
+    for b in plan:
+        if b["kind"] == "PIN":
+            pairs.setdefault((b["owner"], b["anchor"]), []).append(b)
+    for (name, index), pair in pairs.items():
+        db = pair[0]["db"]
+        xy = verticals(pair)[:, :2]
+        delta = xy[:, None] - legs[None, :, :2]
+        # Ignore each leg itself, retaining coincident neighbours.
+        nearest = np.partition(np.sum(delta**2, axis=2), 1, axis=1)[:, 1]
+        cb = min(c + db / 2, sqrt(float(nearest.min())) / 2)
+        ld = development(db, fy, fc, max(1, cb))
+        for b in pair:
+            bottom = max(-room, start - ld)
+            extra = b["points"][0][2] - bottom
+            b["points"][0][2] = b["points"][-1][2] = bottom
+            b["lengthMM"] += 2 * extra
+            b["kg"] += 2 * extra * area(db) * DENSITY
+            b["developmentMM"] = ld
+        check_row = supports[name]["checks"][f"Perno {index} · horquillas opuestas"]
+        check_row["ratio"] = max(check_row["ratio"], ld / max(1, start - bottom))
+
+
+def cap_bars(r, actions, reactions, labels, o, plan, tests, issues, supports):
     g = r["layout"]
     cx, cy, w, l, h = g["cap"]
     cover = max(75, o["cover"])
@@ -630,9 +840,8 @@ def cap_bars(r, actions, reactions, labels, o, plan, tests, issues):
         radii = [rad]
         for candidate in np.arange(rad - 5, 0.30 * r["pileD"] - 1.0e-6, -5):
             cb = candidate * np.sin(pi / n)
-            if (
-                2 * cb >= db + max(41, 1.5 * db)
-                and development(db, o["cageFy"], o["fc"], cb) <= starter["ld"]
+            if 2 * cb >= db + max(41, 1.5 * db) and development(db, o["cageFy"], o["fc"], cb) <= (
+                h - 180 if "breakout" in g else starter["ld"]
             ):
                 radii.append(candidate)
         seeds = (
@@ -642,7 +851,29 @@ def cap_bars(r, actions, reactions, labels, o, plan, tests, issues):
         other = verticals(plan, -h + min(starter["ld"], h - 180))
         other = other[(abs(other[:, :2] - [x, y]) < rad + 140).all(1)]
         rank = conflict_count(pos, other, db)
+        if "breakout" in g:
+            # Recompute straight development at every cage radius. The
+            # nearest adjacent dowel or U leg can govern cb.
+            reach = np.repeat(radii, len(phases)) * np.sin(pi / n)
+            if len(other):
+                for i0 in range(0, len(pos), 48):
+                    delta = pos[i0 : i0 + 48, :, None, :] - other[None, None, :, :2]
+                    dist = np.sqrt(np.min((delta * delta).sum(3), axis=(1, 2)))
+                    reach[i0 : i0 + 48] = np.minimum(reach[i0 : i0 + 48], dist / 2)
+            lengths = np.array(
+                [development(db, o["cageFy"], o["fc"], max(1, min(cb, 75 + db / 2))) for cb in reach]
+            )
+            rank = rank + 10000 * (lengths > h - 180)
         j = int(rank.argmin())
+        if "breakout" in g:
+            starter["ld"] = int(lengths[j])
+            check(
+                tests,
+                owner + " · Desarrollo en encepado",
+                np.full(len(N), lengths[j] / (h - 180)),
+                labels,
+                "ACI 25 · radio y separación de arranques",
+            )
         rotated += int(j > 0)
         starter["angle"] = float(np.degrees(phases[j % len(phases), 0]))
         starter["radius"] = float(radii[j // len(phases)])
@@ -655,6 +886,8 @@ def cap_bars(r, actions, reactions, labels, o, plan, tests, issues):
                 db,
                 [[u, v, -h - min(500, r["pileD"])], [u, v, -h + min(starter["ld"], h - 180)]],
             )
+    if "breakout" in g:
+        finish_pins(r, plan, supports)
     mats, checks, routes = mesh(r, actions, labels, plan)
     if sum(m["count"] for m in mats) > 2000:
         raise ValueError("Más de 4000 barras de malla. Divide el estudio de armado.")
@@ -695,7 +928,11 @@ def steel_mass(g, grout, reinforcement):
         w, b = s["plate"]
         plates += w * b * t
         keys += sum(a * b * (h + grout) for _, _, a, b, h in s["keys"])
-        bolts += len(s["anchors"]) * area(d) * (g["embed"] + t + grout + d + 1.6**2 * d)
+        bolts += (
+            len(s["anchors"])
+            * area(d)
+            * (breakout.depth(g) + t + grout + d + (breakout.head(g) / d) ** 2 * d)
+        )
     return dict(
         plates=plates * DENSITY,
         keys=keys * DENSITY,
@@ -704,23 +941,35 @@ def steel_mass(g, grout, reinforcement):
     )
 
 
-def build(r, local, F, gamma, reactions, labels, o):
+def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
     plan = []
     issues = []
     supports = {}
+    if discrete is not None:
+        overlap = breakout.overlapping(r["layout"], r["ref"])
+        if overlap:
+            issues.append(overlap)
     for name, (actions, names) in local.items():
         s = r["layout"]["supports"][name]
         try:
-            spec, xy = pedestal(s, actions, names, r, r["supports"][name]["graph"]["transferMM2"][2])
+            path = paths[name]
+            spec, xy = pedestal(
+                s,
+                path.get("pedestal", actions),
+                names,
+                r,
+                r["supports"][name]["graph"]["transferMM2"][2],
+                path,
+            )
         except ValueError as exc:
             issues.append(f"{name} · {exc}")
             continue
         supports[name] = spec
         local_bars(name, spec, xy, r, plan, issues)
-    actions = cap_actions(r, F, gamma, reactions, labels)
+    actions = cap_actions(r, F, gamma, reactions, labels, discrete)
     tests = {}
     punching(r, F, reactions, labels, tests, issues)
-    mats, route = cap_bars(r, actions, reactions, labels, o, plan, tests, issues)
+    mats, route = cap_bars(r, actions, reactions, labels, o, plan, tests, issues, supports)
     conflicts = clash.audit(plan, *clash.obstacles(r))
     affected = {c[tag] for c in conflicts for tag in ("a", "b")}
     schedule = Counter()
@@ -753,9 +1002,10 @@ def build(r, local, F, gamma, reactions, labels, o):
     kg = sum(b["kg"] for b in plan)
     return dict(
         controls=controls,
+        breakout=breakout.diagnostics(r, supports, controls),
         conflicts=conflicts,
         issues=issues,
-        pending=PENDING,
+        pending=PENDING + (breakout.PENDING if "breakout" in r["layout"] else []),
         status="REVISAR" if blockers else "PENDIENTE",
         basis=BASIS,
         bars=plan,

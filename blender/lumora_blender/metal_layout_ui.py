@@ -9,6 +9,7 @@ from . import (
     metal_layout as solver,
     metal_space_ui as ui,
     metal_layout_scene,
+    metal_layout_breakout as breakout,
     metal_layout_search as search,
 )
 from .frame_geometry import identity
@@ -30,7 +31,7 @@ def inputs(scene, new=False):
         names = sorted(o.name for o in bpy.context.selected_objects)
     bars, o = ui.read(scene, names)
     layout = saved["layout"] if saved else solver.template(bars, o)
-    revision = identity("layout/2", encode(bars), encode(o), encode(saved), encode(layout))
+    revision = identity("layout/3", encode(bars), encode(o), encode(saved), encode(layout))
     return names, bars, o, layout, revision, saved
 
 
@@ -42,6 +43,7 @@ def store(scene, names, layout, pid, project, result=None):
             warnings=result["warnings"],
             source=result["source"],
             reinforcement=result["steel"]["summary"],
+            breakout=result["steel"]["breakout"],
             mass=result["steel"]["mass"],
             transfer={name: v["transfer"] for name, v in result["supports"].items()},
             unresolved=result["steel"]["issues"][:5],
@@ -54,7 +56,7 @@ def store(scene, names, layout, pid, project, result=None):
 
 def calculate(bars, o, layout):
     r = solver.calculate(bars, o, layout, reinforce=True)
-    r["source"] = identity("steel/layout/4", encode(bars), encode(o), encode(layout))
+    r["source"] = identity("steel/layout/5", encode(bars), encode(o), encode(layout))
     return r
 
 
@@ -72,6 +74,7 @@ def review(scene, msg, project, pid):
             ref=solver.reference(bars),
             pileD=layout.get("pileDiameter", o["pileD"]),
             canOptimize=True,
+            canBreakout=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -97,7 +100,13 @@ def review(scene, msg, project, pid):
     if op == "layoutOptimize":
         return dict(
             search=search.optimize(
-                bars, o, layout, result, steps=msg.get("steps", []), hardware=msg.get("hardware", False)
+                bars,
+                o,
+                layout,
+                result,
+                steps=msg.get("steps", []),
+                hardware=msg.get("hardware", False),
+                routes=msg.get("routes", False),
             )
         )
     if op in ("layoutView", "layoutRebar"):
@@ -205,7 +214,7 @@ def preview(ctx, r, reinforced=False):
                 p = Vector((x + u, y + v, H)) * 0.001
                 ob = kit.rod(
                     f"Anclaje {i + 1} · " + name,
-                    p - Vector((0, 0, g["embed"] * 0.001)),
+                    p - Vector((0, 0, breakout.depth(g) * 0.001)),
                     p + Vector((0, 0, (t + grout + g["diameter"]) * 0.001)),
                     g["diameter"] * 0.0005,
                     kit.line,
@@ -213,16 +222,23 @@ def preview(ctx, r, reinforced=False):
                 ob["Tracción_kN"] = loc["anchors"][i]["tensionKN"]["value"]
                 ob["layout_id"] = f"{name} · perno {i + 1}"
                 if reinforced:
-                    q = p - Vector((0, 0, g["embed"] * 0.001))
+                    q = p - Vector((0, 0, breakout.depth(g) * 0.001))
                     head = kit.rod(
                         f"Cabeza {i + 1} · " + name,
                         q - Vector((0, 0, g["diameter"] * 0.001)),
                         q,
-                        g["diameter"] * 0.0008,
+                        breakout.head(g) * 0.0005,
                         kit.line,
                         16,
                     )
                     head["layout_id"] = ob["layout_id"]
+                    head["Diámetro_cabeza_mm"] = breakout.head(g)
+                    head["Penetración_encepado_mm"] = g.get("breakout", {}).get("penetration", 0)
+                    if name in r["steel"]["breakout"]:
+                        row_detail = r["steel"]["breakout"][name]
+                        head["DC_extracción"] = row_detail["head"]
+                        head["DC_horquillas_apoyo"] = row_detail["pin"]
+                        head["DC_junta"] = row_detail["joint"]
             field((x * 0.001, y * 0.001, 0), loc["graph"])
         c = Vector((cx, cy, -h / 2)) * 0.001
         cam = kit.camera("01 · Reparto de fuerzas", c + Vector((1, -1, 0.96)) * max(w, l) * 0.00145, c, 43)
@@ -252,6 +268,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
     hardware: bpy.props.BoolProperty(
         name="Incluir rediseño de pedestales, placas, llaves y pernos", default=False
     )
+    routes: bpy.props.BoolProperty(name="Comparar refuerzo de rotura y anclaje al encepado")
     candidate: bpy.props.IntProperty(default=0, min=0, max=3)
 
     def invoke(self, ctx, event):
@@ -266,6 +283,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
             self.layout.prop(self, "hardware")
             self.layout.label(text="Búsqueda local. Para usar IA abre Fichas y ensayos en Lumora.")
             if self.hardware:
+                self.layout.prop(self, "routes")
                 self.layout.label(text="Compara filas, perímetro y horquillas opuestas.")
                 self.layout.label(text="El acero total incluye placas, llaves, pernos y armado.")
             self.layout.label(text="Las propuestas requieren una nueva revisión geotécnica.")
@@ -278,7 +296,9 @@ class LUMORA_OT_layout(bpy.types.Operator):
             names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
             if self.action == "OPTIMIZE":
                 r = calculate(bars, o, l)
-                batch = search.optimize(bars, o, l, r, hardware=self.hardware)
+                batch = search.optimize(
+                    bars, o, l, r, hardware=self.hardware, routes=self.hardware and self.routes
+                )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
                 scene[TRIALS] = encode(batch)
@@ -287,6 +307,10 @@ class LUMORA_OT_layout(bpy.types.Operator):
                 batch = json.loads(scene.get(TRIALS, "{}"))
                 if batch.get("revision") != revision or self.candidate >= len(batch["options"]):
                     raise ValueError("Cambió el estudio. Recalcula las alternativas.")
+                if self.action == "ACCEPT" and batch["options"][self.candidate].get("previewOnly"):
+                    raise ValueError(
+                        "Alternativa solo para inspección. Hay interferencias o controles de detalle excedidos."
+                    )
                 l = batch["options"][self.candidate]["layout"]
                 r = calculate(bars, o, l)
                 if self.action == "COMPARE":
@@ -333,6 +357,16 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
     diameter: bpy.props.FloatProperty(name="Diámetro del anclaje")
     area: bpy.props.FloatProperty(name="Área de rosca (mm²)")
     embed: bpy.props.FloatProperty(name="Anclaje efectivo")
+    path: bpy.props.EnumProperty(
+        name="Refuerzo de rotura",
+        items=[
+            ("OFF", "Sin alternativa", ""),
+            ("CAGE", "Jaula en pedestal", ""),
+            ("CAP", "Directa al encepado", ""),
+        ],
+    )
+    head: bpy.props.FloatProperty(name="Diámetro de cabeza (mm)")
+    penetration: bpy.props.FloatProperty(name="Penetración en encepado (mm)")
     pairedPins: bpy.props.BoolProperty(name="Horquillas opuestas y cercos dimensionados")
 
     def invoke(self, ctx, event):
@@ -343,6 +377,9 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
             self.anchors, self.keys = list_text(a["anchors"]), list_text(a["keys"])
         else:
             self.cap, self.piles = list_text([g["cap"]]), list_text(g["piles"])
+            self.path = g.get("breakout", {}).get("mode", "OFF")
+            self.head = breakout.head(g)
+            self.penetration = g.get("breakout", {}).get("penetration") or 0.21 * g["cap"][4]
             self.pairedPins = g.get("pairedPins", False)
             for k in ("depth", "thickness", "diameter", "area", "embed"):
                 setattr(self, k, g[k])
@@ -362,7 +399,15 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
             col.label(text="Centro de la planta · Encepado X Y ancho fondo espesor")
             col.prop(self, "cap")
             col.label(text="Pilotes X Y")
-            col.prop(self, "pairedPins")
+            col.prop(self, "path")
+            if self.path == "OFF":
+                col.prop(self, "pairedPins")
+            else:
+                col.prop(self, "head")
+                if self.path == "CAP":
+                    col.prop(self, "penetration")
+                    col.label(text="El anclaje efectivo del pedestal se usa solo como referencia.")
+                col.label(text="Incluye horquillas opuestas y cercos de transferencia.")
             for k in ("piles", "depth", "thickness", "diameter", "area", "embed"):
                 col.prop(self, k)
 
@@ -380,7 +425,14 @@ class LUMORA_OT_layout_edit(bpy.types.Operator):
             else:
                 g["cap"] = [float(v) for v in self.cap.split()]
                 g["piles"] = parse(self.piles)
-                g["pairedPins"] = self.pairedPins
+                g["pairedPins"] = self.pairedPins or self.path != "OFF"
+                g.pop("breakout", None)
+                if self.path != "OFF":
+                    g["breakout"] = dict(
+                        mode=self.path,
+                        head=self.head,
+                        penetration=self.penetration if self.path == "CAP" else 0,
+                    )
                 for k in ("depth", "thickness", "diameter", "area", "embed"):
                     g[k] = getattr(self, k)
             solver.validate(g, solver.reference(bars), o)
@@ -434,7 +486,7 @@ def draw(box, ctx):
     if "metrics" in record:
         try:
             _, bars, o, g, _, _ = inputs(scene)
-            if identity("steel/layout/4", encode(bars), encode(o), encode(g)) != record["source"]:
+            if identity("steel/layout/5", encode(bars), encode(o), encode(g)) != record["source"]:
                 raise ValueError("Cambió el modelo")
         except ui.ERRORS:
             _line(col, "Estudio desactualizado. Verifica los perfiles y vuelve a calcular.", "ERROR")
@@ -447,11 +499,24 @@ def draw(box, ctx):
         )
         if "mass" in record:
             _line(col, f"Armado, placas, llaves y pernos · {record['mass']['total']:.0f} kg")
+            for host, row in record.get("breakout", {}).items():
+                _line(
+                    col,
+                    f"{host} · D/C de horquillas {row['pin']:.3f} · zona de llaves {row['shear']:.3f} · junta {row['joint']:.3f}",
+                )
+                _line(col, f"{row['tieLevels']} cercos en el encepado · detalle y cierre por verificar.")
+            if record.get("breakout"):
+                _line(col, "Referencia sin refuerzo en pedestal · no se sustituye por el prediseño.")
             for host, route in record["transfer"].items():
                 _line(
                     col,
                     f"{host} · {route['case']} · D/C de tracción {route['tensionRatio']:.2f} + cortante {route['edgeRatio']:.2f}",
                 )
+                if "capReference" in route:
+                    _line(
+                        col,
+                        f"Rotura sin refuerzo en el encepado · D/C {route['capReference']['ratio']:.3f} · {route['capReference']['case']}",
+                    )
                 if route["edgeFloor"]["ratio"] > 1:
                     _line(
                         col,
@@ -476,6 +541,20 @@ def draw(box, ctx):
                     card,
                     f"{i + 1} · {option['move']} · Ø{d['pileD']:g} mm · {option['shifted']} desplazados hasta {option['displacement']:.0f} mm",
                 )
+                if option.get("route"):
+                    path = option["layout"]["breakout"]
+                    _line(
+                        card,
+                        f"{option['route']} · cabeza Ø{path['head']:g} mm · penetración {path['penetration']:g} mm",
+                    )
+                    _line(
+                        card,
+                        f"Detalle D/C {d['detailPeak']:.3f} · {d['detailFailed']} excesos · hormigón sin refuerzo como referencia",
+                    )
+                    if d.get("capPeak") is not None:
+                        _line(card, f"Encepado sin refuerzo · D/C {d['capPeak']:.3f}")
+                    if option.get("previewOnly"):
+                        _line(card, "Solo inspección · revisar cruces o excesos de detalle.", "ERROR")
                 if option["hardware"]:
                     _line(card, f"Rediseña pedestales, placas, llaves y {d['anchors']} pernos.", "ERROR")
                 _line(
@@ -500,6 +579,8 @@ def draw(box, ctx):
                 _line(card, d["critical"] + " · revisión pendiente", "ERROR")
                 row = card.row(align=True)
                 for action, title in (("COMPARE", "Ver en 3D"), ("ACCEPT", "Usar en estudio")):
+                    if action == "ACCEPT" and option.get("previewOnly"):
+                        continue
                     op = row.operator("lumora.support_layout", text=title)
                     op.action = action
                     op.candidate = i

@@ -7,6 +7,7 @@ from math import pi, sqrt
 import numpy as np
 from . import metal_base as plate, metal_collective as group, metal_pile_stm as truss
 from . import metal_space as space, metal_peac, metal_member
+from . import metal_layout_breakout as breakout
 from .structural_loads import checked
 
 
@@ -76,7 +77,12 @@ def separation(xy):
 
 
 def validate(layout, ref, o):
-    if not isinstance(layout, dict) or set(layout) - {"pileDiameter", "denseRings", "pairedPins"} != {
+    if not isinstance(layout, dict) or set(layout) - {
+        "pileDiameter",
+        "denseRings",
+        "pairedPins",
+        "breakout",
+    } != {
         "supports",
         "depth",
         "thickness",
@@ -105,6 +111,7 @@ def validate(layout, ref, o):
     checked(layout["embed"], "Anclaje efectivo", 6 * d, H - d - 75)
     cap = vector(layout["cap"], 5, "Encepado")
     checked(layout["cap"][4], "Espesor del encepado", 300, o["footMaxH"])
+    breakout.validate(layout, o)
     if np.any(cap[2:4] <= 0):
         raise ValueError("Dimensiones de encepado no positivas")
     D = checked(layout.get("pileDiameter", o["pileD"]), "Diámetro de pilote", 350, 2000)
@@ -144,6 +151,16 @@ def validate(layout, ref, o):
             or np.any(np.all(abs(bolts) < np.array(ref[name]["section"]) / 2 + d, axis=1))
         ):
             raise ValueError(name + " · anclajes alineados, muy próximos o sin espacio libre")
+        if "breakout" in layout:
+            radius = breakout.head(layout) / 2
+            if separation(bolts) < 2 * radius + 25 or np.any(
+                abs(bolts - offset) + radius + o["cover"] > size / 2
+            ):
+                raise ValueError(name + " · separación o recubrimiento de cabezas insuficiente")
+            if layout["breakout"]["mode"] == "CAP" and np.any(
+                abs(bolts + xy - offset - cap[:2]) + radius + max(75, o["cover"]) > cap[2:4] / 2
+            ):
+                raise ValueError(name + " · cabeza fuera del encepado")
         prior = []
         for key in points(s["keys"], name + " · llaves", 1, 8, 5):
             center = key[:2]
@@ -153,11 +170,22 @@ def validate(layout, ref, o):
                 or key[4] + 75 > H
                 or np.any(abs(center) + pocket > width / 2)
                 or np.any(abs(center - offset) + pocket + o["cover"] > size / 2)
-                or np.any(np.all(abs(bolts - center) < pocket + d, axis=1))
+                or np.any(
+                    np.all(
+                        abs(bolts - center)
+                        < pocket + max(d, breakout.head(layout) / 2 + 25 if "breakout" in layout else d),
+                        axis=1,
+                    )
+                )
                 or any(np.all(abs(center - p) < pocket + other) for p, other in prior)
             ):
                 raise ValueError(name + " · revisar cajeados, bordes y separación de llaves y anclajes")
             prior.append((center, pocket))
+    if (
+        layout.get("breakout", {}).get("mode") == "CAP"
+        and len(piles) + 4 * len(ref) + 1 + sum(len(s["anchors"]) for s in supports.values()) > 240
+    ):
+        raise ValueError("Más de 240 nudos incluidas las cabezas embebidas")
 
 
 def key_actions(F, keys, bolts):
@@ -234,7 +262,7 @@ def field(nodes, external, upper, labels, fy, fc):
     )
 
 
-def support(F, labels, s, layout, o, section):
+def support(F, labels, s, layout, o, section, path=None, origin=None):
     """Column datum at the top of the plate. Transfer the actual moment
     of every horizontal load before solving compression-only contact.
     """
@@ -253,7 +281,7 @@ def support(F, labels, s, layout, o, section):
     lever = keys[:, 4] / 2 + seat
     moment[:, 1] -= V[:, :, 1] @ lever
     moment[:, 2] += V[:, :, 0] @ lever
-    k = metal_member.E * area / embed * min(width) / (4700 * sqrt(fc))
+    k = metal_member.E * area / breakout.depth(layout) * min(width) / (4700 * sqrt(fc))
     holes = [(x, y, w + 50, b + 50) for x, y, w, b, h in keys]
     try:
         q, T, xy, N = plate.contact(*width, bolts, moment, k, openings=holes, return_cells=True)
@@ -330,6 +358,28 @@ def support(F, labels, s, layout, o, section):
     corners = plate.SIGNS * width / 2
     weights = ((1 + 2 * xy[:, None, :] * plate.SIGNS / width) / 2).prod(2)
     compression = N @ weights
+    embedded = layout.get("breakout", {}).get("mode") == "CAP"
+    if "breakout" in layout:
+        # Historical pedestal check uses its original hef and head for
+        # comparison only. Evaluate the proposed hardware separately.
+        if path is None:
+            path = {}
+        path["lateral"] = breakout.layer_demand(V, S)
+        if embedded:
+            if origin is None:
+                raise ValueError("Falta la ubicación del apoyo respecto al encepado.")
+            # Separate cracked-concrete reference at the actual joint face.
+            # The overlying pedestal is not credited for the cap cone.
+            cap = np.array(layout["cap"])
+            cap_cone, edge, pry = plate.concrete(
+                fc, cap[2:4], cap[4], bolts + origin - cap[:2], d, layout["breakout"]["penetration"], T
+            )
+            checks[breakout.CAP_CONE] = cap_cone + shear.sum(1) / min(edge, pry)
+            transfer["capReference"] = envelope(checks[breakout.CAP_CONE], labels)
+        path["checks"] = breakout.head_checks(layout, T, shear, fc, fy, edge, pry)
+        if embedded:
+            F, path["xyz"], path["loads"] = breakout.split(F, bolts, np.dstack((-S, T)), layout, seat)
+        path["pedestal"] = F
     bottom = offset + plate.SIGNS * (size / 2 - o["cover"])
     lower = wrench(F, bottom, seat + H)
     # Linear elastic gross-section stress about the eccentric centre.
@@ -357,6 +407,9 @@ def support(F, labels, s, layout, o, section):
             level(bottom, 0),
         )
     )
+    if embedded:
+        keep = np.r_[0:4, 4 + len(bolts) : len(nodes)]
+        nodes, loads = nodes[keep], loads[:, keep]
     graph = field(nodes, loads, len(nodes) - 4, labels, o["cageFy"], fc)
     return (
         dict(
@@ -444,6 +497,7 @@ def calculate(bars, o, layout, *, reinforce=False):
     capF = F.sum(1)
     capF[:, 2] += gamma * capN
     supports = {}
+    paths = {}
     local_actions = {}
     top = []
     forces = []
@@ -456,7 +510,14 @@ def calculate(bars, o, layout, *, reinforce=False):
         local = np.vstack([F[:nd, idx], np.array([v for _, v in extra]).reshape(-1, 6)])
         s = layout["supports"][name]
         r, points, lower = support(
-            local, labels[:nd] + [label for label, _ in extra], s, layout, o, info["section"]
+            local,
+            labels[:nd] + [label for label, _ in extra],
+            s,
+            layout,
+            o,
+            info["section"],
+            paths.setdefault(name, {}),
+            info["xy"],
         )
         local_actions[name] = (local, labels[:nd] + [label for label, _ in extra])
         supports[name] = r
@@ -468,9 +529,13 @@ def calculate(bars, o, layout, *, reinforce=False):
         capF[:, 3] += gamma * pedN * centroid[1]
         capF[:, 4] -= gamma * pedN * centroid[0]
         lower[:nd, :, 2] += gamma[:nd, None] * pedN / 4
+        if "xyz" in paths[name]:
+            top.extend((paths[name]["xyz"] + [*xy, h]).tolist())
+            forces.append(paths[name]["loads"][:nd])
         top.extend([[x, y, h] for x, y in points + xy])
         forces.append(-lower[:nd])
     external = np.concatenate(forces, axis=1)
+    discrete = (np.array(top), external.copy()) if layout.get("breakout", {}).get("mode") == "CAP" else None
     center = [0, 0, h]
     if center not in top:
         top.append(center)
@@ -484,6 +549,10 @@ def calculate(bars, o, layout, *, reinforce=False):
     N = reactions[:, :, 2] / 1000
     V = np.linalg.norm(reactions[:, :, :2], axis=2) / 1000
     warnings = []
+    if discrete is not None:
+        warnings.append(
+            "Los casos adicionales de capacidad se verifican localmente. Completar la transferencia global a pilotes y revisar la junta para ambas direcciones sísmicas."
+        )
     checks = {}
     complete = True
     uplift = bool(N.min() < -1.0e-6)
@@ -568,6 +637,6 @@ def calculate(bars, o, layout, *, reinforce=False):
         from . import metal_layout_steel
 
         result["steel"] = metal_layout_steel.build(
-            result, local_actions, F[:nd], gamma[:nd], reactions[:nd], labels[:nd], opt
+            result, local_actions, F[:nd], gamma[:nd], reactions[:nd], labels[:nd], opt, paths, discrete
         )
     return result

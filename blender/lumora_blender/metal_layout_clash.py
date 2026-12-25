@@ -3,6 +3,7 @@
 from collections import defaultdict
 from itertools import product
 import numpy as np
+from . import metal_layout_breakout as breakout
 from .metal_cap_ties import too_close
 
 # The 27 mm floor assumes 20 mm nominal aggregate. The vertical cage has a
@@ -17,11 +18,18 @@ def obstacles(r):
         x, y = r["ref"][name]["xy"]
         for j, (a, b) in enumerate(support["anchors"]):
             tag = f"{name} · perno {j + 1}"
-            base = H - g["embed"]
+            base = H - breakout.depth(g)
             # Nominal forged head. Reserve one additional diameter below the embedment.
-            anchors.append(dict(id=tag, kind="BOLT", db=d, points=[[x + a, y + b, base], [x + a, y + b, H]]))
             anchors.append(
-                dict(id=tag, kind="BOLT", db=1.6 * d, points=[[x + a, y + b, base - d], [x + a, y + b, base]])
+                dict(id=tag, kind="BOLT", db=d, points=[[x + a, y + b, base], [x + a, y + b, H]])
+            )
+            anchors.append(
+                dict(
+                    id=tag,
+                    kind="BOLT",
+                    db=breakout.head(g),
+                    points=[[x + a, y + b, base - d], [x + a, y + b, base]],
+                )
             )
         for j, (a, b, w, l, h) in enumerate(support["keys"]):
             center = np.array([x + a, y + b, H - h / 2])
@@ -97,7 +105,9 @@ def audit(bars, anchors, pockets):
             hit[(bars[owner]["id"], name)] = "Cajeado"
     for i, j in candidates(a, b, size + 35):
         select = (owners[i] != owners[j]) & ~hard[i]
-        select &= (np.maximum(low[i] - high[j], low[j] - high[i]) < (size[i] + size[j] + 65)[:, None]).all(1)
+        select &= (np.maximum(low[i] - high[j], low[j] - high[i]) < (size[i] + size[j] + 65)[:, None]).all(
+            1
+        )
         i, j = i[select], j[select]
         if not len(i):
             continue

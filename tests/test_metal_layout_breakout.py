@@ -1,0 +1,142 @@
+"""Synthetic studies only. No transfer of geotechnical or seismic approval."""
+
+import json
+from copy import deepcopy
+import unittest
+import numpy as np
+
+from test_metal_layout import irregular, BRACED
+from test_metal_lateral import demo
+from analytical_addon import (
+    metal_layout as solver,
+    metal_layout_breakout as detail,
+    metal_layout_search as search,
+    metal_layout_clash as clash,
+)
+
+
+class ReinforcedTransfer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bars = demo()
+        cls.o = dict(BRACED, momentWeb=False, anchorMode="AUTO")
+        g = irregular(cls.bars, cls.o)
+        g["supports"]["1"].update(size=[1550, 1100], offset=[140, -85])
+        first = solver.calculate(cls.bars, cls.o, g)
+        g.update(
+            pileDiameter=1050, piles=search.move_piles(g["piles"], first["ref"], cls.o["pileD"], "ALIGN", 0)
+        )
+        search.transfer_candidate(g, first, cls.o, "PERIMETER", 12, "BALANCED")
+        cls.before = deepcopy(g)
+        cls.initial = solver.calculate(cls.bars, cls.o, g, reinforce=True)
+        cls.step = dict(
+            move="KEEP",
+            shiftPct=0,
+            diameterPct=100,
+            transfer=dict(route="CAP", pattern="PERIMETER", count=12, goal="BALANCED"),
+        )
+        cls.batch = search.optimize(
+            cls.bars, cls.o, g, cls.initial, steps=[cls.step], hardware=True, routes=True
+        )
+        cls.option = next(x for x in cls.batch["options"] if x["source"] == "IA")
+        cls.layout = cls.option["layout"]
+        cls.result = solver.calculate(cls.bars, cls.o, cls.layout, reinforce=True)
+
+    def test_only_authorized_routes_and_dimensions(self):
+        check = search.validate_steps
+        self.assertRaises(ValueError, check, [self.step], True)
+        self.assertRaises(ValueError, check, [self.step], False, True)
+        for invalid in (dict(route="APPROVE"), dict(head=115), dict(penetration=450), dict(route=True)):
+            self.assertRaises(
+                ValueError,
+                check,
+                [dict(self.step, transfer={**self.step["transfer"], **invalid})],
+                True,
+                True,
+            )
+        for invalid in (
+            dict(head=0),
+            dict(mode="CAGE"),
+            dict(penetration=True),
+            dict(penetration=1400),
+            dict(fc=80),
+        ):
+            layout = dict(self.layout, breakout={**self.layout["breakout"], **invalid})
+            self.assertRaises(ValueError, solver.validate, layout, self.initial["ref"], self.o)
+        self.assertRaises(
+            ValueError, solver.validate, dict(self.layout, pairedPins=False), self.initial["ref"], self.o
+        )
+
+    def test_direct_transfer_preserves_six_resultants(self):
+        # Non-centred anchor group, signed reactions, torsion and uplift.
+        bolts = np.array([[200, -170], [300, 240], [-110, 25]])
+        load = np.array([[[12, 34, 500], [20, 10, 0], [-7, -3, 400]]], float)
+        F = np.array([[300, -600, -1200, 6000, 1300, 950]], float)
+        H = self.layout["depth"] + 225
+        J, xyz, head = detail.split(F, bolts, load, self.layout, 225)
+        np.testing.assert_allclose(-J[:, :3] + head.sum(1), -F[:, :3])
+        np.testing.assert_allclose(-J[:, 3:] + np.cross(xyz - [0, 0, H], head).sum(1), -F[:, 3:])
+        r = self.result
+        self.assertLess(r["metrics"]["residualKN"], 1e-5)
+        for row in r["supports"].values():
+            self.assertEqual(row["checks"][detail.CAP_CONE], row["transfer"]["capReference"])
+            self.assertGreater(row["transfer"]["capReference"]["ratio"], 1)
+        self.assertIsNone(detail.overlapping(self.layout, r["ref"]))
+        self.assertIsNotNone(detail.overlapping(self.layout, {name: dict(xy=[0, 0]) for name in r["ref"]}))
+        z = (self.layout["cap"][4] - self.layout["breakout"]["penetration"]) / 1000
+        self.assertEqual(sum(abs(pt[2] - z) < 1e-6 for pt in r["graph"]["nodes"]), r["metrics"]["anchors"])
+        # Only changing the load path may not change the pile reactions.
+        old = dict(self.layout)
+        del old["breakout"]
+        direct = solver.calculate(self.bars, self.o, old)
+        self.assertEqual(direct["piles"], r["piles"])
+        self.assertNotEqual(direct["graph"]["transferMM2"], r["graph"]["transferMM2"])
+
+    def test_replay_and_detail(self):
+        r = self.result
+        json.dumps([r, self.batch], allow_nan=False)
+        self.assertEqual(self.initial["layout"], self.before)
+        self.assertEqual(search.summarize(r), self.option["summary"])
+        self.assertEqual({s["transfer"]["route"] for s in self.batch["options"]}, set(detail.ROUTES))
+        self.assertEqual(self.option["summary"]["clashes"], 0)
+        self.assertFalse(self.option["previewOnly"])
+        self.assertTrue(any(a["previewOnly"] for a in self.batch["options"]))
+        self.assertEqual(self.option["summary"]["concretePending"], 4)
+        self.assertEqual(r["steel"]["status"], "REVISAR")
+        self.assertIsNone(r["metrics"]["pilePeak"])
+        self.assertTrue(r["metrics"]["uplift"])
+        self.assertGreaterEqual(r["steel"]["summary"]["failed"], 8)
+        self.assertTrue(
+            all("Hormigón · interacción y borde" in row["checks"] for row in r["supports"].values())
+        )
+        self.assertEqual(len(r["steel"]["breakout"]), 4)
+        for name, d in r["steel"]["breakout"].items():
+            self.assertGreater(d["active"], 0)
+            self.assertGreater(d["joint"], 0)
+            self.assertGreater(d["shear"], 0)
+            self.assertGreater(d["head"], 0)
+            self.assertEqual(d["exceeded"], 0)
+            local = [b for b in r["steel"]["bars"] if b["owner"] == name]
+            self.assertEqual(len([b for b in local if b.get("capTie")]), d["tieLevels"])
+            self.assertEqual(sum(b["kind"] == "PIN" for b in local), 24)
+            for b in local:
+                if b["kind"] == "PIN":
+                    self.assertGreaterEqual(
+                        -b["points"][0][2]
+                        - self.layout["breakout"]["penetration"]
+                        - self.layout["diameter"],
+                        b["developmentMM"] - 1e-6,
+                    )
+        bolts, _ = clash.obstacles(r)
+        self.assertEqual(bolts[1]["db"], self.layout["breakout"]["head"])
+        self.assertEqual(bolts[0]["points"][0][2], -self.layout["breakout"]["penetration"])
+        self.assertGreater(sum(b.get("capTie", False) for b in r["steel"]["bars"]), 0)
+
+    def test_force_reservations(self):
+        demand = detail.layer_demand(
+            np.array([[[200.0, -400.0], [-200.0, 150.0]]]), np.array([[[70.0, -65.0]]])
+        )
+        self.assertEqual(demand[0], 1085)
+        self.assertRaises(
+            ValueError, detail.rings, {"keys": [[0, 0, 150, 150, 50]]}, 1250, 60, 25, 14, demand, 420
+        )

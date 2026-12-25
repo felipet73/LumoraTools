@@ -3,7 +3,7 @@
 from copy import deepcopy
 from math import ceil, pi, sqrt
 import numpy as np
-from . import metal_layout as solver
+from . import metal_layout as solver, metal_layout_breakout as breakout
 from .metal_anchor_transfer import RODS
 
 MOVES = ("ALIGN", "INSET_X", "INSET_Y", "SPREAD", "KEEP")
@@ -81,7 +81,7 @@ def transfer_candidate(l, baseline, o, pattern, n, goal):
             s["keys"] = [[0, 0, side, side, height]]
 
 
-def validate_steps(steps, hardware=False):
+def validate_steps(steps, hardware=False, routes=False):
     if not isinstance(steps, list) or len(steps) > 4:
         raise ValueError("Plan de búsqueda inválido")
     for step in steps:
@@ -96,12 +96,16 @@ def validate_steps(steps, hardware=False):
             or (step["move"] in ("ALIGN", "KEEP") and step["shiftPct"] != 0)
         ):
             raise ValueError("La IA propuso un cambio fuera de los límites")
+        if routes and "transfer" not in step:
+            raise ValueError("Falta la vía de transferencia.")
         if "transfer" in step:
             trial = step["transfer"]
             if (
                 not hardware
                 or not isinstance(trial, dict)
-                or set(trial) != {"pattern", "count", "goal"}
+                or set(trial)
+                != ({"pattern", "count", "goal", "route"} if routes else {"pattern", "count", "goal"})
+                or (routes and trial["route"] not in breakout.ROUTES)
                 or trial["pattern"] not in PATTERNS
                 or type(trial["count"]) is not int
                 or trial["count"] not in (8, 10, 12)
@@ -173,6 +177,25 @@ def summarize(r):
     steel = r["steel"]
     return {
         **steel["summary"],
+        **(
+            dict(
+                capPeak=max(
+                    (
+                        v["transfer"]["capReference"]["ratio"]
+                        for v in r["supports"].values()
+                        if "capReference" in v["transfer"]
+                    ),
+                    default=None,
+                ),
+                detailFailed=sum(row["exceeded"] for row in steel["breakout"].values()),
+                detailPeak=max(row["peak"] for row in steel["breakout"].values()),
+                pinPeak=max(row["pin"] for row in steel["breakout"].values()),
+                jointPeak=max(row["joint"] for row in steel["breakout"].values()),
+                shearPeak=max(row["shear"] for row in steel["breakout"].values()),
+            )
+            if steel.get("breakout")
+            else {}
+        ),
         "pileD": r["pileD"],
         "uplift": r["metrics"]["uplift"],
         "checksPending": sum(v["ratio"] > 1 for v in steel["controls"] if v["owner"] == "Encepado"),
@@ -195,11 +218,150 @@ def summarize(r):
     }
 
 
-def optimize(bars, o, layout, baseline, *, steps=None, hardware=False):
+def reinforced_candidate(l, baseline, o, trial):
+    """Proportions are seeds, not standard dimensions or capacities.
+    Use separate keys to carry torsion, leave space for the opposed U legs
+    and scale key dimensions to full support demand.
+    """
+    pattern, n, goal = trial["pattern"], trial["count"], trial["goal"]
+    transfer_candidate(l, baseline, o, pattern, n, "EDGE")
+    H, d = l["depth"], l["diameter"]
+    l["thickness"] = min(o["maxBasePlate"], 350, 5 * round(H * (0.18 if goal != "STEEL" else 0.175) / 5))
+    l["embed"] = min(H - d - 75, max(6 * d, 5 * round(0.67 * H / 5)))
+    for name, s in l["supports"].items():
+        a, b = s["size"]
+        x = 5 * round(0.2625 * a / 5)
+        y = 5 * round((0.285 if goal == "STEEL" else 0.2875) * b / 5)
+        s["plate"] = [2 * x + 4 * d, 2 * y + 4 * d]
+        pts = anchor_points(pattern, n, x, y)
+        if pattern == "PERIMETER" and n == 12:
+            pts = [
+                [float(u), float(v)]
+                for u in np.linspace(-x, x, 4)
+                for v in (-y, -0.4 * y, 0.4 * y, y)
+                if abs(u) == x or abs(v) == y
+            ]
+        s["anchors"] = pts
+        demand = baseline["supports"][name]["transfer"]["shearL1KN"] * 1000
+        area = demand / (2 * 0.65 * 0.85 * o["fc"])
+        w = min(o["maxKeySide"], max(100, 5 * round(0.65 * sqrt(area) / 5)))
+        b = min(o["maxKeySide"], max(100, 5 * round(1.04 * sqrt(area) / 5)))
+        h = max(100, 5 * round((1.22 if goal == "EDGE" else 1.18) * area / w / 5))
+        shift = w / 2 + 5 * ceil(1.65 * d / 5)
+        s["keys"] = [[i * shift, 0, w, b, h] for i in (-1, 1)]
+        if pattern == "ROWS_Y":
+            s["keys"] = [[0, i * shift, b, w, h] for i in (-1, 1)]
+    breakout.propose(l, baseline, o, trial["route"])
+
+
+def compare_routes(bars, o, layout, baseline, supplied):
+    """Different load paths are explicit studies, never automatic upgrades."""
+    old = summarize(baseline)
+    fixed = solver.has_ratings(o)
+    queue = [(step, "IA") for step in supplied]
+    n = min(12, int(o["maxAnchors"]) // 2 * 2)
+    for route, goal in (
+        ("CAP", "BALANCED"),
+        ("CAGE", "BALANCED"),
+        ("DEEP", "BALANCED"),
+        ("CAP", "STEEL"),
+        ("CAP", "EDGE"),
+    ):
+        if n >= 8:
+            queue.append(
+                (
+                    dict(
+                        move="KEEP",
+                        diameterPct=100,
+                        shiftPct=0,
+                        transfer=dict(pattern="PERIMETER", count=n, goal=goal, route=route),
+                    ),
+                    "Local",
+                )
+            )
+    seen = []
+    pool = []
+    reasons = []
+    for step, source in queue:
+        l = deepcopy(layout)
+        before = old["pileD"]
+        if fixed and step["diameterPct"] != 100:
+            reasons.append("El estudio geotécnico fija el diámetro de los pilotes.")
+            continue
+        l["pileDiameter"] = (
+            min(2000, max(before, round(before * step["diameterPct"] / 5000) * 50))
+            if step["diameterPct"] != 100
+            else before
+        )
+        l["piles"] = move_piles(layout["piles"], baseline["ref"], before, step["move"], step["shiftPct"])
+        trial = step["transfer"]
+        try:
+            reinforced_candidate(l, baseline, o, trial)
+            if l in seen:
+                continue
+            seen.append(l)
+            r = solver.calculate(bars, o, l, reinforce=True)
+            summary = summarize(r)
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            reasons.append(str(exc)[:180])
+            continue
+        if (
+            len(r["steel"]["breakout"]) != len(baseline["ref"])
+            or r["metrics"]["residualKN"] > 1e-5
+            or summary["incomplete"] > old["incomplete"]
+            or any("perímetro" not in issue for issue in r["steel"]["issues"])
+            or summary["uplift"]
+            and not old["uplift"]
+            or summary["checksPending"] > old["checksPending"]
+            or (r["metrics"]["pilePeak"] is None and baseline["metrics"]["pilePeak"] is not None)
+        ):
+            reasons.append("Armado, equilibrio o comprobación de cimentación incompletos.")
+            continue
+        delta = np.linalg.norm(np.subtract(l["piles"], layout["piles"]), axis=1)
+        pool.append(
+            dict(
+                layout=l,
+                summary=summary,
+                hardware=True,
+                source=source,
+                pattern=DESIGN_LABEL[trial["pattern"]],
+                transfer=trial,
+                route=breakout.TITLES[trial["route"]],
+                move=LABEL[step["move"]],
+                displacement=float(delta.max()),
+                shifted=int((delta > 0.01).sum()),
+                previewOnly=bool(summary["clashes"] or summary["detailFailed"] or summary["checksPending"]),
+                warnings=r["warnings"],
+            )
+        )
+    pool.sort(
+        key=lambda item: (
+            item["summary"]["clashes"],
+            item["summary"]["detailFailed"],
+            item["summary"]["detailPeak"],
+            item["summary"]["steelKg"],
+        )
+    )
+    # Include the best of each family even when some are preview-only.
+    choices = []
+    for row in pool:
+        if not any(v["route"] == row["route"] for v in choices):
+            choices.append(row)
+    for row in pool:
+        if len(choices) < 4 and row not in choices:
+            choices.append(row)
+    return dict(
+        before=old, options=choices, tried=len(seen), fixed=fixed, reasons=list(dict.fromkeys(reasons))[:4]
+    )
+
+
+def optimize(bars, o, layout, baseline, *, steps=None, hardware=False, routes=False):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
-    supplied = validate_steps([] if steps is None else steps, hardware)
-    if type(hardware) is not bool:
+    supplied = validate_steps([] if steps is None else steps, hardware, routes)
+    if type(hardware) is not bool or type(routes) is not bool or (routes and not hardware):
         raise ValueError("Confirma el alcance de la búsqueda")
+    if routes:
+        return compare_routes(bars, o, layout, baseline, supplied)
     old = summarize(baseline)
     ref = baseline["ref"]
     before = old["pileD"]

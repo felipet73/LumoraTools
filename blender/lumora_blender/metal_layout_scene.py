@@ -79,6 +79,9 @@ def build(kit, r):
         ob["Longitud_mm"] = bar["lengthMM"]
         ob["Acero_kg"] = bar["kg"]
         ob["Interferencia"] = bar["conflict"]
+        if bar.get("capTie"):
+            ob["Zona"] = "Confinamiento en encepado"
+            ob["Ktr_propuesto_mm"] = design["supports"][host]["confinement"]["ktrMM"]
         if "key" in bar:
             ob["Llave"] = bar["key"]
         if "anchor" in bar:

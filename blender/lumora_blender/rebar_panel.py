@@ -4,6 +4,7 @@ import json
 import textwrap
 
 import bpy
+from . import member_ui
 import numpy as np
 from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
@@ -709,6 +710,8 @@ CLASSES = (
     metal_analysis.MetalOptions,
     metal_space_ui.EndOptions,
     metal_space_ui.SpaceOptions,
+    member_ui.LUMORA_OT_members_in,
+    member_ui.LUMORA_OT_members_out,
     metal_space_ui.LUMORA_OT_space_steel,
     metal_space_ui.LUMORA_OT_space_pdf,
     metal_analysis.LUMORA_OT_metal_frame,

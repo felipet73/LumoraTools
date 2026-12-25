@@ -1,0 +1,104 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Tekla.Structures.Dialog;
+using Tekla.Structures.Geometry3d;
+using Tekla.Structures.Model;
+using Tekla.Structures.Plugins;
+using Lumora.Structures;
+using Selector = Tekla.Structures.Model.UI.ModelObjectSelector;
+
+namespace LumoraTekla
+{
+    public class Settings { }
+
+    [Plugin("LumoraBlender")]
+    [PluginUserInterface("LumoraTekla.ExchangeForm")]
+    [InputObjectDependency(PluginBase.InputObjectDependency.NOT_DEPENDENT)]
+    public sealed class ExchangePlugin : PluginBase
+    {
+        public ExchangePlugin(Settings data) { }
+        public override List<InputDefinition> DefineInput() => new List<InputDefinition>();
+        // This export dialog does not create or commit database objects.
+        public override bool Run(List<InputDefinition> input) => true;
+    }
+
+    public class ExchangeForm : PluginFormBase
+    {
+        public ExchangeForm()
+        {
+            Name = "LumoraBlender";
+            Lumora.Structures.Panel.Bind(this, "Tekla", NameOfModel, Export, SelectMembers);
+        }
+
+        static Model Active()
+        {
+            var m = new Model();
+            if (!m.GetConnectionStatus()) throw new InvalidOperationException("Abre el modelo de Tekla Structures.");
+            return m;
+        }
+        static string NameOfModel() => Active().GetInfo().ModelName;
+        static double[] Point3(Point p) => new[] { p.X, p.Y, p.Z };
+        static Member Read(Model m, Beam beam, TransformationPlane plane)
+        {
+            var line = beam.GetCenterLine(false);
+            if (line == null || line.Count != 2)
+                throw new InvalidDataException("Selecciona vigas o columnas rectas de un tramo.");
+            // Read in the active work plane and transform back, without changing the user's plane.
+            var toGlobal = plane.TransformationMatrixToGlobal;
+            var row = new Member
+            {
+                id = m.GetGUIDByIdentifier(beam.Identifier),
+                name = beam.Name,
+                start = Point3(toGlobal.Transform((Point)line[0])),
+                end = Point3(toGlobal.Transform((Point)line[1])),
+                profile = beam.Profile.ProfileString,
+                material = beam.Material.MaterialString
+            };
+            string kind = "";
+            double h = 0, w = 0, tf = 0, tw = 0;
+            if (beam.GetReportProperty("PROFILE_TYPE", ref kind) && kind.Trim() == "I" &&
+                beam.GetReportProperty("PROFILE.HEIGHT", ref h) && beam.GetReportProperty("PROFILE.WIDTH", ref w) &&
+                beam.GetReportProperty("PROFILE.FLANGE_THICKNESS", ref tf) && beam.GetReportProperty("PROFILE.WEB_THICKNESS", ref tw)
+                && Math.Min(Math.Min(h, w), Math.Min(tf, tw)) > 0)
+            {
+                var axes = beam.GetCoordinateSystem();
+                var y = Member.Sub(Point3(toGlobal.Transform(new Point(axes.AxisY))), Point3(toGlobal.Transform(new Point())));
+                row.normal = Member.Unit(Member.Cross(Member.Sub(row.end, row.start), y));
+                row.section = new[] { h, w, tw, tf };
+            }
+            return row;
+        }
+        static Member[] Export()
+        {
+            var model = Active();
+            var plane = model.GetWorkPlaneHandler().GetCurrentTransformationPlane();
+            var items = new Selector().GetSelectedObjects();
+            var members = new List<Member>();
+            while (items.MoveNext())
+            {
+                if (!(items.Current is Beam beam) || members.Count >= 5000)
+                    throw new InvalidDataException("Selecciona hasta 5000 vigas o columnas rectas de Tekla.");
+                members.Add(Read(model, beam, plane));
+            }
+            return members.ToArray();
+        }
+        static void SelectMembers(Member[] rows)
+        {
+            var model = Active();
+            var plane = model.GetWorkPlaneHandler().GetCurrentTransformationPlane();
+            var selection = new ArrayList();
+            foreach (var row in rows)
+            {
+                var id = model.GetIdentifierByGUID(row.id);
+                if (id == null || !(model.SelectModelObject(id) is Beam beam))
+                    throw new InvalidDataException("No se encuentra " + row.name + ".");
+                Packet.Match(row, Read(model, beam, plane));
+                selection.Add(beam);
+            }
+            if (!new Selector().Select(selection)) throw new InvalidOperationException("Tekla rechazó la selección.");
+        }
+    }
+}

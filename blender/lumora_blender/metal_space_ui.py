@@ -141,6 +141,34 @@ class SpaceOptions(bpy.types.PropertyGroup):
         name="Optimizar con bielas y tirantes 3D",
         description="Comparar la llave maciza con un cajón y diafragmas, collares y cuatro bielas por cabeza. Requiere revisión estructural",
     )
+    hookReserve: bpy.props.FloatProperty(
+        name="Reserva superior U (mm)",
+        min=0,
+        max=100,
+        description="Margen adicional del proyecto sobre el desarrollo teórico. Vuelve a buscar geometrías",
+    )
+    linkResistance: bpy.props.FloatProperty(
+        name="Cierre del cerco (kN/rama)",
+        min=0,
+        max=2000,
+        description="Resistencia de diseño acreditada para el cierre bajo inversiones de carga. Cero indica que falta el dato",
+    )
+    cyclicRange: bpy.props.FloatProperty(
+        name="Rango cíclico admisible (kN/perno)",
+        min=0,
+        max=10000,
+        description="Solo con ensayo aplicable al detalle y al protocolo del proyecto. Cero indica que falta el dato",
+    )
+    stretchLength: bpy.props.FloatProperty(
+        name="Longitud libre comprobada (mm)",
+        min=0,
+        max=3000,
+        description="Tramo con deformación libre por perno en la alternativa dúctil. Cero indica que falta el dato",
+    )
+    roughJoint: bpy.props.BoolProperty(
+        name="Junta rugosa verificada",
+        description="Junta limpia con rugosidad intencional de unos 6 mm de amplitud total",
+    )
     maxRodIn: bpy.props.FloatProperty(name="Perno máximo (pulg)", min=1.5, max=2.5, default=2.5)
     maxBasePlate: bpy.props.FloatProperty(name="Placa especial máx. (mm)", min=100, max=400, default=320)
     maxKeySide: bpy.props.FloatProperty(name="Lado máx. llave (mm)", min=400, max=1200, default=1000)
@@ -269,7 +297,7 @@ def _study(bars, options):
 def inspect(scene, recalculate=False):
     record = json.loads(scene[KEY])
     bars, o = read(scene, record["names"])
-    if identity("space/7", encode(bars), encode(o)) != record["source"]:
+    if identity("space/8", encode(bars), encode(o)) != record["source"]:
         raise ValueError("Estudio 3D desactualizado. Recalcula la selección.")
     if recalculate:
         return _study(encode(bars), encode(o))
@@ -360,7 +388,7 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
                 scene[KEY] = encode(
                     dict(
                         names=names,
-                        source=identity("space/7", encode(bars), encode(o)),
+                        source=identity("space/8", encode(bars), encode(o)),
                         summary=report.summary(result),
                     )
                 )
@@ -519,6 +547,11 @@ def draw(ui, ctx):
     def button(group, action, text, icon):
         group.operator("lumora.space_steel", text=text, icon=icon).action = action
 
+    exchange = box.box()
+    exchange.label(text="Tekla Structures · ETABS")
+    exchange.operator("lumora.members_in", text="Importar barras JSON", icon="IMPORT")
+    exchange.operator("lumora.members_out", text="Localizar selección en origen", icon="EXPORT")
+    _line(exchange, "Solo ejes y perfiles I. La selección de vuelta usa las referencias originales.")
     button(box, "EXAMPLE", "Insertar ejemplo 3D", "ADD")
     button(box, "BRACED", "Ejemplo con cruces X/Y", "MOD_WIREFRAME")
     m = scene.lumora_metal
@@ -627,6 +660,13 @@ def draw(ui, ctx):
             )
             pad.prop(props, "resizeAnchors", toggle=True)
             if props.resizeAnchors:
+                pad.label(text="Transferencia y anclaje cíclico")
+                for k in ("hookReserve", "linkResistance", "cyclicRange", "stretchLength", "roughJoint"):
+                    pad.prop(props, k)
+                _line(
+                    pad,
+                    "Cierre, rango y longitud en cero quedan pendientes. Introduce datos justificados del proyecto.",
+                )
                 pad.prop(props, "optimizeSTM", toggle=True)
                 if props.optimizeSTM:
                     _line(
@@ -883,6 +923,35 @@ def draw(ui, ctx):
                         card,
                         f"{a['passing']} de {a['tested']} alternativas condicionadas · {a['kg']:.0f} kg",
                     )
+                    audit = a.get("audit")
+                    if audit:
+                        _line(
+                            card, f"U · margen {audit['margin']:.1f} mm · reserva {audit['reserve']:g} mm"
+                        )
+                        _line(
+                            card,
+                            f"Perno {audit['rod']} · rango {audit['rangeKN']:.1f} kN · {audit['rangeMPa']:.1f} MPa",
+                        )
+                        _line(
+                            card,
+                            f"Junta · V y torsión {audit['jointKN']:.1f} kN · fricción {audit['mu']:g}",
+                        )
+                        _line(card, f"Cierre de cerco · demanda {audit['legKN']:.1f} kN por rama")
+                        for row in audit["rows"]:
+                            if props.compareBases or row["ratio"] > 1:
+                                _line(
+                                    card,
+                                    f"{row['name']} · {row['ratio']:.1%} · {row['case']}",
+                                    "ERROR" if row["ratio"] > 1 else "INFO",
+                                )
+                        if audit["option"]:
+                            alt = audit["option"]
+                            _line(
+                                card,
+                                f"Estudiar 2 chapas laterales de {alt['side']} mm · {alt['ratio']:.1%} · {alt['kgPerM']:.1f} kg/m. Sin aplicar. Verificar entrega de fuerzas y recalcular el pórtico.",
+                            )
+                        for note in audit["missing"] + audit["evidence"]:
+                            _line(card, note, "INFO")
                     if a.get("stmNote"):
                         _line(card, a["stmNote"], "INFO")
                     if a.get("stm"):

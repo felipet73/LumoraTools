@@ -10,11 +10,18 @@ from math import ceil, floor, hypot, pi, sqrt
 
 import numpy as np
 
-from . import metal_anchor_stm as stm
+from . import metal_anchor_stm as stm, metal_anchor_audit as audit
 from .metal_pedestal import DENSITY, cage_design, evaluate, layout
 from .structural_loads import checked
 
-DEFAULTS = dict(resizeAnchors=False, optimizeSTM=False, maxRodIn=2.5, maxBasePlate=320, maxKeySide=1000)
+DEFAULTS = dict(
+    **audit.DEFAULTS,
+    resizeAnchors=False,
+    optimizeSTM=False,
+    maxRodIn=2.5,
+    maxBasePlate=320,
+    maxKeySide=1000,
+)
 # Custom headed F1554 Gr.55, UNC. Verify availability and material certificates.
 RODS = ((1.5, 6), (1.75, 5), (2.0, 4.5), (2.25, 4.5), (2.5, 4))
 STEEL = (220, 400)  # required minimum Fy, Fu for special plate and key
@@ -22,6 +29,7 @@ RAW = ("Cono de tracción", "Llave · rotura de borde", "Hormigón · T + V")
 
 
 def validate(o):
+    audit.validate(o)
     if type(o.get("resizeAnchors", False)) is not bool:
         raise ValueError("Selecciona el redimensionamiento de anclajes")
     if type(o.get("optimizeSTM", False)) is not bool:
@@ -205,7 +213,9 @@ def layouts(F, o, d, b, cage, key):
                 grid = (n, n, x, x, edge, layout(n, n, x, x))
                 low = 20 * ceil(max(6 * dia, key["height"] + 75, 500) / 20)
                 high = 20 * floor(min(H - max(75, o["cover"]) - dia, 2.5 * (B / 2 - x)) / 20)
-                for hef in sorted({low, high, 20 * floor((high + low) / 40)}):
+                mid = 20 * floor((high + low) / 40)
+                extra = 10 * ceil(o.get("hookReserve", 0) / 10)
+                for hef in sorted({low, high, mid, mid + extra}):
                     if low <= hef <= high:
                         yield grid, rod, head, hef
 
@@ -224,7 +234,11 @@ def detail_options(c, grid, head, hef, o, key, demand, F, pins):
         if (bound / (0.75 * c["fy"] * pi * db**2) + demand / key["bearing"]).max() > 1:
             continue
         hp = pins(grid[0], x, head, hef, db)
-        if not hp or hp["embed"] + 180 > o["footMaxH"]:
+        if (
+            not hp
+            or hp["upper"] - hp["hook"] < o.get("hookReserve", 0)
+            or hp["embed"] + 180 > o["footMaxH"]
+        ):
             continue
         for tie in links(key, o["cover"], c["fy"], hp["inside"]):
             cap = min(tie["capacity"], key["bearing"])
@@ -443,6 +457,7 @@ def _search(col, F, labels, o, clear, baseline, cellular, reference=None):
         trial["kg"] - collar_kg - hp["kg"] - trial["links"]["kg"] - design["cage"]["kg"]
     ) * 9.81 + (grout - embedded) * 24e-6
     design.update(transfer=trial, search=baseline["search"], kg=trial["kg"])
+    trial["audit"] = audit.review(col, design, hp, F, T, labels, o)
     return design, hp
 
 

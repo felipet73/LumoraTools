@@ -9,6 +9,8 @@ def details(b, o, page, text):
     pad, hp = f["pad"], f["hairpins"]
     if "transfer" in b:
         transfer_sheet(b, page, text)
+        if b["transfer"].get("audit"):
+            audit_sheet(b, page, text)
         if b["transfer"].get("stm"):
             anchor_sheet(b, page, text)
     p = page("Cimentación aislada    /    " + b["name"])
@@ -326,3 +328,63 @@ def anchor_sheet(b, page, text):
         "El equilibrio local no acredita la resistencia de todo el apoyo. Mantener la revisión de cono, borde y transferencia de corte y torsión.",
         ORANGE,
     )
+
+
+def audit_sheet(b, page, text):
+    a = b["transfer"]["audit"]
+    p = page("Ruta de cargas    /    " + b["name"])
+    text(
+        p,
+        34,
+        f"Pendiente    /    {a['cases']} estados locales, incluidos {a['synthetic']} límites sintéticos NEC-SE-AC 7.5. Sin sumarlos entre apoyos.",
+        ORANGE,
+    )
+    text(
+        p,
+        41,
+        "ACI 318-14 caps. 17, 22, 23 y 25 · AISC 360-10 J2/J4 · Comparación preliminar. D/C mayor que 1 excede el filtro.",
+        MUTED,
+    )
+    for j, row in enumerate([dict(group="Tramo", name="Control", case="Caso o referencia")] + a["rows"]):
+        y = 50 + j * 5.95
+        if not j or j % 2 == 0:
+            p.box(11, y - 4.6, 275, 6.1, TEAL if not j else SOFT)
+        color = "ffffff" if not j else ORANGE if row["ratio"] > 1 else INK
+        for x, label, w in [
+            (13, row["group"], 35),
+            (52, row["name"], 94),
+            (149, "D/C" if not j else f"{row['ratio']:.3f}", 25),
+            (180, row["case"], 104),
+        ]:
+            p.text(x, y, label, 9, color, not j, w)
+    text(
+        p,
+        126,
+        f"Cierre de cercos · demanda {a['legKN']:.1f} kN/rama con reparto uniforme. El ajuste de la llave y el cierre mecánico requieren justificación.",
+    )
+    text(
+        p,
+        133,
+        f"Área neta del cono {a['netArea'] / 1e6:.3f} m² · Margen superior U {a['margin']:.1f} mm · Reserva pedida {a['reserve']:g} mm · Junta V equivalente {a['jointKN']:.1f} kN · Fricción {a['mu']:g}",
+    )
+    text(
+        p,
+        139,
+        f"Perno {a['rod']}    /    {a['lowKN']:.1f} a {a['highKN']:.1f} kN · Rango {a['rangeMPa']:.1f} MPa · {a['rangeCase']} · Extremos estáticos, sin historial de ciclos.",
+    )
+    depth = f"{a['available']:.0f} mm" if a.get("available") else "pendiente"
+    text(
+        p,
+        146,
+        f"{a.get('target', 'Cimentación')} · Espesor disponible {depth} · Desarrollo y reserva inferior de 180 mm requieren {a['required']:.0f} mm. Verificar interferencias.",
+    )
+    opt = a["option"]
+    if opt:
+        text(
+            p,
+            153,
+            f"Alternativa sin aplicar · 2 chapas laterales de {opt['side']} mm · D/C {opt['ratio']:.3f} · {opt['kgPerM']:.1f} kg/m. Diseñar entrega de fuerzas y recalcular el pórtico.",
+            TEAL,
+        )
+    for i, note in enumerate(a["missing"] + a["evidence"]):
+        p.text(12, 159 + 5.0 * i, note, 9, ORANGE if note in a["missing"] else MUTED, False, 272)

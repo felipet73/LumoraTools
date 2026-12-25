@@ -16,6 +16,7 @@ from . import (
     metal_gusset,
     metal_foundation,
     metal_collective,
+    metal_anchor_audit,
 )
 from .metal_frame import DEFAULTS, validate
 from .structural_loads import checked, seismic
@@ -601,6 +602,9 @@ def calculate(bars, o):
             reviews.append(
                 "Persisten controles locales de transferencia pendientes en " + ", ".join(shared["local"])
             )
+    for b in bases:
+        if "transfer" in b:
+            metal_anchor_audit.finish(b, shared)
     pending = sum("error" in j for j in joints) + sum(bool(p["issues"]) for p in panels)
     pending += sum(m["peak"] > 1 for m in members)
     if shared and shared["selected"] is not None:

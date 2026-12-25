@@ -41,6 +41,7 @@ if special:
     props.optimizeSTM = os.getenv("FRAME_STM") == "1"
     props.pedestalLimit = 2400
     props.maxAnchors = 16
+    props.hookReserve = float(os.getenv("FRAME_RESERVE", "0"))
 if shared:
     props.sharedMode = shared
     props.footMaxH = 2000
@@ -94,6 +95,12 @@ if shared:
     if braced:
         assert len(info["local"]) == 4 and choice["key"] == "PILE"
         if special:
+            for b in s["bases"]:
+                audit = b["transfer"]["audit"]
+                assert audit["available"] == 1000 * choice["h"]
+                assert audit["margin"] >= props.hookReserve
+                assert audit["synthetic"] == 64 and audit["missing"]
+                assert any(r["ratio"] > 1 for r in audit["rows"] if r["group"] == "Hormigón")
             assert all(
                 0 < b["transfer"]["ratio"] <= 1 < b["checks"]["Hormigón · T + V"] for b in s["bases"]
             )
@@ -208,6 +215,12 @@ assert info["space"]["revision"] == s["revision"]
 message = dict(product="ETABS", format="space", revision=s["revision"])
 assert base64.b64decode(frame_link.package(message)["base64"]) == pdf.read_bytes()
 if special and ctx.scene.lumora_space.optimizeSTM:
+    for key in ("hookReserve", "cyclicRange", "linkResistance", "stretchLength", "roughJoint"):
+        opts = ctx.scene.lumora_space
+        original = getattr(opts, key)
+        setattr(opts, key, not original if isinstance(original, bool) else original + 1)
+        assert frame_link.inspect(message)["spaceStale"]
+        setattr(opts, key, original)
     ctx.scene.lumora_space.optimizeSTM = False
     assert frame_link.inspect(dict(product="ETABS")).get("spaceStale")
     ctx.scene.lumora_space.optimizeSTM = True

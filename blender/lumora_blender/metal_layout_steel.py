@@ -6,7 +6,7 @@ from collections import Counter
 from math import ceil, floor, pi, sqrt
 import numpy as np
 
-from . import metal_node_cage as cages
+from . import metal_node_cage as cages, metal_hoop_detail as hooks
 from . import metal_layout_breakout as breakout, metal_layout_seismic as seismic
 from . import metal_collective_rc as rc, metal_layout_clash as clash
 
@@ -15,6 +15,8 @@ DENSITY = 7.85e-6
 LABELS = dict(
     LONG="Longitudinal",
     LINK="Cerco",
+    TIE_X="Traba X",
+    TIE_Y="Traba Y",
     PIN="Horquilla",
     COLLAR="Cerco de llave",
     MX="Malla X",
@@ -1098,12 +1100,16 @@ def build(r, local, F, gamma, reactions, labels, o, paths, discrete):
             cages.finish(r, name, plan, spec, paths[name]["loads"], local[name][1])
             if spec["nodeCage"]["blocked"]:
                 issues.append(name + " · horquillas sin cruce o desarrollo suficiente.")
+    if "seismicClosures" in r["layout"]:
+        route["hookRows"] = hooks.detail(r, plan, supports, route, add)
     conflicts = clash.audit(plan, *clash.obstacles(r))
     affected = {c[tag] for c in conflicts for tag in ("a", "b")}
     schedule = Counter()
     for bar in plan:
         bar["conflict"] = bar["id"] in affected
         schedule[bar["kind"], bar["db"]] += 1
+    if "seismicClosures" in r["layout"]:
+        hooks.verify(r, plan, route, issues, tests)
     controls = []
 
     def collect(name, checks):

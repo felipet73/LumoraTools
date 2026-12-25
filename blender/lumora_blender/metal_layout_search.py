@@ -3,7 +3,7 @@
 from copy import deepcopy
 from math import ceil, pi, sqrt
 import numpy as np
-from . import metal_node_cage as cages
+from . import metal_node_cage as cages, metal_hoop_detail as hooks
 from . import metal_layout as solver, metal_layout_breakout as breakout
 from .metal_anchor_transfer import RODS
 
@@ -510,7 +510,7 @@ def compare_caps(bars, o, baseline, steps):
     )
 
 
-def compare_nodes(bars, o, baseline, steps, order):
+def compare_nodes(bars, o, baseline, steps, order, closures):
     g = baseline["layout"]
     names = list(baseline["ref"])
     if g.get("breakout", {}).get("mode") != "CAP" or not baseline.get("seismic", {}).get("proof"):
@@ -530,20 +530,38 @@ def compare_nodes(bars, o, baseline, steps, order):
     for step in steps:
         if (
             not isinstance(step, dict)
-            or set(step) != {"cages"}
+            or set(step) != ({"cages", "closures"} if closures else {"cages"})
+            or (
+                closures
+                and (
+                    not isinstance(step["closures"], list)
+                    or len(step["closures"]) != len(names)
+                    or any(v not in hooks.STRATEGIES for v in step["closures"])
+                )
+            )
             or not isinstance(step["cages"], list)
             or len(step["cages"]) != len(names)
             or any(not isinstance(v, str) or v not in cages.MODES for v in step["cages"])
         ):
             raise ValueError("Se requiere exactamente una estrategia de confinamiento por apoyo.")
-        assignments.append(tuple(step["cages"]))
-    proposals = dict.fromkeys([*assignments, *[(mode,) * len(names) for mode in cages.MODES]])
+        assignments.append((tuple(step["cages"]), tuple(step.get("closures", []))))
+    proposals = dict.fromkeys(
+        [
+            *assignments,
+            *[
+                ((mode,) * len(names), (hooks.STRATEGIES[i % 2],) * len(names) if closures else ())
+                for i, mode in enumerate(cages.MODES)
+            ],
+        ]
+    )
     options = []
     reasons = []
-    for combo in proposals:
+    for combo, axes in proposals:
         trial = deepcopy(g)
         trial["nodeCages"] = dict(zip(names, combo))
-        source = "IA" if combo in assignments else "Local"
+        if closures:
+            trial["seismicClosures"] = dict(zip(names, axes))
+        source = "IA" if (combo, axes) in assignments else "Local"
         title = cages.MODES[combo[0]] if len(set(combo)) == 1 else "Combinación por apoyo"
         try:
             result = solver.calculate(bars, o, trial, reinforce=True)
@@ -552,6 +570,16 @@ def compare_nodes(bars, o, baseline, steps, order):
             if not stats:
                 raise ValueError("Faltan jaulas de apoyo.")
             summary["nodes"] = stats
+            if "seismicClosures" in trial:
+                route = result["steel"]["route"]
+                transfer = result["seismic"]["proof"]["transfer"]
+                summary.update(
+                    closures=route["closures"], hookRows=route["hookRows"], transferFaces=transfer
+                )
+                stats["blocked"] |= bool(
+                    route["closures"]["blocked"] or transfer["imbalance"] or transfer["failed"]
+                )
+                title += " · " + (" / ".join(sorted(set(trial["seismicClosures"].values()))))
         except (ValueError, np.linalg.LinAlgError) as exc:
             reasons.append(title + " · " + str(exc)[:180])
             continue
@@ -598,13 +626,16 @@ def optimize(
     routes=False,
     fit=False,
     nodes=False,
+    closures=False,
     order=None
 ):
     """Return only fully recalculated alternatives. Retain the baseline on a tie."""
+    if type(closures) is not bool or (closures and nodes is not True):
+        raise ValueError("Activa primero el diseño de nudos.")
     if type(nodes) is not bool or (nodes and any(v is not False for v in (hardware, routes, fit))):
         raise ValueError("El diseño de nudos no se combina con otros cambios.")
     if nodes:
-        return compare_nodes(bars, o, baseline, [] if steps is None else steps, order)
+        return compare_nodes(bars, o, baseline, [] if steps is None else steps, order, closures)
     if type(fit) is not bool or (fit and (hardware is not False or routes is not False)):
         raise ValueError("No combinar el estudio del encepado con otros cambios.")
     if fit:

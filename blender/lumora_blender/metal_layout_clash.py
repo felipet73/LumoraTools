@@ -115,7 +115,7 @@ def audit(bars, anchors, pockets):
         clear = np.maximum(27, 2 * np.maximum(radius[i], radius[j]))
         # All straight vertical runs require clear space, including U legs.
         parallel = vertical[i] & vertical[j]
-        mesh = (kinds[i] == kinds[j]) & np.isin(kinds[i], ["MX", "MY", "LINK", "COLLAR"])
+        mesh = (kinds[i] == kinds[j]) & np.isin(kinds[i], ["MX", "MY", "LINK", "COLLAR", "TIE_X", "TIE_Y"])
         gap = np.where(parallel, np.maximum(40, 1.5 * clear), np.where(mesh, clear, 0))
         gap = np.where(hard[j], 25, gap)
         crossing = too_close(a[i], b[i], a[j], b[j], physical)

@@ -255,3 +255,54 @@ class ReinforcedTransfer(unittest.TestCase):
         self.assertEqual(sum(c["legs"] for c in checks), 46)
         plan.remove(pin)
         self.assertRaises(ValueError, cages.audit_pins, calc, names[0], plan, F, ["control"])
+
+    def test_real_hooks_fail_closed_and_transfer_tracks_the_self_weight_node(self):
+        g = search.fit_cap(self.result, "Y")
+        names = list(g["supports"])
+        for wrong in [None, {}, dict.fromkeys(names, "OTHER")]:
+            self.assertRaises(
+                ValueError, solver.validate, dict(g, seismicClosures=wrong), self.result["ref"], self.o
+            )
+        for step in [
+            dict(cages=["DENSE"] * 4),
+            dict(cages=["DENSE"] * 4, closures=["XY"]),
+            dict(cages=["DENSE"] * 4, closures=["YX"] * 4, approved=True),
+        ]:
+            self.assertRaises(
+                ValueError,
+                search.optimize,
+                self.bars,
+                self.o,
+                g,
+                self.result,
+                nodes=True,
+                closures=True,
+                steps=[step],
+                order=names,
+            )
+        g.update(nodeCages=dict.fromkeys(names, "DENSE"), seismicClosures=dict.fromkeys(names, "XY"))
+        r = solver.calculate(self.bars, self.o, g, reinforce=True)
+        json.dumps(r, allow_nan=False)
+        s = r["steel"]
+        info = s["route"]["closures"]
+        self.assertTrue(info["blocked"])
+        self.assertGreater(info["affected"], 0)
+        self.assertGreater(info["ties"], 0)
+        self.assertEqual(info["geometry"], 0)
+        self.assertEqual(info["cover"], 0)
+        self.assertEqual(info["wrap"], 0)
+        self.assertTrue(search.inspection_only(r, search.summarize(r)))
+        self.assertEqual(info["ends"], 2 * sum("hooks" in b for b in s["bars"]))
+        for b in s["bars"]:
+            if "hooks" in b:
+                self.assertTrue(b["openEnds"])
+                self.assertNotEqual(b["points"][0], b["points"][-1])
+                self.assertAlmostEqual(b["hooks"]["angleDeg"], 135)
+                self.assertGreaterEqual(b["hooks"]["tailMM"] + 1e-6, max(75, 6 * b["db"]))
+        proof = r["seismic"]["proof"]
+        t = proof["transfer"]
+        self.assertEqual((t["faces"], t["nodes"], t["pending"]), (69, 70, 69))
+        self.assertEqual([p["node"]["balance"]["id"] for p in proof["piles"]], list(range(66, 71)))
+        self.assertLess(t["residualKN"], 1e-5)
+        self.assertEqual(t["imbalance"], 0)
+        self.assertAlmostEqual(t["peak"], proof["computed"]["critical"])

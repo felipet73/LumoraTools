@@ -35,7 +35,15 @@ def directions(pairs, compression, axis, external, labels):
         force = float(compression[k, j])
         if force > 1e-7:
             for a, b in ((u, v), (v, u)):
-                items[a].append((force, abs(axis[j, 2]), labels[k], int(b) + 1))
+                items[a].append(
+                    (
+                        force,
+                        abs(axis[j, 2]),
+                        labels[k],
+                        int(b) + 1,
+                        (axis[j] if a == u else -axis[j]).tolist(),
+                    )
+                )
     return items, external, labels
 
 
@@ -49,7 +57,34 @@ def effective(face, members, loads, labels, fc, radius, half_height, bore=0):
     required = f * 1000 / (0.75 * 0.85 * 0.60 * fc)
     k = int(np.argmax(required / np.maximum(1e-12, areas)))
     member = members[k - len(force)] if k >= len(force) else None
+    normal = (
+        member[4]
+        if member and len(member) > 4
+        else ((loads[k] / (1000 * force[k])).tolist() if not member and force[k] > 0 else [0.0, 0.0, 1.0])
+    )
+    # The project may restrict the effective transfer area. Never use a
+    # larger certified face to bypass a smaller available normal section.
+    provided = face.get("areaMM2")
+    net = np.minimum(areas, provided) if provided is not None else areas
+    j = int(np.argmax(required / np.maximum(net, 1e-12)))
+    m = members[j - len(force)] if j >= len(force) else None
+    face["stress"] = dict(
+        areaMM2=float(net[j]),
+        demandKN=float(f[j]),
+        stressMPa=float(1000 * f[j] / net[j]) if net[j] > 0 else None,
+        limitMPa=0.75 * 0.85 * 0.60 * fc,
+        ratio=float(required[j] / net[j]) if net[j] > 0 else None,
+        case=m[2] if m else labels[j],
+        neighbour=m[3] if m else None,
+        documented=provided is not None,
+        normal=(
+            m[4]
+            if m and len(m) > 4
+            else ((loads[j] / (1000 * force[j])).tolist() if not m and force[j] > 0 else [0.0, 0.0, 1.0])
+        ),
+    )
     face["computed"] = dict(
+        normal=normal,
         radiusMM=float(radius),
         heightMM=float(2 * half_height),
         boreMM=float(bore),
@@ -83,3 +118,74 @@ def summary(nodes):
         critical=max((v["ratio"] or 0 for v in rows), default=0),
         excess=sum(v["ratio"] is None or v["ratio"] > 1 for v in rows),
     )
+
+
+def balance(pairs, forces, axis, external, labels):
+    """Recover Fext + sum(N * unit) for every node and simultaneous case in kN."""
+    net = np.array(external, float) / 1000
+    for j, (u, v) in enumerate(pairs):
+        force = forces[:, j, None] * axis[j]
+        net[:, u] += force
+        net[:, v] -= force
+    error = np.linalg.norm(net, axis=2)
+    return [
+        dict(residualKN=float(error[k, i]), case=labels[k], vectorKN=net[k, i].tolist())
+        for i, k in enumerate(error.argmax(0))
+    ]
+
+
+def audit(rows, balances, count):
+    if not rows or len(balances) - len(rows) not in (0, 1):
+        raise ValueError("El campo de fuerzas no coincide con las caras nodales.")
+    # Some layouts have a separate resultant at the centre for cap
+    # self-weight. Check equilibrium there too, without inventing a face.
+    ids = set()
+    for face in rows:
+        i = face.pop("fieldIndex")
+        if not 0 <= i < len(balances) or i in ids:
+            raise ValueError("Identificación de cara nodal duplicada o inválida.")
+        ids.add(i)
+        face["balance"] = dict(balances[i], id=i + 1)
+    return dict(
+        faces=len(rows),
+        nodes=len(balances),
+        cases=count,
+        peak=max(f["stress"]["ratio"] or 0 for f in rows),
+        pending=sum(not f["stress"]["documented"] for f in rows),
+        failed=sum(f["outside"] or f["stress"]["ratio"] is None or f["stress"]["ratio"] > 1 for f in rows),
+        imbalance=sum(t["residualKN"] > 1e-5 for t in balances),
+        residualKN=max(t["residualKN"] for t in balances),
+    )
+
+
+def surface(shape, normal):
+    """Tessellate the clipped normal annulus in millimetres, retaining the bore."""
+    n = np.array(normal, float)
+    u = np.cross(n, [0.0, 0.0, 1.0])
+    if np.linalg.norm(u) < 1e-10:
+        u = np.array([1.0, 0.0, 0.0])
+    else:
+        u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    R = shape["radiusMM"]
+    bore = shape["boreMM"]
+    if R <= bore or shape["heightMM"] <= 0:
+        return [], []
+    stop = min(R / max(1e-15, abs(n[2])), shape["heightMM"] / (2 * max(1e-15, abs(v[2]))))
+    span = stop * np.sin(np.linspace(-pi / 2, pi / 2, 97))
+    if bore and abs(n[2]) * stop > bore:
+        span = np.unique(np.r_[span, bore / abs(n[2]), -bore / abs(n[2])])
+    verts = []
+    polys = []
+    for side in (-1, 1):
+        for j, x in enumerate(span):
+            for radius in (bore, R):
+                y = side * sqrt(max(0, radius**2 - (x * n[2]) ** 2))
+                verts.append(v * x + u * y)
+            if j:
+                i = len(verts) - 4
+                for face in ((i, i + 1, i + 3), (i, i + 3, i + 2)):
+                    a, b, c = [verts[k] for k in face]
+                    if np.linalg.norm(np.cross(b - a, c - a)) > 1e-8:
+                        polys.append(face if side == 1 else face[::-1])
+    return verts, polys

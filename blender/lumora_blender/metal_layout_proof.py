@@ -519,6 +519,7 @@ def run(r, o, paths, local, reactions, labels):
         joint_radius = nodal.joint_radius(s, bolts, g["diameter"])
         for i, node in enumerate(faces):
             ix = cursor - len(faces) + i
+            node["fieldIndex"] = ix
             anchor = i < len(bolts)
             # First evaluate an independent equal split at the nearest bisector.
             bore = g["diameter"] / 2 if anchor else 0
@@ -539,6 +540,7 @@ def run(r, o, paths, local, reactions, labels):
         area = entry.get("faceMM2") if report else None
         item = face(peak, area, pi * r["pileD"] ** 2 / 4, min(fc, entry.get("pileFcMPa") or fc))
         ix = j - len(g["piles"])
+        item["fieldIndex"] = len(members) + ix
         nodal.effective(
             item,
             members[ix],
@@ -568,9 +570,12 @@ def run(r, o, paths, local, reactions, labels):
         if starter and (starter["ratio"] > 1 or starter["ld"] > cap[4] - 180):
             issues.append("Revisar acero de arranque o desarrollo en el encepado.")
         piles.append(dict(node=item, requiredMM=required, availableMM=available, issues=issues))
+    transfer = nodal.audit(all_faces, r["graph"].pop("nodeBalance"), len(cases))
     summary = controls(all_faces)
     pending = sum(bool(v["cycle"]["issues"]) for v in supports.values())
     conditions = []
+    if transfer["failed"] or transfer["imbalance"]:
+        conditions.append("Revisar equilibrio y esfuerzos normales en las caras nodales.")
     if stale:
         conditions.append("Expediente desactualizado o de otro proyecto. Reimportar la evidencia.")
     if geo["issues"]:
@@ -597,6 +602,7 @@ def run(r, o, paths, local, reactions, labels):
         geotech=geo,
         nodes=summary,
         computed=calculated,
+        transfer=transfer,
         sources=cloud.summary(doc.get("cloud", [])) if doc else [],
         piles=piles,
         supports=supports,

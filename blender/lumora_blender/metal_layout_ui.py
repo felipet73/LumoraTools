@@ -50,6 +50,7 @@ def store(scene, names, layout, pid, project, result=None):
             source=result["source"],
             reinforcement=result["steel"]["summary"],
             nodes=cages.stats(result),
+            closures=result["steel"]["route"].get("closures"),
             breakout=result["steel"]["breakout"],
             mass=result["steel"]["mass"],
             transfer={name: v["transfer"] for name, v in result["supports"].items()},
@@ -83,6 +84,7 @@ def review(scene, msg, project, pid):
             canOptimize=True,
             canBreakout=True,
             canNodeCages=True,
+            canClosures=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -149,6 +151,7 @@ def review(scene, msg, project, pid):
                 routes=msg.get("routes", False),
                 fit=msg.get("fit", False),
                 nodes=msg.get("nodes", False),
+                closures=msg.get("closures", False),
                 order=msg.get("order"),
             )
         )
@@ -206,6 +209,7 @@ def preview(ctx, r, reinforced=False):
         field(Vector((cx, cy, -h)) * 0.001, r["graph"])
         audit = r.get("seismic")
         if audit and not reinforced:
+            metal_layout_scene.faces(kit, r)
             s["Caso_de_transferencia"] = r["graph"]["case"]
             s["Estado"] = "Prediseño sísmico. Los perímetros muestran sus propias envolventes."
             safe = material("Contorno de control", (0.04, 0.85, 0.48))
@@ -387,7 +391,19 @@ class LUMORA_OT_layout(bpy.types.Operator):
     action: bpy.props.EnumProperty(
         items=[
             (x, x, "")
-            for x in ("NEW", "NODES", "STUDY", "VIEW", "REBAR", "OPTIMIZE", "FIT", "COMPARE", "ACCEPT")
+            for x in (
+                "NEW",
+                "NODES",
+                "HOOKS",
+                "FACES",
+                "STUDY",
+                "VIEW",
+                "REBAR",
+                "OPTIMIZE",
+                "FIT",
+                "COMPARE",
+                "ACCEPT",
+            )
         ]
     )
     hardware: bpy.props.BoolProperty(
@@ -419,7 +435,7 @@ class LUMORA_OT_layout(bpy.types.Operator):
             if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
                 raise ValueError("Trabaja en modo Objeto en la escena de origen")
             names, bars, o, l, revision, saved = inputs(scene, self.action == "NEW")
-            if self.action in ("OPTIMIZE", "FIT", "NODES"):
+            if self.action in ("OPTIMIZE", "FIT", "NODES", "HOOKS"):
                 r = calculate(bars, o, l)
                 batch = search.optimize(
                     bars,
@@ -429,13 +445,14 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     hardware=self.hardware,
                     routes=self.hardware and self.routes,
                     fit=self.action == "FIT",
-                    nodes=self.action == "NODES",
+                    nodes=self.action in ("NODES", "HOOKS"),
+                    closures=self.action == "HOOKS",
                 )
                 store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 batch["revision"] = inputs(scene)[4]
                 scene[TRIALS] = encode(batch)
                 return {"FINISHED"}
-            if self.action in ("COMPARE", "ACCEPT"):
+            if self.action in ("COMPARE", "FACES", "ACCEPT"):
                 batch = json.loads(scene.get(TRIALS, "{}"))
                 if batch.get("revision") != revision or self.candidate >= len(batch["options"]):
                     raise ValueError("Cambió el estudio. Recalcula las alternativas.")
@@ -445,8 +462,8 @@ class LUMORA_OT_layout(bpy.types.Operator):
                     )
                 l = batch["options"][self.candidate]["layout"]
                 r = calculate(bars, o, l)
-                if self.action == "COMPARE":
-                    preview(ctx, r, True)
+                if self.action in ("COMPARE", "FACES"):
+                    preview(ctx, r, self.action == "COMPARE")
                 else:
                     store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
                 return {"FINISHED"}
@@ -698,7 +715,10 @@ def draw(box, ctx):
             text="Diseñar confinamiento y refuerzo de rotura",
             icon="MOD_WIREFRAME",
         ).action = "NODES"
-        _line(col, "Con IA · Fichas y ensayos → Diseñar nudos con IA")
+        col.operator(
+            "lumora.support_layout", text="Ganchos, trabas y caras nodales", icon="MOD_CURVE"
+        ).action = "HOOKS"
+        _line(col, "Con IA · Fichas y ensayos → Detallar cierres con IA")
         row.operator("lumora.export_support_layout", text="Plantilla JSON", icon="EXPORT").blank = True
         row.operator("lumora.import_cap_proof", text="Cargar expediente", icon="IMPORT")
         if proof.KEY in scene:
@@ -721,6 +741,15 @@ def draw(box, ctx):
             panel = col.box()
             report = audit["proof"]
             nodes = report["nodes"]
+            if transfer := report.get("transfer"):
+                _line(
+                    panel,
+                    f"{transfer['nodes']} nudos · {transfer['cases']} casos · residual máx. {transfer['residualKN']:.2e} kN",
+                )
+                _line(
+                    panel,
+                    f"Transferencia D/C {transfer['peak']:.3f} · {transfer['pending']} caras sin justificar",
+                )
             if c := report.get("computed"):
                 _line(
                     panel, f"Sección normal · {c['calculated']} caras · {c['excess']} excesos preliminares"
@@ -796,6 +825,11 @@ def draw(box, ctx):
                         panel, f"Tracción {starter['tensionKN']:.1f} kN · acero D/C {starter['ratio']:.3f}"
                     )
             _line(panel, "Por verificar · " + ", ".join(audit["conditions"]), "ERROR")
+        if hooks := record.get("closures"):
+            _line(
+                col,
+                f"{hooks['ends']} ganchos · {hooks['ties']} trabas · {hooks['affected']} piezas en conflicto",
+            )
         if stats := record.get("nodes"):
             _line(
                 col,
@@ -860,6 +894,20 @@ def draw(box, ctx):
                     card,
                     f"{i + 1} · {option['move']} · Ø{d['pileD']:g} mm · {option['shifted']} desplazados hasta {option['displacement']:.0f} mm",
                 )
+                if hooks := d.get("closures"):
+                    transfer = d["transferFaces"]
+                    _line(
+                        card,
+                        f"{hooks['ends']} ganchos · {hooks['ties']} trabas · {hooks['affected']} piezas en conflicto",
+                    )
+                    _line(
+                        card,
+                        f"Revisar · {hooks['geometry']} dobleces · {hooks['wrap']} enganches · {hooks['cover']} recubrimientos",
+                    )
+                    _line(
+                        card,
+                        f"{transfer['faces']} caras · D/C {transfer['peak']:.3f} · {transfer['pending']} sin justificar",
+                    )
                 if stats := d.get("nodes"):
                     _line(
                         card,
@@ -916,7 +964,13 @@ def draw(box, ctx):
                     )
                 _line(card, d["critical"] + " · revisión pendiente", "ERROR")
                 row = card.row(align=True)
-                for action, title in (("COMPARE", "Ver en 3D"), ("ACCEPT", "Usar en estudio")):
+                for action, title in (
+                    ("COMPARE", "Ver en 3D"),
+                    ("FACES", "Caras nodales"),
+                    ("ACCEPT", "Usar en estudio"),
+                ):
+                    if action == "FACES" and not d.get("closures"):
+                        continue
                     if action == "ACCEPT" and option.get("previewOnly"):
                         continue
                     op = row.operator("lumora.support_layout", text=title)

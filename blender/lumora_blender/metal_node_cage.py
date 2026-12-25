@@ -362,12 +362,16 @@ def stats(result):
         ) + f"{tie['levels']} Ø{tie['link']} a {tie['pitch']:.1f} mm"
 
     piles = steel["route"]["nodePiles"]
+    # Never report a finite design D/C for zero residual capacity. The
+    # numerical penalty is retained for ranking and failed-control counts.
+    exhausted = [n for n, q in rows.items() if q["outer"]["capacityKN"] <= 0 and q["splitKN"] > 0]
     refs = sum(c["name"] in breakout.REFERENCE and c["ratio"] > 1 for c in steel["controls"])
     return dict(
         supports={
             name: dict(core=label(q["inner"]), split=label(q["outer"]), peak=q["peak"], mode=q["mode"])
             for name, q in rows.items()
         },
+        exhausted=exhausted,
         coreDC=max(q["inner"]["ratio"] for q in rows.values()),
         splitDC=max(q["outer"]["ratio"] for q in rows.values()),
         pinDC=max(q["pinDC"] for q in rows.values()),

@@ -906,6 +906,10 @@ def draw(box, ctx):
                     card,
                     f"{i + 1} · {option['move']} · Ø{d['pileD']:g} mm · {option['shifted']} desplazados hasta {option['displacement']:.0f} mm",
                 )
+                exhausted = d.get("nodes", {}).get("exhausted", [])
+                dc = "sin reserva" if exhausted else f"{d['peak']:.3f}"
+                if exhausted:
+                    _line(card, "Sin reserva para hendimiento · " + ", ".join(exhausted), "ERROR")
                 if summary := d.get("routing"):
                     _line(
                         card,
@@ -919,7 +923,7 @@ def draw(box, ctx):
                         card,
                         f"{summary['extra']} trabas extra · {summary['pitchIssues']} intervalos por revisar",
                     )
-                    _line(card, f"D/C máxima · {batch['before']['peak']:.3f} → {d['peak']:.3f}")
+                    _line(card, f"D/C máxima · {batch['before']['peak']:.3f} → {dc}")
                 if hooks := d.get("closures"):
                     transfer = d["transferFaces"]
                     _line(
@@ -935,9 +939,10 @@ def draw(box, ctx):
                         f"{transfer['faces']} caras · D/C {transfer['peak']:.3f} · {transfer['pending']} sin justificar",
                     )
                 if stats := d.get("nodes"):
+                    split = "sin reserva" if exhausted else f"{stats['splitDC']:.3f}"
                     _line(
                         card,
-                        f"Núcleo D/C {stats['coreDC']:.3f} · hendimiento {stats['splitDC']:.3f} · pilotes {stats['pileDC']:.3f}",
+                        f"Núcleo D/C {stats['coreDC']:.3f} · hendimiento {split} · pilotes {stats['pileDC']:.3f}",
                     )
                     _line(
                         card,
@@ -971,7 +976,7 @@ def draw(box, ctx):
                     _line(card, f"Rediseña pedestales, placas, llaves y {d['anchors']} pernos.", "ERROR")
                 _line(
                     card,
-                    f"{d['clashes']} interferencias · {d['kg']:.0f} kg · {d['failed']}/{d['controls']} excedidos · D/C {d['peak']:.2f}",
+                    f"{d['clashes']} interferencias · {d['kg']:.0f} kg · {d['failed']}/{d['controls']} excedidos · D/C {dc}",
                 )
                 if option.get("pattern"):
                     _line(

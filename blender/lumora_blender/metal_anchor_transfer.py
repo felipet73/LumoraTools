@@ -297,14 +297,22 @@ def detail_options(c, grid, head, hef, o, key, demand, F, pins):
             or hp["embed"] + 180 > o["footMaxH"]
         ):
             continue
-        for tie in links(key, o["cover"], c["fy"], hp["inside"], o):
+        if o.get("jointCage"):
+            from .metal_joint_cage import arrangements
+
+            choices = arrangements(key, c, hp, o)
+        else:
+            choices = links(key, o["cover"], c["fy"], hp["inside"], o)
+        for tie in choices:
             cap = min(tie["capacity"], key["bearing"])
             if (bound / (2 * hp["capacity"]) + demand / cap).max() <= 1:
                 yield hp, tie, cap
 
 
 def details(c, grid, head, hef, o, key, demand, F, pins):
-    if "box" not in key:
+    if "box" not in key or o.get("jointCage"):
+        # A cellular lug can be checked independently of enlarged anchor heads.
+        # Retain the ordinary head and its pullout, without fan/collar credit.
         for hp, tie, cap in detail_options(c, grid, head, hef, o, key, demand, F, pins):
             yield hp, tie, cap, head, None
         return
@@ -544,6 +552,10 @@ def _search(col, F, labels, o, clear, baseline, cellular, reference=None):
             budget=o["closureBudget"], lightest=cheap, chosen=best[1], eligible=len(pool)
         )
         results = [best] + [r for r in results if r[1]["count"] != best[1]["count"]]
+    return assemble(results, count, passing, baseline, cellular, col, F, labels, o)
+
+
+def assemble(results, count, passing, baseline, cellular, col, F, labels, o):
     _, _, design, trial, hp, T = results[0]
     for u in hp["pins"]:
         forces = T[:, u["anchor"] - 1] / 2
@@ -592,6 +604,10 @@ def _search(col, F, labels, o, clear, baseline, cellular, reference=None):
 
 
 def search(col, F, labels, o, clear, baseline):
+    if o.get("jointCage"):
+        from .metal_joint_cage import search as coordinate
+
+        return coordinate(col, F, labels, o, clear, baseline)
     solid = _search(col, F, labels, o, clear, baseline, False)
     if not o.get("optimizeSTM"):
         return solid

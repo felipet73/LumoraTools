@@ -99,7 +99,10 @@ def _review(scene, msg):
                 peak=choice.get("pileSTM", {}).get("peak"),
                 saved=any(r.get("cap") for r in records.values()),
             )
-        return dict(project=project, revision=rev, bound=bool(bound), supports=out, cap=cap)
+        cage = dict(
+            limit=scene.lumora_space.pedestalLimit, saved=any(r.get("cage") for r in records.values())
+        )
+        return dict(project=project, revision=rev, bound=bool(bound), supports=out, cap=cap, cage=cage)
     designing = op in ("savedDesign", "planDesign", "trialDesign", "viewDesign", "applyDesign")
     if (
         (not designing and op not in ("compare", "preview", "apply"))
@@ -197,7 +200,27 @@ def _review(scene, msg):
             route is None and any(r.get("route") for r in records.values())
         ):
             raise LinkError("DESIGN_CAP")
-        data = redesign.prepare(options, project, changes, pairs, strategy, pedestal, cap, route)
+        cage = msg.get("cage")
+        explore = msg.get("explore", False)
+        if (
+            type(explore) is not bool
+            or (explore and not cage)
+            or (
+                cage is not None
+                and (
+                    not pedestal
+                    or cage not in ("ECONOMY", "RESERVE")
+                    or {p["name"] for p in pairs} != {b["name"] for b in summary["bases"]}
+                )
+            )
+        ):
+            raise LinkError("DESIGN_CAGE")
+        if explore and op == "applyDesign":
+            raise LinkError("DESIGN_LIMIT")
+        data = redesign.prepare(options, project, changes, pairs, strategy, pedestal, cap, route, cage)
+        if explore:
+            data["pedestalLimit"] = 3000
+            data["studyLimit"] = options["pedestalLimit"]
         # No mutable shared study cache. Every candidate is solved from the original members.
         result = ui.space.calculate(bars, data)
         check = redesign.evaluate(result, summary, pairs)
@@ -213,6 +236,8 @@ def _review(scene, msg):
             encode(pedestal),
             encode(cap),
             encode(route),
+            encode(cage),
+            encode(explore),
             strategy,
             after["revision"],
         )
@@ -225,6 +250,7 @@ def _review(scene, msg):
                 **(dict(pedestal=pedestal) if pedestal else {}),
                 **(dict(cap=cap) if cap else {}),
                 **(dict(route=route) if route else {}),
+                **(dict(cage=cage, explore=explore, sideLimit=options["pedestalLimit"]) if cage else {}),
             )
         if msg.get("proof") != proof:
             raise LinkError("CYCLE_STALE")

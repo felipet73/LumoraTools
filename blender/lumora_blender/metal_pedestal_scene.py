@@ -30,8 +30,8 @@ def hoop(kit, center, core, d, mat, bend=None, span_y=None):
 
 
 def cellular_key(kit, b, top, p, s, h):
-    st = b["transfer"]["stm"]
-    box = st["box"]
+    st = b["transfer"].get("stm")
+    box = b["key"]["box"]
     wall = box["wall"] / 1000
     inner = s - 2 * wall
     length = h - wall
@@ -65,6 +65,8 @@ def cellular_key(kit, b, top, p, s, h):
     lid = kit.box("Tapa de llave · CJP", p - Z * (h - wall / 2), (s, s, wall), kit.dark)
     lid["Tapa_cajon"] = True
     lid["Masa_cajon_kg"] = box["kg"]
+    if not st:
+        return lid
     ring = st["collar"]
     for j, ((x, y), rise, (w, d)) in enumerate(zip(b["centers"], ring["rises"], ring["spans"]), 1):
         loc = top + (x * X + y * Y + (rise - b["hef"]) * Z) / 1000
@@ -131,6 +133,13 @@ def build(kit, b, plate, p, grout, side, depth, pending, shared=False):
                 link["Cerco_llave_mm"] = links["diameter"]
                 link["Paso_mm"] = links["pitch"]
                 link["Caso_TV"] = a["case"]
+                if links.get("external"):
+                    link["Exterior_horquillas"] = True
+                    link["Lado_mm"] = span
+                    audit = a["breakout"]
+                    link["Longitud_disponible_mm"] = audit["rings"][ring]["back"]
+                    link["Longitud_requerida_mm"] = audit["ld"]
+                    link["Retorno_desarrollado"] = audit["rings"][ring]["developed"]
                 if "sleeve" in links:
                     sleeve = links["sleeve"]
                     radial = (X, Y, -X, -Y)[(j + 2 * ring) % 4]

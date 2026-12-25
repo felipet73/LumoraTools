@@ -97,7 +97,8 @@ def review(b, hp, F, T, labels, o):
     db = links["diameter"]
     hook = ceil(max(150, 8 * db, 0.24 * fy * db / sqrt(fc)))
     pitch = min([links["pitch"]] + [abs(y - x) / 2 for x, y in zip(links["spans"], links["spans"][1:])])
-    ld = ceil(max(300, fy * db / (1.1 * sqrt(fc) * min(2.5, pitch / (2 * db)))))
+    top = links.get("castingFactor", 1)
+    ld = ceil(max(300, top * fy * db / (1.1 * sqrt(fc) * min(2.5, pitch / (2 * db)))))
     strength = min(0.75 * fy * pi * db**2 / 4, o.get("linkResistance", 0) * 1000)
     if not strength:
         issues.append("Falta resistencia de diseño del cierre.")
@@ -173,5 +174,11 @@ def return_space(base):
         (3 * (study["hook"] + (2 - pi / 2) * radius) + face) / 4,
         (3 * (study["ld"] + radius) - face) / 5,
     )
+    if links.get("external"):
+        # The nearest obstruction is now the supplementary U cage.
+        cage = base["transfer"].get("pedestalSTM", {})
+        if "offset" not in cage:
+            return
+        inside = cage["offset"] - cage["db"] / 2
     limit = 2 * (inside - max(25, links["diameter"])) - links["sleeve"]["od"]
     return dict(required=ceil(2 * minimum), available=max(0, int(limit)))

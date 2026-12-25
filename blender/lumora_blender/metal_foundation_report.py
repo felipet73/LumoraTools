@@ -227,6 +227,21 @@ def transfer_sheet(b, page, text):
             f"{v['count']} × {v['inches']} pulg    /    hef {v['hef']} mm    /    llave {v['key']} mm    /    {v['kg']:.0f} kg    /    {v['critical']} {v['peak']:.2%}",
             ORANGE if v["peak"] > 1 else INK,
         )
+    if "coordination" in a:
+        side = b["cage"]["side"]
+        kind = f"cajón de {b['key']['box']['wall']} mm" if "box" in b["key"] else "maciza"
+        text(
+            p,
+            129,
+            f"Llave {kind} · Placa {b['thickness']:g} mm · Pedestal {side:g} mm · Cercos exteriores alrededor de las horquillas. Verificar la transferencia a los cercos.",
+            ORANGE,
+        )
+        text(
+            p,
+            139,
+            f"Coeficiente de posición {tie['castingFactor']:g} · {tie['sleeve']['count']} cierres · {tie['sleeve']['clearance']:.1f} mm libres · {b['kg']:.1f} kg de detalle local. Confirmar retornos, cierres y confinamiento.",
+            TEAL,
+        )
     if "optimization" in a:
         opt = a["optimization"]
         s = tie["sleeve"]

@@ -107,6 +107,7 @@ def _cages(b, fc):
     c = b["cage"]
     hp = b["foundation"]["hairpins"]
     a, reserved, capacity, inside = _bundles(hp)
+    pin_radius = inside - hp["diameter"] / 2
     t = b["transfer"]
     links = t["links"]
     inside = max(
@@ -122,7 +123,7 @@ def _cages(b, fc):
         offset = ceil((inside + gap + db / 2) / 5) * 5
         # Split remaining space between the original straight legs to avoid
         # overestimating development when the row of new dowels is added.
-        old_radius = inside - hp["diameter"] / 2
+        old_radius = pin_radius if links.get("external") else inside - hp["diameter"] / 2
         offset = max(offset, 5 * round((c["span"] / 2 + old_radius) / 10))
 
         if offset + db / 2 + gap > outside:

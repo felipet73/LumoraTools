@@ -374,7 +374,9 @@ def resize(col, actions, o, service, factors, clear, failed=False):
                 )
                 return base
             f["resizeNote"] = (
-                "Sin detalle especial viable · revisar barras, lado, altura, desarrollo y holguras"
+                f"Sin jaula exterior verificable hasta {min(clear, o['pedestalLimit']):g} mm. Revisa espacio, retorno, capacidades y desarrollo."
+                if o.get("jointCage")
+                else "Sin detalle especial viable · revisar barras, lado, altura, desarrollo y holguras"
             )
         return original
     return dict(

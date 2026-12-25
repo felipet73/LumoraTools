@@ -156,6 +156,10 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.94 · Llaves, cercos, horquillas y pedestales
+
+En **Fichas y ensayos → Todos los apoyos** recupera las ofertas del proyecto. Activa **Coordinar llave, cercos exteriores y horquillas con IA** y pulsa **Rediseñar y recalcular con IA**. Compara el peso del acero, el volumen de hormigón y los motivos de revisión de cada apoyo. La simulación opcional de hasta 3.000 mm permite inspeccionar una alternativa más ancha sin cambiar los límites guardados. Consulta el [procedimiento y las reservas del cálculo](docs/acero-espacial.md#coordinación-de-la-jaula-del-pedestal).
+
 ### Blender 0.93 · Rediseño de nudos del encepado
 
 Con **Todos los apoyos** y la optimización del encepado, activa **Rediseñar nudos y coordinar tirantes en 3D**. La comparación incluye las dos envolventes de cada cabeza, el armado requerido, el acero de los tirantes y las interferencias. Abre **Ver detalle 3D en Blender** y examina también los desvíos respecto del eje teórico y los avisos de anclaje por apoyo. La [guía de redistribución](docs/acero-espacial.md#redistribución-nodal-del-encepado) explica las hipótesis y qué queda por revisar.

@@ -123,6 +123,10 @@ def parse(raw, project):
                 if "redesign" not in item or entry["pedestal"] not in ("MASS", "MARGIN", "DEPTH"):
                     raise ValueError("Objetivo del refuerzo de pedestal no válido")
                 item["pedestal"] = entry["pedestal"]
+            if "cage" in entry:
+                if "pedestal" not in item or entry["cage"] not in ("ECONOMY", "RESERVE"):
+                    raise ValueError("Objetivo de jaula incompatible.")
+                item["cage"] = entry["cage"]
             if "cap" in entry:
                 if "pedestal" not in item or entry["cap"] not in ("MARGIN", "VOLUME", "STEEL"):
                     raise ValueError("Objetivo del encepado inválido.")

@@ -46,6 +46,10 @@ if optimize:
         if nodal:
             assert study["cap"]["nodal"]
         payload["route"] = "NODAL" if nodal else "CLEARANCE"
+coordinate = os.environ.get("FRAME_CAGE") == "1"
+if coordinate:
+    assert study["cage"]["limit"] == 2400 and nodal
+    payload.update(cage="ECONOMY", pedestal="MASS", explore=True)
 preview = call("trialDesign", **payload)
 (folder / "trial.json").write_text(
     json.dumps(dict(changes=changes, plan=plan, preview=preview), ensure_ascii=False)
@@ -61,6 +65,15 @@ payload.update(proof=preview["proof"])
 view = call("viewDesign", **payload)
 assert source[ui.KEY] == prior
 scene = bpy.context.scene
+if coordinate:
+    assert scene["Simulacion_lado_maximo_mm"] == 2400
+    assert sum(bool(ob.get("Exterior_horquillas")) for ob in scene.objects) == 96
+    assert preview["takeoff"]["before"]["kg"] > preview["takeoff"]["after"]["kg"]
+    assert preview["takeoff"]["before"]["volume"] < preview["takeoff"]["after"]["volume"]
+    for detail in preview["details"]:
+        new = detail["after"]
+        assert new["side"] == 2850 and new["hollow"] and new["keyRows"] == 8
+        assert all(r["developed"] for r in new["breakout"]["rings"])
 parts = [ob for ob in scene.objects if ob.get("Transferencia_pedestal")]
 diagram = [ob for ob in parts if ob.get("lumora_stm")]
 assert len(parts) - len(diagram) == sum(
@@ -121,14 +134,24 @@ assert all(ob.hide_viewport == (3 not in (ob["P1"], ob["P2"])) for ob in objects
 print("3D", len(parts), len(diagram), flush=True)
 bpy.context.window.scene = source
 bpy.data.scenes.remove(scene)
-result = call("applyDesign", confirmed=True, **payload)["space"]
-assert result["revision"] == view["view"] and result["revision"] != study["revision"]
-assert all(x["anchorage"]["hasStudy"] and not x["stale"] for x in call("read")["supports"])
-path = folder / "pedestal.blend"
-bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True)
-bpy.ops.wm.open_mainfile(filepath=str(path))
-r = ui.inspect(bpy.context.scene, True)
-assert ui.report.summary(r)["revision"] == view["view"]
-assert set(result["shared"]["local"]) == set(names)
-(folder / "pedestal.pdf").write_bytes(ui.report.document(r))
-print("OK · repeatable 3D study, stored records and PDF")
+if coordinate:
+    try:
+        call("applyDesign", confirmed=True, **payload)
+    except LinkError as e:
+        assert e.code == "DESIGN_LIMIT"
+    else:
+        raise AssertionError("A simulation must never overwrite the project")
+    assert source[ui.KEY] == prior
+    print("OK · cage simulation, 3D preview and original limits")
+else:
+    result = call("applyDesign", confirmed=True, **payload)["space"]
+    assert result["revision"] == view["view"] and result["revision"] != study["revision"]
+    assert all(x["anchorage"]["hasStudy"] and not x["stale"] for x in call("read")["supports"])
+    path = folder / "pedestal.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True)
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    r = ui.inspect(bpy.context.scene, True)
+    assert ui.report.summary(r)["revision"] == view["view"]
+    assert set(result["shared"]["local"]) == set(names)
+    (folder / "pedestal.pdf").write_bytes(ui.report.document(r))
+    print("OK · repeatable 3D study, stored records and PDF")

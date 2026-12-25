@@ -468,6 +468,9 @@ def preview(ctx, r):
         s.lumora_struct_view = "STEEL"
         s["lumora_space_view"] = report.summary(r)["revision"][:12]
         s["lumora_space_cases"] = len(r["model"]["cases"])
+        if "studyLimit" in r["options"]:
+            s.name = "Lumora · SIMULACIÓN DE ANCHO"
+            s["Simulacion_lado_maximo_mm"] = r["options"]["studyLimit"]
         metal_space_scene.build(s, r)
         ctx.window.scene = s
         camera(ctx, 1)
@@ -1175,6 +1178,17 @@ def draw(ui, ctx):
                         )
                         for issue in check["issues"]:
                             _line(card, issue, "ERROR")
+                    if "coordination" in a:
+                        chosen = a["coordination"]["alternatives"][0]
+                        _line(
+                            card,
+                            f"Cercos exteriores · {chosen['side']:g} × {chosen['depth']:g} mm · {chosen['kg']:.1f} kg",
+                        )
+                        _line(
+                            card,
+                            "Verificar fisuración, transferencia a la jaula exterior y cierre cíclico.",
+                            "ERROR",
+                        )
                     region = a.get("pedestalSTM")
                     if region:
                         _line(

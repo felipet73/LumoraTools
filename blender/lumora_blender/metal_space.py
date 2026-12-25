@@ -642,8 +642,12 @@ def calculate(bars, o):
             "Pie reforzado · validar el desarrollo del cierre, cartelas, alabeo y transición. La masa de perfiles incluye chapas."
         )
     if any("transfer" in b for b in bases):
+        notice = (
+            f"Simulación hasta 3000 mm. Límite original {o['studyLimit']:g} mm. " if "studyLimit" in o else ""
+        )
         reviews.append(
-            "Detalle especial · validar refuerzo de anclaje, transmisión de V y Mz a la llave, nudos y desarrollo antes de liberar los apoyos."
+            notice
+            + "Detalle especial · validar refuerzo de anclaje, transmisión de V y Mz a la llave, nudos y desarrollo antes de liberar los apoyos."
         )
     if any("cage" in b for b in bases):
         reviews.append(

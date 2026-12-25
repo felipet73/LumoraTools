@@ -64,6 +64,14 @@ def design_options(o, row):
         issues = _requirements(key, row[key], row["protocol"][key], o)
         if issues:
             raise ValueError(issues[0])
+    if "cage" in row:
+        if row["cage"] not in ("ECONOMY", "RESERVE") or row.get("pedestal") not in (
+            "MARGIN",
+            "MASS",
+            "DEPTH",
+        ):
+            raise ValueError("Falta el objetivo de la jaula o el cálculo del pedestal.")
+        o = dict(o, jointCage=row["cage"], regionGoal=row["pedestal"])
     bolt, sleeve = row["bolt"], row["sleeve"]
     # Retain any stricter project limit. Never credit cyclic strength above
     # the residual or extrapolate the measured resistance to another size.
@@ -161,7 +169,7 @@ def resolve(runs, index, mix=None):
     return [runs[i][slot] for slot, i in enumerate(mix)]
 
 
-def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None, route=None):
+def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None, route=None, cage=None):
     if strategy not in ("MASS", "MARGIN"):
         raise ValueError("Objetivo no admitido")
     if cap is not None and (
@@ -190,6 +198,10 @@ def prepare(o, project, changes, pairs, strategy, pedestal=None, cap=None, route
             row["route"] = route
         elif o["cycleRecords"].get(pair["name"], {}).get("route"):
             raise ValueError("Incluye el trazado estudiado previamente.")
+        if cage is not None:
+            row["cage"] = cage
+        elif o["cycleRecords"].get(pair["name"], {}).get("cage"):
+            raise ValueError("Conserva la coordinación de los cercos y horquillas.")
         design_options(o, row)
         revised["cycleRecords"][pair["name"]] = row
     if len(encode(revised["cycleRecords"]).encode()) > 1024 * 1024 - 4096:
@@ -217,6 +229,12 @@ def current(base):
     sleeve = t["links"]["sleeve"]
     return dict(
         kg=base["kg"],
+        coordination=t.get("coordination"),
+        hollow="box" in base["key"],
+        hairpin=base["foundation"]["hairpins"]["diameter"],
+        keyRows=t["links"]["rows"],
+        keyPitch=t["links"]["pitch"],
+        keySpans=t["links"]["spans"],
         breakout=t.get("breakout"),
         returnSpace=return_space(base),
         pedestalSTM={k: v for k, v in t["pedestalSTM"].items() if k != "diagram"}
@@ -310,6 +328,15 @@ def evaluate(result, before, pairs):
             else:
                 local.extend(stm["issues"])
                 controls.append(stm.get("peak", 2))
+        if opts["cycleRecords"][name].get("cage"):
+            path_check = new["breakout"]
+            if not new["coordination"] or not path_check:
+                local.append("Falta la coordinación de la jaula.")
+            else:
+                local.extend(path_check["issues"])
+                controls.append(path_check["peak"])
+                if path_check["peak"] > 1 or any(not r["developed"] for r in path_check["rings"]):
+                    local.append("Sin desarrollo completo del cerco.")
         for row in audit["rows"]:
             if row["group"] == "Hormigón" and row["name"] != "Extracción de cabeza":
                 if row["ratio"] > 1:
@@ -332,7 +359,13 @@ def evaluate(result, before, pairs):
     preview = {k: v for k, v in path.items() if k != "diagram"} if path else None
     if preview and "rebar" in preview:
         preview["rebar"] = {k: v for k, v in preview["rebar"].items() if k != "schedule"}
+    totals = {}
+    if any(opts["cycleRecords"][p["name"]].get("cage") for p in pairs):
+        from .metal_joint_cage import takeoff
+
+        totals = dict(takeoff=dict(before=takeoff(before, opts["fc"]), after=takeoff(result, opts["fc"])))
     return dict(
+        **totals,
         details=details,
         pileSTM=preview,
         issues=problems,

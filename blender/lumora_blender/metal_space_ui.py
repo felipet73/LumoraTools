@@ -603,6 +603,14 @@ def draw(ui, ctx):
     scene = ctx.scene
     props = scene.lumora_space
     box = ui.box()
+    from . import metal_layout_ui
+
+    if scene.get(metal_layout_ui.VIEW):
+        box.label(text="Encepado · Estudio por coordenadas")
+        box.prop(props, "exposeCage", text="Ocultar pedestal y encepado", toggle=True)
+        box.prop(props, "showSTM", toggle=True)
+        _line(box, "Rojo · compresión. Azul · tracción. Cada campo representa su propio caso crítico.")
+        return
     if scene.get("lumora_space_view"):
         box.label(text="Revisión " + scene["lumora_space_view"])
         for i, title in enumerate(
@@ -736,6 +744,7 @@ def draw(ui, ctx):
     _line(exchange, "Solo ejes y perfiles I. La selección de vuelta usa las referencias originales.")
     button(box, "EXAMPLE", "Insertar ejemplo 3D", "ADD")
     button(box, "BRACED", "Ejemplo con cruces X/Y", "MOD_WIREFRAME")
+    metal_layout_ui.draw(box, ctx)
     m = scene.lumora_metal
     _line(
         box,

@@ -116,12 +116,36 @@ def soil_reactions(rect, a):
     return q, slope, q - spread.max(1), q + spread.max(1)
 
 
-def pile_reactions(points, a):
-    """Equal axial and lateral stiffnesses and rigid cap. No soil under cap."""
-    J = points.T @ points
-    axial = a["total"][:, None] / len(points) + np.linalg.solve(J, a["first"].T).T @ points.T
-    tangent = np.column_stack([-points[:, 1], points[:, 0]])
-    shear = a["V"][:, None, :] / len(points) + a["torque"][:, None, None] * tangent / np.trace(J)
+def rigid_shear(points, forces, torque, weights=None):
+    """Planar rigid diaphragm. X/Y stiffnesses may differ per contact.
+    Moments refer to the supplied origin, not the centre of stiffness.
+    """
+    xy = np.asarray(points, float)
+    k = np.ones_like(xy) if weights is None else np.asarray(weights, float)
+    if k.shape != xy.shape or not np.isfinite(k).all() or np.any(k <= 0):
+        raise ValueError("Rigidez lateral no válida")
+    tangent = np.column_stack((-xy[:, 1], xy[:, 0]))
+    lever = tangent - np.average(tangent, axis=0, weights=k)
+    J = (k * lever**2).sum()
+    if J <= 1.0e-12:
+        raise ValueError("El grupo no resiste torsión")
+    direct = forces[:, None, :] * k / k.sum(0)
+    twist = torque - (direct * tangent).sum((1, 2))
+    return direct + twist[:, None, None] * k * lever / J
+
+
+def pile_vectors(points, a):
+    """Equal stiffnesses, rigid cap. First moments and torque about any datum."""
+    points = np.asarray(points, float)
+    center = points.mean(0)
+    xy = points - center
+    J = xy.T @ xy
+    if len(points) < 3 or not np.isfinite(J).all() or np.linalg.cond(J) > 1.0e9:
+        raise ValueError("Pilotes alineados o grupo inestable")
+    first = a["first"] - a["total"][:, None] * center
+    axial = a["total"][:, None] / len(points) + np.linalg.solve(J, first.T).T @ xy.T
+    tangent = np.column_stack((-points[:, 1], points[:, 0]))
+    shear = rigid_shear(points, a["V"], a["torque"])
     residual = max(
         float(abs(v).max())
         for v in (
@@ -133,6 +157,13 @@ def pile_reactions(points, a):
     )
     if residual > 1.0e-5:
         raise ValueError("No se equilibran las reacciones de los pilotes")
+    if not np.isfinite(residual) or not np.isfinite(axial).all() or not np.isfinite(shear).all():
+        raise ValueError("Acciones no finitas en el encepado")
+    return axial, shear, residual
+
+
+def pile_reactions(points, a):
+    axial, shear, residual = pile_vectors(points, a)
     return axial, np.linalg.norm(shear, axis=2), residual
 
 

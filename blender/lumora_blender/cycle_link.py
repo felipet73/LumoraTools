@@ -20,12 +20,20 @@ def review(msg):
 
 
 def _review(scene, msg):
-    if bpy.context.mode != "OBJECT" or scene.get("lumora_space_view") or ui.KEY not in scene:
+    layout = msg.get("operation") in ("layoutRead", "layoutStudy", "layoutView", "layoutSave")
+    if bpy.context.mode != "OBJECT" or scene.get("lumora_space_view") or (not layout and ui.KEY not in scene):
         raise LinkError("CYCLE_STUDY")
     project = scene.lumora_space.cycleProject.strip()
     if not project:
         raise LinkError("CYCLE_PROJECT")
     pid = sources.uid(msg["projectId"])
+    if layout:
+        from . import metal_layout_ui
+
+        bound = sources.project_id(cycles.parse(scene.get(cycles.storage(project)), project))
+        if bound and pid != bound:
+            raise LinkError("CYCLE_PROJECT")
+        return metal_layout_ui.review(scene, msg, project, pid)
     try:
         summary = ui.inspect(scene)
     except ui.ERRORS as exc:

@@ -10,7 +10,7 @@ from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
 
 from . import bim, frame_panel, steel_checks, resize_panel, wall_panel, fem_panel, metal_panel
-from . import metal_analysis, metal_space_ui
+from . import metal_analysis, metal_space_ui, metal_layout_ui
 from . import reinforcement as steel
 from .steel_detail import count
 
@@ -718,6 +718,9 @@ CLASSES = (
     member_ui.LUMORA_OT_members_in,
     member_ui.LUMORA_OT_members_out,
     member_ui.LUMORA_OT_member_forces,
+    metal_layout_ui.LUMORA_OT_layout,
+    metal_layout_ui.LUMORA_OT_layout_edit,
+    metal_layout_ui.LUMORA_OT_layout_export,
     metal_space_ui.LUMORA_OT_space_steel,
     metal_space_ui.LUMORA_OT_space_pdf,
     metal_space_ui.LUMORA_OT_cycles_template,

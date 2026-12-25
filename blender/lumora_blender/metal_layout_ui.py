@@ -1,0 +1,339 @@
+"""Explicit geometry study kept separate from the automated steel search."""
+
+import json
+from pathlib import Path
+import bpy
+from bpy_extras.io_utils import ExportHelper
+from mathutils import Vector
+from . import metal_layout as solver, metal_space_ui as ui
+from .frame_geometry import identity
+from .frame_exchange import encode
+from .link import LinkError
+
+KEY = "_lumora_support_layout"
+VIEW = "lumora_layout_view"
+
+
+def inputs(scene, new=False):
+    saved = json.loads(scene[KEY]) if KEY in scene and not new else {}
+    if saved:
+        names = saved["names"]
+    elif not new and ui.KEY in scene:
+        names = json.loads(scene[ui.KEY])["names"]
+    else:
+        names = sorted(o.name for o in bpy.context.selected_objects)
+    bars, o = ui.read(scene, names)
+    layout = saved["layout"] if saved else solver.template(bars, o)
+    revision = identity("layout/1", encode(bars), encode(o), encode(saved), encode(layout))
+    return names, bars, o, layout, revision, saved
+
+
+def store(scene, names, layout, pid, project, result=None):
+    record = dict(names=names, layout=layout, projectId=pid, project=project)
+    if result:
+        record.update(metrics=result["metrics"], warnings=result["warnings"], source=result["source"])
+    scene[KEY] = encode(record)
+
+
+def calculate(bars, o, layout):
+    r = solver.calculate(bars, o, layout)
+    r["source"] = identity("steel/layout/1", encode(bars), encode(o), encode(layout))
+    return r
+
+
+def review(scene, msg, project, pid):
+    names, bars, o, layout, revision, saved = inputs(scene)
+    if (saved.get("projectId") and saved["projectId"] != pid) or (
+        saved.get("project") and saved["project"] != project
+    ):
+        raise LinkError("CYCLE_PROJECT")
+    op = msg["operation"]
+    if op == "layoutRead":
+        return dict(
+            revision=revision,
+            layout=layout,
+            ref=solver.reference(bars),
+            pileD=o["pileD"],
+            project=project,
+            saved=bool(saved),
+            bound=bool(saved.get("projectId")),
+        )
+    if revision != msg.get("revision"):
+        raise LinkError("LAYOUT_STALE")
+    layout = msg["layout"]
+    try:
+        result = calculate(bars, o, layout)
+    except ValueError as exc:
+        return dict(issue=str(exc)[:240])
+    if op == "layoutStudy":
+        return dict(result=result)
+    if result["source"] != msg.get("source"):
+        raise LinkError("LAYOUT_STALE")
+    if op == "layoutView":
+        preview(bpy.context, result)
+    elif op == "layoutSave" and msg.get("confirm") is True:
+        store(scene, names, layout, pid, project, result)
+        revision = inputs(scene)[4]
+    else:
+        raise LinkError("LAYOUT_STALE")
+    return dict(revision=revision)
+
+
+def preview(ctx, r):
+    from .metal_panel import camera
+    from .metal_scene import Kit, material
+
+    source = ctx.scene
+    s = bpy.data.scenes.new("Lumora · Encepado y pedestales")
+    try:
+        s.unit_settings.system = "METRIC"
+        s.lumora_struct_view = "STEEL"
+        s["lumora_space_view"] = r["source"][:12]
+        s[VIEW] = True
+        s["Estado"] = "Estudio de fuerzas. Requiere revisión y detallado."
+        kit = Kit(s, (0, 0, 0))
+        red = material("Compresión", (0.95, 0.2, 0.08))
+        blue = material("Tracción", (0.02, 0.62, 0.88))
+
+        def field(origin, g):
+            pts = [Vector(p) + Vector(origin) for p in g["nodes"]]
+            for e in g["bars"]:
+                n = e["kN"]
+                obj = kit.rod(
+                    "Biela" if n < 0 else "Tirante",
+                    pts[e["i"]],
+                    pts[e["j"]],
+                    0.003 + 0.009 * (abs(n) / max(g["compressionKN"], g["tensionKN"])) ** 0.5,
+                    red if n < 0 else blue,
+                    8,
+                    "IfcVirtualElement",
+                    0,
+                )
+                obj["lumora_stm"] = True
+                obj["Axial_kN"] = n
+                obj["Caso"] = g["case"]
+
+        def box(name, x, y, z, a, b, c, mat, kind="IfcPlate"):
+            return kit.box(name, Vector((x, y, z)) * 0.001, Vector((a, b, c)) * 0.001, mat, kind)
+
+        g = r["layout"]
+        cx, cy, w, l, h = g["cap"]
+        kit.collection("Encepado · " + r["graph"]["case"])
+        box("Encepado", cx, cy, -h / 2, w, l, h, kit.concrete, "IfcFooting")["lumora_cover"] = True
+        field(Vector((cx, cy, -h)) * 0.001, r["graph"])
+        for i, (x, y) in enumerate(g["piles"]):
+            p = Vector((x, y, -h)) * 0.001
+            obj = kit.rod(
+                f"Cabeza de pilote {i + 1}",
+                p,
+                p - Vector((0, 0, r["pileD"] * 0.001)),
+                r["pileD"] * 0.0005,
+                kit.concrete,
+                32,
+                "IfcPile",
+            )
+            for key, val in r["piles"][i].items():
+                obj[key] = val["value"]
+        H = g["depth"]
+        t = g["thickness"]
+        grout = r["grout"]
+        for name, row in g["supports"].items():
+            kit.collection("Apoyo · " + name)
+            x, y = r["ref"][name]["xy"]
+            dx, dy = row["offset"]
+            loc = r["supports"][name]
+            ob = box("Pedestal · " + name, x + dx, y + dy, H / 2, *row["size"], H, kit.concrete, "IfcColumn")
+            ob["lumora_cover"] = True
+            ob["Tracción_MPa"] = loc["tensionMPa"]["value"]
+            box("Placa · " + name, x, y, H + grout + t / 2, *row["plate"], t, kit.dark)
+            for i, (u, v, a, b, k) in enumerate(row["keys"]):
+                ob = box(
+                    f"Llave {i + 1} · " + name, x + u, y + v, H + (grout - k) / 2, a, b, k + grout, kit.satin
+                )
+                for key, val in loc["keys"][i].items():
+                    ob[key] = val["value"]
+            for i, (u, v) in enumerate(row["anchors"]):
+                p = Vector((x + u, y + v, H)) * 0.001
+                ob = kit.rod(
+                    f"Anclaje {i + 1} · " + name,
+                    p - Vector((0, 0, g["embed"] * 0.001)),
+                    p + Vector((0, 0, (t + grout + g["diameter"]) * 0.001)),
+                    g["diameter"] * 0.0005,
+                    kit.line,
+                )
+                ob["Tracción_kN"] = loc["anchors"][i]["tensionKN"]["value"]
+            field((x * 0.001, y * 0.001, 0), loc["graph"])
+        c = Vector((cx, cy, -h / 2)) * 0.001
+        cam = kit.camera("01 · Reparto de fuerzas", c + Vector((1, -1, 0.96)) * max(w, l) * 0.00145, c, 43)
+        cam.data.clip_end = max(1000.0, max(w, l) * 0.01)
+        ctx.window.scene = s
+        camera(ctx, 1)
+        s.lumora_space.showSTM = True
+        s.lumora_space.exposeCage = True
+        for area in ctx.screen.areas:
+            if area.type == "VIEW_3D":
+                area.spaces.active.shading.color_type = "MATERIAL"
+    except Exception:
+        ctx.window.scene = source
+        bpy.data.scenes.remove(s)
+        raise
+
+
+class LUMORA_OT_layout(bpy.types.Operator):
+    bl_idname = "lumora.support_layout"
+    bl_label = "Geometría de cimentación"
+    bl_options = {"UNDO"}
+    action: bpy.props.EnumProperty(items=[(x, x, "") for x in ("NEW", "STUDY", "VIEW")])
+
+    def invoke(self, ctx, event):
+        if self.action == "NEW" and KEY in ctx.scene:
+            return ctx.window_manager.invoke_confirm(self, event)
+        return self.execute(ctx)
+
+    def execute(self, ctx):
+        scene = ctx.scene
+        try:
+            if ctx.mode != "OBJECT" or scene.get("lumora_space_view"):
+                raise ValueError("Trabaja en modo Objeto en la escena de origen")
+            names, bars, o, l, _, saved = inputs(scene, self.action == "NEW")
+            if self.action == "NEW":
+                store(scene, names, l, None, "")
+            else:
+                r = calculate(bars, o, l)
+                if self.action == "VIEW":
+                    preview(ctx, r)
+                else:
+                    store(scene, names, l, saved.get("projectId"), saved.get("project", ""), r)
+            return {"FINISHED"}
+        except ui.ERRORS as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
+def list_text(values):
+    return " / ".join(" ".join(str(v) for v in row) for row in values)
+
+
+def parse(text):
+    return [[float(v) for v in row.split()] for row in text.split("/")]
+
+
+class LUMORA_OT_layout_edit(bpy.types.Operator):
+    bl_idname = "lumora.edit_support_layout"
+    bl_label = "Editar geometría en milímetros"
+    bl_options = {"UNDO"}
+    support: bpy.props.StringProperty()
+    size: bpy.props.FloatVectorProperty(size=2, name="Pedestal X, Y")
+    offset: bpy.props.FloatVectorProperty(size=2, name="Desfase X, Y")
+    plate: bpy.props.FloatVectorProperty(size=2, name="Placa X, Y")
+    anchors: bpy.props.StringProperty(name="Anclajes")
+    keys: bpy.props.StringProperty(name="Llaves")
+    cap: bpy.props.StringProperty(name="Encepado")
+    piles: bpy.props.StringProperty(name="Pilotes")
+    depth: bpy.props.FloatProperty(name="Altura de pedestal")
+    thickness: bpy.props.FloatProperty(name="Espesor de placa")
+    diameter: bpy.props.FloatProperty(name="Diámetro del anclaje")
+    area: bpy.props.FloatProperty(name="Área de rosca (mm²)")
+    embed: bpy.props.FloatProperty(name="Anclaje efectivo")
+
+    def invoke(self, ctx, event):
+        g = json.loads(ctx.scene[KEY])["layout"]
+        if self.support:
+            a = g["supports"][self.support]
+            self.size, self.offset, self.plate = a["size"], a["offset"], a["plate"]
+            self.anchors, self.keys = list_text(a["anchors"]), list_text(a["keys"])
+        else:
+            self.cap, self.piles = list_text([g["cap"]]), list_text(g["piles"])
+            for k in ("depth", "thickness", "diameter", "area", "embed"):
+                setattr(self, k, g[k])
+        return ctx.window_manager.invoke_props_dialog(self, width=500)
+
+    def draw(self, ctx):
+        col = self.layout.column()
+        col.label(text="Separa números con espacios y filas con /")
+        if self.support:
+            col.label(text=self.support + " · Origen en el eje de la columna")
+            for k in ("size", "offset", "plate"):
+                col.prop(self, k)
+            col.label(text="Anclaje X Y   ·   Llave X Y ancho fondo altura")
+            col.prop(self, "anchors")
+            col.prop(self, "keys")
+        else:
+            col.label(text="Centro de la planta · Encepado X Y ancho fondo espesor")
+            col.prop(self, "cap")
+            col.label(text="Pilotes X Y")
+            for k in ("piles", "depth", "thickness", "diameter", "area", "embed"):
+                col.prop(self, k)
+
+    def execute(self, ctx):
+        try:
+            names, bars, o, g, _, saved = inputs(ctx.scene)
+            if self.support:
+                g["supports"][self.support] = dict(
+                    size=list(self.size),
+                    offset=list(self.offset),
+                    plate=list(self.plate),
+                    anchors=parse(self.anchors),
+                    keys=parse(self.keys),
+                )
+            else:
+                g["cap"] = [float(v) for v in self.cap.split()]
+                g["piles"] = parse(self.piles)
+                for k in ("depth", "thickness", "diameter", "area", "embed"):
+                    g[k] = getattr(self, k)
+            solver.validate(g, solver.reference(bars), o)
+            store(ctx.scene, names, g, saved.get("projectId"), saved.get("project", ""))
+            return {"FINISHED"}
+        except ui.ERRORS as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
+class LUMORA_OT_layout_export(bpy.types.Operator, ExportHelper):
+    bl_idname = "lumora.export_support_layout"
+    bl_label = "Recalcular y exportar estudio"
+    filename_ext = ".json"
+
+    def execute(self, ctx):
+        try:
+            _, bars, o, g, _, _ = inputs(ctx.scene)
+            Path(self.filepath).write_text(encode(calculate(bars, o, g)), encoding="utf8")
+            return {"FINISHED"}
+        except ui.ERRORS + (OSError,) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
+def draw(box, ctx):
+    from .structural_panel import _line
+
+    scene = ctx.scene
+    col = box.box()
+    col.label(text="Cimentación por coordenadas")
+    col.operator("lumora.support_layout", text="Preparar desde selección", icon="ADD").action = "NEW"
+    if KEY not in scene:
+        return
+    record = json.loads(scene[KEY])
+    col.operator("lumora.edit_support_layout", text="Encepado, pilotes y datos comunes", icon="PREFERENCES")
+    for name in record["layout"]["supports"]:
+        col.operator("lumora.edit_support_layout", text=name, icon="EDIT").support = name
+    row = col.row(align=True)
+    row.operator("lumora.support_layout", text="Calcular").action = "STUDY"
+    row.operator("lumora.support_layout", text="Vista 3D").action = "VIEW"
+    col.operator("lumora.export_support_layout", text="Estudio JSON", icon="EXPORT")
+    _line(col, "Estudio independiente. Requiere revisión técnica.")
+    if "metrics" in record:
+        try:
+            _, bars, o, g, _, _ = inputs(scene)
+            if identity("steel/layout/1", encode(bars), encode(o), encode(g)) != record["source"]:
+                raise ValueError("Cambió el modelo")
+        except ui.ERRORS:
+            _line(col, "Estudio desactualizado. Verifica los perfiles y vuelve a calcular.", "ERROR")
+            return
+        a = record["metrics"]
+        col.label(text=f"Último cálculo · D/C local {a['peak']:.3f}")
+        col.label(
+            text="Pilotes · " + (f"D/C {a['pilePeak']:.3f}" if a["pilePeak"] is not None else "pendientes")
+        )
+        for warning in record["warnings"]:
+            _line(col, warning, "ERROR")

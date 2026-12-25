@@ -494,6 +494,19 @@ def check_member(e, o):
     )
 
 
+def frame_actions(bars, o):
+    """Shared force cases for the automatic design and explicit geometry studies."""
+    model, entries = solve(bars, o)
+    if model["braces"]:
+        mechanisms, actions = solve_once(bars, o, model["nodes"], model["fixed"], [], model)
+        model["cases"].extend(mechanisms["cases"])
+        model["failed"] = mechanisms["failed"]
+        for e, a in zip(entries, actions):
+            e["actions"].extend(a["actions"])
+            e["compression"] = max(e["compression"], a["compression"])
+    return model, entries
+
+
 def calculate(bars, o):
     from . import metal_base, metal_rbs
 
@@ -503,14 +516,7 @@ def calculate(bars, o):
         metal_foundation.validate(o)
         if o.get("sharedMode", "OFF") != "OFF":
             metal_collective.validate(o)
-    model, entries = solve(bars, o)
-    if model["braces"]:
-        mechanisms, actions = solve_once(bars, o, model["nodes"], model["fixed"], [], model)
-        model["cases"].extend(mechanisms["cases"])
-        model["failed"] = mechanisms["failed"]
-        for e, a in zip(entries, actions):
-            e["actions"].extend(a["actions"])
-            e["compression"] = max(e["compression"], a["compression"])
+    model, entries = frame_actions(bars, o)
     members = [check_member(e, o) for e in entries]
     joints, panels = metal_rbs.design(members, entries, o)
     metal_web.design(members, entries, joints, panels, o)

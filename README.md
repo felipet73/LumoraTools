@@ -156,6 +156,12 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.96 · Cimentación por coordenadas
+
+En el panel de acero espacial de Blender, selecciona los perfiles I y pulsa **Cimentación por coordenadas → Preparar desde selección**. Define el tamaño y el desfase de cada pedestal, las llaves, los anclajes y las posiciones de los pilotes. **Calcular** y **Vista 3D** usan las acciones del pórtico. En el panel web, **Fichas y ensayos → Cimentación por coordenadas** ofrece la edición en planta y los controles por elemento. Guarda el estudio y el archivo de Blender para continuar después.
+
+El [estudio de prediseño](docs/acero-espacial.md#cimentación-por-coordenadas-en-blender-096) es independiente del optimizador simétrico. Requiere revisar las capacidades geotécnicas y el detallado completo antes de tomar decisiones de obra.
+
 ### Blender 0.95 · Transferencia de la llave al encepado
 
 En **Fichas y ensayos → Todos los apoyos**, activa **Coordinar llave, cercos exteriores y horquillas con IA** y **Modelar transferencia 3D de la llave al encepado**. Puedes comparar otra resistencia del hormigón sin cambiar los materiales del proyecto ni ampliar su límite. Usa **Ver detalle 3D en Blender** para inspeccionar incluso una trayectoria descartada. La vista **Llave → cercos → encepado** enfoca el apoyo crítico. Vuelve a **Conjunto** para ver la jaula física.

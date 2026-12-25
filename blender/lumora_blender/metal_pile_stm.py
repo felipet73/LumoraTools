@@ -76,7 +76,7 @@ def topology(nodes, n):
 
 
 def ends(data, bases, group, h):
-    from .metal_collective import actions, pile_reactions
+    from .metal_collective import actions, pile_vectors
 
     sl = slice(data["ns"], None)
     xy = data["positions"] - group["center"]
@@ -85,11 +85,8 @@ def ends(data, bases, group, h):
     volume = np.prod(group["size"]) * h
     state = actions(xy, F, gamma, data["ped"], h + data["top"], 24 * volume)
     points = np.array([[p["x"], p["y"]] for p in group["piles"]])
-    N, V, _ = pile_reactions(points, state)
-    tangent = np.column_stack((-points[:, 1], points[:, 0]))
-    shear = (
-        state["V"][:, None, :] / len(points) + state["torque"][:, None, None] * tangent / (points**2).sum()
-    )
+    N, shear, _ = pile_vectors(points, state)
+    V = np.linalg.norm(shear, axis=2)
     nodes = []
     loads = []
     for i, b in enumerate(bases):

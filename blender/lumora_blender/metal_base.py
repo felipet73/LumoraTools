@@ -13,7 +13,7 @@ PLATES = (16, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 60, 64, 70, 75, 80, 90, 10
 SIGNS = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
 
 
-def contact(width, height, centers, loads, stiffness, pocket=0):
+def contact(width, height, centers, loads, stiffness, pocket=0, *, openings=(), return_cells=False):
     """Solve N, Mx, My equilibrium by active set on 16x16 equal cells.
     Reactions positive up, rods negative. Evaluate peak bearing at corners.
     """
@@ -25,6 +25,12 @@ def contact(width, height, centers, loads, stiffness, pocket=0):
         xy = xy[np.any(abs(xy) >= pocket / 2 + np.array([width, height]) / 32, axis=1)]
         if not len(xy):
             raise ValueError("Sin superficie de apoyo fuera del cajeado")
+
+    for x, y, w, h in openings:
+        # Exclude cells touching any unbonded recess, even off centre.
+        xy = xy[np.any(abs(xy - [x, y]) >= np.array([w, h]) / 2 + np.array([width, height]) / 32, axis=1)]
+    if not len(xy):
+        raise ValueError("Sin superficie de contacto fuera de los cajeados")
 
     def basis(points):
         return np.column_stack((np.ones(len(points)), points[:, 1], -points[:, 0]))
@@ -51,7 +57,10 @@ def contact(width, height, centers, loads, stiffness, pocket=0):
     if not np.allclose(balance, loads, atol=0.001, rtol=1e-7) or not np.isfinite(z).all():
         raise ValueError("Sin equilibrio de contacto en la placa")
     corners = basis(SIGNS * [width / 2, height / 2])
-    return np.maximum(0, z @ corners.T).max(1), tension
+    result = np.maximum(0, z @ corners.T).max(1), tension
+    if return_cells:
+        return (*result, xy, pressure * area)
+    return result
 
 
 def union_area(lo, hi):
@@ -66,26 +75,35 @@ def union_area(lo, hi):
     return area
 
 
-def concrete(fc, pedestal, depth, centers, d, hef, T):
+def concrete(fc, pedestal, depth, centers, d, hef, T, *, openings=()):
     """Cracked normal-weight concrete, no supplementary reinforcement.
     Conservative single-edge shear bound. Anchor tension projected area
     uses the union of the rectangles for the loaded rods only.
     """
-    edge = pedestal / 2 - abs(centers).max()
+    edge = float(np.min(pedestal / 2 - abs(centers)))
     sr = 1.5 * hef
     phi = 0.70 * 0.75
     nb = 10 * sqrt(fc) * hef**1.5
     tension = np.zeros(len(T))
     total = T.sum(1)
-    masks = (T > 0) @ (1 << np.arange(len(centers)))
+    masks = (T > 0) @ (1 << np.arange(len(centers), dtype=np.int64))
     for mask in np.unique(masks):
         if not mask:
             continue
         which = masks == mask
-        pts = centers[(mask & (1 << np.arange(len(centers)))) != 0]
+        pts = centers[(mask & (1 << np.arange(len(centers), dtype=np.int64))) != 0]
         lo = np.maximum(-pedestal / 2, pts - sr)
         hi = np.minimum(pedestal / 2, pts + sr)
         area = union_area(lo, hi)
+        # The explicit layout has non-overlapping pockets. Clip each
+        # subtraction to the actual union of projected breakout rectangles.
+        for x, y, w, h in openings:
+            a = np.maximum(lo, [x - w / 2, y - h / 2])
+            b = np.minimum(hi, [x + w / 2, y + h / 2])
+            inside = np.all(b > a, axis=1)
+            area -= union_area(a[inside], b[inside])
+        if area <= 0:
+            raise ValueError("Sin área de cono fuera de los cajeados")
         e = np.abs((T[which] @ centers) / total[which, None] - pts.mean(0))
         psi = np.prod(1 / (1 + e / sr), axis=1)
         tension[which] = total[which] / (
@@ -98,7 +116,7 @@ def concrete(fc, pedestal, depth, centers, d, hef, T):
         )
     le = min(8 * d, hef)
     vb = min(3.7, 0.6 * (le / d) ** 0.2 * sqrt(d)) * sqrt(fc) * edge**1.5
-    projected = min(depth, 1.5 * edge) * min(pedestal, 2.5 * edge)
+    projected = min(depth, 1.5 * edge) * min(float(np.min(pedestal)), 2.5 * edge)
     shear = phi * 0.9 * vb * projected / (4.5 * edge**2)
     pry = phi * 2 * nb * ((min(sr, edge) + sr) ** 2 / (9 * hef**2)) * min(1, 0.7 + 0.3 * edge / sr)
     return tension, shear, pry

@@ -539,9 +539,14 @@ def cyclic_sheet(b, page, text):
                 y + 14,
                 f"{row['protocol']} · Ciclos exigidos {row['demandCycles']} / ensayados {row['testedCycles']} · D/C {row['utilization']:.3f} · Deslizamiento {row['slipRatio']:.3f}",
             )
-        for j, note in enumerate(row["issues"][:3]):
-            text(p, y + 21 + 6 * j, note, ORANGE)
-        if len(row["issues"]) > 3:
+        if row.get("sources"):
+            citations = " · ".join(
+                f"{r['name']} v{r['version']} p.{','.join(map(str, r['pages']))}" for r in row["sources"]
+            )
+            text(p, y + 20, "LumoraCloud · " + citations[:115], MUTED)
+        for j, note in enumerate(row["issues"][:2]):
+            text(p, y + 27 + 6 * j, note, ORANGE)
+        if len(row["issues"]) > 2:
             text(p, y + 39, "Más incidencias en la revisión de Blender y LumoraNet.", ORANGE)
     text(
         p,

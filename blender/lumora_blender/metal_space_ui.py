@@ -726,6 +726,9 @@ def draw(ui, ctx):
                         pad,
                         "Dimensiones ilustrativas. Verifica el catálogo y la resistencia cíclica del manguito para el diámetro elegido.",
                     )
+                pad.operator(
+                    "lumora.open_ai", text="Fichas y ensayos · LumoraCloud + IA", icon="VIEWZOOM"
+                ).cycle_tests = True
                 pad.operator("lumora.cycles_template", icon="EXPORT")
                 pad.operator("lumora.cycles_load", icon="IMPORT")
                 if metal_cyclic.storage(props.cycleProject.strip()) in scene:
@@ -1036,6 +1039,11 @@ def draw(ui, ctx):
                                         card,
                                         f"Ciclos {data['testedCycles']} / {data['demandCycles']} · D/C {data['utilization']:.3f} · Deslizamiento/límite {data['slipRatio']:.3f}",
                                     )
+                                for ref in data.get("sources", []):
+                                    _line(
+                                        card,
+                                        f"LumoraCloud · {ref['name']} · v{ref['version']} · pág. {', '.join(map(str, ref['pages']))}",
+                                    )
                                 for issue in data["issues"]:
                                     _line(card, issue, "INFO")
                         detail = audit.get("jacket")
@@ -1188,7 +1196,11 @@ class LUMORA_OT_cycles_load(bpy.types.Operator, ImportHelper):
             ):
                 raise ValueError("Revisa los nombres y la versión del detalle.")
             updated = metal_cyclic.parse(ctx.scene.get(metal_cyclic.storage(project)), project)
+            bound = metal_cyclic.sources.project_id(updated)
+            if bound and metal_cyclic.sources.project_id(records) not in (None, bound):
+                raise ValueError("El expediente está vinculado a otro proyecto de LumoraCloud.")
             updated.update(records)
+            metal_cyclic.sources.project_id(updated)
             ctx.scene[metal_cyclic.storage(project)] = json.dumps(
                 dict(schema=metal_cyclic.SCHEMA, project=project, supports=updated)
             )

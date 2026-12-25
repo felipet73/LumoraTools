@@ -156,6 +156,10 @@ Análisis preliminar de pórticos de hormigón de primer orden. Las losas distri
 
 Los [complementos experimentales de Windows](structures/README.md) permiten comparar hasta 500 barras con Blender por vínculo local, aplicar filas en Blender y devolver ejes, perfiles I, materiales y cargas uniformes compatibles. En LumoraNet revisa también los factores lineales del modelo. ETABS los aplica a casos estáticos existentes y Tekla los conserva como referencia de proyecto. Guarda una copia y revisa los nudos antes de confirmar. También puedes usar **Importar barras JSON** en **Pórtico 3D**. Los perfiles I compatibles se modelan con su sección. Las demás barras quedan como ejes de referencia.
 
+### Blender 0.86 · Fichas y ensayos de LumoraCloud con IA
+
+En **Acero → Pórtico 3D → Transferencia y anclaje cíclico** configura el código de proyecto, calcula el modelo y abre **Fichas y ensayos · LumoraCloud + IA**. Selecciona la obra en Lumora y lee los apoyos. Puedes preparar un perno o manguito para varios apoyos, contrastar las citas del laboratorio con los requisitos de la obra y corregir el lote antes de recalcular. Consulta [cómo documentar la verificación](docs/acero-espacial.md#ensayos-desde-lumoracloud). Cada proyecto aporta sus documentos e historial de demanda. El especialista conserva la decisión de aprobación.
+
 ### Blender 0.85 · Esfuerzos y expediente de ensayos
 
 Para [comparar esfuerzos locales](structures/README.md#esfuerzos-por-estación), selecciona las mismas barras en el modelo de origen y en Blender. Revisa los ejes, las unidades y el paso de carga. Las lecturas se guardan en la copia del modelo de Blender tras confirmarlas.

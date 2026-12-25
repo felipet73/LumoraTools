@@ -6,6 +6,7 @@ series per component. No extrapolation or credit for added resistance.
 """
 
 import json
+from . import metal_cycle_sources as sources
 from math import isfinite
 from .frame_geometry import identity
 from .frame_exchange import encode
@@ -102,8 +103,13 @@ def parse(raw, project):
                         lengthMM=number(d["lengthMM"], 1),
                         fyMPa=number(d["fyMPa"], 1),
                     )
+                if "evidence" in d:
+                    record["evidence"] = sources.evidence(d["evidence"], key)
+                if "demandSource" in d:
+                    record["demandSource"] = label(d["demandSource"])
                 item[key] = record
             clean[label(name)] = item
+        sources.project_id(clean)
         return clean
     except (KeyError, TypeError, IndexError, RecursionError, OverflowError) as exc:
         raise ValueError("Revisa el formato de ensayos cíclicos") from exc
@@ -206,6 +212,8 @@ def evaluate(sample, expected, protocol, required, low, limit=None):
     return dict(
         state="Revisar" if issues else "Dentro del ensayo declarado",
         issues=issues,
+        **(dict(sources=sources.sources(sample)) if "evidence" in sample else {}),
+        **(dict(demandSource=sample["demandSource"]) if "demandSource" in sample else {}),
         product=sample["product"],
         grade=sample["grade"],
         lot=sample["lot"],

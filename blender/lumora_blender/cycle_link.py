@@ -1,0 +1,129 @@
+"""Explicit review, preview and atomic recomputation of documented anchor checks."""
+
+from copy import deepcopy
+import json
+import bpy
+from . import metal_cyclic as cycles, metal_cycle_sources as sources
+from . import metal_space_ui as ui
+from .frame_exchange import encode
+from .frame_geometry import identity
+from .link import LinkError
+
+
+def review(msg):
+    try:
+        return _review(bpy.context.scene, msg)
+    except ui.ERRORS + (RecursionError,) as exc:
+        if isinstance(exc, LinkError):
+            raise
+        raise LinkError("CYCLE_INPUT") from exc
+
+
+def _review(scene, msg):
+    if bpy.context.mode != "OBJECT" or scene.get("lumora_space_view") or ui.KEY not in scene:
+        raise LinkError("CYCLE_STUDY")
+    project = scene.lumora_space.cycleProject.strip()
+    if not project:
+        raise LinkError("CYCLE_PROJECT")
+    pid = sources.uid(msg["projectId"])
+    try:
+        summary = ui.inspect(scene)
+    except ui.ERRORS as exc:
+        raise LinkError("CYCLE_STUDY") from exc
+    key = cycles.storage(project)
+    raw = scene.get(key)
+    records = cycles.parse(raw, project)
+    bound = sources.project_id(records)
+    if bound and pid != bound:
+        raise LinkError("CYCLE_PROJECT")
+    bases = {b["name"]: b for b in summary["bases"] if "transfer" in b}
+    if not bases:
+        raise LinkError("CYCLE_STUDY")
+    rev = summary["revision"]
+    out = []
+    for name, b in bases.items():
+        audit = b["transfer"]["audit"]
+        c = audit["cycles"]
+        out.append(
+            dict(
+                name=name,
+                detail=c["detail"],
+                expected=cycles.detail(b),
+                peak=c["boltPeak"],
+                minimum=audit["minimumKN"],
+                stale=c["stale"],
+                present=[k for k in ("bolt", "sleeve") if records.get(name, {}).get(k)],
+                bolt=c["bolt"],
+                sleeve=c["sleeve"],
+            )
+        )
+    op = msg["operation"]
+    if op == "read":
+        return dict(project=project, revision=rev, bound=bool(bound), supports=out)
+    if op not in ("preview", "apply") or msg.get("revision") != rev or msg.get("project") != project:
+        raise LinkError("CYCLE_STALE")
+    changes = msg["changes"]
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 96:
+        raise LinkError("CYCLE_INPUT")
+    seen = set()
+    for patch in changes:
+        part = patch["component"]
+        data = patch["record"]
+        if part not in ("bolt", "sleeve") or data["evidence"]["projectId"] != pid:
+            raise LinkError("CYCLE_PROJECT")
+        if not isinstance(patch["supports"], list) or not 1 <= len(patch["supports"]) <= 48:
+            raise LinkError("CYCLE_INPUT")
+        for dest in patch["supports"]:
+            name = dest["name"]
+            if name not in bases or (name, part) in seen:
+                raise LinkError("CYCLE_INPUT")
+            seen.add((name, part))
+            detail = bases[name]["transfer"]["audit"]["cycles"]["detail"]
+            if dest["detail"] != detail:
+                raise LinkError("CYCLE_STALE")
+            if name not in records or records[name]["detail"] != detail:
+                records[name] = dict(
+                    detail=detail, protocol=dict(bolt="", sleeve=""), bolt=None, sleeve=None
+                )
+            row = records[name]
+            other = "bolt" if part == "sleeve" else "sleeve"
+            if row[other]:
+                row[other].setdefault("demandSource", row["demandSource"])
+            row["protocol"][part] = patch["requiredProtocol"]
+            row[part] = dict(data, demandSource=patch["demandSource"])
+            row["demandSource"] = patch["demandSource"]
+            if row[other] and row[other]["demandSource"] != row["demandSource"]:
+                row["demandSource"] = "Fuentes independientes por componente"
+    updated = encode(dict(schema=cycles.SCHEMA, project=project, supports=records))
+    if len(updated.encode()) > 1024 * 1024:
+        raise LinkError("CYCLE_SIZE")
+    records = cycles.parse(updated, project)
+    updated = encode(dict(schema=cycles.SCHEMA, project=project, supports=records))
+    proof = identity("cycles/preview", rev, pid, raw, updated)
+    if op == "preview":
+        checks = []
+        for name, b in bases.items():
+            if any((name, k) in seen for k in ("bolt", "sleeve")):
+                c = cycles.review(deepcopy(b), records, project)
+                checks.append(dict(name=name, bolt=c["bolt"], sleeve=c["sleeve"]))
+        return dict(proof=proof, checks=checks)
+    if msg.get("proof") != proof or msg.get("confirmed") is not True:
+        raise LinkError("CYCLE_STALE")
+    # Compute before mutating either property. Reuse the exact original member list.
+    saved = json.loads(scene[ui.KEY])
+    bars, options = ui.read(scene, saved["names"])
+    options["cycleRecords"] = records
+    bars, options = encode(bars), encode(options)
+    result = ui.report.summary(ui._study(bars, options))
+    saved.update(source=identity("space/11", bars, options), summary=result)
+    new_study = encode(saved)
+    try:
+        scene[key] = updated
+        scene[ui.KEY] = new_study
+    except Exception:
+        if raw is None:
+            scene.pop(key, None)
+        else:
+            scene[key] = raw
+        raise
+    return dict(space=result)

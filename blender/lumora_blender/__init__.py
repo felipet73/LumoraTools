@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 85, 0),
+    "version": (0, 86, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -215,13 +215,14 @@ class LUMORA_OT_open_ai(bpy.types.Operator):
     bl_idname = "lumora.open_ai"
     classify: BoolProperty(default=False, options={"SKIP_SAVE"})
     structural: BoolProperty(default=False, options={"SKIP_SAVE"})
+    cycle_tests: BoolProperty(default=False, options={"SKIP_SAVE"})
     bl_label = "Crear y modificar con IA"
     bl_description = "Propone objetos nuevos o cambios sobre la selección y permite revisarlos antes de aplicar"
 
     def execute(self, context):
         try:
             base, fragment = start_link().panel_url().split("#", 1)
-            view = "structural-ai" if self.structural else "bim-ai" if self.classify else "ai"
+            view = "cycle-tests" if self.cycle_tests else "structural-ai" if self.structural else "bim-ai" if self.classify else "ai"
             location = _open_web(context, base + "?view=" + view + "#" + fragment, "Lumora · IA", False)
         except Exception as exc:
             self.report({"ERROR"}, f"No se pudo abrir la edición con IA: {getattr(exc, 'code', exc)}")

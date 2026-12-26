@@ -27,6 +27,26 @@ Lumora administra el contexto, proyecto, participantes, revisiones, actividades 
 3. Verificar archivos, derechos de redistribución y términos antes de ofrecer la ficha. Reutilizar clasificación, visibilidad privada, acceso gratuito o de pago y adquisición existentes. Guardar precio, moneda, texto, versión de licencia y alcance autorizado por formato. Una compra de uso visual puede excluir los archivos fuente.
 4. Guardar en Lumora la revisión origen, el identificador de archivo y la versión de cada representación. Las claves del modelo identifican ocurrencias, no pagos ni permisos. Autorizar en el servidor cada apertura, descarga e importación. Evitar enlaces permanentes a archivos privados.
 
+## Planificación 4D con Blender y Bonsai · pendiente
+
+**Prioridad 1. Editar el cronograma de Lumora junto al modelo de Blender.** Reutilizar el editor web de Planificación, su vista de modelo, los rubros, las mediciones y la simulación que ya existen en Lumora. Abrirlo desde el panel vinculado de Blender o en el navegador con el mismo contexto, proyecto, modelo y revisión. El vínculo local transmite la selección y el estado visual. El servidor de Lumora comprueba los permisos de cada operación y conserva el cronograma aprobado.
+
+- Crear o editar una actividad a partir de la selección en Blender. Admitir EDT, fechas, duración, calendario, predecesoras, responsables, rubros, cantidades, avance y recursos. Permitir varias actividades sobre una pieza y asignaciones parciales sin duplicar el metrado.
+- Seleccionar una actividad en la web para enfocar, aislar o colorear los elementos en Blender. Al seleccionar una pieza, mostrar sus mediciones y actividades. Simular el avance por fecha y restaurar visibilidad y materiales al salir.
+- Resolver cada vínculo por proyecto, modelo, revisión y GlobalId, con una tabla de equivalencias para los identificadores locales del visor. No usar el nombre, el número de línea STEP o el índice de una malla como identificador entre revisiones. Mostrar piezas sin correspondencia, duplicadas, divididas o retiradas para revisión.
+- Guardar cambios con versión de origen, autor, participantes, hora y clave de operación. Si otra persona modificó el cronograma, mostrar diferencias antes de confirmar. Separar la línea base aprobada de la programación actual y del avance ejecutado. Enviar cada cambio al registro de actividades con enlace a la revisión autorizada.
+
+**Prioridad 2. Intercambio con Bonsai en IFC4.** Permitir preparar la secuencia en Bonsai, importarla como propuesta en Lumora y devolver una revisión aceptada al IFC activo. Conservar el IFC original y respetar las entidades y relaciones existentes al actualizar. Documentar las limitaciones de cada versión de Bonsai.
+
+| Información | Representación IFC4 a contrastar en el piloto |
+| --- | --- |
+| Cronograma, estructura de tareas y fechas | IfcWorkSchedule, IfcTask, IfcRelAssignsToControl, IfcRelNests e IfcTaskTime |
+| Dependencias, desfases y calendarios | IfcRelSequence, IfcLagTime e IfcWorkCalendar |
+| Insumos y productos de una tarea | IfcRelAssignsToProcess para entradas e IfcRelAssignsToProduct para salidas |
+| Costos, recursos y responsables | IfcCostItem, IfcConstructionResource e IfcRelAssignsToActor, según el BEP y los permisos |
+
+**Prueba para aceptar ambos recorridos.** Vincular una puerta y dos muros a tareas con una dependencia y un rubro. Mover la puerta, volver a exportar, cambiar una fecha en Bonsai y registrar avance en Lumora con otro participante. Confirmar la revisión sin perder los vínculos ni duplicar cantidades. Verificar el historial, la apertura desde Actividades, el rechazo de escrituras sin autorización, los calendarios y el manejo de datos sin equivalente IFC. Conservar en Lumora los datos comerciales y personales que el BEP no autorice compartir.
+
 ## Criterio de cierre para futuros cambios
 
 Cada flujo debe demostrar, con un proyecto y dos participantes de permisos distintos, que se puede guardar en Lumora, reabrir en el módulo compatible y localizar los mismos elementos. La actividad debe registrar actor, organización, participantes autorizados, fecha, aplicación de origen, revisión anterior y nueva, elementos afectados y decisión. Una repetición del mismo envío debe reutilizar la entrega. La revocación debe aplicarse incluso a enlaces anteriores.

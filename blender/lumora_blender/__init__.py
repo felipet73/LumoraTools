@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 131, 0),
+    "version": (0, 132, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -55,7 +55,7 @@ def start_link() -> LinkServer:
                 "revitRead": revit_link.read, "revitSync": revit_link.batch,
                 "revitReview": revit_link.batch, "revitTransfer": revit_link.transfer,
                 "revitTransfer2": revit_link.transfer, "revitTransfer3": revit_link.transfer,
-                "revitHistory": revit_link.history.control,
+                "revitTransfer4": revit_link.transfer, "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -328,6 +328,42 @@ class LUMORA_OT_export_glb(bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
 
+class LUMORA_OT_native_record(bpy.types.Operator):
+    bl_idname = "lumora.native_record"
+    bl_label = "Revisar respaldo nativo de Revit"
+    bl_description = "Comprueba el registro de la pieza activa antes de eliminarla en Revit"
+
+    def execute(self, context):
+        obj = context.active_object
+        key = obj.get(revit_link.IDENTITY) if obj else None
+        document = obj.get(revit_link.DOCUMENT) if obj else None
+        if not key or not document:
+            return {"CANCELLED"}
+        history = revit_link.history
+        try:
+            row = history.read(context.scene, document).get(key, {})
+            piece = dict(id=key, revision=row.get("revision"))
+            history.attach_native(piece, row, document)
+        except revit_link.LinkError:
+            self.report({"ERROR"}, "Registro incompatible. Vuelve a enviar la pieza desde Revit.")
+            return {"CANCELLED"}
+        data = piece.get("native")
+        if not data:
+            self.report({"WARNING"}, "Sin respaldo nativo. Envía la pieza compatible desde Revit antes de eliminarla.")
+            return {"CANCELLED"}
+        lines = [f'{data.get("family", "")} · {data.get("typeName", "")}', f'Nivel · {row["level"]}',
+                 f'Parámetros · {len(data["parameters"])}', f'Conectores · {len(data["ports"])}']
+        if data.get("hostId"):
+            lines.append(f'Anfitrión · {data["hostId"]}')
+        lines.append("Guarda el .blend. En Revit usa Recibir de Blender → Solo nativos y familias.")
+
+        def draw(menu, _context):
+            for line in lines:
+                menu.layout.label(text=line)
+        context.window_manager.popup_menu(draw, title="Respaldo nativo · Revit", icon="INFO")
+        return {"FINISHED"}
+
+
 class LUMORA_PT_panel(bpy.types.Panel):
     bl_label = "Lumora"
     bl_idname = "LUMORA_PT_panel"
@@ -355,6 +391,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
         col.operator(LUMORA_OT_open.bl_idname, text="Abrir IFC de Autodesk Docs", icon="IMPORT").docs_open = True
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk Docs", icon="FILE_FOLDER").docs = True
         col.operator(LUMORA_OT_copy_code.bl_idname, text="Copiar código · Revit / AutoCAD", icon="COPYDOWN")
+        if context.active_object and context.active_object.get(revit_link.DOCUMENT):
+            col.operator(LUMORA_OT_native_record.bl_idname, icon="FILE_TICK")
         bim_sheets.draw(col, context.scene)
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
@@ -435,6 +473,7 @@ classes = (
     cad_water.LUMORA_OT_cad_validate,
     cad_water.LUMORA_OT_cad_set_k,
     *revit_review.CLASSES,
+    LUMORA_OT_native_record,
     LUMORA_PT_panel,
     *structural_panel.CLASSES,
     bim.LUMORA_OT_classify,

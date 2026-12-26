@@ -69,7 +69,8 @@ def _classify(obj, stamp, item, base=None):
         return "DELETE_EDIT" if local else "DELETE"
     if local:
         return "BOTH" if remote else "LOCAL"
-    if base and base.get("stamp") and item.get("relations") and stamp[1] != link.fingerprint(item):
+    if (base and base.get("stamp") and stamp[1] != link.fingerprint(item)
+            and (item.get("relations") or item.get("native") != base.get("native"))):
         # A committed move can change the native axis and its connected ports.
         # Allow a fresh relation baseline even if the element revision matches.
         return "CHANGE"

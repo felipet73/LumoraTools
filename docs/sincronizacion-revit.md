@@ -1,15 +1,28 @@
-# Blender 0.131 y Revit 2027 · sincronización local
+# Blender 0.132 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
 
 
-## Resolver cambios y eliminaciones en 0.131
+## Restaurar originales nativos en Revit
+
+1. **Antes de eliminar**, actualiza ambos complementos a 0.132. Desde Revit envía las piezas, sus muros y los elementos MEP relacionados a Blender. Acepta la revisión. Con una pieza activa en **N → Lumora → Revisar respaldo nativo de Revit** consulta la familia y el tipo almacenados. Guarda el `.blend`. Los archivos anteriores necesitan un envío nuevo mientras todavía existan los originales.
+2. Si se eliminó una instancia en el RVT, conserva la copia en Blender. Si primero revisas las bajas en Blender, evita aceptar la eliminación de esa copia. En Revit elige **Lumora → Recibir de Blender → Solo nativos y familias**, con la pieza y sus dependencias visibles o seleccionadas.
+3. Filtra por bajas. Revisa el tipo, el nivel, el anfitrión y los puertos. Usa **Aceptar conjunto** si faltan el muro, los tramos o los accesorios en el RVT. Los vecinos que todavía existen se deben mantener sin cambios en este lote. Comprueba los recuentos de originales, mallas y bajas antes de **Aplicar cambios**. Si también editaste la malla, la vista muestra Blender. La restauración recupera el original y deja esos cambios locales pendientes de otra revisión.
+4. Revit asigna un nuevo ID físico. Lumora conserva el vínculo lógico. Comprueba la edición de instancia, la apertura del muro, la orientación y el sistema MEP. Guarda los dos archivos. Vuelve a enviar las piezas relacionadas desde Revit con revisión para actualizar los ejes y relaciones de edición. Repite la recepción y comprueba que el recuento de instancias permanece estable.
+
+Se admiten muros básicos verticales rectos sin perfil editado ni adjuntos, puertas y ventanas hospedadas en muro, familias puntuales por nivel, columnas verticales, vigas y diagonales rectas compatibles, tuberías y ductos rectos con dos puertos, y accesorios de familia compatibles con conectores físicos de tubería o climatización. El registro viaja dentro de la escena de Blender por documento, identidad y revisión. Incluye parámetros de instancia editables de familia y proyecto, campos integrados compatibles, posición, orientación y referencias originales. Los valores numéricos de parámetros conservan las unidades internas de Revit.
+
+Se requiere el tipo original cargado en el mismo documento y con la misma revisión. El respaldo no incluye archivos RFA. No sustituye un tipo purgado por otro de nombre parecido. Si el tipo ya no existe, utiliza una copia del RVT que conserve su identidad. Cada conexión exige el propietario y puerto previstos, sección compatible, posición dentro de 1 mm y direcciones opuestas. El lote se revierte si una unión, parámetro o posición exigida falla. **Mallas DirectShape** permite recuperar explícitamente solo la geometría de piezas antiguas o incompatibles.
+
+Quedan fuera del alcance las familias basadas en caras o planos de trabajo, grupos, opciones de diseño, perfiles curvos, redes eléctricas, referencias arbitrarias a otros objetos, restricciones externas, cotas, etiquetas y sistemas lógicos. No se recuperan IDs de Revit eliminados ni se reproducen fórmulas de proyecto externas al tipo. Trabaja primero en una copia del RVT. La creación y reconexión dentro de Revit 2027 en Windows siguen pendientes de validación con un proyecto real.
+
+## Resolver cambios y eliminaciones en 0.132
 
 1. Actualiza ambos complementos. Termina antes las transferencias pendientes de otra versión. Abre una copia de prueba del RVT y su escena de Blender. Activa el vínculo en **Modo Objeto → N → Lumora → Copiar código**. Si el archivo viene de una versión anterior, vuelve a enviar el modelo con revisión para establecer la referencia. Guarda el `.blend` después de sincronizar en cualquier sentido.
 2. En Revit entra en **Lumora → Enviar a Blender** para decidir en Blender o **Recibir de Blender** para decidir en Revit. Elige **Modelo visible en 3D · revisar bajas del vínculo**. Deja desactivado el envío rápido. Las selecciones parciales actualizan piezas concretas. La comparación de bajas del documento requiere el modo de modelo visible con revisión.
 3. Revisa la geometría y los datos de la fila. Busca por nombre, clase, nivel o ID y filtra por conflictos o bajas. En Blender usa **N → Lumora → Comparar con Revit** y la lupa. El rojo identifica una pieza que se eliminaría. En Revit usa Ctrl o Mayús para seleccionar varias filas.
-4. Elige la versión por elemento o aplica la decisión a los filtrados. **Aceptar sin bajas** en Blender y **Aceptar filtrados** en Revit, con todos los estados visibles, excluyen eliminaciones y restauraciones. Filtra por estado para aceptarlas por lote. Las marcas permanecen al cambiar de filtro. Revisa el total de todas las páginas antes de confirmar.
+4. Elige la versión por elemento o aplica la decisión a los filtrados. **Aceptar sin bajas** en Blender y **Aceptar sin bajas** en Revit, con todos los estados visibles, excluyen eliminaciones y restauraciones. Filtra por estado para aceptarlas por lote. Las marcas permanecen al cambiar de filtro. Revisa el total de todas las páginas antes de confirmar.
 5. La aplicación de destino cambia solo lo aceptado. Al conservar la versión local se mantiene la otra copia para una revisión posterior. Para llevar la versión elegida al otro programa inicia el envío de vuelta. Cancelar deja intacta la revisión del modelo. Las decisiones sin aplicar se descartan al cerrar el diálogo o finalizar el vínculo.
 
 | Situación desde la última revisión aplicada | Decisión |
@@ -17,7 +30,7 @@ Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los
 | Solo cambió el origen | Revisar y aceptar los cambios compatibles. |
 | Ambos modificaron la pieza | Comparar y escoger una versión. Se pide confirmación adicional antes de sobrescribir. |
 | El origen eliminó la pieza y el destino la conserva | Aceptar la baja explícitamente o conservar la pieza. Una edición local aparece como conflicto. |
-| La pieza se eliminó en destino | Mantener la baja o restaurar la copia del origen. En Revit la restauración requiere permitir DirectShape. Crea una malla con el ID de Lumora y un nuevo ID de Revit. Las restricciones, anfitriones y conexiones nativas se deben reconstruir. |
+| La pieza se eliminó en destino | Mantener la baja o restaurar la copia del origen. En Revit revisa la opción nativa y las dependencias. Elige Mallas DirectShape solo si quieres recuperar la geometría. |
 | Ambos la eliminaron | No se crea ninguna pieza. |
 | Elemento protegido | Revisar el motivo y corregir la dependencia antes de repetir la comparación. |
 
@@ -47,7 +60,7 @@ La malla mantiene coordenadas internas en metros, escala de Blender, triángulos
 
 ## Ubicación compartida y texturas PBR
 
-1. Actualiza los dos complementos a la revisión 0.131. Si tienes una transferencia anterior en curso, termínala antes de actualizar. Para añadir los nuevos datos a un vínculo existente, envía desde Revit una revisión nueva con el emplazamiento activo correcto.
+1. Actualiza los dos complementos a la revisión 0.132. Si tienes una transferencia anterior en curso, termínala antes de actualizar. Para añadir los nuevos datos a un vínculo existente, envía desde Revit una revisión nueva con el emplazamiento activo correcto.
 2. En Blender elige las piezas en **N → Lumora → Comparar con Revit**. Si cambia la ubicación, revisa los valores antes de confirmar. **Aplicar ubicación** actualiza el marco de todas las piezas del mismo documento en esa escena, incluso si dejas la geometría intacta. El envío directo actualiza el marco al confirmar la transferencia.
 3. Selecciona una pieza vinculada. **N → Lumora** muestra el emplazamiento, sistema de referencia, ángulo de norte real de Revit, dirección del norte en XY local, latitud y longitud en grados. Consulta **Este, Norte y Cota** del origen del objeto o del cursor 3D en metros. Para revisar un vértice coloca el cursor con el ajuste a vértices.
 4. Activa **Vista previa de material** o **Renderizado** para evaluar las texturas. Guarda el `.blend` para llevarte las imágenes empaquetadas y los marcos de los distintos documentos.
@@ -138,7 +151,7 @@ Se conserva la clave de Lumora de los originales. La edición de tipos compartid
 
 ## Transporte común y recuperación
 
-El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.131 usa `revitTransfer3` en ambos sentidos y `revitHistory` para consultar el registro y confirmar los elementos aplicados. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
+El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.132 usa `revitTransfer4` en ambos sentidos y `revitHistory` para consultar el registro y confirmar los elementos aplicados. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
 
 `connector_sync.py` separa el índice de origen y la instantánea de salida de las llamadas a Blender. En el receptor .NET, `ConnectorInbox<T>` recibe un decodificador, la clave y la función de vista previa. Otro conector puede aportar sus datos y reglas sin importar la API de Revit. AutoCAD, Tekla y ETABS conservan sus contratos actuales.
 

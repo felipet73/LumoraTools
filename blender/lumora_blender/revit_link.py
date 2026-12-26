@@ -54,7 +54,7 @@ def _validate(message, *, single=False):
         if item.get("deleted"):
             _check(single and rev and item.get("faces") == [] and item.get("vertices") == []
                    and item.get("properties") == {} and all(item.get(k) is None for k in
-                       ("relations", "finishes", "faceFinishes", "images", "uvs", "section", "fitting")))
+                       ("relations", "finishes", "faceFinishes", "images", "uvs", "section", "fitting", "native")))
             ids.add(item["id"])
             continue
         if item.get("relations") is not None:
@@ -192,8 +192,12 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
     conflicts, kept, previous = [], 0, []
     made_collection = False
     graph, blocked = {}, set()
+    native = {}
     try:
         for it in items:
+            if it.get("native") is not None:
+                history.native_digest(it["native"], document, it["id"], it.get("revision"))
+                native[it["id"]] = it["native"]
             if ingest:
                 resources.ingest(it)
             try:
@@ -221,7 +225,8 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
                     if it["id"] in graph and _local_state(obj) != obj.get(LOCAL):
                         blocked.add(it["id"])
                     if obj.get(REVISION) and it["id"] not in entries:
-                        entries[it["id"]] = history.record(obj, obj[REVISION])
+                        entries[it["id"]] = history.record(obj, obj[REVISION], native=native.get(it["id"]),
+                                                            document=document, key=it["id"])
                     kept += 1
                     continue
                 # Never flatten an authored Blender object or overwrite an ambiguous legacy import.
@@ -316,7 +321,8 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
                 obj[k] = v
             obj[LOCAL] = _local_state(obj) or ""
             if attrs[REVISION]:
-                entries[attrs[IDENTITY]] = history.record(obj, attrs[REVISION])
+                entries[attrs[IDENTITY]] = history.record(obj, attrs[REVISION], native=native.get(attrs[IDENTITY]),
+                                                           document=document, key=attrs[IDENTITY])
         for obj in created:
             target.objects.link(obj)
         for obj in remove:
@@ -447,7 +453,7 @@ def transfer(message):
         if revit_review.active():
             raise LinkError("REVIT_REVIEW_BUSY")
         if b["review"]:
-            receipt = revit_review.stage(stream, count, document, allow_deletes=not b["selected"] and message.get("type") == history.ACTION)
+            receipt = revit_review.stage(stream, count, document, allow_deletes=not b["selected"] and message.get("type") in history.TRACKED)
             revit_review._session.transfer_id = b["transfer"]
             return receipt
         return _publish(_pieces(stream, count), document)
@@ -597,7 +603,7 @@ def _rgb(material):
 
 def _export(message, document="", streaming=False):
     ctx = bpy.context
-    tracking = message.get("type") == history.ACTION
+    tracking = message.get("type") in history.TRACKED
     portable = tracking or message.get("type") == "lumora.blender.revitTransfer2"
     entries = history.read(ctx.scene, document) if tracking else {}
     anchor = scene_scope(ctx.scene) if tracking else None
@@ -735,6 +741,8 @@ def _export(message, document="", streaming=False):
                 piece["edited"] = baseline["stamp"] != value
             elif baseline and obj.name != baseline["name"]:
                 piece["edited"] = True
+            if message.get("type") == history.ACTION:
+                history.attach_native(piece, baseline, document)
             piece.update(stamp=value, scope=anchor)
         count += 1
         if streaming:

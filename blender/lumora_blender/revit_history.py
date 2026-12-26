@@ -7,7 +7,8 @@ import bpy
 from .link import LinkError
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer3"
+ACTION = "lumora.blender.revitTransfer4"
+TRACKED = (ACTION, "lumora.blender.revitTransfer3")
 
 
 def _key(document):
@@ -40,9 +41,34 @@ def save(scene, document, data):
         scene[_key(document)] = json.dumps(data, separators=(",", ":"))
 
 
-def record(obj, revision, stamp=None):
+def native_digest(data, document, key, revision):
+    # Data only. Never derive family parameters from editable IFC properties.
+    require(isinstance(data, dict) and data.get("document") == document and document
+            and data.get("id") == key and data.get("revision") == revision and text(revision, 64)
+            and data.get("kind") in ("wall", "family", "beam", "pipe", "duct")
+            and all(text(data.get(k), 256) for k in ("typeId", "typeRevision", "levelId"))
+            and isinstance(data.get("parameters"), list) and len(data["parameters"]) <= 256
+            and isinstance(data.get("ports"), list) and len(data["ports"]) <= 128)
+    try:
+        raw = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise LinkError("REVIT_STALE") from exc
+    require(len(raw) <= 512 * 1024)
+    return sha256(raw).hexdigest()
+
+
+def attach_native(piece, entry, document):
+    if entry and entry.get("native") is not None:
+        data = entry["native"]
+        require(entry.get("digest") == native_digest(data, document, piece["id"], piece.get("revision")))
+        piece["native"] = data
+
+
+def record(obj, revision, stamp=None, *, native=None, document=None, key=None):
     result = dict(revision=revision, name=obj.name, category=str(obj.get("ifc_class") or "IfcBuildingElementProxy")[:256],
                   level=str(obj.get("ifc_storey") or "—")[:256])
+    if native is not None:
+        result.update(native=native, digest=native_digest(native, document, key, revision))
     if stamp:
         result["stamp"] = stamp
     return result
@@ -124,7 +150,7 @@ def control(message):
         seen.add(key)
         previous = entries.get(key, {}).get("revision")
         if row.get("deleted") is True:
-            require(key not in occupied and previous and previous == row.get("before"))
+            require(row.get("native") is None and key not in occupied and previous and previous == row.get("before"))
             if op == "commit":
                 del entries[key]
         else:
@@ -132,7 +158,8 @@ def control(message):
             require(not previous or row.get("before") == previous)
             obj = index.resolve(key)
             require(obj is not None)
-            entries[key] = record(obj, row["revision"], row["stamp"])
+            entries[key] = record(obj, row["revision"], row["stamp"],
+                                  native=row.get("native"), document=document, key=key)
     if op == "commit":
         save(scene, document, entries)
     return {"count": len(rows)}

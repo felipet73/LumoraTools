@@ -10,6 +10,26 @@ Lumora administra el contexto, proyecto, participantes, revisiones, actividades 
 - El GLB del modelo lleva `Lumora.IfcProject` en la escena y `GlobalId`, `lumoraClass`, `lumoraLevel` y los campos `Lumora_Revit.*` en cada nodo aplicable. Los GLB de selección destinados a publicar familias mantienen la exclusión de datos privados del proyecto. La licencia comercial de la biblioteca se asigna por separado.
 - Para probarlo ejecuta `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_ifc_identity.py`. Comprueba en un RVT de prueba una familia propia con dos tipos, exporta por Lumora, abre el IFC en Modelos BIM y compara los seis campos con Revit. Repite tras mover la instancia y tras duplicarla. El objeto movido debe conservar su identidad y el duplicado debe ser distinto.
 
+## Evaluación de conectores y prioridades
+
+Las capas y las Mediciones son trabajo transversal de Lumora. Las cuatro fases de integración se mantienen en este orden. En cada entrega se debe probar el recorrido desde la revisión de Lumora hasta el programa de autor y de vuelta, incluyendo permisos y registro de la actividad.
+
+| Fase | Base para continuar | Próxima prueba de aceptación |
+| --- | --- | --- |
+| 1. Revit y sincronización común | Vínculo local Revit–Blender por lotes, identidad de origen, comparación, revisión por elemento y relaciones paramétricas compatibles. | Asignar una identidad permanente por proyecto, modelo y elemento. Interrumpir una transferencia grande en los dos sentidos, reanudar desde el último lote confirmado y repetir sin duplicados. Comparar visualmente y resolver ediciones concurrentes. Comprobar coordenadas, materiales, propiedades, niveles y anfitriones. |
+| 2. AutoCAD y modelado asistido por IA | Lectura de planos, bloques y generación de elementos de Blender. | Revisar una planta 2D modificada. Aplicar solo cambios aceptados conservando ediciones de Blender, vanos, elementos estructurales y continuidad MEP. |
+| 3. ETABS | Intercambio y comparación de resultados estructurales. | Contrastar el mismo edificio en Blender, ETABS y OpenSees con ejes locales, unidades, hipótesis y combinaciones equivalentes. Registrar diferencias y tolerancias antes de emitir planos. |
+| 4. Tekla | Intercambio de elementos y referencias de fabricación. | Completar conexiones, armados, despiece, cantidades y planos de taller. Conservar la identificación de cada pieza al actualizar el modelo. |
+
+### Civil 3D ↔ Revit ← Blender → Lumora · pendiente
+
+El conector de Civil 3D y los nodos de Dynamo ya permiten consultar alineamientos, superficies y cantidades de movimiento de tierras. El intercambio coordinado entre las cuatro aplicaciones requiere estas comprobaciones.
+
+- **Civil 3D ↔ Revit.** Coordinar terreno existente y propuesto, ejes, progresivas, perfiles, corredores y redes con la implantación del edificio. Devolver referencias y cambios aprobados con sus identificadores de origen. Revisar qué geometría puede seguir siendo nativa y qué necesita una representación de intercambio, por ejemplo LandXML o IFC 4.3.
+- **Blender → Revit.** Reutilizar el protocolo de la fase 1. Aplicar la transformación de la obra una sola vez y revisar diferencias de cota y orientación antes de aceptar la actualización.
+- **Blender → Lumora.** Publicar la revisión coordinada y enlazar sus cantidades con Presupuestos, Planificación y Actividades. Mostrar excavaciones y obras temporales en capas auxiliares. Evitar medir dos veces corte o relleno al recibir tanto las superficies de Civil 3D como su representación BIM.
+- **Piloto.** Configurar sistema de referencia, datum horizontal y vertical, unidades, norte, origen local y tolerancias del proyecto. Contrastar tres puntos de control no colineales y una cota conocida. Modificar un tramo del terreno, revisar el cambio de volumen y verificar que se conserva el edificio, el historial y los vínculos con las mediciones.
+
 ## Trabajo pendiente por aplicación
 
 | Destino | Base disponible | Siguiente comprobación de extremo a extremo |
@@ -46,11 +66,23 @@ Lumora administra el contexto, proyecto, participantes, revisiones, actividades 
 
 **Prueba de aceptación.** Enviar un muro de 5 × 3 m con una puerta de 1 × 2 m. Para un rubro de enlucido de una cara con deducción completa, comprobar 15 m² brutos, 2 m² de descuento y 13 m² netos. Para carpintería contar una puerta. Repetir desde Blender sin duplicar las filas. Ampliar el vano a 1,20 × 2 m y mostrar 12,60 m² netos como propuesta. Conservar el valor anterior hasta la aprobación y verificar la trazabilidad desde Presupuestos, Modelos BIM, Planificación y Actividades.
 
-## Dibujos auxiliares de Mediciones en los visores web · pendiente
+## Capas de Mediciones en los visores web
 
 **Regla de separación.** Lumora conserva el dibujo y la medición en una capa del presupuesto vinculada a la revisión del modelo. Cada aplicación web autorizada compone la capa sobre la vista al abrirla. Activar, ocultar, editar o borrar el dibujo deja intactos el archivo de origen, la geometría BIM, sus propiedades, sus identificadores y las cantidades nativas. Al exportar o sincronizar el modelo, excluir la capa de IFC, RVT, GLB, escenas de autor y derivados de Autodesk. Mantener la acción explícita de enviar una copia a Blender separada de la visualización web.
 
-**Qué se puede reutilizar.** Presupuestos guarda la configuración de obra temporal del rubro en `BudgetTemporary`. El panel llama a `computeTemporary` para medir y a `temporarySolids` para dibujar. Los visores IFC de Three.js y Autodesk tienen mecanismos de superposición con limpieza al cerrar la vista. La visualización actual es temporal. Falta conservar y reconstruir los dibujos al abrir la misma revisión desde otra aplicación o equipo.
+### Primera entrega web
+
+1. Guarda el presupuesto y vincula un modelo IFC de LumoraCloud o una vista 3D de Autodesk al rubro. En **Mediciones**, abre el visor de la partida y pulsa **Mediciones → Dibujar o guardar una capa**.
+2. Para un volumen libre elige **Sin anfitrión**. Ajusta el centro de la base y la cota en metros. Traza las dos esquinas sobre el plano de esa cota o introduce largo, fondo, alto y giro. Para una referencia BIM selecciona una pieza en el visor, elige **Elemento BIM** y comprueba la posición propuesta en la base de la pieza. La referencia queda ligada a la revisión leída.
+3. Para publicar encofrados y otros sistemas calculados usa **Obra temporal → Ver en el modelo**. Elige **Obra temporal visible** en el panel del visor. Los sólidos publicados son una instantánea. Al mostrar la capa en otro equipo no se ejecuta un nuevo cálculo.
+4. Revisa el nombre, el alcance de la carpeta y las dimensiones. **Guardar capa** crea un archivo de datos independiente en la carpeta de documentos autorizada de LumoraCloud. En los volúmenes manuales puedes añadir una fila para unidades compatibles, según el largo, la base, el volumen o el conteo. Confirma el total y guarda también el presupuesto. Ver u ocultar una capa nunca añade filas.
+5. Abre el mismo archivo en el mismo ámbito de LumoraCloud. En Modelos BIM, Presupuestos, Planificación, Planillas e Interiorismo usa **Mediciones** en los visores compatibles. En Lumora Scene importa el IFC o GLB desde **Modelos de Lumora** y abre **Mediciones** para el último modelo importado. Autodesk usa el identificador de conexión y nodo de la vista 3D. Elige capas, ajusta la opacidad y actualiza para volver a consultar permisos.
+
+El formato `lumora.measurement/1` conserva referencias, rótulo y sólidos, sin precios, APU ni archivos fuente. Para archivos se comprueban el identificador y la huella SHA-256 del contenido. Para Autodesk se comprueba el nodo y la versión cuando está disponible. Se exige coincidencia de unidades y eje vertical. Una representación distinta, como un GLB derivado de un IFC, requiere un enlace de equivalencia antes de reutilizar automáticamente las capas. El control de acceso es el de los archivos de la carpeta. Usar nombres sin datos reservados.
+
+Límites iniciales de lectura por vista de 4 MB por archivo y 5.000 sólidos acumulados. La aplicación permite consultar más páginas del catálogo. La selección de anfitrión fija la posición inicial. Quedan pendientes la regeneración ante cambios del anfitrión, la edición colaborativa, el tratamiento de conflictos, los roles específicos de capas, el enlace inverso desde el dibujo a la medición y el registro completo en Actividades. Hay que ensayar los permisos y las coordenadas del proyecto real antes de publicar entregables.
+
+### Siguientes mejoras
 
 | Tipo de rubro | Referencia espacial y comportamiento previsto |
 | --- | --- |
@@ -58,7 +90,7 @@ Lumora administra el contexto, proyecto, participantes, revisiones, actividades 
 | Complementario a elementos reales | Referenciar una o varias piezas y, cuando proceda, sus caras. Para encofrados mostrar las superficies de contacto, aberturas, caras excluidas, paneles y repeticiones. El metrado del complemento se registra en su rubro. La columna o el muro conserva sus propias cantidades. |
 | Obra de sitio o elementos colocados | Conservar contornos, ejes, separaciones, repeticiones y posiciones de bodegas, cercos, andamios, señalética y demás familias. Permitir definir el emplazamiento manualmente sin depender de la caja envolvente de un objeto. |
 
-**Implementación prioritaria.**
+**Criterios de evolución de la capa.**
 
 1. Guardar en LumoraCloud el identificador propio del dibujo, proyecto, presupuesto, rubro, fila de medición, modelo y revisión, referencias opcionales a anfitriones, coordenadas locales, transformación al proyecto, parámetros, regla, estilo y versión. Reconstruir la vista desde esos datos. Evitar que una malla auxiliar se mida de nuevo como un elemento BIM.
 2. Mostrar la capa automáticamente al cuantificar el rubro en Presupuestos. Permitir dibujar, ajustar vértices y dimensiones, ajustar a caras y ejes, deshacer, duplicar y comparar el resultado antes de confirmar. Separar **Ocultar dibujo**, **Eliminar dibujo** y **Eliminar medición**. Cambiar solo la visibilidad nunca altera un total.
@@ -66,7 +98,7 @@ Lumora administra el contexto, proyecto, participantes, revisiones, actividades 
 4. Mantener la alineación con origen, unidades, ejes, georreferenciación y transformaciones de cada visor. Ante cambios de anfitrión proponer el ajuste y el nuevo metrado. Si desaparece o hay varias coincidencias, marcarlo para revisión y preservar la última posición aprobada. Los dibujos independientes conservan su emplazamiento. Registrar revisiones, autores, participantes y decisiones en Actividades.
 5. Revisar los límites de lectura de la selección. Actualmente el panel recoge hasta 1.000 identificadores para consultar geometría y propiedades. Procesar selecciones grandes por lotes, informar faltantes y evitar aprobar un cálculo parcial como si estuviera completo.
 
-**Casos reproducidos con el motor de Presupuestos.** Una bodega provisional de 4 × 6 m sin selección genera 24 m² y cero sólidos de vista previa. Falta proporcionar su emplazamiento independiente. Una columna de 0,40 × 0,40 × 3 m produce 4,80 m² de encofrado de madera con una representación auxiliar. Deben mantenerse separados el área medida, el número de representaciones visuales y las piezas de la lista de materiales.
+**Casos reproducidos con el motor de Presupuestos.** Una bodega provisional de 4 × 6 m sin selección genera 24 m² y un sólido de vista previa centrado en el punto de interés de la cámara. Una columna de 0,40 × 0,40 × 3 m produce 4,80 m² de encofrado de madera con una representación auxiliar. Deben mantenerse separados el área medida, el número de representaciones visuales y las piezas de la lista de materiales.
 
 **Prueba de aceptación.** Ubicar la bodega, guardar los dos rubros, cerrar la sesión y abrir la misma revisión desde otro equipo en los visores compatibles. Verificar 24 m² y 4,80 m² una sola vez, las ubicaciones, el filtro por rubro y el enlace desde cada dibujo a su medición. Ocultar, reactivar y retirar las capas. Confirmar que los archivos originales y el número de objetos BIM no cambiaron. Probar también un usuario sin acceso a precios y otro sin permiso para la capa.
 

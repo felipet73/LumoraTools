@@ -6,16 +6,24 @@ import json
 import tempfile
 import time
 import math
+from array import array
+from hashlib import sha256
 from uuid import uuid4
 
 import bpy
 from mathutils import Vector
 
 from . import bim
+from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
 
 FORMAT = "lumora-mesh/1"
 IDENTITY = "_lumora_revit_id"
+DOCUMENT = "_lumora_revit_document"
+REMOTE = "_lumora_revit_source"
+LOCAL = "_lumora_revit_local"
+FIELDS = "_lumora_revit_fields"
+REVISION = "_lumora_revit_revision"
 MAX_ELEMENTS = 5000
 MAX_VERTICES = 300000
 MAX_FACES = 500000
@@ -38,6 +46,8 @@ def _validate(message, *, single=False):
             value = item.get(k)
             _check(isinstance(value, str) and 0 < len(value) <= 256 and "\0" not in value)
         _check(item["id"] not in ids)
+        rev = item.get("revision")
+        _check(rev is None or isinstance(rev, str) and len(rev) <= 64 and "\0" not in rev)
         ids.add(item["id"])
         vertices, faces = item.get("vertices"), item.get("faces")
         _check(isinstance(vertices, list) and isinstance(faces, list) and faces)
@@ -84,19 +94,65 @@ def _validate(message, *, single=False):
     return items
 
 
+def _document(message):
+    value = message.get("document", "")
+    _check(isinstance(value, str) and len(value) <= 128 and "\0" not in value)
+    return value
+
+
 def receive(message):
-    return _publish(_validate(message))
+    return _publish(_validate(message), _document(message))
 
 
-def _publish(items):
+def _local_state(obj):
+    """Protect the local mesh, placement, material and BIM edits on a refresh."""
+    mesh = obj.data
+    if (obj.type != "MESH" or obj.library or obj.parent or obj.constraints or obj.modifiers
+            or obj.animation_data or mesh.shape_keys or mesh.uv_layers or mesh.color_attributes
+            or obj.vertex_groups or len(mesh.materials) != 1 or not obj.active_material
+            or obj.active_material.use_nodes or obj.rotation_mode != "XYZ"):
+        return None
+    digest = sha256()
+    for seq, field, size, kind in ((mesh.vertices, "co", 3, "f"), (mesh.loops, "vertex_index", 1, "i"),
+                                   (mesh.polygons, "loop_total", 1, "i")):
+        buf = array(kind, [0]) * (size * len(seq))
+        seq.foreach_get(field, buf)
+        digest.update(buf)
+    mat = obj.active_material
+    state = (list(obj.location), list(obj.rotation_euler), list(obj.scale), list(obj.delta_location),
+             list(obj.delta_rotation_euler), list(obj.delta_scale), list(mat.diffuse_color),
+             mat.metallic, mat.roughness, bim.metadata(obj), bim.properties(obj))
+    digest.update(json.dumps(state, sort_keys=True, ensure_ascii=False).encode())
+    return digest.hexdigest()
+
+
+def _publish(items, document):
     ctx = bpy.context
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
     scale = ctx.scene.unit_settings.scale_length or 1
-    collection = bpy.data.collections.new("Revit · Lumora")
-    meshes, materials = [], {}
+    index = SourceIndex(ctx.scene.objects, document, IDENTITY, DOCUMENT)
+    target = next((c for c in ctx.scene.collection.children
+                   if c.get(DOCUMENT) == document and not c.library), None)
+    meshes, materials, created, changes, touched, undo = [], {}, [], [], [], []
+    conflicts, kept, previous = [], 0, []
+    made_collection = False
     try:
         for it in items:
+            try:
+                obj = index.resolve(it["id"])
+            except SyncError as exc:
+                raise LinkError("REVIT_DUPLICATE") from exc
+            fingerprint = sha256(json.dumps(it, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            if obj is not None:
+                touched.append(obj)
+                if obj.get(REMOTE) == fingerprint:
+                    kept += 1
+                    continue
+                # Never flatten an authored Blender object or overwrite an ambiguous legacy import.
+                if not obj.get(REMOTE) or not obj.get(LOCAL) or _local_state(obj) != obj[LOCAL]:
+                    conflicts.append(it["id"])
+                    continue
             mesh = bpy.data.meshes.new(it["name"])
             meshes.append(mesh)
             origin = Vector(it["vertices"][0])
@@ -104,54 +160,111 @@ def _publish(items):
             if mesh.validate() or not mesh.polygons:
                 raise LinkError("REVIT_INVALID")
             mesh.update()
-            obj = bpy.data.objects.new(it["name"], mesh)
-            collection.objects.link(obj)
-            obj.location = origin / scale
             color = tuple(it["color"])
             if color not in materials:
                 mat = materials[color] = bpy.data.materials.new("Revit · #%02X%02X%02X" % color)
                 mat.diffuse_color = (*((x / 255) ** 2.2 for x in color), 1)
+                mat["_lumora_revit_material"] = True
             mesh.materials.append(materials[color])
-            for k, v in it["properties"].items():
+            if obj is None:
+                obj = bpy.data.objects.new(it["name"], mesh)
+                created.append(obj)
+                touched.append(obj)
+            else:
+                previous.append(obj.data)
+            attrs = {
+                **it["properties"],
+                IDENTITY: it["id"],
+                DOCUMENT: document,
+                REMOTE: fingerprint,
+                REVISION: it.get("revision") or "",
+                FIELDS: json.dumps(list(it["properties"])),
+                "ifc_class": it["category"],
+                "ifc_storey": it["level"],
+            }
+            changes.append((obj, mesh, origin / scale, attrs))
+
+        # No linked object is changed until the entire stream has been validated.
+        if created and target is None:
+            target = bpy.data.collections.new("Revit · Lumora")
+            made_collection = True
+            target[DOCUMENT] = document
+            ctx.scene.collection.children.link(target)
+        for obj, mesh, position, attrs in changes:
+            old_keys = set(json.loads(obj.get(FIELDS, "[]")))
+            if obj.data != mesh:
+                keys = old_keys | set(attrs) | {LOCAL}
+                undo.append((obj, obj.data, obj.location.copy(), {k: obj.get(k) for k in keys}))
+                obj.data = mesh
+            obj.location = position
+            for k in old_keys - attrs.keys():
+                if k in obj:
+                    del obj[k]
+            for k, v in attrs.items():
                 obj[k] = v
-            obj[IDENTITY] = it["id"]
-            obj["ifc_class"], obj["ifc_storey"] = it["category"], it["level"]
-        ctx.scene.collection.children.link(collection)
+            obj[LOCAL] = _local_state(obj) or ""
+        for obj in created:
+            target.objects.link(obj)
+        ctx.view_layer.update()
     except Exception:
-        for obj in list(collection.objects):
+        for obj, old, position, attrs in reversed(undo):
+            obj.data, obj.location = old, position
+            for k, v in attrs.items():
+                if v is not None:
+                    obj[k] = v
+                elif k in obj:
+                    del obj[k]
+        for obj in created:
             bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.data.collections.remove(collection)
+        if made_collection:
+            bpy.data.collections.remove(target)
         for mesh in meshes:
             bpy.data.meshes.remove(mesh)
         for mat in materials.values():
             bpy.data.materials.remove(mat)
         raise
-    ctx.view_layer.update()
+    for mesh in set(previous):
+        if mesh.users == 0:
+            old_materials = list(mesh.materials)
+            bpy.data.meshes.remove(mesh)
+            for mat in old_materials:
+                if mat and mat.users == 0 and mat.get("_lumora_revit_material"):
+                    bpy.data.materials.remove(mat)
     for obj in ctx.selected_objects:
         obj.select_set(False)
-    for obj in collection.objects:
-        obj.select_set(True)
-    ctx.view_layer.objects.active = collection.objects[0]
-    return {"count": len(meshes), "collection": collection.name}
+    active = None
+    for obj in touched:
+        if ctx.view_layer.objects.get(obj.name) == obj and obj.visible_get():
+            obj.select_set(True)
+            active = active or obj
+    if active is not None:
+        ctx.view_layer.objects.active = active
+    return dict(count=len(touched), collection=target.name if target else "", created=len(created),
+                updated=len(previous), kept=kept, conflicts=len(conflicts), examples=conflicts[:6])
 
 
 # One anonymous, bounded spool per local link. No partial collection is
 # attached to the active scene until the sender confirms the whole stream.
 _transfer = None
-BLOCK = 4 * 1024**2
-LINE = 160 * 1024**2
-LIMIT = 2 * 1024**3
+_snapshot = None
+_receipt = None
 
 
 def reset():
-    global _transfer
+    global _transfer, _snapshot, _receipt
+    _receipt = None
+    if _snapshot is not None:
+        _snapshot.close()
+        _snapshot = None
     if _transfer is not None:
         _transfer["file"].close()
         _transfer = None
 
 
 def expire():
-    if _transfer is not None and time.monotonic() - _transfer["last"] > 300:
+    if (_transfer is not None and time.monotonic() - _transfer["last"] > 300
+            or _snapshot is not None and time.monotonic() - _snapshot.last > 300
+            or _receipt is not None and time.monotonic() - _receipt[2] > 300):
         reset()
 
 
@@ -175,14 +288,19 @@ def _pieces(stream, count):
 
 
 def batch(message):
-    global _transfer
+    global _transfer, _receipt
     expire()
     b = message.get("batch")
     _check(message.get("format") == FORMAT and message.get("units") == "m" and isinstance(b, dict))
     key, index, op = b.get("transfer"), b.get("index"), b.get("op")
     _check(isinstance(key, str) and len(key) == 32 and type(index) is int and index >= 0)
-    if _transfer is not None and _transfer["key"] != key:
+    document = _document(b)
+    if message.get("type") == "lumora.blender.revitSync":
+        _check(document)
+    if _snapshot is not None or (_transfer is not None and _transfer["key"] != key):
         raise LinkError("REVIT_BUSY")
+    if op == "commit" and _receipt and _receipt[0] == b:
+        return _receipt[1]
     if op == "abort":
         reset()
         return {"aborted": True}
@@ -191,8 +309,9 @@ def batch(message):
         if bpy.context.mode != "OBJECT":
             raise LinkError("REVIT_OBJECT_MODE")
         if _transfer is None and op == "append" and index == 0:
+            _receipt = None
             _transfer = dict(
-                key=key,
+                document=document, key=key,
                 index=0,
                 scene=scene,
                 scale=scene.unit_settings.scale_length,
@@ -202,11 +321,11 @@ def batch(message):
         t = _transfer
         if (
             not t
-            or t["index"] != index
+            or t["document"] != document
             or t["scene"] != scene
             or t["scale"] != scene.unit_settings.scale_length
             or type(b.get("bytes")) is not int
-            or b["bytes"] != t["file"].tell()
+            or b["bytes"] < 0
         ):
             raise LinkError("REVIT_SEQUENCE")
         stream = t["file"]
@@ -217,17 +336,27 @@ def batch(message):
                 raw = base64.b64decode(data, validate=True)
             except (ValueError, binascii.Error) as exc:
                 raise LinkError("REVIT_INVALID") from exc
+            if index == t["index"] - 1 and b["bytes"] + len(raw) == stream.tell():
+                stream.seek(b["bytes"])
+                if stream.read(len(raw)) != raw:
+                    raise LinkError("REVIT_SEQUENCE")
+                t["last"] = time.monotonic()
+                return {"bytes": stream.tell()}
+            if index != t["index"] or b["bytes"] != stream.tell():
+                raise LinkError("REVIT_SEQUENCE")
             if len(raw) > BLOCK or stream.tell() + len(raw) > LIMIT:
                 raise LinkError("REVIT_TRANSFER_LIMIT")
             stream.write(raw)
             t["index"] += 1
             t["last"] = time.monotonic()
             return {"bytes": stream.tell()}
-        _check(op == "commit" and type(b.get("count")) is int and 1 <= b["count"] <= 100000)
-        try:
-            return _publish(_pieces(stream, b["count"]))
-        finally:
-            reset()
+        if index != t["index"] or b["bytes"] != stream.tell():
+            raise LinkError("REVIT_SEQUENCE")
+        _check(op == "commit" and type(b.get("count")) is int and 1 <= b["count"] <= MAX_ITEMS)
+        result = _publish(_pieces(stream, b["count"]), document)
+        reset()
+        _receipt = (b.copy(), result, time.monotonic())
+        return result
     except OSError as exc:
         reset()
         raise LinkError("REVIT_STORAGE") from exc
@@ -236,7 +365,7 @@ def batch(message):
         raise
 
 
-def send(message):
+def _export(message, document="", streaming=False):
     ctx = bpy.context
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
@@ -244,16 +373,23 @@ def send(message):
     candidates = ctx.selected_objects if message["selected"] else ctx.visible_objects
     scale = ctx.scene.unit_settings.scale_length or 1
     graph = ctx.evaluated_depsgraph_get()
-    elements = []
+    count = 0
     # Blender duplicates copy custom properties. Keep the identity on the
-    # original and give each copy its own key even on a selection-only pull.
+    # original. An ambiguous copy of a bound Revit element requires review.
     owners = {}
+    ambiguous = set()
     for existing in ctx.scene.objects:
         if isinstance(existing.get(IDENTITY), str):
-            owners.setdefault(existing[IDENTITY], existing)
+            key = (existing.get(DOCUMENT, ""), existing[IDENTITY])
+            if key in owners and (key[0] or key[1].startswith("revit-")):
+                ambiguous.add(key)
+            owners.setdefault(key, existing)
     nv = nf = 0
     for obj in candidates:
         if obj.type not in {"MESH", "CURVE", "FONT", "SURFACE"}:
+            continue
+        scope = obj.get(DOCUMENT, "")
+        if document and scope and scope != document:
             continue
         evaluated = obj.evaluated_get(graph)
         mesh = evaluated.to_mesh()
@@ -263,7 +399,9 @@ def send(message):
                 continue
             nv += len(mesh.vertices)
             nf += len(mesh.loop_triangles)
-            if nv > MAX_VERTICES or nf > MAX_FACES or len(elements) >= MAX_ELEMENTS:
+            if streaming and (len(mesh.vertices) > 1500000 or len(mesh.loop_triangles) > 2500000):
+                raise LinkError("REVIT_PIECE_LIMIT")
+            if not streaming and (nv > MAX_VERTICES or nf > MAX_FACES or count >= MAX_ELEMENTS):
                 raise LinkError("REVIT_LIMIT")
             mw = evaluated.matrix_world
             vertices = [[round(x * scale, 7) for x in mw @ v.co] for v in mesh.vertices]
@@ -272,10 +410,13 @@ def send(message):
         finally:
             evaluated.to_mesh_clear()
         identity = obj.get(IDENTITY)
-        if not identity or owners.get(identity) != obj:
+        if not isinstance(identity, (str, type(None))) or (scope, identity) in ambiguous:
+            raise LinkError("REVIT_DUPLICATE")
+        if not identity or owners.get((scope, identity)) != obj:
+            if obj.library:
+                raise LinkError("REVIT_DUPLICATE")
             identity = "blend-" + uuid4().hex
-            if not obj.library:
-                obj[IDENTITY] = identity
+            obj[IDENTITY] = identity
         category, level = bim.metadata(obj)
         mat = obj.active_material
         color = (
@@ -304,25 +445,63 @@ def send(message):
         # Place current structural warnings before the generic 64-field cutoff.
         current = {k: str(v)[:512] for k, v in structural_panel.properties(obj).items()}
         props = {**current, **{k: v for k, v in props.items() if not k.startswith(structural_panel.PREFIX)}}
-        elements.append(
-            dict(
-                id=identity,
-                name=obj.name,
-                category=category,
-                level=level,
-                vertices=vertices,
-                faces=faces,
-                color=color,
-                properties=dict(list(props.items())[:64]),
-                section=_section(obj, category, vertices),
-                fitting=_fitting(obj, category, scale),
-            )
+        piece = dict(
+            id=identity,
+            name=obj.name,
+            category=category,
+            level=level,
+            vertices=vertices,
+            faces=faces,
+            color=color,
+            properties=dict(list(props.items())[:64]),
+            section=_section(obj, category, vertices),
+            fitting=_fitting(obj, category, scale),
         )
-    if not elements:
+        if obj.get(REVISION):
+            piece["revision"] = obj[REVISION]
+        count += 1
+        if streaming:
+            _validate(dict(format=FORMAT, units="m", elements=[piece]), single=True)
+        yield piece
+    if not count:
         raise LinkError("REVIT_EMPTY")
-    result = dict(format=FORMAT, units="m", elements=elements)
+
+
+def send(message):
+    # Keep the v1 single-message contract for older clients.
+    result = dict(format=FORMAT, units="m", elements=list(_export(message)))
     _validate(result)
     return result
+
+
+def read(message):
+    global _snapshot
+    expire()
+    b, selected = message.get("batch"), message.get("selected")
+    _check(message.get("format") == FORMAT and message.get("units") == "m" and isinstance(b, dict))
+    key, index, offset = b.get("transfer"), b.get("index"), b.get("bytes")
+    document = _document(b)
+    _check(document and type(selected) is bool and isinstance(key, str) and len(key) == 32
+           and type(index) is int and index >= 0 and type(offset) is int and offset >= 0)
+    if _transfer or (_snapshot and (_snapshot.transfer, _snapshot.document, _snapshot.selected) != (key, document, selected)):
+        raise LinkError("REVIT_BUSY")
+    if b.get("op") == "close":
+        reset()
+        return {"closed": True}
+    _check(b.get("op") == "read")
+    try:
+        if _snapshot is None:
+            if index or offset:
+                raise LinkError("REVIT_SEQUENCE")
+            reset()
+            _snapshot = Snapshot(key, document, selected, _export(message, document, streaming=True))
+        return _snapshot.read(index, offset)
+    except SyncError as exc:
+        reset()
+        raise LinkError("REVIT_" + str(exc)) from exc
+    except OSError as exc:
+        reset()
+        raise LinkError("REVIT_STORAGE") from exc
 
 
 def _section(obj, category, vertices):

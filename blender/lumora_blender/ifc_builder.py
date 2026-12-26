@@ -32,7 +32,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcPlate", ("placa", "plate")),
     ("IfcMember", ("perfil", "correa", "member")),
 ]
-IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy"}
+IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy", "IfcReinforcingBar", "IfcMechanicalFastener"}
 IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcPump", "IfcValve", "IfcTank"})
 
 
@@ -165,12 +165,15 @@ def build_ifc(scene: Dict[str, Any]):
     "vertices" (world, metres), "faces", "storey"?, "material"?, "ifc_class"?,
     "properties"?: {...}}]}.
     """
+    from . import ifc_identity
     ifcopenshell = _api()
+    project_id = ifc_identity.prepare(scene)
     api = ifcopenshell.api
     import numpy as np
 
     f = api.project.create_file(version="IFC4")
     project = api.root.create_entity(f, ifc_class="IfcProject", name=scene.get("project") or "Proyecto Lumora")
+    project.GlobalId = project_id
     api.unit.assign_unit(f, units=[
         api.unit.add_si_unit(f, unit_type=unit)
         for unit in ("LENGTHUNIT", "AREAUNIT", "VOLUMEUNIT")
@@ -181,6 +184,8 @@ def build_ifc(scene: Dict[str, Any]):
     )
     site = api.root.create_entity(f, ifc_class="IfcSite", name=scene.get("site") or "Terreno")
     building = api.root.create_entity(f, ifc_class="IfcBuilding", name=scene.get("building") or "Edificio")
+    site.GlobalId = ifc_identity.derived(project_id, "site")
+    building.GlobalId = ifc_identity.derived(project_id, "building")
     api.aggregate.assign_object(f, relating_object=project, products=[site])
     api.aggregate.assign_object(f, relating_object=site, products=[building])
 
@@ -196,6 +201,7 @@ def build_ifc(scene: Dict[str, Any]):
     storeys = {}
     for name, elevation in sorted(levels.items(), key=lambda kv: kv[1]):
         storey = api.root.create_entity(f, ifc_class="IfcBuildingStorey", name=name)
+        storey.GlobalId = ifc_identity.derived(project_id, "level/" + name)
         storey.Elevation = round(elevation, 4)
         matrix = np.eye(4)
         matrix[2][3] = elevation
@@ -286,7 +292,8 @@ def merge_bonsai(source, objects, changes=None):
 
 def append_meshes(f, items, body, storeys):
     import numpy as np
-    from . import cad_ports, ifc_texture
+    from . import cad_ports, ifc_texture, ifc_identity
+    reserved = {root.GlobalId for root in f.by_type("IfcRoot")}
     products = []
     if f.schema != "IFC2X3":
         ifc_texture.prepare(items)
@@ -296,6 +303,11 @@ def append_meshes(f, items, body, storeys):
     styles = {}
     for o in items:
         element = api.root.create_entity(f, ifc_class=o["ifc_class"], name=o["name"][:255])
+        if ifc_identity.valid(o.get("ifcGlobalId")):
+            if o["ifcGlobalId"] in reserved:
+                raise RuntimeError("IFC_INVALID_GEOMETRY")
+            element.GlobalId = o["ifcGlobalId"]
+            reserved.add(element.GlobalId)
         storey = storeys.get(o.get("storey") or "Nivel 0") or next(iter(storeys.values()))
         api.spatial.assign_container(f, relating_structure=storey, products=[element])
         verts = o["vertices"]
@@ -368,6 +380,9 @@ def append_meshes(f, items, body, storeys):
             from . import ifc_technical
             ifc_technical.write(f, element, o["technical"])
         extra = {k[:255]: v for k, v in (o.get("properties") or {}).items() if _simple(v)}
+        if revit := ifc_identity.revit_fields(extra):
+            source = api.pset.add_pset(f, product=element, name="Lumora_Revit")
+            api.pset.edit_pset(f, pset=source, properties=revit)
         if extra:
             custom = api.pset.add_pset(f, product=element, name="Lumora_Propiedades")
             api.pset.edit_pset(f, pset=custom, properties=extra)

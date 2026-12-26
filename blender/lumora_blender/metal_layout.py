@@ -99,6 +99,9 @@ def validate(layout, ref, o):
         "embedded",
         "capFrame",
         "pileTie",
+        "jacketFit",
+        "contactMesh",
+        "ribPlan",
         "breakout",
     } != {
         "supports",
@@ -207,6 +210,9 @@ def validate(layout, ref, o):
         or "shaft" in layout
         or "angleGoal" in layout
         or "joint" in layout
+        or "ribPlan" in layout
+        or "contactMesh" in layout
+        or "jacketFit" in layout
         or "pileTie" in layout
         or "capFrame" in layout
         or "embedded" in layout
@@ -735,9 +741,12 @@ def calculate(bars, o, layout, *, reinforce=False):
     if reinforce and "directFan" in layout:
         from . import metal_direct_stm
 
+        if "jacketFit" in layout and "jacketStudy" in opt:
+            result["_jacketStudy"] = opt["jacketStudy"]
         result["direct"] = metal_direct_stm.design(
             result, paths, local_actions, reactions[:nd], labels[:nd], gamma[:nd], wrench
         )
+        result.pop("_jacketStudy", None)
         if "collectors" in layout:
             warnings.append(
                 "Colectores de prueba. Verificar ángulos, zonas nodales, excentricidades y desarrollo cíclico. Sin crédito resistente."

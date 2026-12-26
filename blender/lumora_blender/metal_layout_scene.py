@@ -314,7 +314,16 @@ def draw(box, scene):
         row.operator("lumora.layout_pair", text="Todo").action = "ALL"
         for idx, v in enumerate(stages):
             if v["name"].startswith(
-                ("Tracción · ", "Marco · ", "Inserto · ", "Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")
+                (
+                    "Contacto · ",
+                    "Tracción · ",
+                    "Marco · ",
+                    "Inserto · ",
+                    "Junta · ",
+                    "Conos · ",
+                    "Borde X · ",
+                    "Borde Y · ",
+                )
             ):
                 op = box.operator("lumora.layout_pair", text=v["name"] + " · aislar")
                 op.action = "STAGE"
@@ -698,6 +707,69 @@ def path_label(box, info):
                 box,
                 f"Ruta D/C {tie['peak']:.3f} · {tie['over']} excesos en {tie['pending']} estados de referencia",
             )
+            if "pendingCycles" in tie:
+                basis = "proyecto" if tie["projectFit"] else "estudio"
+                _line(box, f"Vainas · {tie['minGapMM']:.2f} mm · meta de {basis} {tie['requiredMM']} mm")
+                _line(
+                    box,
+                    f"Holgura pendiente en {tie['pendingFits']} · ciclos pendientes en {tie['pendingCycles']}",
+                )
+                for a in tie["rows"]:
+                    test = a["cyclic"]
+                    state = {
+                        "NO_TEST": "sin ensayo",
+                        "MISMATCH": "incompatible",
+                        "EXCEEDED": "insuficiente",
+                        "COVERED": "bloque cubierto",
+                    }[test["status"]]
+                    _line(box, f"{a['pile']} · Δp {test['rangeMPa']:.2f} MPa · {state}")
+                    if n := test.get("nonlinear"):
+                        if study := n.get("study"):
+                            _line(
+                                box,
+                                f"Nervios · {study['trials']} opciones · {study['originalKg']:.1f} → {study['kg']:.1f} kg",
+                            )
+                            _line(
+                                box,
+                                "Espesores (mm) · "
+                                + " / ".join(str(v["thicknessMM"]) for v in study["stations"]),
+                            )
+                            _line(
+                                box,
+                                "Pasos (mm) · "
+                                + " / ".join(str(v["pitchMM"]) for v in study["stations"][1:]),
+                            )
+                            if "after" in study:
+                                b, aft = study["before"], study["after"]
+                                _line(
+                                    box,
+                                    f"Sensibilidad · {b['peakMPa']:.2f} → {aft['peakMPa']:.2f} MPa · pérdida {b['loss']:.2%} → {aft['loss']:.2%}",
+                                )
+                            if study.get("edgeWarning"):
+                                _line(
+                                    box,
+                                    f"Revisar borde · {study['edgeMPa']:.3f} MPa ≥ {study['thresholdMPa']:.3f} MPa",
+                                )
+                            if study.get("reason"):
+                                _line(box, study["reason"])
+                        if n["rings"]:
+                            _line(
+                                box,
+                                f"Deslizamiento {n['slipMM']:.3f} mm · pérdida {n['loss']:.1%} · D/C {n['contactDC']:.3f}",
+                            )
+                        state = {
+                            "SENSITIVITY": "sensibilidad sin calibrar",
+                            "UNSTABLE": "sin equilibrio",
+                            "COVERED": "bloque cubierto",
+                            "EXCEEDED": "límite superado",
+                            "MISMATCH": "ficha incompatible",
+                            "INCOMPLETE": "historial pendiente",
+                        }[n["status"]]
+                        _line(box, "Contacto · " + state)
+                if "pendingContact" in tie:
+                    _line(box, f"Contacto no lineal pendiente en {tie['pendingContact']} apoyos")
+                    _line(box, "Ámbar · indicio de fisura. Rojo · exceso de presión.")
+                _line(box, "Ensayos por apoyo en el expediente de cimentación")
             _line(box, "Verificar camisas, tolerancias, ciclos y geotecnia")
         else:
             _line(box, "Tracción descartada · " + tie["reason"])

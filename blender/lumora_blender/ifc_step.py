@@ -5,7 +5,7 @@ import math
 from uuid import uuid4
 
 from .ifc_builder import describe, _simple, visual_groups, light_properties
-from . import cad_ports, ifc_texture
+from . import cad_ports, ifc_texture, ifc_identity
 
 _ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
 
@@ -80,6 +80,13 @@ class Step:
 
 
 def export(scene, analysis=None):
+    project_id = ifc_identity.prepare(scene) if not analysis else None
+
+    def root_id(key=None):
+        if not project_id:
+            return guid()
+        return label(ifc_identity.derived(project_id, key) if key else project_id)
+
     items = describe(scene["objects"])
     ifc_texture.prepare(items)
     products = []
@@ -100,15 +107,15 @@ def export(scene, analysis=None):
     axes = step.add("IfcAxis2Placement3D", origin, "$", "$")
     model = step.add("IfcGeometricRepresentationContext", "$", "'Model'", "3", "0.00001", axes, "$")
     body = step.add("IfcGeometricRepresentationSubContext", "'Body'", "'Model'", "*", "*", "*", "*", model, "$", ".MODEL_VIEW.", "$")
-    project = step.add("IfcProject", guid(), "$", label(scene["project"]), "$", "$", "$", "$", aggregate([model]), units)
+    project = step.add("IfcProject", root_id(), "$", label(scene["project"]), "$", "$", "$", "$", aggregate([model]), units)
 
     def relate(parent, children, kind="IfcRelAggregates"):
         step.add(kind, guid(), "$", "$", "$", parent, aggregate(children))
 
     site_place = step.placement()
-    site = step.add("IfcSite", guid(), "$", label(scene.get("site") or "Terreno"), "$", "$", site_place, "$", "$", ".ELEMENT.", "$", "$", "$", "$", "$")
+    site = step.add("IfcSite", root_id("site"), "$", label(scene.get("site") or "Terreno"), "$", "$", site_place, "$", "$", ".ELEMENT.", "$", "$", "$", "$", "$")
     building_place = step.placement(site_place)
-    building = step.add("IfcBuilding", guid(), "$", label(scene.get("building") or "Edificio"), "$", "$", building_place, "$", "$", ".ELEMENT.", "$", "$", "$")
+    building = step.add("IfcBuilding", root_id("building"), "$", label(scene.get("building") or "Edificio"), "$", "$", building_place, "$", "$", ".ELEMENT.", "$", "$", "$")
     relate(project, [site])
     relate(site, [building])
     groups = {}
@@ -121,7 +128,7 @@ def export(scene, analysis=None):
     for name, objects in sorted(groups.items(), key=lambda group: min(item["min_z"] for item in group[1])):
         elevation = min(item["min_z"] for item in objects)
         storey_place = step.placement(building_place, (0, 0, elevation))
-        storey = step.add("IfcBuildingStorey", guid(), "$", label(name), "$", "$", storey_place, "$", "$", ".ELEMENT.", real(elevation))
+        storey = step.add("IfcBuildingStorey", root_id("level/" + name), "$", label(name), "$", "$", storey_place, "$", "$", ".ELEMENT.", real(elevation))
         storeys.append(storey)
         levels.append((elevation, storey, storey_place))
         elements = []
@@ -168,8 +175,10 @@ def export(scene, analysis=None):
             shape = step.add("IfcShapeRepresentation", body, "'Body'", "'Tessellation'", aggregate(parts))
             product = step.add("IfcProductDefinitionShape", "$", "$", aggregate([shape]))
             kind = item["ifc_class"]
-            optional = ["$"] * (6 if kind in ("IfcDoor", "IfcWindow") else 2)
-            element = step.add(kind, guid(item.get("frameId") if analysis else None), "$", label(item["name"]), "$", "$", place, product, *optional)
+            optional = ["$"] * {"IfcDoor": 6, "IfcWindow": 6, "IfcMechanicalFastener": 4,
+                                "IfcReinforcingBar": 7}.get(kind, 2)
+            identity = guid(item.get("frameId")) if analysis else label(item["ifcGlobalId"])
+            element = step.add(kind, identity, "$", label(item["name"]), "$", "$", place, product, *optional)
             elements.append(element)
             if analysis or item.get("cad_ports"):
                 products.append((item, element, place, offset))
@@ -180,6 +189,7 @@ def export(scene, analysis=None):
             step.pset(element, "Lumora_Origen", {
                 "Programa": "Blender", "NombreOriginal": item["name"], "Coleccion": name, "Cerrado": item["closed"],
             })
+            step.pset(element, "Lumora_Revit", ifc_identity.revit_fields(item.get("properties") or {}))
             step.pset(element, "Lumora_Propiedades", {
                 key: value for key, value in item.get("properties", {}).items() if _simple(value)
             })

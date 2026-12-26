@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 119, 0),
+    "version": (0, 141, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import frame_link, structural_panel, technical, bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -46,11 +46,21 @@ def _drain():
 def start_link() -> LinkServer:
     global _server
     if _server is None:
+        revit_link.history.bootstrap(bpy.context.scene)
         server = LinkServer(
             "blender",
             "Blender",
             {
                 "revitBatch": revit_link.batch, "revitPush": revit_link.receive, "revitPull": revit_link.send,
+                "revitRead": revit_link.read, "revitSync": revit_link.batch,
+                "revitReview": revit_link.batch, "revitTransfer": revit_link.transfer,
+                "revitTransfer2": revit_link.transfer, "revitTransfer3": revit_link.transfer,
+                "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer,
+                "revitTransfer6": revit_link.transfer, "revitTransfer7": revit_link.transfer,
+                "revitTransfer8": revit_link.transfer, "revitTransfer9": revit_link.transfer,
+                "revitTransfer10": revit_link.transfer, "revitTransfer11": revit_link.transfer,
+                "revitTransfer12": revit_link.transfer,
+                "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -69,6 +79,7 @@ def start_link() -> LinkServer:
 
 
 def stop_link():
+    revit_review.cancel()
     revit_link.reset()
     frame_link.member_sync.reset()
     global _server
@@ -322,6 +333,158 @@ class LUMORA_OT_export_glb(bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
 
+class LUMORA_OT_native_record(bpy.types.Operator):
+    bl_idname = "lumora.native_record"
+    bl_label = "Revisar respaldo nativo de Revit"
+    bl_description = "Comprueba el registro de la pieza activa antes de eliminarla en Revit"
+
+    def execute(self, context):
+        obj = context.active_object
+        key = obj.get(revit_link.IDENTITY) if obj else None
+        document = obj.get(revit_link.DOCUMENT) if obj else None
+        if not key or not document:
+            return {"CANCELLED"}
+        history = revit_link.history
+        try:
+            entries = history.read(context.scene, document)
+            row = entries.get(key, {})
+            piece = dict(id=key, revision=row.get("revision"))
+            history.attach_native(piece, row, document)
+            revit_link.revit_rfa.Pack().export(piece, context.scene, document)
+        except revit_link.LinkError:
+            self.report({"ERROR"}, "Registro incompatible. Vuelve a enviar la pieza desde Revit.")
+            return {"CANCELLED"}
+        data = piece.get("native")
+        if not data:
+            self.report({"WARNING"}, "Sin respaldo nativo. Envía la pieza compatible desde Revit antes de eliminarla.")
+            return {"CANCELLED"}
+        lines = [f'{data.get("family", "")} · {data.get("typeName", "")}', f'Nivel · {row["level"]}',
+                 f'Parámetros · {len(data["parameters"])}', f'Conectores · {len(data["ports"])}']
+        notes = data.get("notes", [])
+        lines.append("Familia RFA incluida" if data.get("rfa") else "Requiere el tipo cargado en Revit")
+        lines.append(f'Cotas y restricciones · {sum(n.get("kind") != "tag" for n in notes)}')
+        if data.get("bars"):
+            bars = data["bars"]
+            names = {"Single": "Individual", "FixedNumber": "Número fijo", "NumberWithSpacing": "Número y separación",
+                     "MaximumSpacing": "Separación máxima", "MinimumClearSpacing": "Separación libre mínima",
+                     "CustomSpacing": "Separación personalizada", "FreeForm": "Forma libre"}
+            lines.append(f'Armadura · {bars["count"]} posiciones · {names.get(bars["layout"],bars["layout"])}')
+            if bars.get("free"):
+                if bars["free"].get("varying"):
+                    lines.append("Longitudes variables por posición")
+                g = bars["free"].get("generator")
+                if g:
+                    label = {"Aligned": "Alineado", "Surface": "Superficie", "Path3D": "Trayectoria 3D",
+                             "Morphed": "Adaptado", "External": "Externo"}[g["kind"]]
+                    lines.append(f'Generador · {label} · {len(g["rules"])} reglas · Ciclo {g["cycle"]}')
+                    lines.append(f'Distribución · {names[g["layout"]]} · {len(g["parameters"])} parámetros vinculados')
+                    if g.get("formula"):
+                        lines.append("Fórmula en pies de Revit · " + g["formula"][:60])
+                    if g["kind"] == "External":
+                        lines.append("Requiere el generador instalado en Revit · " + g["server"])
+                else:
+                    lines.append("Solo curvas · Sin reglas del generador original")
+                    if bars["free"].get("omittedServer"):
+                        lines.append("Reglas sin respaldo · Conserva el original en Revit")
+            if bars.get("formula"):
+                lines.append("Fórmula en pies de Revit · " + bars["formula"][:60])
+            if bars.get("excluded") or bars.get("moves"):
+                lines.append(f'Excluidas · {len(bars.get("excluded", []))}    Desplazadas · {len(bars.get("moves", []))}')
+            if data.get("splice"):
+                chain = data["splice"]
+                mixed = "mixtos " if revit_link.history.mixed_chain(chain) else ""
+                lines.append(f'Empalmes {mixed}· {len(chain["cuts"])} · Incluye los {len(chain["keys"])} tramos')
+                try:
+                    summary = history.chain_summary(entries, document, chain)
+                except revit_link.LinkError:
+                    summary = None
+                if summary is None:
+                    lines.append("Respaldo incompleto o en conflicto · Revisa todos los tramos")
+                else:
+                    dims, tags, locks, joints = summary
+                    lines.append(f'Cadena · {dims} cotas y restricciones · {tags} etiquetas')
+                    lines.append(f'Cadena · {locks} restricciones de cota · {joints} acopladores')
+                lines.append("Revit comprueba los vínculos actuales antes de sustituir los tramos.")
+                lines.append("Revisa los nuevos ID físicos al confirmar la reconstrucción.")
+            if data.get("couplers"):
+                joints = data["couplers"]
+                count = sum(bool(c.get("rfa")) for c in joints)
+                lines.append(f'Acopladores · {len(joints)} · Con RFA · {count}')
+                for joint in joints:
+                    port = next(t for t in joint["sockets"] if t["key"] == key)
+                    file = joint.get("rfa")
+                    title = (file["family"] + " · " + file["name"]) if file else "Sin RFA · Conserva el tipo en Revit"
+                    lines.append(f'Extremo {port["end"] + 1} · {title}')
+                    mapping = port.get("positions")
+                    if mapping and mapping["reversed"]:
+                        numbers = ", ".join(str(i + 1) for i in mapping["reversed"][:12])
+                        if len(mapping["reversed"]) > 12:
+                            numbers += "…"
+                        lines.append(f'En extremo {2 - port["end"]} para posiciones · {numbers}')
+            direct = history.coupler_notes(data)
+            if direct:
+                dims, tags, locks = history.note_counts(direct)
+                lines.append(f'En acopladores · {dims} cotas y restricciones · {tags} etiquetas')
+                lines.append(f'Restricciones en acopladores · {locks} · Incluye las barras conectadas')
+            lines.append("Selecciona las referencias para incluir barras conectadas y anfitriones.")
+        composite = sum(n.get("kind") == "rebarAnnotation" for n in notes)
+        elevations = sum(n.get("kind") == "elevation" for n in notes)
+        finishes = [n["finish"] for n in notes if n.get("finish")]
+        if composite:
+            lines.append(f'Anotaciones de armadura · {composite} · Conserva los estilos en Revit')
+        if elevations:
+            lines.append(f'Cotas de elevación · {elevations}')
+        if finishes:
+            lines.append(f'Etiquetas de material · {len(finishes)} · Con pintura · {sum(f["painted"] for f in finishes)}')
+        angles = sum(n.get("kind") == "angular" for n in notes)
+        radii = sum(n.get("kind") in ("radial", "diameter") for n in notes)
+        viewless = sum(n.get("context") is not None and not n.get("viewId") for n in notes)
+        if angles or radii:
+            lines.append(f'Angulares · {angles}    Radios y diámetros · {radii}')
+        if viewless:
+            lines.append(f'Restricciones sin vista · {viewless} · Revisa el destino en Revit')
+        tags = [n for n in notes if n.get("kind") == "tag"]
+        backed = sum(bool(n.get("rfa")) for n in tags)
+        lines.append(f'Etiquetas · {len(tags)} · Con RFA · {backed}')
+        groups = [n for n in tags if n.get("group")]
+        if groups:
+            lines.append(f'Etiquetas múltiples · {len(groups)} · Referencias · {sum(len(n["references"]) for n in groups)}')
+        if backed < len(tags):
+            lines.append("Conserva los tipos de etiqueta sin RFA en el proyecto.")
+        if data.get("omitted"):
+            lines.append(f'Advertencia · {data["omitted"]} referencias sin respaldo')
+        if data.get("hostId"):
+            lines.append(f'Anfitrión · {data["hostId"]}')
+        lines.append("Guarda el .blend. En Revit usa Recibir de Blender → Solo nativos y familias.")
+
+        def draw(menu, _context):
+            for line in lines:
+                menu.layout.label(text=line)
+        context.window_manager.popup_menu(draw, title="Respaldo nativo · Revit", icon="INFO")
+        return {"FINISHED"}
+
+
+class LUMORA_OT_annotation_targets(bpy.types.Operator):
+    bl_idname = "lumora.annotation_targets"
+    bl_label = "Seleccionar referencias de cotas y etiquetas"
+    bl_description = "Añade a la selección las piezas visibles que comparten anotaciones, las barras conectadas y sus anfitriones"
+    bl_options = {"UNDO"}
+
+    def execute(self, context):
+        try:
+            targets, skipped = revit_link.history.annotation_targets(context)
+        except (revit_link.LinkError, revit_link.SyncError):
+            self.report({"ERROR"}, "Revisa el respaldo y las identidades duplicadas del vínculo.")
+            return {"CANCELLED"}
+        if not targets:
+            self.report({"INFO"}, "Sin referencias visibles en este vínculo.")
+            return {"CANCELLED"}
+        for obj in targets:
+            obj.select_set(True)
+        self.report({"INFO"}, f"Piezas seleccionadas · {len(targets)} · No disponibles · {skipped}")
+        return {"FINISHED"}
+
+
 class LUMORA_PT_panel(bpy.types.Panel):
     bl_label = "Lumora"
     bl_idname = "LUMORA_PT_panel"
@@ -330,6 +493,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
     bl_category = "Lumora"
 
     def draw(self, context):
+        revit_review.draw(self.layout, context)
         col = self.layout.column(align=True)
         if web_pane.executable():
             col.operator(LUMORA_OT_open.bl_idname, text="Lumora en Blender", icon="WINDOW")
@@ -348,6 +512,10 @@ class LUMORA_PT_panel(bpy.types.Panel):
         col.operator(LUMORA_OT_open.bl_idname, text="Abrir IFC de Autodesk Docs", icon="IMPORT").docs_open = True
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk Docs", icon="FILE_FOLDER").docs = True
         col.operator(LUMORA_OT_copy_code.bl_idname, text="Copiar código · Revit / AutoCAD", icon="COPYDOWN")
+        if context.active_object and context.active_object.get(revit_link.DOCUMENT):
+            col.operator(LUMORA_OT_native_record.bl_idname, icon="FILE_TICK")
+            if context.mode == "OBJECT":
+                col.operator(LUMORA_OT_annotation_targets.bl_idname, icon="RESTRICT_SELECT_OFF")
         bim_sheets.draw(col, context.scene)
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
@@ -427,6 +595,9 @@ classes = (
     cad_water.LUMORA_OT_cad_boundary,
     cad_water.LUMORA_OT_cad_validate,
     cad_water.LUMORA_OT_cad_set_k,
+    *revit_review.CLASSES,
+    LUMORA_OT_native_record,
+    LUMORA_OT_annotation_targets,
     LUMORA_PT_panel,
     *structural_panel.CLASSES,
     bim.LUMORA_OT_classify,
@@ -441,6 +612,7 @@ def _review_handlers():
 
 
 def register():
+    bpy.app.handlers.load_pre.append(revit_link.new_session)
     bpy.app.handlers.load_pre.append(bim_draft.new_file)
     bpy.app.handlers.load_pre.append(bim_blend.reset_recovery)
     for handlers in _review_handlers():
@@ -450,6 +622,7 @@ def register():
         handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    revit_review.install(True)
     structural_panel.install(True)
     cad_live.install(True)
     bim_restore.register_pick()
@@ -457,6 +630,7 @@ def register():
 
 
 def unregister():
+    revit_review.install(False)
     structural_panel.install(False)
     cad_live.install(False)
     bim_restore.unregister_pick()
@@ -464,6 +638,8 @@ def unregister():
     bim_blend.reset_recovery()
     if bim_blend.reset_recovery in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(bim_blend.reset_recovery)
+    if revit_link.new_session in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(revit_link.new_session)
     if bim_draft.new_file in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(bim_draft.new_file)
     for handlers in _review_handlers():

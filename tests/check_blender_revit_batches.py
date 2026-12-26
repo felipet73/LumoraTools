@@ -81,3 +81,61 @@ obj = bpy.data.collections[r["collection"]].objects[0]
 assert obj["Marca"] == "Cubierta Ø" and obj["ifc_storey"] == "Piso 2" and obj.location.x == 2
 assert obj.select_get()
 print("OK · lotes de Revit")
+
+# Repeating append or commit after a lost receipt must not append or apply twice.
+first_mesh = obj.data
+send("append", 0, 0, raw)
+send("append", 0, 0, raw)
+receipt = send("commit", 1, len(raw))
+assert receipt["kept"] == 1 and receipt["created"] == 0
+assert send("commit", 1, len(raw)) == receipt
+assert obj.data == first_mesh and len(bpy.data.collections[r["collection"]].objects) == 1
+
+
+def push(document, *items):
+    return link.receive(dict(format=link.FORMAT, units="m", document=document, elements=list(items)))
+
+
+def read(document, index=0, offset=0, op="read"):
+    return link.read(dict(format=link.FORMAT, units="m", selected=False,
+                          batch=dict(document=document, op=op, index=index, bytes=offset, transfer=key)))
+
+
+# Two independent documents can use identical element IDs.
+pair = push("project-a", dict(item, id="a"), dict(item, id="b"))
+other = push("project-b", dict(item, id="a"))
+assert other["created"] == 1 and other["collection"] != pair["collection"]
+collection = bpy.data.collections[pair["collection"]]
+a, b = collection.objects
+changed = dict(item, id="a", level="Piso 3", properties={"Tipo": "Nuevo"}, revision="rev2",
+               vertices=[[2, 0, 0], [2, 1, 0], [2, 0, 1]])
+assert push("project-a", changed)["updated"] == 1
+assert collection.objects[0] == a and a.location.x == 4 and "Marca" not in a and a["Tipo"] == "Nuevo"
+assert collection.objects[1] == b and b["ifc_storey"] == "Piso 2"
+assert push("project-a", changed)["kept"] == 1
+a.location.y = 8
+assert push("project-a", dict(changed, level="Piso 4"))["conflicts"] == 1
+assert a.location.y == 8 and a["ifc_storey"] == "Piso 3"
+b.data.vertices[0].co.x = 9
+assert push("project-a", dict(item, id="b", level="Piso 5"))["conflicts"] == 1
+assert b.data.vertices[0].co.x == 9
+scene.view_layers[0].update()
+packet = read("project-a")
+rows = [json.loads(line) for line in base64.b64decode(packet["data"]).splitlines()]
+assert packet == read("project-a")
+assert next(x for x in rows if x["id"] == "a")["revision"] == "rev2"
+assert sum(x["id"] == "a" for x in rows) == 1
+failed("REVIT_BUSY", "append", 0, 0, raw)
+assert read("project-a", op="close")["closed"] and link._snapshot is None
+read("project-b")
+link._snapshot.last -= 301
+link.expire()
+assert link._snapshot is None
+
+# A malformed final row cannot update even the first piece in the stream.
+bad = (json.dumps(dict(item, level="Piso 9")) + "\n{bad}\n").encode()
+before = state()
+send("append", 0, 0, bad)
+failed("REVIT_INVALID", "commit", 1, len(bad), b"", 2)
+assert state() == before and obj.data == first_mesh and obj["ifc_storey"] == "Piso 2"
+print("OK · revisiones, conflictos, separación por proyecto, reintentos y atomicidad")

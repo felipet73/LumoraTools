@@ -79,7 +79,9 @@ assert (
     < 1e-5
 )
 assert revit_link.receive(msg)["count"] == 1
-assert ctx.active_object != stack and ctx.active_object["ifc_class"] == "IfcPipeSegment"
+assert ctx.active_object == stack  # preserve the Blender-authored source on return
+assert revit_link.send({"selected": True})["elements"][0]["id"] == msg["elements"][0]["id"]
+bpy.ops.object.duplicate()
 # A second copy must not address the source object on a later pull.
 assert revit_link.send({"selected": True})["elements"][0]["id"] != msg["elements"][0]["id"]
 msg["elements"][0]["faces"][0][0] = -1

@@ -9,6 +9,18 @@ from analytical_addon import metal_layout_proof as proof
 
 
 class ProjectEvidence(unittest.TestCase):
+    def test_optional_jackets_bound_to_project(self):
+        previous = self.doc.copy()
+        previous.pop("jackets")
+        proof.validate(previous, self.g, self.ref, self.o)
+        self.doc["jackets"]["gapMM"] = 7.5
+        proof.validate(self.doc, self.g, self.ref, self.o)
+        with self.assertRaises(ValueError):
+            proof.validate(self.doc, self.g, self.ref, dict(self.o, cycleProject="Other"))
+        self.doc["jackets"]["tests"]["unknown"] = {}
+        with self.assertRaises(ValueError):
+            proof.validate(self.doc, self.g, self.ref, self.o)
+
     def setUp(self):
         self.g = dict(
             depth=1200,

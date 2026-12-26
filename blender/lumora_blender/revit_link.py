@@ -5,17 +5,29 @@ import binascii
 import json
 import tempfile
 import time
+import os
+from pathlib import Path
 import math
+from hashlib import sha256
 from uuid import uuid4
 
 import bpy
 from mathutils import Vector
 
-from . import bim
+from . import revit_exchange as exchange, revit_history as history
+from . import revit_rfa
+from . import connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
+from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
 
 FORMAT = "lumora-mesh/1"
 IDENTITY = "_lumora_revit_id"
+DOCUMENT = "_lumora_revit_document"
+REMOTE = "_lumora_revit_source"
+LOCAL = "_lumora_revit_local"
+SHAPE = "_lumora_revit_geometry"
+FIELDS = "_lumora_revit_fields"
+REVISION = "_lumora_revit_revision"
 MAX_ELEMENTS = 5000
 MAX_VERTICES = 300000
 MAX_FACES = 500000
@@ -24,6 +36,55 @@ MAX_FACES = 500000
 def _check(ok):
     if not ok:
         raise LinkError("REVIT_INVALID")
+
+
+def _parameter_name(name):
+    return (isinstance(name, str) and 0 < len(name) <= 120 and name == name.strip()
+            and not name.lower().startswith(("_", "revit.", "lumora_revit.", "lm.", "lm_", "ifc_guid",
+                                             "globalid", "ifcguid", "ifc_class", "ifc_storey"))
+            and not any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in "{}[]|;<>?~\\:\x60" for c in name))
+
+
+def _custom_values(fields):
+    _check(isinstance(fields, list) and len(fields) <= 128)
+    result, names = {}, set()
+    for field in fields:
+        _check(isinstance(field, dict))
+        key, kind, value = field.get("name"), field.get("kind"), field.get("value")
+        _check(_parameter_name(key) and key.lower() not in names)
+        _check(isinstance(value, str) and len(value.encode("utf-16-le")) <= 1024 and "\0" not in value)
+        names.add(key.lower())
+        try:
+            if kind == "boolean":
+                _check(value in ("true", "false"))
+                value = value == "true"
+            elif kind == "integer":
+                value = int(value)
+                _check(-2**31 <= value < 2**31)
+            elif kind == "number":
+                value = float(value)
+                _check(math.isfinite(value))
+            else:
+                _check(kind == "text")
+        except (ValueError, OverflowError) as exc:
+            raise LinkError("REVIT_INVALID") from exc
+        result[key] = value
+    return result
+
+
+def _parameters(obj):
+    # Explicit BIM edits and user-defined Blender scalar properties. Legacy
+    # Revit metadata, identifiers and generated diagnostics stay read-only.
+    received = set(json.loads(obj.get(FIELDS, "[]")))
+    edits = bim.edits(obj).get("props", {})
+    result = []
+    for key, value in bim.properties(obj).items():
+        if (key in received and key not in edits) or not _parameter_name(key):
+            continue
+        kind = {str: "text", float: "number", int: "integer", bool: "boolean"}[type(value)]
+        result.append(dict(name=key, kind=kind, value=str(value).lower() if kind == "boolean" else str(value)))
+    _custom_values(result)
+    return result
 
 
 def _validate(message, *, single=False):
@@ -38,6 +99,17 @@ def _validate(message, *, single=False):
             value = item.get(k)
             _check(isinstance(value, str) and 0 < len(value) <= 256 and "\0" not in value)
         _check(item["id"] not in ids)
+        rev = item.get("revision")
+        _check(rev is None or isinstance(rev, str) and len(rev) <= 64 and "\0" not in rev)
+        _check(type(item.get("deleted", False)) is bool)
+        if item.get("deleted"):
+            _check(single and rev and item.get("faces") == [] and item.get("vertices") == []
+                   and item.get("properties") == {} and all(item.get(k) is None for k in
+                       ("relations", "finishes", "faceFinishes", "images", "uvs", "section", "fitting", "native", "rfas", "customParameters")))
+            ids.add(item["id"])
+            continue
+        if item.get("relations") is not None:
+            relations.validate(item["relations"], item["id"])
         ids.add(item["id"])
         vertices, faces = item.get("vertices"), item.get("faces")
         _check(isinstance(vertices, list) and isinstance(faces, list) and faces)
@@ -67,6 +139,18 @@ def _validate(message, *, single=False):
             and len(color) == 3
             and all(type(x) is int and 0 <= x <= 255 for x in color)
         )
+        finishes, per_face = item.get("finishes"), item.get("faceFinishes")
+        if finishes is not None or per_face is not None:
+            _check(isinstance(finishes, list) and 0 < len(finishes) <= 256
+                   and isinstance(per_face, list) and len(per_face) == len(faces)
+                   and all(type(i) is int and 0 <= i < len(finishes) for i in per_face))
+            for mat in finishes:
+                _check(isinstance(mat, dict) and isinstance(mat.get("name"), str)
+                       and mat["name"].strip() and len(mat["name"]) <= 256 and "\0" not in mat["name"]
+                       and isinstance(mat.get("color"), list) and len(mat["color"]) == 3
+                       and all(type(c) is int and 0 <= c <= 255 for c in mat["color"]))
+        _check(type(item.get("parametersOnly", False)) is bool)
+        _custom_values(item.get("customParameters", []))
         props = item.get("properties")
         _check(
             isinstance(props, dict)
@@ -84,19 +168,129 @@ def _validate(message, *, single=False):
     return items
 
 
+def _document(message):
+    value = message.get("document", "")
+    _check(isinstance(value, str) and len(value) <= 128 and "\0" not in value)
+    return value
+
+
 def receive(message):
-    return _publish(_validate(message))
+    return _publish(_validate(message), _document(message))
 
 
-def _publish(items):
+def _local_state(obj, shape_only=False):
+    """Protect the local mesh, placement, material and BIM edits on a refresh."""
+    mesh = obj.data
+    authored = not obj.get(REMOTE)
+    if (obj.type != "MESH" or obj.library or obj.parent or obj.constraints or obj.modifiers
+            or obj.animation_data or mesh.shape_keys or mesh.color_attributes
+            or (mesh.uv_layers and (len(mesh.uv_layers) != 1 or not (authored or mesh.get("_lumora_revit_uv"))))
+            or obj.vertex_groups or len(mesh.materials) > 256
+            or (not obj.active_material and (not authored or mesh.materials))
+            or any(not m or (m.use_nodes and not m.get("_lumora_graph")) for m in mesh.materials) or obj.rotation_mode != "XYZ"):
+        return None
+    if mesh.get(revit_preview.CUTS) and revit_preview.intact(mesh):
+        mesh = revit_preview.original(mesh)
+    digest = relations.mesh_digest(mesh)
+    if mesh.uv_layers:
+        from array import array
+        coords = array("f", [0.0]) * (2 * len(mesh.loops))
+        mesh.uv_layers.active.data.foreach_get("uv", coords)
+        digest.update(coords)
+    for material in mesh.materials:
+        if material.use_nodes:
+            graph = exchange.material_state(material)
+            if not graph:
+                return None
+            digest.update(graph.encode())
+    if obj.get(relations.KEY):
+        digest.update(obj[relations.KEY].encode())
+    mat = obj.active_material
+    # Keep old single-colour signatures stable for pre-0.129 imports.
+    if len(mesh.materials) > 1 or (mat and (authored or mat.get("_lumora_revit_name"))):
+        palette = [(m.name, list(m.diffuse_color), m.metallic, m.roughness) for m in mesh.materials]
+        digest.update(json.dumps(palette).encode())
+        digest.update(bytes(p.material_index for p in mesh.polygons))
+    state = (list(obj.location), list(obj.rotation_euler), list(obj.scale), list(obj.delta_location),
+             list(obj.delta_rotation_euler), list(obj.delta_scale), list(mat.diffuse_color) if mat else None,
+             mat.metallic if mat else None, mat.roughness if mat else None, bim.metadata(obj), bim.properties(obj))
+    if shape_only:
+        state = (*state[:-1], obj.name)
+    digest.update(json.dumps(state, sort_keys=True, ensure_ascii=False).encode())
+    return digest.hexdigest()
+
+
+def fingerprint(item):
+    if isinstance(item, dict):
+        item = {k: v for k, v in item.items() if k not in ("site", "images", "rfas")}
+        if item.get("native"):
+            item["native"] = revit_rfa.comparable(item["native"])
+    return sha256(json.dumps(item, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _publish(items, document, *, reviewed=False, resources=None, remove=()):
+    ingest = resources is None
+    if ingest:
+        exchange.read_site(bpy.context.scene, document)
+    resources = resources or exchange.Resources()
     ctx = bpy.context
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
     scale = ctx.scene.unit_settings.scale_length or 1
-    collection = bpy.data.collections.new("Revit · Lumora")
-    meshes, materials = [], {}
+    index = SourceIndex(ctx.scene.objects, document, IDENTITY, DOCUMENT)
+    target = next((c for c in ctx.scene.collection.children
+                   if c.get(DOCUMENT) == document and not c.library), None)
+    entries = history.read(ctx.scene, document)
+    site_key = exchange.site_key(document)
+    old_site = ctx.scene.get(site_key)
+    occupied = history.present(document)
+    detached = []
+    meshes, materials, created, changes, touched, undo = [], {}, [], [], [], []
+    conflicts, kept, previous = [], 0, []
+    made_collection = False
+    graph, blocked = {}, set()
+    native = {}
     try:
         for it in items:
+            if it.get("native") is not None:
+                history.native_digest(it["native"], document, it["id"], it.get("revision"))
+                native[it["id"]] = it["native"]
+            if ingest:
+                resources.ingest(it)
+            try:
+                obj = index.resolve(it["id"])
+            except SyncError as exc:
+                raise LinkError("REVIT_DUPLICATE") from exc
+            if not reviewed:
+                peers = set(relations.related(it.get("relations")))
+                if obj and obj.get(relations.KEY):
+                    peers.update(relations.related(relations.read(obj)["base"]))
+                for peer in peers:
+                    graph.setdefault(it["id"], set()).add(peer)
+                    graph.setdefault(peer, set()).add(it["id"])
+            if it.get("deleted"):
+                raise LinkError("REVIT_SEQUENCE")
+            if not reviewed and obj is None and (it["id"] in entries or it["id"] in occupied):
+                # Quick transfers cannot undo a local deletion.
+                conflicts.append(it["id"])
+                touched.append(None)
+                continue
+            signature = fingerprint(it)
+            if obj is not None:
+                touched.append(obj)
+                if not reviewed and obj.get(REMOTE) == signature:
+                    if it["id"] in graph and _local_state(obj) != obj.get(LOCAL):
+                        blocked.add(it["id"])
+                    if obj.get(REVISION) and it["id"] not in entries:
+                        entries[it["id"]] = history.record(obj, obj[REVISION], native=native.get(it["id"]),
+                                                            document=document, key=it["id"])
+                    kept += 1
+                    continue
+                # Never flatten an authored Blender object or overwrite an ambiguous legacy import.
+                if not reviewed and (not obj.get(REMOTE) or not obj.get(LOCAL) or _local_state(obj) != obj[LOCAL]
+                                     or obj.name != entries.get(it["id"], {}).get("name", obj.name)):
+                    conflicts.append(it["id"])
+                    continue
             mesh = bpy.data.meshes.new(it["name"])
             meshes.append(mesh)
             origin = Vector(it["vertices"][0])
@@ -104,54 +298,253 @@ def _publish(items):
             if mesh.validate() or not mesh.polygons:
                 raise LinkError("REVIT_INVALID")
             mesh.update()
-            obj = bpy.data.objects.new(it["name"], mesh)
-            collection.objects.link(obj)
-            obj.location = origin / scale
-            color = tuple(it["color"])
-            if color not in materials:
-                mat = materials[color] = bpy.data.materials.new("Revit · #%02X%02X%02X" % color)
-                mat.diffuse_color = (*((x / 255) ** 2.2 for x in color), 1)
-            mesh.materials.append(materials[color])
-            for k, v in it["properties"].items():
+            if it.get("uvs") is not None:
+                mesh.uv_layers.new().data.foreach_set("uv", it["uvs"])
+                mesh["_lumora_revit_uv"] = True
+            palette = it.get("finishes") or [{"color": it["color"], "name": ""}]
+            for finish in palette:
+                color = tuple(finish["color"])
+                name = finish["name"]
+                key = (name, color, fingerprint(finish.get("pbr")))
+                if key not in materials:
+                    mat = materials[key] = bpy.data.materials.new(name or ("Revit · #%02X%02X%02X" % color))
+                    mat.diffuse_color = (*((x / 255) ** 2.2 for x in color), 1)
+                    mat["_lumora_revit_material"] = True
+                    if name:
+                        mat["_lumora_revit_name"] = name
+                        mat["_lumora_initial_name"] = mat.name
+                    if finish.get("pbr"):
+                        exchange.build_material(mat, finish["pbr"], resources)
+                mesh.materials.append(materials[key])
+            if it.get("faceFinishes") is not None:
+                mesh.polygons.foreach_set("material_index", it["faceFinishes"])
+            if obj is None:
+                obj = bpy.data.objects.new(it["name"], mesh)
+                created.append(obj)
+                touched.append(obj)
+            else:
+                previous.append(obj.data)
+            attrs = {
+                **it["properties"],
+                IDENTITY: it["id"],
+                DOCUMENT: document,
+                REMOTE: signature,
+                REVISION: it.get("revision") or "",
+                revit_branches.ROLE: (it.get("relations") or {}).get("role") or "",
+                relations.KEY: relations.store(it, mesh, origin / scale, scale),
+                FIELDS: json.dumps(list(it["properties"])),
+                "ifc_class": it["category"],
+                "ifc_storey": it["level"],
+            }
+            if it.get("customParameters"):
+                values = _custom_values(it["customParameters"])
+                attrs[bim._KEY] = json.dumps({"props": values}, ensure_ascii=False)
+            changes.append((obj, mesh, origin / scale, attrs, it["name"]))
+
+        # A quick send must not move a pipe past a locally edited elbow,
+        # or replace a wall while keeping a conflicting opening.
+        if graph and changes:
+            pending = list(blocked | set(conflicts))
+            affected = set()
+            while pending:
+                key = pending.pop()
+                if key not in affected:
+                    affected.add(key)
+                    pending.extend(graph.get(key, ()))
+            if any(attrs[IDENTITY] in affected for _, _, _, attrs, _ in changes):
+                raise LinkError("REVIT_RELATED")
+
+        # No linked object is changed until the entire stream has been validated.
+        if created and target is None:
+            target = bpy.data.collections.new("Revit · Lumora")
+            made_collection = True
+            target[DOCUMENT] = document
+            ctx.scene.collection.children.link(target)
+        for obj, mesh, position, attrs, incoming_name in changes:
+            old_keys = set(json.loads(obj.get(FIELDS, "[]")))
+            if reviewed and bim.edits(obj):
+                old_keys.add(bim._KEY)
+            if obj.data != mesh:
+                keys = old_keys | set(attrs) | {LOCAL, SHAPE}
+                undo.append((obj, obj.data, obj.location.copy(), obj.rotation_euler.copy(), obj.scale.copy(),
+                             {k: obj.get(k) for k in keys}, obj.name))
+                obj.data = mesh
+                if reviewed:
+                    obj.name = incoming_name
+                    obj.rotation_euler = (0, 0, 0)
+                    obj.scale = (1, 1, 1)
+            obj.location = position
+            for k in old_keys - attrs.keys():
+                if k in obj:
+                    del obj[k]
+            for k, v in attrs.items():
                 obj[k] = v
-            obj[IDENTITY] = it["id"]
-            obj["ifc_class"], obj["ifc_storey"] = it["category"], it["level"]
-        ctx.scene.collection.children.link(collection)
+            obj[LOCAL] = _local_state(obj) or ""
+            obj[SHAPE] = _local_state(obj, shape_only=True) or ""
+            if attrs[REVISION]:
+                entries[attrs[IDENTITY]] = history.record(obj, attrs[REVISION], native=native.get(attrs[IDENTITY]),
+                                                           document=document, key=attrs[IDENTITY])
+        for obj in created:
+            target.objects.link(obj)
+        for obj in remove:
+            collection, = obj.users_collection
+            collection.objects.unlink(obj)
+            detached.append((collection, obj))
+            entries.pop(obj[IDENTITY], None)
+        ctx.view_layer.update()
+        if resources.site:
+            exchange.save_site(ctx.scene, document, resources.site)
+        resources.families.save(ctx.scene, document, entries, lambda: history.save(ctx.scene, document, entries))
     except Exception:
-        for obj in list(collection.objects):
+        if ctx.scene.get(site_key) != old_site:
+            if old_site is None:
+                del ctx.scene[site_key]
+            else:
+                ctx.scene[site_key] = old_site
+        for collection, obj in detached:
+            collection.objects.link(obj)
+        for obj, old, position, rotation, scale_before, attrs, name in reversed(undo):
+            obj.name = name
+            obj.rotation_euler, obj.scale = rotation, scale_before
+            obj.data, obj.location = old, position
+            for k, v in attrs.items():
+                if v is not None:
+                    obj[k] = v
+                elif k in obj:
+                    del obj[k]
+        for obj in created:
             bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.data.collections.remove(collection)
+        if made_collection:
+            bpy.data.collections.remove(target)
         for mesh in meshes:
             bpy.data.meshes.remove(mesh)
         for mat in materials.values():
             bpy.data.materials.remove(mat)
+        resources.cleanup()
         raise
-    ctx.view_layer.update()
+    for mesh in set(previous):
+        if mesh.users == 0:
+            old_materials = list(mesh.materials)
+            bpy.data.meshes.remove(mesh)
+            for mat in old_materials:
+                if mat and mat.users == 0 and mat.get("_lumora_revit_material"):
+                    images = {n.image for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"
+                              and n.image and n.image.get("_lumora_texture")} if mat.use_nodes else set()
+                    bpy.data.materials.remove(mat)
+                    for image in images:
+                        if not image.users:
+                            bpy.data.images.remove(image)
+    for _, obj in detached:
+        if obj.users == 0:
+            bpy.data.objects.remove(obj)
     for obj in ctx.selected_objects:
         obj.select_set(False)
-    for obj in collection.objects:
-        obj.select_set(True)
-    ctx.view_layer.objects.active = collection.objects[0]
-    return {"count": len(meshes), "collection": collection.name}
+    active = None
+    for obj in touched:
+        if obj and ctx.view_layer.objects.get(obj.name) == obj and obj.visible_get():
+            obj.select_set(True)
+            active = active or obj
+    if active is not None:
+        ctx.view_layer.objects.active = active
+    # Fast transfers run in the queue timer, outside an UNDO operator.
+    # Preserve this state before the first G / rehost can be undone.
+    if changes and not reviewed and not bpy.app.background and bpy.ops.ed.undo_push.poll():
+        bpy.ops.ed.undo_push(message="Lumora · Recibir de Revit")
+    return dict(count=len(touched) + len(detached), deleted=len(detached), collection=target.name if target else "", created=len(created),
+                updated=len(previous), kept=kept, conflicts=len(conflicts), examples=conflicts[:6])
 
 
 # One anonymous, bounded spool per local link. No partial collection is
 # attached to the active scene until the sender confirms the whole stream.
 _transfer = None
-BLOCK = 4 * 1024**2
-LINE = 160 * 1024**2
-LIMIT = 2 * 1024**3
+_snapshot = None
+_receipt = None
 
 
 def reset():
-    global _transfer
+    global _transfer, _snapshot, _receipt
+    _receipt = None
+    if _snapshot is not None:
+        _snapshot.close()
+        _snapshot = None
     if _transfer is not None:
         _transfer["file"].close()
         _transfer = None
 
 
+_session_id = uuid4().hex
+_next_cleanup = 0
+
+
+@bpy.app.handlers.persistent
+def new_session(*_):
+    global _session_id
+    _session_id = uuid4().hex
+    reset()
+
+
+def _cache():
+    local = os.environ.get("LOCALAPPDATA") or bpy.utils.user_resource("CONFIG")
+    return Path(local) / "Lumora" / "Transfers" / "Blender-v1"
+
+
+def scene_scope(scene):
+    name = os.path.normcase(os.path.realpath(bpy.data.filepath)) if bpy.data.filepath else (
+        _session_id + str(scene.as_pointer()))
+    return fingerprint([name, scene.name, scene.unit_settings.scale_length])
+
+
+def transfer(message):
+    from . import revit_review
+    b = message.get("batch")
+    _check(message.get("format") == FORMAT and message.get("units") == "m" and isinstance(b, dict))
+    _check(message.get("selected") is b.get("selected"))
+    document = _document(b)
+    scene = bpy.context.scene
+    scope = scene_scope(scene)
+    if b.get("op") != "close":
+        if _transfer or _snapshot:
+            raise LinkError("REVIT_BUSY")
+        if bpy.context.mode != "OBJECT":
+            raise LinkError("REVIT_OBJECT_MODE")
+        if revit_review.active() and b.get("op") not in ("commit", "status", "begin"):
+            raise LinkError("REVIT_REVIEW_BUSY")
+
+    def publish(stream, count):
+        if revit_review.active():
+            raise LinkError("REVIT_REVIEW_BUSY")
+        if b["review"]:
+            receipt = revit_review.stage(stream, count, document, allow_deletes=not b["selected"] and message.get("type") in history.TRACKED)
+            revit_review._session.transfer_id = b["transfer"]
+            return receipt
+        return _publish(_pieces(stream, count), document)
+
+    try:
+        result = connector_resume.exchange(_cache(), b, scope, _session_id,
+            lambda: _export(message, document, streaming=True), publish)
+        receipt = result.get("result")
+        if receipt and receipt.get("pending") and getattr(revit_review._session, "transfer_id", None) != b["transfer"]:
+            raise LinkError("REVIT_UNCERTAIN")
+        return result
+    except SyncError as exc:
+        raise LinkError("REVIT_" + str(exc)) from exc
+    except OSError as exc:
+        raise LinkError("REVIT_STORAGE") from exc
+    except (ValueError, KeyError) as exc:
+        raise LinkError("REVIT_INTEGRITY") from exc
+
+
 def expire():
-    if _transfer is not None and time.monotonic() - _transfer["last"] > 300:
+    global _next_cleanup
+    if time.monotonic() >= _next_cleanup:
+        _next_cleanup = time.monotonic() + 900
+        try:
+            connector_resume.purge(_cache())
+        except (OSError, SyncError):
+            pass
+    if (_transfer is not None and time.monotonic() - _transfer["last"] > 300
+            or _snapshot is not None and time.monotonic() - _snapshot.last > 300
+            or _receipt is not None and time.monotonic() - _receipt[2] > 300):
         reset()
 
 
@@ -168,6 +561,8 @@ def _pieces(stream, count):
         _validate(dict(format=FORMAT, units="m", elements=[item]), single=True)
         if item["id"] in ids:
             raise LinkError("REVIT_DUPLICATE")
+        if item.get("relations") is not None:
+            relations.validate(item["relations"], item["id"])
         ids.add(item["id"])
         yield item
     if len(ids) != count:
@@ -175,14 +570,23 @@ def _pieces(stream, count):
 
 
 def batch(message):
-    global _transfer
+    global _transfer, _receipt
     expire()
     b = message.get("batch")
     _check(message.get("format") == FORMAT and message.get("units") == "m" and isinstance(b, dict))
     key, index, op = b.get("transfer"), b.get("index"), b.get("op")
     _check(isinstance(key, str) and len(key) == 32 and type(index) is int and index >= 0)
-    if _transfer is not None and _transfer["key"] != key:
+    document = _document(b)
+    from . import revit_review
+    review = message.get("type") == "lumora.blender.revitReview"
+    if review or message.get("type") == "lumora.blender.revitSync":
+        _check(document)
+    if _snapshot is not None or (_transfer is not None and _transfer["key"] != key):
         raise LinkError("REVIT_BUSY")
+    if op == "commit" and _receipt and _receipt[0] == b:
+        return _receipt[1]
+    if revit_review.active():
+        raise LinkError("REVIT_REVIEW_BUSY")
     if op == "abort":
         reset()
         return {"aborted": True}
@@ -191,8 +595,9 @@ def batch(message):
         if bpy.context.mode != "OBJECT":
             raise LinkError("REVIT_OBJECT_MODE")
         if _transfer is None and op == "append" and index == 0:
+            _receipt = None
             _transfer = dict(
-                key=key,
+                document=document, key=key, review=review,
                 index=0,
                 scene=scene,
                 scale=scene.unit_settings.scale_length,
@@ -202,11 +607,12 @@ def batch(message):
         t = _transfer
         if (
             not t
-            or t["index"] != index
+            or t["document"] != document
+            or t["review"] != review
             or t["scene"] != scene
             or t["scale"] != scene.unit_settings.scale_length
             or type(b.get("bytes")) is not int
-            or b["bytes"] != t["file"].tell()
+            or b["bytes"] < 0
         ):
             raise LinkError("REVIT_SEQUENCE")
         stream = t["file"]
@@ -217,17 +623,31 @@ def batch(message):
                 raw = base64.b64decode(data, validate=True)
             except (ValueError, binascii.Error) as exc:
                 raise LinkError("REVIT_INVALID") from exc
+            if index == t["index"] - 1 and b["bytes"] + len(raw) == stream.tell():
+                stream.seek(b["bytes"])
+                if stream.read(len(raw)) != raw:
+                    raise LinkError("REVIT_SEQUENCE")
+                t["last"] = time.monotonic()
+                return {"bytes": stream.tell()}
+            if index != t["index"] or b["bytes"] != stream.tell():
+                raise LinkError("REVIT_SEQUENCE")
             if len(raw) > BLOCK or stream.tell() + len(raw) > LIMIT:
                 raise LinkError("REVIT_TRANSFER_LIMIT")
             stream.write(raw)
             t["index"] += 1
             t["last"] = time.monotonic()
             return {"bytes": stream.tell()}
-        _check(op == "commit" and type(b.get("count")) is int and 1 <= b["count"] <= 100000)
-        try:
-            return _publish(_pieces(stream, b["count"]))
-        finally:
+        if index != t["index"] or b["bytes"] != stream.tell():
+            raise LinkError("REVIT_SEQUENCE")
+        _check(op == "commit" and type(b.get("count")) is int and 1 <= b["count"] <= MAX_ITEMS)
+        if review:
+            result = revit_review.stage(stream, b["count"], document)
+            _transfer = None  # review now owns the validated file
+        else:
+            result = _publish(_pieces(stream, b["count"]), document)
             reset()
+        _receipt = (b.copy(), result, time.monotonic())
+        return result
     except OSError as exc:
         reset()
         raise LinkError("REVIT_STORAGE") from exc
@@ -236,51 +656,95 @@ def batch(message):
         raise
 
 
-def send(message):
+def _rgb(material):
+    if not material:
+        return [185] * 3
+    return [round(255 * min(1, max(0, v)) ** (1 / 2.2)) for v in material.diffuse_color[:3]]
+
+
+def _export(message, document="", streaming=False):
     ctx = bpy.context
+    tracking = message.get("type") in history.TRACKED
+    portable = tracking or message.get("type") == "lumora.blender.revitTransfer2"
+    entries = history.read(ctx.scene, document) if tracking else {}
+    anchor = scene_scope(ctx.scene) if tracking else None
+    resources = exchange.Resources()
+    site = exchange.read_site(ctx.scene, document) if portable else None
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
     _check(type(message.get("selected")) is bool)
     candidates = ctx.selected_objects if message["selected"] else ctx.visible_objects
+    candidates = revit_branches.prepare(ctx.scene, candidates, document, message["selected"])
     scale = ctx.scene.unit_settings.scale_length or 1
     graph = ctx.evaluated_depsgraph_get()
-    elements = []
+    count = 0
     # Blender duplicates copy custom properties. Keep the identity on the
-    # original and give each copy its own key even on a selection-only pull.
+    # original. An ambiguous copy of a bound Revit element requires review.
     owners = {}
+    ambiguous = set()
     for existing in ctx.scene.objects:
         if isinstance(existing.get(IDENTITY), str):
-            owners.setdefault(existing[IDENTITY], existing)
+            key = (existing.get(DOCUMENT, ""), existing[IDENTITY])
+            if key in owners and (key[0] or key[1].startswith("revit-")):
+                ambiguous.add(key)
+            owners.setdefault(key, existing)
     nv = nf = 0
     for obj in candidates:
         if obj.type not in {"MESH", "CURVE", "FONT", "SURFACE"}:
             continue
+        scope = obj.get(DOCUMENT, "")
+        if document and scope and scope != document:
+            continue
         evaluated = obj.evaluated_get(graph)
-        mesh = evaluated.to_mesh()
+        # A local wall cut is derived from the opening. Only send the
+        # opening edit to Revit, never a new wall inferred from its preview.
+        base_wall = (obj.type == "MESH" and obj.data.get(revit_preview.CUTS)
+                     and revit_preview.intact(obj.data))
+        mesh = revit_preview.original(obj.data) if base_wall else evaluated.to_mesh()
         try:
             mesh.calc_loop_triangles()
             if not mesh.loop_triangles:
                 continue
             nv += len(mesh.vertices)
             nf += len(mesh.loop_triangles)
-            if nv > MAX_VERTICES or nf > MAX_FACES or len(elements) >= MAX_ELEMENTS:
+            if streaming and (len(mesh.vertices) > 1500000 or len(mesh.loop_triangles) > 2500000):
+                raise LinkError("REVIT_PIECE_LIMIT")
+            if not streaming and (nv > MAX_VERTICES or nf > MAX_FACES or count >= MAX_ELEMENTS):
                 raise LinkError("REVIT_LIMIT")
             mw = evaluated.matrix_world
             vertices = [[round(x * scale, 7) for x in mw @ v.co] for v in mesh.vertices]
+            finishes, images, uvs = [], {}, None
+            if len(mesh.materials) > 256:
+                raise LinkError("REVIT_MATERIAL_LIMIT")
+            for slot in mesh.materials:
+                name = slot.name if slot else "Lumora"
+                if slot and name == slot.get("_lumora_initial_name"):
+                    name = slot["_lumora_revit_name"]
+                finish = dict(name=name, color=_rgb(slot))
+                if portable and slot:
+                    finish["pbr"] = exchange.surface(
+                        slot, resources, images, finish, mesh.uv_layers.active.name if mesh.uv_layers.active else None)
+                finishes.append(finish)
+            per_face = [t.material_index for t in mesh.loop_triangles] if finishes else []
             flip = mw.to_3x3().determinant() < 0
+            if portable and mesh.uv_layers.active:
+                data = mesh.uv_layers.active.data
+                uvs = [float(c) for t in mesh.loop_triangles for i in list(t.loops)[:: -1 if flip else 1]
+                       for c in data[i].uv]
             faces = [list(t.vertices)[:: -1 if flip else 1] for t in mesh.loop_triangles]
         finally:
-            evaluated.to_mesh_clear()
+            if not base_wall:
+                evaluated.to_mesh_clear()
         identity = obj.get(IDENTITY)
-        if not identity or owners.get(identity) != obj:
+        if not isinstance(identity, (str, type(None))) or (scope, identity) in ambiguous:
+            raise LinkError("REVIT_DUPLICATE")
+        if not identity or owners.get((scope, identity)) != obj:
+            if obj.library:
+                raise LinkError("REVIT_DUPLICATE")
             identity = "blend-" + uuid4().hex
-            if not obj.library:
-                obj[IDENTITY] = identity
+            obj[IDENTITY] = identity
         category, level = bim.metadata(obj)
-        mat = obj.active_material
-        color = (
-            [round(255 * min(1, max(0, x)) ** (1 / 2.2)) for x in mat.diffuse_color[:3]] if mat else [185] * 3
-        )
+        color = _rgb(obj.active_material)
         props = {
             k: str(v)[:512]
             for k, v in bim.properties(obj).items()
@@ -304,25 +768,119 @@ def send(message):
         # Place current structural warnings before the generic 64-field cutoff.
         current = {k: str(v)[:512] for k, v in structural_panel.properties(obj).items()}
         props = {**current, **{k: v for k, v in props.items() if not k.startswith(structural_panel.PREFIX)}}
-        elements.append(
-            dict(
-                id=identity,
-                name=obj.name,
-                category=category,
-                level=level,
-                vertices=vertices,
-                faces=faces,
-                color=color,
-                properties=dict(list(props.items())[:64]),
-                section=_section(obj, category, vertices),
-                fitting=_fitting(obj, category, scale),
-            )
+        piece = dict(
+            id=identity,
+            name=obj.name,
+            category=category,
+            level=level,
+            vertices=vertices,
+            faces=faces,
+            color=color,
+            properties=dict(list(props.items())[:64]),
+            section=None if obj.data.get(revit_preview.ROUTE) else _section(obj, category, vertices),
+            fitting=_fitting(obj, category, scale),
         )
-    if not elements:
+        if message.get("type") == history.ACTION:
+            if fields := _parameters(obj):
+                piece["customParameters"] = fields
+                if (obj.get(REVISION) and obj.get(SHAPE) and obj[SHAPE] == _local_state(obj, shape_only=True)
+                        and not obj.data.get(revit_preview.ROUTE)):
+                    piece["parametersOnly"] = True
+        if not count and site:
+            piece["site"] = site
+        if images:
+            piece["images"] = images
+        if uvs is not None:
+            piece["uvs"] = uvs
+        if finishes:
+            piece.update(finishes=finishes, faceFinishes=per_face)
+        if obj.get(relations.KEY):
+            piece["relations"] = relations.export(obj, mw, scale)
+        if obj.get(REVISION):
+            piece["revision"] = obj[REVISION]
+            if obj.get(LOCAL):
+                piece["edited"] = _local_state(obj) != obj[LOCAL]
+        if tracking:
+            baseline = entries.get(identity)
+            value = history.stamp(obj, piece)
+            if baseline and baseline.get("stamp"):
+                piece["revision"] = baseline["revision"]
+                piece["edited"] = baseline["stamp"] != value
+            elif baseline and obj.name != baseline["name"]:
+                piece["edited"] = True
+            if message.get("type") in (history.ACTION, history.V11, history.V10, history.V9, history.V8, history.V7, history.V6, history.PREVIOUS, "lumora.blender.revitTransfer4"):
+                history.attach_native(piece, baseline, document)
+                if message["type"] not in (history.ACTION, history.V11):
+                    history.require(not history.needs_coupler_client(piece.get("native", {})))
+                if message["type"] not in (history.ACTION, history.V11, history.V10):
+                    history.require(not history.coupler_notes(piece.get("native", {})))
+                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9):
+                    history.require(not history.needs_generator_client(piece.get("native", {})))
+                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9, history.V8):
+                    history.require(not history.advanced_bars(piece.get("native", {})))
+                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9, history.V8, history.V7):
+                    history.require(not history.specialized(piece.get("native", {})))
+                if message["type"] == history.PREVIOUS:
+                    # A 0.133 receiver cannot safely restore a partial multi-tag or a viewless lock.
+                    history.require(not any(history.extended(n) for n in piece.get("native", {}).get("notes", [])))
+                if message["type"] == "lumora.blender.revitTransfer4":
+                    if "native" in piece:
+                        piece["native"] = {k: v for k, v in piece["native"].items() if k not in ("rfa", "notes", "omitted")}
+                else:
+                    resources.families.export(piece, ctx.scene, document)
+            piece.update(stamp=value, scope=anchor)
+        count += 1
+        if streaming:
+            _validate(dict(format=FORMAT, units="m", elements=[piece]), single=True)
+        yield piece
+    if tracking and not message["selected"]:
+        for deletion in history.missing(entries, document, anchor):
+            if not count and site:
+                deletion["site"] = site
+            count += 1
+            yield deletion
+    if not count:
         raise LinkError("REVIT_EMPTY")
-    result = dict(format=FORMAT, units="m", elements=elements)
+
+
+def send(message):
+    # Keep the v1 single-message contract for older clients.
+    result = dict(format=FORMAT, units="m", elements=list(_export(message)))
     _validate(result)
     return result
+
+
+def read(message):
+    global _snapshot
+    expire()
+    b, selected = message.get("batch"), message.get("selected")
+    _check(message.get("format") == FORMAT and message.get("units") == "m" and isinstance(b, dict))
+    key, index, offset = b.get("transfer"), b.get("index"), b.get("bytes")
+    document = _document(b)
+    _check(document and type(selected) is bool and isinstance(key, str) and len(key) == 32
+           and type(index) is int and index >= 0 and type(offset) is int and offset >= 0)
+    if _transfer or (_snapshot and (_snapshot.transfer, _snapshot.document, _snapshot.selected) != (key, document, selected)):
+        raise LinkError("REVIT_BUSY")
+    if b.get("op") == "close":
+        reset()
+        return {"closed": True}
+    _check(b.get("op") == "read")
+    from . import revit_review
+    if revit_review.active():
+        raise LinkError("REVIT_REVIEW_BUSY")
+    try:
+        if _snapshot is None:
+            if index or offset:
+                raise LinkError("REVIT_SEQUENCE")
+            reset()
+            _snapshot = Snapshot(key, document, selected, _export(message, document, streaming=True))
+        return _snapshot.read(index, offset)
+    except SyncError as exc:
+        reset()
+        raise LinkError("REVIT_" + str(exc)) from exc
+    except OSError as exc:
+        reset()
+        raise LinkError("REVIT_STORAGE") from exc
 
 
 def _section(obj, category, vertices):

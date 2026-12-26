@@ -314,7 +314,16 @@ def draw(box, scene):
         row.operator("lumora.layout_pair", text="Todo").action = "ALL"
         for idx, v in enumerate(stages):
             if v["name"].startswith(
-                ("Tracción · ", "Marco · ", "Inserto · ", "Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")
+                (
+                    "Contacto · ",
+                    "Tracción · ",
+                    "Marco · ",
+                    "Inserto · ",
+                    "Junta · ",
+                    "Conos · ",
+                    "Borde X · ",
+                    "Borde Y · ",
+                )
             ):
                 op = box.operator("lumora.layout_pair", text=v["name"] + " · aislar")
                 op.action = "STAGE"
@@ -714,6 +723,24 @@ def path_label(box, info):
                         "COVERED": "bloque cubierto",
                     }[test["status"]]
                     _line(box, f"{a['pile']} · Δp {test['rangeMPa']:.2f} MPa · {state}")
+                    if n := test.get("nonlinear"):
+                        if n["rings"]:
+                            _line(
+                                box,
+                                f"Deslizamiento {n['slipMM']:.3f} mm · pérdida {n['loss']:.1%} · D/C {n['contactDC']:.3f}",
+                            )
+                        state = {
+                            "SENSITIVITY": "sensibilidad sin calibrar",
+                            "UNSTABLE": "sin equilibrio",
+                            "COVERED": "bloque cubierto",
+                            "EXCEEDED": "límite superado",
+                            "MISMATCH": "ficha incompatible",
+                            "INCOMPLETE": "historial pendiente",
+                        }[n["status"]]
+                        _line(box, "Contacto · " + state)
+                if "pendingContact" in tie:
+                    _line(box, f"Contacto no lineal pendiente en {tie['pendingContact']} apoyos")
+                    _line(box, "Ámbar · indicio de fisura. Rojo · exceso de presión.")
                 _line(box, "Ensayos por apoyo en el expediente de cimentación")
             _line(box, "Verificar camisas, tolerancias, ciclos y geotecnia")
         else:

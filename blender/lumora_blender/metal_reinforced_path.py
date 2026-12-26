@@ -429,6 +429,17 @@ def check_development(r, existing, added):
 
 
 def validate(g):
+    if "contactMesh" in g:
+        from .metal_jacket_contact import MESH
+
+        plan = g["contactMesh"]
+        if (
+            "jacketFit" not in g
+            or not isinstance(plan, dict)
+            or plan.keys() != g["supports"].keys()
+            or any(not isinstance(v, str) or v not in MESH for v in plan.values())
+        ):
+            raise ValueError("Revisa la discretización del contacto por apoyo.")
     if "jacketFit" in g and "pileTie" not in g:
         raise ValueError("La holgura requiere tirantes de camisa.")
     if "pileTie" in g:

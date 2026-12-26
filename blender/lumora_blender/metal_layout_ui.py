@@ -104,6 +104,7 @@ def review(scene, msg, project, pid):
             canCapFrame=True,
             canPileTie=True,
             canJacketFit=True,
+            canContactMesh=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),

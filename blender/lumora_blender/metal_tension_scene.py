@@ -35,6 +35,54 @@ def drilled(kit, label, center, height, outline, holes, mat):
     return kit.part(label, pts, faces, Vector(center) * 0.001, mat, "IfcVirtualElement", 0)
 
 
+def coloured_ring(kit, piece, ring, name, limit):
+    """Four quad faces per angular station. Never duplicate the steel."""
+    count = len(ring["sectors"])
+    points = []
+    faces = []
+    for i in range(count):
+        angle = 2 * pi * (i - 0.5) / count
+        for radius, sign in (
+            (piece["inner"], -1),
+            (piece["outer"], -1),
+            (piece["outer"], 1),
+            (piece["inner"], 1),
+        ):
+            points.append(
+                Vector((radius * cos(angle), radius * sin(angle), sign * piece["height"] / 2)) * 0.001
+            )
+        a = i * 4
+        b = (i + 1) % count * 4
+        faces.extend((a + j, b + j, b + (j + 1) % 4, a + (j + 1) % 4) for j in range(4))
+    obj = kit.part(
+        f"Nervio {ring['index']} · {name}",
+        points,
+        faces,
+        Vector(piece["xyz"]) * 0.001,
+        material("Contacto · presión baja", (0.05, 0.31, 0.58)),
+        "IfcVirtualElement",
+        0,
+    )
+    for tag, clr in (
+        ("Presión intermedia", (0.04, 0.65, 0.58)),
+        ("Indicio de fisuración", (1.0, 0.45, 0.04)),
+        ("Exceso de presión", (0.96, 0.05, 0.08)),
+    ):
+        obj.data.materials.append(material("Contacto · " + tag, clr))
+    for face in obj.data.polygons:
+        sector = face.index // 4
+        q = ring["sectors"][sector]
+        face.material_index = 3 if q > limit else 2 if ring["damaged"][sector] else int(q > 0.35 * limit)
+    obj["Nervio"] = ring["index"]
+    obj["Presión_máxima_MPa"] = ring["peakMPa"]
+    obj["Deslizamiento_mm"] = ring["slipMM"]
+    obj["Huella_irreversible_mm"] = ring["setMM"]
+    obj["Pérdida_rigidez_pct"] = 100 * ring["loss"]
+    obj["Sectores_con_indicio"] = ring["cracked"]
+    obj["Presión_sector_MPa"] = ring["sectors"]
+    return obj
+
+
 def draw(kit, tied, stage):
     kit.collection("Camisas y montantes cajón · alternativa")
     info = tied["summary"]
@@ -93,24 +141,38 @@ def draw(kit, tied, stage):
         register(obj, "TD-PL-" + row["name"], row)
         rods = iter(site["peakKN"])
         gaps = iter(row.get("gapsMM", []))
+        contact = row.get("cyclic", {}).get("nonlinear", {})
+        rings = iter(contact.get("rings", []))
+        group = []
         for piece in site["pieces"]:
             kind = piece["kind"]
             mat = gold if kind in ("Tirante", "Tuerca") else sleeve
             holes = list(piece["holes"])
             if piece["inner"]:
                 holes.append([0, 0, piece["inner"]])
-            obj = drilled(
-                kit,
-                kind + " · " + site["name"],
-                piece["xyz"],
-                piece["height"],
-                circle(0, 0, piece["outer"], 6 if kind == "Tuerca" else 40),
-                holes,
-                red if row["dc"] > 1 else mat,
-            )
+            if kind == "Nervio" and contact.get("rings"):
+                obj = coloured_ring(kit, piece, next(rings), site["name"], contact["limitMPa"])
+                obj["Estudio_sin_calibrar"] = contact["sensitivity"]
+                group.append(piece["id"])
+            else:
+                obj = drilled(
+                    kit,
+                    kind + " · " + site["name"],
+                    piece["xyz"],
+                    piece["height"],
+                    circle(0, 0, piece["outer"], 6 if kind == "Tuerca" else 40),
+                    holes,
+                    red if row["dc"] > 1 else mat,
+                )
             obj["Acero_kg"] = piece["kg"]
             if kind == "Camisa" and "cyclic" in row:
                 test = row["cyclic"]
+                if contact.get("rings"):
+                    obj["Deslizamiento_mm"] = contact["slipMM"]
+                    obj["Pérdida_rigidez_pct"] = 100 * contact["loss"]
+                    obj["Nervios_con_indicios"] = contact["cracked"]
+                    obj["DC_contacto_no_lineal"] = contact["contactDC"]
+                    obj["Estudio_sin_calibrar"] = contact["sensitivity"]
                 obj["Estado_cíclico"] = {
                     "NO_TEST": "Falta ensayo",
                     "MISMATCH": "Incompatible",
@@ -134,6 +196,11 @@ def draw(kit, tied, stage):
                 obj["Tracción_kN"] = next(rods)
                 obj["Diámetro_mm"] = piece["outer"] * 2
             register(obj, piece["id"], row)
+        if group:
+            stage(
+                dict(name="Contacto · " + row["name"], case=contact["criticalCase"], dc=contact["contactDC"]),
+                group,
+            )
         groups.append((row, items[start:]))
     stage(dict(name="Tracción · conjunto", case=info["case"], dc=info["peak"]), items)
     stage(dict(name="Tracción · cajones", case=info["case"], dc=info["steelDC"]), items[:count])

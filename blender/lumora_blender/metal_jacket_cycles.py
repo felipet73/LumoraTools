@@ -6,18 +6,18 @@ Only the project can specify cycles and supply a qualifying reversed test.
 
 from math import pi, isclose, atan2, degrees
 import numpy as np
-from . import metal_cyclic as cycles
+from . import metal_cyclic as cycles, metal_jacket_contact as contact
 
 DETAIL = dict(wallMM=20, ribMM=45, thicknessMM=24, pitchMM=160, firstMM=200)
 
 
 def template():
     # The optional test represents a *single* fully reversed constant block.
-    return dict(gapMM=5, tests={})
+    return dict(gapMM=5, tests={}, contact={})
 
 
 def validate(config, names):
-    if not isinstance(config, dict) or config.keys() != template().keys():
+    if not isinstance(config, dict) or set(config) not in (set(template()), {"gapMM", "tests"}):
         raise ValueError("Revisa la configuración de las camisas.")
     cycles.number(config["gapMM"], 2, 50)
     records = config["tests"]
@@ -42,6 +42,8 @@ def validate(config, names):
         cycles.number(test["slipMM"], 0, 1e5)
         if test["rangeMPa"] > test["positiveMPa"] + test["reverseMPa"]:
             raise ValueError("El rango ensayado supera los extremos del ensayo.")
+
+    contact.validate(config)
 
 
 def envelope(forces, xy, radius, ribs, cases):
@@ -137,11 +139,29 @@ def review(best, cases, r, cage):
         # Static bearing screen is distinct from cyclic test coverage.
         demand["contactDC"] = max(demand["positiveMPa"], demand["reverseMPa"]) / (0.75 * 0.85 * 0.6 * fc)
         row["cyclic"] = check(demand, r["pileD"], seat["fcMPa"], row["ribs"], config["tests"].get(name))
+        if "contactMesh" in r["layout"]:
+            row["cyclic"]["nonlinear"] = contact.screen(
+                row,
+                site,
+                forces,
+                points,
+                cases,
+                r["layout"]["contactMesh"][name],
+                config,
+                0.75 * 0.85 * 0.6 * fc,
+            )
     rows = s["rows"]
+    if "contactMesh" in r["layout"]:
+        s["pendingContact"] = sum(a["cyclic"]["nonlinear"]["status"] != "COVERED" for a in rows)
     s.update(
         minGapMM=min(v["minGapMM"] for v in rows),
         requiredMM=config["gapMM"],
         pendingFits=sum(v["shortfallMM"] > 0 for v in rows),
-        pendingCycles=sum(v["cyclic"]["status"] != "COVERED" or v["cyclic"]["contactDC"] > 1 for v in rows),
+        pendingCycles=sum(
+            v["cyclic"]["status"] != "COVERED"
+            or v["cyclic"]["contactDC"] > 1
+            or v["cyclic"].get("nonlinear", {}).get("status", "COVERED") != "COVERED"
+            for v in rows
+        ),
         projectFit="_jacketStudy" in r,
     )

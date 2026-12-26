@@ -1027,3 +1027,43 @@ El expediente se vincula a la geometría de partida y al proyecto guardado. Se e
 El anillo se idealiza elástico con reparto por número de nervios e incremento de 25 % por desigualdad. Para cada estado se conservan simultáneamente fuerza vertical y momentos de tirantes y peso propio. A un ángulo dado se evalúa la presión firmada `a + b cos θ + c sen θ` mediante el área e inercia de la corona. La presión negativa moviliza la cara opuesta. El rango exacto se obtiene maximizando `Δa + √(Δb² + Δc²)` entre estados, incluida la descarga. Los casos NEC globales y las pruebas locales independientes generan una envolvente conservadora. El número de casos jamás se usa como historial de ciclos.
 
 **Alcance normativo.** Conservar las combinaciones y acciones sísmicas de proyecto de NEC-SE-CG y NEC-SE-DS. La revisión profesional debe justificar el detalle conforme a NEC-SE-AC, NEC-SE-HM y NEC-SE-GC, AISC 360/341 y ACI 318 en sus ediciones aplicables. El contacto de los nervios es una hipótesis de cálculo que requiere justificación experimental. Siguen pendientes la fatiga y las soldaduras, la degradación por ciclos, fisuración, hendimiento y confinamiento, adherencia y transferencia al terreno. Se mantiene la condición de alternativa de estudio, incluso si el ensayo cubre toda la envolvente. Los controles originales conservan su estado.
+
+### 0.121 · Contacto no lineal entre camisa y hormigón
+
+Al comparar las trayectorias de tracción, abre **Contacto no lineal** en el detalle de cada apoyo. En Blender, **Contacto · nombre del apoyo · aislar** muestra únicamente sus nervios. Azul y verde indican presión por debajo o por encima del 35 % de la referencia estática. El ámbar indica huella inelástica y posible fisuración. El rojo indica que se superó la referencia estática. Consulta en las propiedades de cada nervio la presión en cada sector, el deslizamiento máximo, la huella irreversible y la pérdida de rigidez. Los mapas representan envolventes. Sus máximos pueden pertenecer a instantes distintos.
+
+La IA elige por apoyo STANDARD, REFINED o DENSE, con 24, 36 o 48 sectores y dos puntos de Gauss radiales. Las propiedades físicas, ensayos y ciclos quedan en el expediente del proyecto. El cálculo se ejecuta en Blender. No se modifican los tirantes, las camisas o las distancias libres para obtener un resultado favorable.
+
+#### Datos de proyecto
+
+Mantén las fichas de `jackets.tests` de la sección anterior. Dentro de `jackets` añade el diccionario opcional `contact` con los mismos nombres de apoyo. Por ejemplo, esta es la estructura de una entrada. Sustituye todos los campos vacíos con valores justificados antes de importarla. Puedes omitir los apoyos sin información.
+
+```json
+{
+  "contact": {
+    "Perfil I.008": {
+      "calibration": "", "report": "", "demandSource": "",
+      "stiffnessMPaMM": null, "crackMPa": null, "hardening": null,
+      "gapMM": null, "damagePerMM": null, "unloadingRate": null, "retained": null,
+      "setLimitMM": null, "lossLimit": null,
+      "history": [{ "low": "", "high": "", "cycles": null }]
+    }
+  }
+}
+```
+
+- `calibration` identifica el ajuste experimental. `report` y `demandSource` deben coincidir con el ensayo de esa camisa. Comprueba la representatividad del espécimen, del confinamiento, de los materiales y de la historia con el especialista.
+- `stiffnessMPaMM` es la pendiente inicial en MPa/mm. `crackMPa` marca el inicio de fisuración equivalente bajo presión local y `hardening` es la fracción de pendiente posterior antes del daño. `contact[apoyo].gapMM` es el juego axial por cara, independiente de la holgura de montaje de vainas en `jackets.gapMM`.
+- `damagePerMM` tiene unidades de 1/mm. `unloadingRate` mide degradación por descarga normalizada. `retained` es la fracción mínima de rigidez residual. `setLimitMM` limita la huella y `lossLimit` la pérdida como fracción de la rigidez inicial.
+- Cada bloque se recorre de `low` a `high` y de regreso. Usa las etiquetas exactas de los estados de carga o `Descarga` para fuerza nula. La suma debe coincidir con `requiredCycles`. Se calculan hasta 250 ciclos, sin extrapolar. Una historia con varios bloques se procesa en orden y queda pendiente de una calificación multibloque.
+- Sin calibración compatible se publica únicamente una sensibilidad de tres ciclos ilustrativos entre los extremos elásticos de la misma fibra. Se supone rigidez 4700 √f'c / 360 MPa/mm con f'c en MPa, umbral 0,20 f'c, endurecimiento 0,25, juego nulo, coeficientes 1,5/mm y 0,04 y fracción retenida 0,35. Son hipótesis exploratorias. No son valores normativos ni evidencia del proyecto.
+
+#### Método y límites
+
+Un anillo tiene tres grados de libertad de desplazamiento axial y giro de la sección. Cada tramo de camisa entre nervios aporta EA/L y EI/L con E de 200 000 MPa. En la corona se imponen las resultantes simultáneas de barras y peso propio, conservando los momentos. El reparto entre nervios se obtiene por equilibrio y compatibilidad. El factor empírico de desigualdad 1,25 permanece en la comprobación elástica independiente. Aplicarlo de nuevo en las resultantes desequilibraría la carga.
+
+En cada cara se resta el juego al desplazamiento relativo con el signo correspondiente. La huella permanente es el máximo histórico de la fracción (1 − endurecimiento) del exceso sobre el desplazamiento de fisuración. Sólo hay presión si la indentación supera esa huella. El daño reduce la rigidez con una ley exponencial que depende de la huella y de la suma de descargas elásticas normalizadas, ponderadas por la huella previa. Las dos caras conservan memorias separadas. El cálculo incremental utiliza cuatro pasos por rama y un procedimiento de Newton amortiguado. Sólo se actualiza la historia después de equilibrar el incremento. La rigidez auxiliar de búsqueda en zonas abiertas no aporta resistencia. El residuo se expresa en N, con momentos divididos por el radio.
+
+Se verifica cada caso de partida por separado desde el estado virgen y después se recorre el historial desde cero. La cobertura requiere los límites del ensayo anterior, presiones directa e inversa, rango en el mismo sector, resistencia residual, deslizamiento, pérdida y huella. Una rama inestable, una ficha incompatible o una falta de convergencia impiden cerrar el control. Se conserva siempre el carácter de estudio.
+
+Es un modelo local de transmisión axial mediante apoyo en nervios. La huella es un indicador de fisuración, no una abertura física de grieta. El modelo no resuelve fisuración tridimensional, fricción circunferencial, adherencia, pandeo local, confinamiento no uniforme ni realimentación de rigidez en el edificio. Se requiere una revisión de malla, calibración y validación experimental, además de las comprobaciones de NEC, AISC y ACI indicadas en la sección anterior.

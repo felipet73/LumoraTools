@@ -470,6 +470,7 @@ class ReinforcedTransfer(unittest.TestCase):
         g["surface"] = dict.fromkeys(names, "Y_FIRST")
         g["embedded"] = dict.fromkeys(names, "DUAL")
         g["capFrame"] = dict.fromkeys(names, "EVEN")
+        g["pileTie"] = dict.fromkeys(names, "EVEN")
         frozen = deepcopy(g)
         r = solver.calculate(self.bars, self.o, g, reinforce=True)
         self.assertEqual(g, frozen)
@@ -588,6 +589,16 @@ class ReinforcedTransfer(unittest.TestCase):
                     self.assertAlmostEqual(control["jointBefore"], control["jointDC"])
         from analytical_addon import metal_surface_transfer as surface
 
+        lift = path["pileTie"]["summary"]
+        self.assertFalse(lift["approved"])
+        self.assertEqual(lift, info["pileTie"])
+        if lift["available"]:
+            self.assertLess(lift["residual"], 1e-6)
+            self.assertEqual(lift["pairs"], 0)
+            self.assertTrue(all("liftDC" in b and not b["resolved"] for b in info["checks"]))
+            self.assertEqual(lift["over"], sum(b["liftPathDC"] > 1 for b in info["checks"]))
+        else:
+            self.assertTrue(lift["reason"])
         frame = path["capFrame"]
         self.assertFalse(frame["summary"]["approved"])
         self.assertEqual(frame["summary"], info["capFrame"])

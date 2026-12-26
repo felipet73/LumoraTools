@@ -39,7 +39,7 @@ def contact(width, height, centers, loads, stiffness, pocket=0, *, openings=(), 
     B = basis(centers)
     area = width * height / 256
     ka = (A[:, :, None] * A[:, None, :] * area).reshape(len(A), 9)
-    kb = (B[:, :, None] * B[:, None, :] * stiffness).reshape(len(centers), 9)
+    kb = (B[:, :, None] * B[:, None, :] * np.asarray(stiffness).reshape(-1, 1, 1)).reshape(len(centers), 9)
     k = (ka.sum(0) + kb.sum(0)).reshape(3, 3)
     z = np.linalg.solve(k, loads.T).T
     rows = np.arange(len(z))
@@ -106,9 +106,7 @@ def concrete(fc, pedestal, depth, centers, d, hef, T, *, openings=()):
             raise ValueError("Sin área de cono fuera de los cajeados")
         e = np.abs((T[which] @ centers) / total[which, None] - pts.mean(0))
         psi = np.prod(1 / (1 + e / sr), axis=1)
-        tension[which] = total[which] / (
-            phi * psi * min(1, 0.7 + 0.3 * edge / sr) * area / (9 * hef**2) * nb
-        )
+        tension[which] = total[which] / (phi * psi * min(1, 0.7 + 0.3 * edge / sr) * area / (9 * hef**2) * nb)
         # Do not let an unloaded neighbour increase an isolated rod's capacity.
         solo = (min(sr, edge) + sr) ** 2 / (9 * hef**2)
         tension[which] = np.maximum(

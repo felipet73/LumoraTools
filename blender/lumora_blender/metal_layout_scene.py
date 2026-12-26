@@ -314,7 +314,7 @@ def draw(box, scene):
         row.operator("lumora.layout_pair", text="Todo").action = "ALL"
         for idx, v in enumerate(stages):
             if v["name"].startswith(
-                ("Marco · ", "Inserto · ", "Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")
+                ("Tracción · ", "Marco · ", "Inserto · ", "Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")
             ):
                 op = box.operator("lumora.layout_pair", text=v["name"] + " · aislar")
                 op.action = "STAGE"
@@ -688,6 +688,19 @@ def path_label(box, info):
             if v["edgeFloor"] > 1:
                 _line(box, f"Borde sin refuerzo · límite inferior D/C {v['edgeFloor']:.2f} > 1", "ERROR")
         _line(box, "Pasadores en turquesa · verificar adherencia, confinamiento y ciclos.")
+    if tie := info.get("pileTie"):
+        if tie["available"]:
+            _line(box, f"Tracción directa · {tie['ties']} tirantes · {tie['pairs']} cruces nuevos")
+            _line(
+                box, f"Cajón 660 × {tie['postMM']} × {tie['wallMM']} mm · {tie['kg'] / 1000:.1f} t en total"
+            )
+            _line(
+                box,
+                f"Ruta D/C {tie['peak']:.3f} · {tie['over']} excesos en {tie['pending']} estados de referencia",
+            )
+            _line(box, "Verificar camisas, tolerancias, ciclos y geotecnia")
+        else:
+            _line(box, "Tracción descartada · " + tie["reason"])
     if frame := info.get("capFrame"):
         if frame["available"]:
             _line(
@@ -933,6 +946,10 @@ def reinforced_path(kit, path):
                 obj["DC_desarrollo_junta"] = bar["developmentDC"]
     if study := path.get("surface"):
         surface_detail(kit, study, stage)
+    if (tied := path.get("pileTie")) and tied["summary"]["available"]:
+        from .metal_tension_scene import draw
+
+        draw(kit, tied, stage)
     if (frame := path.get("capFrame")) and frame["pieces"]:
         info = frame["summary"]
         kit.collection("Marcos directos · alternativa sin llaves")

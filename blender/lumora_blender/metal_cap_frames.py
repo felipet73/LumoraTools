@@ -52,7 +52,7 @@ def axial(force, length, w, t, fy, fu, gamma):
     )
 
 
-def geometry(r, loads, gamma, offset, d, depth):
+def geometry(r, loads, gamma, offset, d, depth, wall=0):
     """Collect collinear plate actions. End shoes bear directly on opposite cap faces."""
     g = r["layout"]
     cx, cy, l, b, h = g["cap"]
@@ -72,7 +72,7 @@ def geometry(r, loads, gamma, offset, d, depth):
     dead = {n: np.zeros(3) for n in loads}
     for axis in range(2):
         other = 1 - axis
-        base = -h - 200 - axis * (t + 65)
+        base = -h - (450 if wall else 200) - axis * (t + 65)
         lines = {}
         for name, (ctr, F) in loads.items():
             a = SHARES[g["capFrame"][name]]
@@ -91,10 +91,10 @@ def geometry(r, loads, gamma, offset, d, depth):
             def vec(x, y, k):
                 return [float(x), float(y), float(k)] if axis == 0 else [float(y), float(x), float(k)]
 
-            def part(kind, x, k, L, W, H, owners):
+            def part(kind, x, k, L, W, H, owners, shift=0):
                 if L <= 0:
                     raise ValueError("Tramo sin luz libre entre placas o montantes.")
-                pos = vec(x, station, k)
+                pos = vec(x, station + shift, k)
                 kg = L * W * H * 7.85e-6
                 pieces.append(
                     dict(
@@ -129,6 +129,29 @@ def geometry(r, loads, gamma, offset, d, depth):
                     part("Apoyo", edge + end * thick / 2, level, thick, shoe, height, [name])
                     # Reduced effective concrete strut area, no confinement credit.
                     bearing.append(abs(v) * 1000 / (shoe * height * 0.75 * 0.85 * 0.6 * fc))
+                if wall:
+                    from .metal_pile_tension import box_post
+
+                    dc, cjp = box_post(
+                        part,
+                        edge + end * (thick + depth / 2),
+                        name,
+                        depth,
+                        shoe,
+                        wall,
+                        z,
+                        base,
+                        t,
+                        h,
+                        d,
+                        T,
+                        B,
+                        fy,
+                        fu,
+                    )
+                    post.append(dc)
+                    weld.append(cjp)
+                    continue
                 part(
                     "Montante",
                     edge + end * (thick + depth / 2),
@@ -152,8 +175,9 @@ def geometry(r, loads, gamma, offset, d, depth):
 
             def link(start, end, k, force, owners):
                 L = end - start
-                part("Superior" if k > 0 else "Inferior", (start + end) / 2, k, L, width, t, owners)
-                steel, joint = axial(force, L, width, t, fy, fu, gamma)
+                link_width = 84 if wall and k < 0 else width
+                part("Superior" if k > 0 else "Inferior", (start + end) / 2, k, L, link_width, t, owners)
+                steel, joint = axial(force, L, link_width, t, fy, fu, gamma)
                 bar.append(steel)
                 weld.append(joint)
 
@@ -184,7 +208,7 @@ def geometry(r, loads, gamma, offset, d, depth):
     return pieces, contacts, rails, dead
 
 
-def audit(r, bars, pieces):
+def audit(r, bars, pieces, direct=False):
     """Finite solids, vertical pile cylinders, swept reinforcement and bolt reservations."""
     g = r["layout"]
     x, y, L, B, h = g["cap"]
@@ -198,8 +222,12 @@ def audit(r, bars, pieces):
         ctr = r["ref"][n]["xy"]
         add(n, [*np.add(ctr, s["offset"]), g["depth"] / 2], [*s["size"], g["depth"]])
         add(n + " placa", [*ctr, g["depth"] + g["thickness"] / 2 + r["grout"]], [*s["plate"], g["thickness"]])
-    paths = bars + clash.obstacles(r)[0]
-    chords = [(a, b, q["db"] / 2, q["id"]) for q in paths for a, b in zip(q["points"], q["points"][1:])]
+    paths = bars if direct else bars + clash.obstacles(r)[0]
+    chords = [
+        (a, b, q["db"] / 2 + q.get("pad", 0), q["id"])
+        for q in paths
+        for a, b in zip(q["points"], q["points"][1:])
+    ]
     a, b, rad, tags = zip(*chords)
     a, b, rad = map(np.asarray, (a, b, rad))
     low = np.minimum(a, b) - rad[:, None] - 27
@@ -214,7 +242,9 @@ def audit(r, bars, pieces):
                 hits.add((tag, other))
         if lo[2] < -h:
             for j, pt in enumerate(g["piles"]):
-                clear = np.linalg.norm(pt - np.clip(pt, lo[:2], hi[:2])) - r["pileD"] / 2
+                clear = (
+                    np.linalg.norm(pt - np.clip(pt, lo[:2], hi[:2])) - r["pileD"] / 2 - (20 if direct else 0)
+                )
                 gap = min(gap, clear)
                 if clear < 27 - 1e-6:
                     hits.add((tag, f"Pilote {j + 1}"))
@@ -265,7 +295,9 @@ def contact(r, name, F, xyz, A, C, a):
     return strength, cone, np.maximum(old, T.max(1) / (0.70 * 0.75 * 8 * fc * (1.6**2 - 1) * gross))
 
 
-def trial(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, cage, config, trace):
+def trial(
+    r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, cage, config, trace, ties=None
+):
     from . import metal_reinforced_path as path
 
     g = r["layout"]
@@ -278,10 +310,15 @@ def trial(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, 
         ids = A + K + C
         actions[name] = (ctr, path.at(xyz[ids], p[:, ids], ctr))
     parts, contacts, rails, dead = geometry(r, actions, gamma, *config)
-    hits, gap = audit(r, physical, parts)
+    hits, gap = audit(r, physical, parts, direct=ties is not None)
     if hits:
         raise ValueError(f"{len(hits)} interferencias nuevas. {hits[0][0]} / {hits[0][1]}")
     a = p.copy()
+    if ties is not None:
+        from . import metal_pile_tension as lift
+
+        xyz = xyz.copy()
+        lift.clearance(r, parts, ties)
     rows = []
     indices = {}
     bars = {b["id"]: b for b in physical}
@@ -290,8 +327,15 @@ def trial(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, 
         ctr, F = actions[name]
         F[:, 2:5] += gamma[:, None] * dead[name]
         a[:, K] = 0
-        hardware, cone, pedestal = contact(r, name, F, xyz, A, C, a)
-        _, pin = path.surface.anchors(r, physical, name, A, xyz, a, cases)
+        if ties is None:
+            hardware, cone, pedestal = contact(r, name, F, xyz, A, C, a)
+            _, pin = path.surface.anchors(r, physical, name, A, xyz, a, cases)
+        else:
+            a[:, A] = 0
+            data = ties[name]
+            hardware, pin = lift.transfer(r, data, ctr, F, a, C, cases, gamma)
+            contacts.extend(zip(data["points"], data["forces"].transpose(1, 0, 2)))
+            cone = pedestal = None
         j = joints[name]
         origin = np.array(j["origin"])
         joint = path.joint.screen(
@@ -299,6 +343,9 @@ def trial(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, 
         )
         active = np.maximum.reduce([hardware, pin, joint["byCase"]])
         indices[name] = (active, cone, pedestal)
+        if ties is not None:
+            rows.append(dict(**data["summary"], jointDC=joint["dc"], beforeKN=float(p[:, A, 2].max())))
+            continue
         rows.append(
             dict(
                 name=name,
@@ -317,8 +364,9 @@ def trial(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, 
     aa = np.concatenate((a, np.stack([c[1] for c in contacts], axis=1)), axis=1)
     # Rigid cap, equal vertical pile stiffness. Only the NEW dead load is
     # distributed. Never absorb a force imbalance from the frame itself.
-    mass = sum(q["kg"] for q in parts)
-    centerMass = np.average([v["xyz"] for v in parts], axis=0, weights=[v["kg"] for v in parts])
+    solids = parts if ties is None else parts + [v for item in ties.values() for v in item["pieces"]]
+    mass = sum(q["kg"] for q in solids)
+    centerMass = np.average([v["xyz"] for v in solids], axis=0, weights=[v["kg"] for v in solids])
     if gamma.any():
         x, y = xyz[bottom, :2].T / 1000
         G = np.vstack((np.ones(len(bottom)), y, -x))
@@ -337,10 +385,16 @@ def trial(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, 
     reactions = []
     for idx, v, seat in zip(bottom, piles, cage["rows"], strict=True):
         F = path.at(xyz[[idx]], aa[:, [idx]], np.array(v["origin"]))
+        if ties is not None:
+            for data in ties.values():
+                if data["index"] == idx:
+                    F += path.at(data["points"], data["forces"], np.array(v["origin"]))
         row = path.horizontal(
             r, v["origin"], [bars[k] for k in v["ids"]], v["name"], v["grossMM2"], F, cases, 1
         )
         ratio = np.maximum(row["byCase"], np.linalg.norm(aa[:, idx], axis=1) / seat["faceKN"])
+        if ties is not None:
+            ratio = np.maximum(ratio, np.linalg.norm(F[:, :3], axis=1) / seat["faceKN"])
         shaft = np.maximum(shaft, ratio)
         reactions.append(
             dict(
@@ -362,6 +416,16 @@ def trial(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, 
             audit_rows.append({})
             continue
         active, cone, ped = indices[ref["owner"]]
+        if ties is not None:
+            audit_rows.append(
+                dict(
+                    liftDC=float(active[i]),
+                    liftPathDC=float(max(common[i], active[i])),
+                    liftPileDC=float(shaft[i]),
+                    liftCutDC=float(cuts[i]),
+                )
+            )
+            continue
         audit_rows.append(
             dict(
                 frameDC=float(steel[i]),
@@ -395,6 +459,8 @@ def trial(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles, 
         pileDC=float(shaft.max()),
         pending=len(trace),
     )
+    if ties is not None:
+        return lift.finish(ties, parts, summary, config, audit_rows)
     return dict(summary=summary, pieces=parts, trace=audit_rows)
 
 

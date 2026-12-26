@@ -11,6 +11,7 @@ import numpy as np
 from . import metal_layout_steel as steel, metal_layout_clash as clash
 from . import metal_collector_fit as fit, metal_deviated_ties as clearance
 
+from . import metal_pile_tension as lift
 from . import metal_cap_frames as frames
 from . import metal_embedded_keys as embedded
 from . import metal_shaft_cage as shaft, metal_joint_transfer as joint, metal_surface_transfer as surface
@@ -428,6 +429,8 @@ def check_development(r, existing, added):
 
 
 def validate(g):
+    if "pileTie" in g:
+        lift.validate(g)
     if "capFrame" in g:
         frames.validate(g)
     if "embedded" in g:
@@ -684,6 +687,13 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         if "capFrame" in g
         else None
     )
+    tied = (
+        lift.design(
+            r, frame_bars, xyz, blocks, bottom, gravity, p, cases, junction, piles, cage, trace, frame
+        )
+        if "pileTie" in g
+        else None
+    )
     by_owner = {v["name"]: v for v in junction["rows"]}
     for item in trace:
         if "state" in item:
@@ -728,6 +738,7 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         shaft=cage["summary"],
         junction=junction["summary"],
         surface=cracks["summary"],
+        **({"pileTie": tied["summary"]} if tied else {}),
         **({"capFrame": frame["summary"]} if frame else {}),
         **({"embedded": inserts["summary"]} if inserts else {}),
         approved=False,
@@ -742,6 +753,7 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         shaft=cage,
         junction=junction,
         surface=cracks,
+        **({"pileTie": tied} if tied else {}),
         **({"capFrame": frame} if frame else {}),
         **({"embedded": inserts} if inserts else {}),
     )

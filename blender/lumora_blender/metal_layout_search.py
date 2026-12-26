@@ -615,7 +615,17 @@ def compare_nodes(
                         expected | {"shaft", "angleGoal", "joint", "surface"},
                         expected | {"shaft", "angleGoal", "joint", "surface", "embedded"},
                         expected | {"shaft", "angleGoal", "joint", "surface", "embedded", "capFrame"},
+                        expected
+                        | {"shaft", "angleGoal", "joint", "surface", "embedded", "capFrame", "pileTie"},
                     )
+                )
+            )
+            or (
+                "pileTie" in step
+                and (
+                    not isinstance(step["pileTie"], list)
+                    or len(step["pileTie"]) != len(names)
+                    or any(not isinstance(v, str) or v not in reinforced.lift.MODES for v in step["pileTie"])
                 )
             )
             or (
@@ -738,6 +748,7 @@ def compare_nodes(
                     tuple(step.get("surface", [])),
                     tuple(step.get("embedded", [])),
                     tuple(step.get("capFrame", [])),
+                    tuple(step.get("pileTie", [])),
                 )
                 if tuning
                 else (step["fan"], tuple(step["collectors"]))
@@ -787,6 +798,7 @@ def compare_nodes(
                             else (),
                             (),
                             "COMBINED",
+                            (),
                             (),
                             (),
                             (),
@@ -893,11 +905,19 @@ def compare_nodes(
                                     for n, limit, mode in zip(names, limits, fan[2], strict=True)
                                 }
                         trial.pop("capFrame", None)
+                        trial.pop("pileTie", None)
                         if "embedded" in trial:
                             trial["capFrame"] = dict(
                                 zip(
                                     names,
                                     fan[9] or [reinforced.frames.DEFAULTS[v] for v in fan[2]],
+                                    strict=True,
+                                )
+                            )
+                            trial["pileTie"] = dict(
+                                zip(
+                                    names,
+                                    fan[10] or [reinforced.lift.DEFAULTS[v] for v in fan[2]],
                                     strict=True,
                                 )
                             )

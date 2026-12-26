@@ -744,13 +744,15 @@ def _export(message, document="", streaming=False):
                 piece["edited"] = baseline["stamp"] != value
             elif baseline and obj.name != baseline["name"]:
                 piece["edited"] = True
-            if message.get("type") in (history.ACTION, history.V8, history.V7, history.V6, history.PREVIOUS, "lumora.blender.revitTransfer4"):
+            if message.get("type") in (history.ACTION, history.V9, history.V8, history.V7, history.V6, history.PREVIOUS, "lumora.blender.revitTransfer4"):
                 history.attach_native(piece, baseline, document)
                 if message["type"] != history.ACTION:
+                    history.require(not history.coupler_notes(piece.get("native", {})))
+                if message["type"] not in (history.ACTION, history.V9):
                     history.require(not history.needs_generator_client(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V8):
+                if message["type"] not in (history.ACTION, history.V9, history.V8):
                     history.require(not history.advanced_bars(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V8, history.V7):
+                if message["type"] not in (history.ACTION, history.V9, history.V8, history.V7):
                     history.require(not history.specialized(piece.get("native", {})))
                 if message["type"] == history.PREVIOUS:
                     # A 0.133 receiver cannot safely restore a partial multi-tag or a viewless lock.

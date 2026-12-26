@@ -211,5 +211,38 @@ assert not missing and pieces[other["id"]] in targets
 returned = {r["id"]:r["native"] for r in export(history.ACTION)}
 assert all(returned[r["id"]] == r["native"] for r in updates)
 print("PASS · Partial splice, transitive witness, shared tag, lock and current coupler after receipt and reopen")
+# A coupler can have no mesh in Blender. Its own references still belong
+# to its connected bars and must not be mistaken for another missing piece.
+assert len(export(history.V9)) == len(returned)
+socket = dict(new_joint, type=dict(id="sleeve",revision="t1"))
+target = dict(key=socket["id"], stable="sleeve:1", couplerType="sleeve")
+sleeve_tag = dict(kind="tag",id="sleeve-label",references=[target],origin=[6,1,2])
+sleeve_dim = dict(lock,id="sleeve-length", references=[target,lock["references"][1]],globalId="gap")
+alignment = dict(kind="alignment",id="sleeve-axis",references=[target,face],context=dict(level="PB"),viewId="")
+receipt = []
+for row in (b,c):
+    native = returned[row["id"]]
+    data = dict(native,revision="r3",couplers=[socket],
+                notes=native.get("notes", []) + [sleeve_tag,sleeve_dim,alignment])
+    bad = dict(data,notes=[dict(sleeve_tag,references=[dict(target,couplerType="wrong")])])
+    reject(lambda: history.native_digest(bad,doc,row["id"],"r3"))
+    reject(lambda: history.native_digest(dict(data,couplers=[]),doc,row["id"],"r3"))
+    receipt.append(dict(id=row["id"],revision="r3",before="r2",stamp="a"*64,native=data))
+assert history.control(dict(format=link.FORMAT,batch=dict(batch,scope=link.scene_scope(ctx.scene),rows=receipt))) == {"count":2}
+with tempfile.TemporaryDirectory() as tmp:
+    path = str(Path(tmp) / "coupler.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+ctx = bpy.context
+pieces = {o[link.IDENTITY]:o for o in ctx.scene.objects if o.get(link.DOCUMENT)==doc}
+ctx.view_layer.objects.active = pieces[b["id"]]
+targets, missing = history.annotation_targets(ctx)
+assert not missing and {pieces[c["id"]],pieces[other["id"]],pieces[host["id"]]} <= set(targets)
+returned = {r["id"]:r["native"] for r in export(history.ACTION)}
+assert all(returned[r["id"]] == r["native"] for r in receipt)
+assert history.note_counts(history.coupler_notes(returned[b["id"]])) == (2,1,2)
+assert history.chain_summary(history.read(ctx.scene,doc),doc,mixed) == (3,2,3,1)
+reject(lambda: export(history.V9))
+print("PASS · Coupler-only tag, global dimension and viewless lock without a mesh, old client rejected")
 addon.unregister()
 print("PASS · Angular and radial dimensions, multi-tags, viewless locks, RVT-scoped selection and .blend")

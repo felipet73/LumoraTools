@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 138, 0),
+    "version": (0, 139, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -58,6 +58,7 @@ def start_link() -> LinkServer:
                 "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer,
                 "revitTransfer6": revit_link.transfer, "revitTransfer7": revit_link.transfer,
                 "revitTransfer8": revit_link.transfer, "revitTransfer9": revit_link.transfer,
+                "revitTransfer10": revit_link.transfer,
                 "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
@@ -406,6 +407,11 @@ class LUMORA_OT_native_record(bpy.types.Operator):
                 lines.append("Revisa los nuevos ID físicos al confirmar la reconstrucción.")
             if data.get("couplers"):
                 lines.append(f'Acopladores · {len(data["couplers"])} · Conserva sus tipos en Revit')
+            direct = history.coupler_notes(data)
+            if direct:
+                dims, tags, locks = history.note_counts(direct)
+                lines.append(f'En acopladores · {dims} cotas y restricciones · {tags} etiquetas')
+                lines.append(f'Restricciones en acopladores · {locks} · Incluye las barras conectadas')
             lines.append("Selecciona las referencias para incluir barras conectadas y anfitriones.")
         composite = sum(n.get("kind") == "rebarAnnotation" for n in notes)
         elevations = sum(n.get("kind") == "elevation" for n in notes)

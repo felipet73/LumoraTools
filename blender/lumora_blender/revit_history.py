@@ -10,12 +10,13 @@ from .link import LinkError
 from . import revit_rfa
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer9"
+ACTION = "lumora.blender.revitTransfer10"
+V9 = "lumora.blender.revitTransfer9"
 V8 = "lumora.blender.revitTransfer8"
 V7 = "lumora.blender.revitTransfer7"
 V6 = "lumora.blender.revitTransfer6"
 PREVIOUS = "lumora.blender.revitTransfer5"
-TRACKED = (ACTION, V8, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
+TRACKED = (ACTION, V9, V8, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
 
 
 def _key(document):
@@ -187,6 +188,19 @@ def check_bars(data, key):
         require(sum(port["key"] == key for port in sockets) == 1)
 
 
+def coupler_notes(native):
+    return [n for n in native.get("notes", [])
+            if any(r.get("couplerType") for r in n.get("references", []))]
+
+
+def note_counts(notes):
+    tags = sum(n.get("kind") == "tag" for n in notes)
+    locks = sum(bool(n.get("kind") == "alignment" or n.get("equal") or n.get("globalId")
+                     or any(isinstance(t, dict) and t.get("locked") for t in (n.get("segments") or [])))
+                for n in notes)
+    return len(notes) - tags, tags, locks
+
+
 def chain_summary(entries, document, chain):
     """Count shared records once. The RVT still owns the current constraints."""
     notes, joints = {}, {}
@@ -202,11 +216,7 @@ def chain_summary(entries, document, chain):
                 uid = record.get("id")
                 if not text(uid, 256) or index.setdefault(uid, record) != record:
                     return None
-    tags = sum(n.get("kind") == "tag" for n in notes.values())
-    locks = sum(bool(n.get("kind") == "alignment" or n.get("equal") or n.get("globalId")
-                     or any(isinstance(t, dict) and t.get("locked") for t in (n.get("segments") or [])))
-                for n in notes.values())
-    return len(notes) - tags, tags, locks, len(joints)
+    return (*note_counts(notes.values()), len(joints))
 
 
 def annotation_targets(context):
@@ -221,12 +231,26 @@ def annotation_targets(context):
     attach_native(piece, row, document)
     related = {ref["key"] for note in piece.get("native", {}).get("notes", [])
                for ref in note.get("references", [])}
+    # A coupler is normally represented by its bars, even when there is
+    # no separate mesh in this view. Resolve it by document and key.
+    owners = {}
+    for source, entry in entries.items():
+        native = entry.get("native")
+        if isinstance(native, dict) and isinstance(native.get("couplers"), list):
+            for joint in native["couplers"]:
+                if isinstance(joint, dict) and text(joint.get("id"), 256):
+                    owners.setdefault(joint["id"], set()).add(source)
     # Follow only archived connections, never proximity. Do not fan out
     # into all the unrelated bars sharing the same host.
     pending, seen = related | {key}, set()
     while pending:
         source = pending.pop()
         seen.add(source)
+        if source in owners:
+            pending.update(owners[source] - seen)
+            related.update(owners[source])
+            if source in entries:
+                related.add(source)
         entry = entries.get(source, {})
         if (entry.get("native") or {}).get("kind") != "rebar":
             continue
@@ -242,6 +266,7 @@ def annotation_targets(context):
         related.update((source, native["hostId"]))
         related.update(peers)
         pending.update(peers - seen)
+    related.difference_update(owners.keys() - entries.keys())
     if not related:
         return [], 0
     index = link.SourceIndex(context.scene.objects, document, link.IDENTITY, link.DOCUMENT)
@@ -270,11 +295,22 @@ def native_digest(data, document, key, revision):
         require(all(data.get(k) is None for k in ("bars", "couplers", "splice")))
     notes = data.get("notes", [])
     require(isinstance(notes, list) and len(notes) <= 256)
+    joints = {c["id"]: c for c in data.get("couplers") or []}
+    require(len(joints) == len(data.get("couplers") or []) and key not in joints)
     for note in notes:
         require(isinstance(note, dict))
         refs = note.get("references", [])
         require(isinstance(refs, list) and len(refs) <= 128 and
                 all(isinstance(r, dict) and text(r.get("key"), 256) for r in refs))
+        coupling = False
+        for ref in refs:
+            if "couplerType" not in ref:
+                continue
+            coupling = True
+            require(text(ref["couplerType"], 256) and ref["key"] != key)
+            if ref["key"] in joints:
+                stamp = joints[ref["key"]].get("type")
+                require(isinstance(stamp, dict) and stamp.get("id") == ref["couplerType"])
         composite, elevation, finish = note.get("composite"), note.get("elevation"), note.get("finish")
         require((note.get("kind") == "rebarAnnotation") == (composite is not None)
                 and (note.get("kind") == "elevation") == (elevation is not None))
@@ -289,8 +325,8 @@ def native_digest(data, document, key, revision):
         if elevation is not None:
             require(len(refs) == 1 and isinstance(elevation, dict) and isinstance(elevation.get("point"), list)
                     and len(elevation["point"]) == 3)
-        if extended(note) or composite is not None or elevation is not None or finish is not None:
-            require(any(r["key"] == key for r in refs))
+        if coupling or extended(note) or composite is not None or elevation is not None or finish is not None:
+            require(any(r["key"] == key or (r.get("couplerType") and r["key"] in joints) for r in refs))
         group = note.get("group")
         if group is not None:
             require(isinstance(group, dict) and note.get("kind") == "tag")

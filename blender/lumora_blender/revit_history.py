@@ -8,9 +8,10 @@ from .link import LinkError
 from . import revit_rfa
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer6"
+ACTION = "lumora.blender.revitTransfer7"
+V6 = "lumora.blender.revitTransfer6"
 PREVIOUS = "lumora.blender.revitTransfer5"
-TRACKED = (ACTION, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
+TRACKED = (ACTION, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
 
 
 def _key(document):
@@ -48,17 +49,31 @@ def extended(note):
             or note.get("group") is not None or note.get("context") is not None)
 
 
+def specialized(native):
+    return native.get("bars") is not None or any(
+        n.get("kind") in ("elevation", "rebarAnnotation") or n.get("finish") is not None
+        for n in native.get("notes", []))
+
+
 def annotation_targets(context):
     from . import revit_link as link
     obj = context.active_object
     document = obj.get(link.DOCUMENT) if obj else None
     key = obj.get(link.IDENTITY) if obj else None
     require(document and key)
-    row = read(context.scene, document).get(key, {})
+    entries = read(context.scene, document)
+    row = entries.get(key, {})
     piece = dict(id=key, revision=row.get("revision"))
     attach_native(piece, row, document)
     related = {ref["key"] for note in piece.get("native", {}).get("notes", [])
                for ref in note.get("references", [])}
+    # Rebar is hosted, so also include the host of each participating set.
+    for source in related.copy() | {key}:
+        entry = entries.get(source, {})
+        if (entry.get("native") or {}).get("kind") == "rebar":
+            bar = dict(id=source, revision=entry["revision"])
+            attach_native(bar, entry, document)
+            related.update((source, bar["native"]["hostId"]))
     if not related:
         return [], 0
     index = link.SourceIndex(context.scene.objects, document, link.IDENTITY, link.DOCUMENT)
@@ -77,10 +92,20 @@ def native_digest(data, document, key, revision):
     # Data only. Never derive family parameters from editable IFC properties.
     require(isinstance(data, dict) and data.get("document") == document and document
             and data.get("id") == key and data.get("revision") == revision and text(revision, 64)
-            and data.get("kind") in ("wall", "family", "beam", "pipe", "duct")
+            and data.get("kind") in ("wall", "family", "beam", "pipe", "duct", "rebar")
             and all(text(data.get(k), 256) for k in ("typeId", "typeRevision", "levelId"))
             and isinstance(data.get("parameters"), list) and len(data["parameters"]) <= 256
             and isinstance(data.get("ports"), list) and len(data["ports"]) <= 128)
+    bars = data.get("bars")
+    if data["kind"] == "rebar":
+        require(isinstance(bars, dict) and text(data.get("hostId"), 256) and data["hostId"] != key
+                and text(data.get("hostType"), 256) and isinstance(bars.get("shape"), dict)
+                and isinstance(bars.get("path"), list) and 0 < len(bars["path"]) <= 128
+                and type(bars.get("count")) is int and 1 <= bars["count"] <= 1002
+                and text(bars.get("layout"), 64) and text(bars.get("centerlines"), 64)
+                and len(bars["centerlines"]) == 64)
+    else:
+        require(bars is None)
     notes = data.get("notes", [])
     require(isinstance(notes, list) and len(notes) <= 256)
     for note in notes:
@@ -88,7 +113,21 @@ def native_digest(data, document, key, revision):
         refs = note.get("references", [])
         require(isinstance(refs, list) and len(refs) <= 128 and
                 all(isinstance(r, dict) and text(r.get("key"), 256) for r in refs))
-        if extended(note):
+        composite, elevation, finish = note.get("composite"), note.get("elevation"), note.get("finish")
+        require((note.get("kind") == "rebarAnnotation") == (composite is not None)
+                and (note.get("kind") == "elevation") == (elevation is not None))
+        if composite is not None:
+            require(isinstance(composite, dict) and type(composite.get("bars")) is int
+                    and 0 < composite["bars"] <= len(refs)
+                    and len({r["key"] for r in refs[:composite["bars"]]}) == composite["bars"])
+        if finish is not None:
+            require(note.get("kind") == "tag" and len(refs) == 1 and isinstance(finish, dict)
+                    and isinstance(finish.get("material"), dict) and text(finish["material"].get("id"), 256)
+                    and type(finish.get("painted")) is bool)
+        if elevation is not None:
+            require(len(refs) == 1 and isinstance(elevation, dict) and isinstance(elevation.get("point"), list)
+                    and len(elevation["point"]) == 3)
+        if extended(note) or composite is not None or elevation is not None or finish is not None:
             require(any(r["key"] == key for r in refs))
         group = note.get("group")
         if group is not None:

@@ -66,5 +66,39 @@ assert set(ctx.selected_objects) == set(pieces.values())
 rows = export(history.ACTION)
 assert {r["id"]:r["native"] for r in rows} == {r["id"]:r["native"] for r in (a,b)}
 reject(lambda: export(history.PREVIOUS))
+assert export(history.V6)
+# Two sets share one native multi-reference annotation. A third piece
+# hosts both sets and carries spot and face-specific material annotations.
+host = dict(item(0,doc), id="revit-host", name="Column")
+face = dict(key=host["id"], stable="host:1", geometry="a"*64)
+spot = dict(id="spot",kind="elevation",references=[face],elevation=dict(point=[4,2,1.8],upper=5.9055))
+finish = dict(id="paint",kind="tag",references=[face],finish=dict(material=dict(id="oak",revision="v2"),painted=True))
+host["native"] = dict(host["native"],id=host["id"], notes=[spot,finish])
+mra = dict(kind="rebarAnnotation", id="mra", references=refs, composite=dict(bars=2,style="Linear"))
+bars = dict(count=3,layout="FixedNumber",path=[dict(a=[0,0,0],b=[1,0,0])],centerlines="b"*64,shape=dict(id="S"))
+for part in (a,b):
+    part["native"] = dict(part["native"],kind="rebar",hostId=host["id"],hostType="symbol",bars=bars,notes=[mra])
+for bad in (dict(a["native"],hostId=a["id"]),dict(a["native"],notes=[dict(mra,composite=dict(bars=3))]),
+            dict(a["native"],bars=dict(bars,count=0)),dict(a["native"],notes=[spot])):
+    reject(lambda: history.native_digest(bad,doc,a["id"],"r1"))
+# Fresh scene avoids importing into an older revision of the same logical pieces.
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete()
+history.save(ctx.scene,doc,{})
+link._publish([a,b,host],doc)
+with tempfile.TemporaryDirectory() as tmp:
+    path = str(Path(tmp) / "special.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+ctx = bpy.context
+pieces = {o[link.IDENTITY]:o for o in ctx.scene.objects if o.get(link.DOCUMENT)==doc}
+bpy.ops.object.select_all(action="DESELECT")
+ctx.view_layer.objects.active = pieces[a["id"]]
+assert bpy.ops.lumora.annotation_targets() == {"FINISHED"}
+assert len(ctx.selected_objects)==3 and set(ctx.selected_objects)==set(pieces.values())
+assert {r["id"]:r["native"] for r in export(history.ACTION)} == {r["id"]:r["native"] for r in (a,b,host)}
+for old in (history.V6,history.PREVIOUS,"lumora.blender.revitTransfer4"):
+    reject(lambda: export(old))
+print("PASS · Rebar annotation and host selection, elevation, material and legacy protection")
 addon.unregister()
 print("PASS · Angular and radial dimensions, multi-tags, viewless locks, RVT-scoped selection and .blend")

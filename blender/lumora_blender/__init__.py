@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 134, 0),
+    "version": (0, 135, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -56,7 +56,8 @@ def start_link() -> LinkServer:
                 "revitReview": revit_link.batch, "revitTransfer": revit_link.transfer,
                 "revitTransfer2": revit_link.transfer, "revitTransfer3": revit_link.transfer,
                 "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer,
-                "revitTransfer6": revit_link.transfer, "revitHistory": revit_link.history.control,
+                "revitTransfer6": revit_link.transfer, "revitTransfer7": revit_link.transfer,
+                "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -358,6 +359,19 @@ class LUMORA_OT_native_record(bpy.types.Operator):
         notes = data.get("notes", [])
         lines.append("Familia RFA incluida" if data.get("rfa") else "Requiere el tipo cargado en Revit")
         lines.append(f'Cotas y restricciones · {sum(n.get("kind") != "tag" for n in notes)}')
+        if data.get("bars"):
+            bars = data["bars"]
+            lines.append(f'Armadura · {bars["count"]} posiciones · {bars["layout"]}')
+            lines.append("Selecciona las referencias para incluir el anfitrión.")
+        composite = sum(n.get("kind") == "rebarAnnotation" for n in notes)
+        elevations = sum(n.get("kind") == "elevation" for n in notes)
+        finishes = [n["finish"] for n in notes if n.get("finish")]
+        if composite:
+            lines.append(f'Anotaciones de armadura · {composite} · Conserva los estilos en Revit')
+        if elevations:
+            lines.append(f'Cotas de elevación · {elevations}')
+        if finishes:
+            lines.append(f'Etiquetas de material · {len(finishes)} · Con pintura · {sum(f["painted"] for f in finishes)}')
         angles = sum(n.get("kind") == "angular" for n in notes)
         radii = sum(n.get("kind") in ("radial", "diameter") for n in notes)
         viewless = sum(n.get("context") is not None and not n.get("viewId") for n in notes)
@@ -389,7 +403,7 @@ class LUMORA_OT_native_record(bpy.types.Operator):
 class LUMORA_OT_annotation_targets(bpy.types.Operator):
     bl_idname = "lumora.annotation_targets"
     bl_label = "Seleccionar referencias de cotas y etiquetas"
-    bl_description = "Añade a la selección las piezas visibles que comparten anotaciones con la pieza activa"
+    bl_description = "Añade a la selección las piezas visibles que comparten anotaciones y los anfitriones de las armaduras"
     bl_options = {"UNDO"}
 
     def execute(self, context):

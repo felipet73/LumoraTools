@@ -744,16 +744,18 @@ def _export(message, document="", streaming=False):
                 piece["edited"] = baseline["stamp"] != value
             elif baseline and obj.name != baseline["name"]:
                 piece["edited"] = True
-            if message.get("type") in (history.ACTION, history.PREVIOUS):
+            if message.get("type") in (history.ACTION, history.V6, history.PREVIOUS, "lumora.blender.revitTransfer4"):
                 history.attach_native(piece, baseline, document)
+                if message["type"] != history.ACTION:
+                    history.require(not history.specialized(piece.get("native", {})))
                 if message["type"] == history.PREVIOUS:
                     # A 0.133 receiver cannot safely restore a partial multi-tag or a viewless lock.
                     history.require(not any(history.extended(n) for n in piece.get("native", {}).get("notes", [])))
-                resources.families.export(piece, ctx.scene, document)
-            elif message.get("type") == "lumora.blender.revitTransfer4":
-                history.attach_native(piece, baseline, document)
-                if "native" in piece:
-                    piece["native"] = {k: v for k, v in piece["native"].items() if k not in ("rfa", "notes", "omitted")}
+                if message["type"] == "lumora.blender.revitTransfer4":
+                    if "native" in piece:
+                        piece["native"] = {k: v for k, v in piece["native"].items() if k not in ("rfa", "notes", "omitted")}
+                else:
+                    resources.families.export(piece, ctx.scene, document)
             piece.update(stamp=value, scope=anchor)
         count += 1
         if streaming:

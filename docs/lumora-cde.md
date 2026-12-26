@@ -10,14 +10,15 @@ Las cuatro fases conservan la prioridad original. Lumora es el entorno común de
 
 ### Fase 1 · Revit y Blender
 
-**Disponible para probar** en [sincronización local 0.129](sincronizacion-revit.md). Comparación visual, decisiones por pieza o conjunto, actualización de instancias compatibles, anfitriones y redes MEP.
+**Disponible para probar** en [sincronización local 0.130](sincronizacion-revit.md). Comparación visual, decisiones por pieza o conjunto, actualización de instancias compatibles, anfitriones y redes MEP.
 
 - [x] Transmitir en ambas direcciones con identidad por documento y pieza, reabrir el vínculo con un código nuevo y continuar por bloques sin publicar geometría parcial.
 - [x] Simular una respuesta perdida al guardar un lote y al confirmar el envío. Comprobar una única aplicación y la descarga de la copia original aun cuando cambien la selección y la escena. Verificar unidades, posición, materiales por cara, texto Unicode y recuentos con 5.001 piezas.
+- [x] Recuperar en pruebas locales el marco compartido por documento, el norte real, el sistema de referencia, seis canales PBR y UV por esquina tras tres cortes. Comprobar en Blender la selección parcial, el guardado del archivo con imágenes y los conflictos por cambios de material.
 - [ ] **Siguiente validación en Revit 2027.** Repetir los cortes con un RVT local y otro de Autodesk Docs, incluyendo un reinicio con el archivo de Blender guardado. Comprobar los dos sentidos en una selección y una vista completa. Contrastar los mismos puntos de control, niveles, anfitriones, puertos, materiales y parámetros antes y después. Registrar consumo de memoria, disco y tiempo.
 - [ ] Integrar el identificador permanente de proyecto, modelo, elemento y revisión de Lumora. Distinguir copias de un mismo RVT, ramas y modelos vinculados. Verificar origen compartido, norte real y georreferenciación contra tres puntos de control.
 - [ ] Conservar decisiones de una revisión pendiente al cerrar ambos programas. Resolver edición simultánea, bajas y sustituciones con comparación antes de aplicar, historial y reversión. Incorporar pausa voluntaria y progreso sin bloquear la interfaz.
-- [ ] Completar materiales físicos, mapas de textura y parámetros tipados de instancia y de tipo. Verificar las restricciones nativas de cada familia. Conectar la cuantificación y las actividades con Presupuestos y Planificación.
+- [ ] Validar proyección en caras curvas, recursos procedurales, pinturas y asignaciones por tipo. Completar parámetros tipados de instancia y de tipo. Verificar las restricciones nativas de cada familia. Conectar la cuantificación y las actividades con Presupuestos y Planificación.
 
 ### Fase 2 · AutoCAD
 

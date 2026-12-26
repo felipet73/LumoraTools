@@ -6,6 +6,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from mathutils import Vector
 
+from . import revit_exchange as exchange
 from . import revit_link as link, revit_relations as rel, revit_host, revit_branches, revit_openings, revit_preview
 from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
@@ -55,6 +56,8 @@ class Review:
         self.scene = bpy.context.scene
         self.scale = self.scene.unit_settings.scale_length
         self.document, self.file = document, file
+        self.resources = exchange.Resources()
+        self.old_site = exchange.read_site(self.scene, document)
         self.rows = []
         self.graph = {}
         self.page = self.current = 0
@@ -65,6 +68,7 @@ class Review:
         offset = 0
         try:
             for item in link._pieces(file, count):
+                self.resources.ingest(item)
                 obj = index.resolve(item["id"])
                 stamp = _stamp(obj)
                 status = _classify(obj, stamp, item)
@@ -111,6 +115,10 @@ class Review:
         keys = rel.component(self.graph, self.rows[self.current].key)
         return [i for i, row in enumerate(self.rows) if row.key in keys]
 
+    @property
+    def site_changed(self):
+        return self.resources.site is not None and self.resources.site != self.old_site
+
     def valid_scene(self):
         return bpy.context.scene == self.scene and self.scene.unit_settings.scale_length == self.scale
 
@@ -118,8 +126,13 @@ class Review:
         if not self.valid_scene() or bpy.context.mode != "OBJECT":
             raise LinkError("REVIT_SEQUENCE")
         chosen = [r for r in self.rows if r.accept and r.editable]
+        if exchange.read_site(self.scene, self.document) != self.old_site:
+            raise LinkError("REVIT_STALE")
         if not chosen:
-            raise LinkError("REVIT_EMPTY")
+            if not self.site_changed:
+                raise LinkError("REVIT_EMPTY")
+            exchange.save_site(self.scene, self.document, self.resources.site)
+            return dict(created=0, updated=0)
         # Re-check the complete decision set before the first mutation.
         index = self.index()
         required = {key for r in chosen for key in self.graph.get(r.key, ())}
@@ -131,7 +144,8 @@ class Review:
             obj = index.resolve(row.key)
             if _stamp(obj) != row.snapshot or _classify(obj, row.snapshot, self.item(row)) != row.status:
                 raise LinkError("REVIT_STALE")
-        return link._publish((self.item(row) for row in chosen), self.document, reviewed=True)
+        return link._publish((self.item(row) for row in chosen), self.document,
+                             reviewed=True, resources=self.resources)
 
     def focus(self, context, index):
         self.current = index
@@ -304,6 +318,8 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
         if _session:
             conflicts = sum(r.accept and r.status in {"BOTH", "LOCAL"} for r in _session.rows)
             self.layout.label(text=f"Aplicar {_session.total} piezas de Revit")
+            if _session.site_changed:
+                self.layout.label(text="Se actualizará la ubicación de todo el vínculo.", icon="WORLD")
             if conflicts:
                 self.layout.label(text=f"Se reemplazarán {conflicts} ediciones locales", icon="ERROR")
             self.layout.label(text="Las demás piezas se conservan.")
@@ -421,6 +437,15 @@ class LUMORA_OT_revit_related(bpy.types.Operator):
 
 def draw_native(layout, context):
     obj = context.active_object
+    if obj and obj.select_get() and obj.get(link.DOCUMENT):
+        try:
+            site = exchange.read_site(context.scene, obj[link.DOCUMENT])
+            if site:
+                point = [v * context.scene.unit_settings.scale_length for v in obj.matrix_world.translation]
+                cursor = [v * context.scene.unit_settings.scale_length for v in context.scene.cursor.location]
+                exchange.draw_site(layout, site, point, cursor)
+        except LinkError:
+            layout.label(text="Revisa la ubicación del vínculo", icon="ERROR")
     if not obj or not obj.get(rel.KEY) or not obj.select_get() or context.mode != "OBJECT":
         return
     box = layout.box()
@@ -483,6 +508,8 @@ def draw(layout, context):
     box = layout.box()
     header = box.row(align=True)
     header.label(text="Comparar con Revit", icon="VIEW3D")
+    if s.site_changed:
+        exchange.draw_site(box, s.resources.site)
     button(header, "", "focus", s.current, "ZOOM_SELECTED")
     box.prop(wm, "lm_revit_overlay", text="Cian · Blender    Naranja · Revit")
     box.prop(wm, "lm_revit_find", text="", icon="VIEWZOOM")
@@ -521,8 +548,8 @@ def draw(layout, context):
     count = s.total
     bar = box.row(align=True)
     action = bar.row(align=True)
-    action.enabled = count > 0 and s.valid_scene()
-    action.operator("lumora.revit_apply", text=f"Aplicar {count}", icon="CHECKMARK")
+    action.enabled = (count > 0 or s.site_changed) and s.valid_scene()
+    action.operator("lumora.revit_apply", text=f"Aplicar {count}" if count else "Aplicar ubicación", icon="CHECKMARK")
     button(bar, "Cancelar", "cancel")
 
 

@@ -33,6 +33,7 @@ class PackageTest(unittest.TestCase):
         for module in ("municipal", "municipal_panel", "reinforcement", "steel_checks", "steel_capacity", "frame_stability", "steel_biaxial", "steel_resize", "resize_panel", "steel_detail", "steel_shapes", "rebar_panel", "structural_sheets", "sheet_pdf"):
             self.assertIn(f"lumora_blender/{module}.py", names)
         self.assertIn("lumora_blender/connector_resume.py", names)
+        self.assertIn("lumora_blender/revit_exchange.py", names)
         self.assertIn("lumora_blender/cad_live.py", names)
         self.assertIn("lumora_blender/cad_live_geometry.py", names)
         self.assertIn("lumora_blender/cad_stretch.py", names)

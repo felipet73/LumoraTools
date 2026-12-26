@@ -14,6 +14,7 @@ from uuid import uuid4
 import bpy
 from mathutils import Vector
 
+from . import revit_exchange as exchange
 from . import connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
@@ -121,13 +122,25 @@ def _local_state(obj):
     """Protect the local mesh, placement, material and BIM edits on a refresh."""
     mesh = obj.data
     if (obj.type != "MESH" or obj.library or obj.parent or obj.constraints or obj.modifiers
-            or obj.animation_data or mesh.shape_keys or mesh.uv_layers or mesh.color_attributes
+            or obj.animation_data or mesh.shape_keys or mesh.color_attributes
+            or (mesh.uv_layers and (len(mesh.uv_layers) != 1 or not mesh.get("_lumora_revit_uv")))
             or obj.vertex_groups or not 1 <= len(mesh.materials) <= 256 or not obj.active_material
-            or any(not m or m.use_nodes for m in mesh.materials) or obj.rotation_mode != "XYZ"):
+            or any(not m or (m.use_nodes and not m.get("_lumora_graph")) for m in mesh.materials) or obj.rotation_mode != "XYZ"):
         return None
     if mesh.get(revit_preview.CUTS) and revit_preview.intact(mesh):
         mesh = revit_preview.original(mesh)
     digest = relations.mesh_digest(mesh)
+    if mesh.uv_layers:
+        from array import array
+        coords = array("f", [0.0]) * (2 * len(mesh.loops))
+        mesh.uv_layers.active.data.foreach_get("uv", coords)
+        digest.update(coords)
+    for material in mesh.materials:
+        if material.use_nodes:
+            graph = exchange.material_state(material)
+            if not graph:
+                return None
+            digest.update(graph.encode())
     if obj.get(relations.KEY):
         digest.update(obj[relations.KEY].encode())
     mat = obj.active_material
@@ -144,10 +157,16 @@ def _local_state(obj):
 
 
 def fingerprint(item):
+    if isinstance(item, dict) and ("site" in item or "images" in item):
+        item = {k: v for k, v in item.items() if k not in ("site", "images")}
     return sha256(json.dumps(item, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _publish(items, document, *, reviewed=False):
+def _publish(items, document, *, reviewed=False, resources=None):
+    ingest = resources is None
+    if ingest:
+        exchange.read_site(bpy.context.scene, document)
+    resources = resources or exchange.Resources()
     ctx = bpy.context
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
@@ -161,6 +180,8 @@ def _publish(items, document, *, reviewed=False):
     graph, blocked = {}, set()
     try:
         for it in items:
+            if ingest:
+                resources.ingest(it)
             try:
                 obj = index.resolve(it["id"])
             except SyncError as exc:
@@ -191,11 +212,14 @@ def _publish(items, document, *, reviewed=False):
             if mesh.validate() or not mesh.polygons:
                 raise LinkError("REVIT_INVALID")
             mesh.update()
+            if it.get("uvs") is not None:
+                mesh.uv_layers.new().data.foreach_set("uv", it["uvs"])
+                mesh["_lumora_revit_uv"] = True
             palette = it.get("finishes") or [{"color": it["color"], "name": ""}]
             for finish in palette:
                 color = tuple(finish["color"])
                 name = finish["name"]
-                key = (name, color)
+                key = (name, color, fingerprint(finish.get("pbr")))
                 if key not in materials:
                     mat = materials[key] = bpy.data.materials.new(name or ("Revit · #%02X%02X%02X" % color))
                     mat.diffuse_color = (*((x / 255) ** 2.2 for x in color), 1)
@@ -203,6 +227,8 @@ def _publish(items, document, *, reviewed=False):
                     if name:
                         mat["_lumora_revit_name"] = name
                         mat["_lumora_initial_name"] = mat.name
+                    if finish.get("pbr"):
+                        exchange.build_material(mat, finish["pbr"], resources)
                 mesh.materials.append(materials[key])
             if it.get("faceFinishes") is not None:
                 mesh.polygons.foreach_set("material_index", it["faceFinishes"])
@@ -265,6 +291,8 @@ def _publish(items, document, *, reviewed=False):
         for obj in created:
             target.objects.link(obj)
         ctx.view_layer.update()
+        if resources.site:
+            exchange.save_site(ctx.scene, document, resources.site)
     except Exception:
         for obj, old, position, rotation, scale_before, attrs in reversed(undo):
             obj.rotation_euler, obj.scale = rotation, scale_before
@@ -282,6 +310,7 @@ def _publish(items, document, *, reviewed=False):
             bpy.data.meshes.remove(mesh)
         for mat in materials.values():
             bpy.data.materials.remove(mat)
+        resources.cleanup()
         raise
     for mesh in set(previous):
         if mesh.users == 0:
@@ -289,7 +318,12 @@ def _publish(items, document, *, reviewed=False):
             bpy.data.meshes.remove(mesh)
             for mat in old_materials:
                 if mat and mat.users == 0 and mat.get("_lumora_revit_material"):
+                    images = {n.image for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"
+                              and n.image and n.image.get("_lumora_texture")} if mat.use_nodes else set()
                     bpy.data.materials.remove(mat)
+                    for image in images:
+                        if not image.users:
+                            bpy.data.images.remove(image)
     for obj in ctx.selected_objects:
         obj.select_set(False)
     active = None
@@ -513,6 +547,9 @@ def _rgb(material):
 
 def _export(message, document="", streaming=False):
     ctx = bpy.context
+    portable = message.get("type") == "lumora.blender.revitTransfer2"
+    resources = exchange.Resources()
+    site = exchange.read_site(ctx.scene, document) if portable else None
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
     _check(type(message.get("selected")) is bool)
@@ -556,16 +593,24 @@ def _export(message, document="", streaming=False):
                 raise LinkError("REVIT_LIMIT")
             mw = evaluated.matrix_world
             vertices = [[round(x * scale, 7) for x in mw @ v.co] for v in mesh.vertices]
-            finishes = []
+            finishes, images, uvs = [], {}, None
             if len(mesh.materials) > 256:
                 raise LinkError("REVIT_MATERIAL_LIMIT")
             for slot in mesh.materials:
                 name = slot.name if slot else "Lumora"
                 if slot and name == slot.get("_lumora_initial_name"):
                     name = slot["_lumora_revit_name"]
-                finishes.append(dict(name=name, color=_rgb(slot)))
+                finish = dict(name=name, color=_rgb(slot))
+                if portable and slot:
+                    finish["pbr"] = exchange.surface(
+                        slot, resources, images, finish, mesh.uv_layers.active.name if mesh.uv_layers.active else None)
+                finishes.append(finish)
             per_face = [t.material_index for t in mesh.loop_triangles] if finishes else []
             flip = mw.to_3x3().determinant() < 0
+            if portable and mesh.uv_layers.active:
+                data = mesh.uv_layers.active.data
+                uvs = [float(c) for t in mesh.loop_triangles for i in list(t.loops)[:: -1 if flip else 1]
+                       for c in data[i].uv]
             faces = [list(t.vertices)[:: -1 if flip else 1] for t in mesh.loop_triangles]
         finally:
             if not base_wall:
@@ -615,6 +660,12 @@ def _export(message, document="", streaming=False):
             section=None if obj.data.get(revit_preview.ROUTE) else _section(obj, category, vertices),
             fitting=_fitting(obj, category, scale),
         )
+        if not count and site:
+            piece["site"] = site
+        if images:
+            piece["images"] = images
+        if uvs is not None:
+            piece["uvs"] = uvs
         if finishes:
             piece.update(finishes=finishes, faceFinishes=per_face)
         if obj.get(relations.KEY):

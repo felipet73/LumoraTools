@@ -1,4 +1,4 @@
-# Blender 0.129 y Revit 2027 · sincronización local
+# Blender 0.130 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
@@ -16,7 +16,29 @@ Se guarda una copia local por documento y sentido, en el perfil del usuario bajo
 
 La recuperación cubre el transporte de una instantánea completa. La extracción inicial, la revisión de decisiones y la transacción nativa tienen ciclos independientes. Si se interrumpe la extracción inicial, hay que generarla de nuevo. Si ya se abrió la revisión, termínala antes de cerrar el programa.
 
-La malla mantiene coordenadas internas en metros, escala de Blender, triángulos, nombre y color RGB por material, asignación por cara, nivel, propiedades del intercambio y vínculos compatibles. DirectShape admite el material por cara. En modo nativo prevalecen las restricciones de familia y tipo de Revit. El formato admite hasta 256 materiales y 64 propiedades escalares por pieza. Texturas, nodos de sombreado, asignaciones de pintura y parámetros ajenos al contrato requieren validación o ampliación. Para georreferenciación se mantiene pendiente la prueba con coordenadas compartidas y norte real.
+La malla mantiene coordenadas internas en metros, escala de Blender, triángulos, nombre y color RGB por material, asignación por cara, nivel, propiedades del intercambio y vínculos compatibles. DirectShape admite el material por cara. En modo nativo prevalecen las restricciones de familia y tipo de Revit. El formato admite hasta 256 materiales y 64 propiedades escalares por pieza.
+
+## Ubicación compartida y texturas PBR
+
+1. Actualiza los dos complementos a la revisión 0.130. Si tienes una transferencia anterior en curso, termínala antes de actualizar. Para añadir los nuevos datos a un vínculo existente, envía desde Revit una revisión nueva con el emplazamiento activo correcto.
+2. En Blender elige las piezas en **N → Lumora → Comparar con Revit**. Si cambia la ubicación, revisa los valores antes de confirmar. **Aplicar ubicación** actualiza el marco de todas las piezas del mismo documento en esa escena, incluso si dejas la geometría intacta. El envío directo actualiza el marco al confirmar la transferencia.
+3. Selecciona una pieza vinculada. **N → Lumora** muestra el emplazamiento, sistema de referencia, ángulo de norte real de Revit, dirección del norte en XY local, latitud y longitud en grados. Consulta **Este, Norte y Cota** del origen del objeto o del cursor 3D en metros. Para revisar un vértice coloca el cursor con el ajuste a vértices.
+4. Activa **Vista previa de material** o **Renderizado** para evaluar las texturas. Guarda el `.blend` para llevarte las imágenes empaquetadas y los marcos de los distintos documentos.
+5. Para regresar elige **Recibir de Blender** en el RVT de origen. La comparación valida la ubicación antes de aplicar cambios. Si se modificó la escala de la escena, restáurala. Si cambió el emplazamiento de Revit, revisa primero un envío nuevo desde ese proyecto.
+
+### Cómo se conserva la ubicación
+
+Las mallas trabajan en coordenadas internas. Para obtener las compartidas se suman al origen compartido los desplazamientos locales según los ejes X e Y medidos con `GetProjectPosition` y la altura local. Así se evita redondear coordenadas geográficas grandes al almacenarlas en vértices de Blender. Se guardan también los puntos base y topográfico, la definición del sistema, su identificador y el EPSG cuando se identifica de forma explícita, elevación y zona horaria. No se inventa un datum ni se modifica el sistema del RVT. Un modelo nuevo de Blender sin vínculo utiliza coordenadas locales. La sincronización no reproyecta modelos de otros sistemas ni gira el sol o la vista.
+
+### Alcance de los materiales
+
+- El vínculo transmite los PNG y JPEG por contenido. Una imagen compartida viaja una vez por envío aunque se apruebe solo la última pieza que la usa. Máximo de 16 MiB por archivo, 192 MiB y 2.048 imágenes por transferencia. También se aplican los límites de cada pieza y de la transferencia completa.
+- En Blender usa **Principled BSDF**, la capa UV activa, **Image Texture** plana con repetición y, opcionalmente, **Mapping** en modo punto con giro Z, **Invert**, separación RGB, alfa, **Normal Map** tangente y **Bump**. Se conservan color base, rugosidad, metalicidad, opacidad, normal y relieve compatibles. Guarda o empaqueta las imágenes y convierte procedimientos y grupos complejos a mapas antes del envío.
+- Desde Revit se leen mapas de apariencia compatibles con UnifiedBitmap. Coloca las imágenes en rutas locales accesibles, junto al RVT o en la biblioteca de Autodesk. La triangulación nativa no expone las UV del motor de render. Se proyecta por la cara dominante en metros y se aplican escala, giro y desplazamiento del mapa. Revisa visualmente las juntas, las caras curvas y la orientación.
+- Para traer una malla nueva desde Blender con varias texturas utiliza **DirectShape**. Se guardan los mapas originales en el RVT y las UV por esquina cuando se puede reconocer la triangulación. Revit usa su propia proyección y puede simplificar la apariencia. La caché de render de Windows se guarda en `%LOCALAPPDATA%\Lumora\Textures`. Una edición posterior del recurso de apariencia en Revit tiene prioridad. En instancias nativas se respetan las restricciones de la familia y sus parámetros. La herramienta evita cambiar tipos compartidos, pinturas por cara y materiales existentes del proyecto.
+
+**Validación pendiente en Revit 2027 para Windows.** En una copia local y otra de Autodesk Docs, contrasta tres puntos no colineales y una cota conocida, con norte girado y desplazamientos grandes. Compara las caras texturizadas en modo realista, guarda y reabre ambos modelos, cambia solo el emplazamiento y comprueba el bloqueo del retorno desactualizado. Repite con una transferencia interrumpida y una selección parcial.
+
 
 ## Reenrutar ramales y actualizar vanos en 0.127
 
@@ -89,7 +111,7 @@ Se conserva la clave de Lumora de los originales. La edición de tipos compartid
 
 ## Transporte común y recuperación
 
-El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.129 usa `revitTransfer` en ambos sentidos. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
+El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.130 usa `revitTransfer2` en ambos sentidos. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
 
 `connector_sync.py` separa el índice de origen y la instantánea de salida de las llamadas a Blender. En el receptor .NET, `ConnectorInbox<T>` recibe un decodificador, la clave y la función de vista previa. Otro conector puede aportar sus datos y reglas sin importar la API de Revit. AutoCAD, Tekla y ETABS conservan sus contratos actuales.
 

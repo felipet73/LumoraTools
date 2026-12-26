@@ -6,7 +6,7 @@ Only the project can specify cycles and supply a qualifying reversed test.
 
 from math import pi, isclose, atan2, degrees
 import numpy as np
-from . import metal_cyclic as cycles, metal_jacket_contact as contact
+from . import metal_cyclic as cycles, metal_jacket_contact as contact, metal_jacket_ribs as design
 
 DETAIL = dict(wallMM=20, ribMM=45, thicknessMM=24, pitchMM=160, firstMM=200)
 
@@ -29,7 +29,7 @@ def validate(config, names):
         values = ("pileDMM", "fcMPa", "positiveMPa", "reverseMPa", "rangeMPa", "residualMPa", "slipLimitMM")
         if (
             not isinstance(test, dict)
-            or test.keys() != set(labels + counts + values + ("slipMM",)) | DETAIL.keys()
+            or test.keys() - {"schedule"} != set(labels + counts + values + ("slipMM",)) | DETAIL.keys()
         ):
             raise ValueError("Ficha cíclica de camisa incompleta.")
         for k in labels:
@@ -37,6 +37,8 @@ def validate(config, names):
         for k in counts:
             if type(test[k]) is not int or not 1 <= test[k] <= 10**8:
                 raise ValueError("Revisa ciclos y nervios del ensayo.")
+        if "schedule" in test:
+            design.validate(test["schedule"], test["ribs"])
         for k in (*values, *DETAIL):
             cycles.number(test[k], 1e-8, 1e5)
         cycles.number(test["slipMM"], 0, 1e5)
@@ -92,15 +94,19 @@ def envelope(forces, xy, radius, ribs, cases):
     )
 
 
-def check(demand, diameter, fc, ribs, test=None):
+def check(demand, diameter, fc, ribs, test=None, schedule=None):
     detail = dict(pileDMM=diameter, fcMPa=fc, ribs=ribs, **DETAIL)
+    if schedule is not None:
+        detail["schedule"] = schedule
     out = dict(**demand, detail=detail, status="NO_TEST", approved=False)
     if not test:
         return out
     out.update(
         report=test["report"], requiredCycles=test["requiredCycles"], testedCycles=test["testedCycles"]
     )
-    mismatch = [k for k, v in detail.items() if not isclose(test[k], v, rel_tol=1e-8)]
+    mismatch = [k for k, v in detail.items() if k != "schedule" and not isclose(test[k], v, rel_tol=1e-8)]
+    if test.get("schedule") != schedule:
+        mismatch.append("schedule")
     if test["protocol"] != test["requiredProtocol"]:
         mismatch.append("protocol")
     if mismatch:
@@ -138,7 +144,15 @@ def review(best, cases, r, cage):
         demand = envelope(forces, points, r["pileD"] / 2, row["ribs"], cases)
         # Static bearing screen is distinct from cyclic test coverage.
         demand["contactDC"] = max(demand["positiveMPa"], demand["reverseMPa"]) / (0.75 * 0.85 * 0.6 * fc)
-        row["cyclic"] = check(demand, r["pileD"], seat["fcMPa"], row["ribs"], config["tests"].get(name))
+        study = row.get("ribStudy")
+        row["cyclic"] = check(
+            demand,
+            r["pileD"],
+            seat["fcMPa"],
+            row["ribs"],
+            config["tests"].get(name),
+            study["schedule"] if study else None,
+        )
         if "contactMesh" in r["layout"]:
             row["cyclic"]["nonlinear"] = contact.screen(
                 row,
@@ -150,6 +164,19 @@ def review(best, cases, r, cage):
                 config,
                 0.75 * 0.85 * 0.6 * fc,
             )
+            if study:
+                design.review(
+                    study,
+                    row["cyclic"]["nonlinear"],
+                    row,
+                    site,
+                    forces,
+                    points,
+                    cases,
+                    r["layout"]["contactMesh"][name],
+                    seat["fcMPa"],
+                    0.75 * 0.85 * 0.6 * fc,
+                )
     rows = s["rows"]
     if "contactMesh" in r["layout"]:
         s["pendingContact"] = sum(a["cyclic"]["nonlinear"]["status"] != "COVERED" for a in rows)

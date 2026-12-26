@@ -7,7 +7,7 @@ from math import pi, sqrt
 import numpy as np
 from . import metal_base as plate, metal_cap_frames as frame
 from .metal_member import GRADES
-from . import metal_jacket_fit as fit
+from . import metal_jacket_fit as fit, metal_jacket_ribs as ribs
 
 MODES = {"COMPACT": 6, "EVEN": 7, "RESERVE": 9}
 DEFAULTS = {"LIGHT": "COMPACT", "BALANCED": "EVEN", "RESERVE": "RESERVE"}
@@ -16,6 +16,15 @@ DENSITY = 7.85e-6
 
 
 def validate(g):
+    if "ribPlan" in g:
+        plan = g["ribPlan"]
+        if (
+            "contactMesh" not in g
+            or not isinstance(plan, dict)
+            or plan.keys() != g["supports"].keys()
+            or any(not isinstance(v, str) or v not in ribs.GOALS for v in plan.values())
+        ):
+            raise ValueError("Revisa el objetivo de los nervios por apoyo.")
     if "jacketFit" in g:
         goals = g["jacketFit"]
         if (
@@ -297,6 +306,8 @@ def transfer(r, data, ctr, F, a, C, cases, gamma):
         openings=[(*pt, db + 6, db + 6) for pt, db in zip(w, d)],
         return_cells=True,
     )
+    if data.get("sizing"):
+        return T
     # Threaded rods. Explicit provisional Fu=517 MPa and net area 0.75 Ag.
     rod = (T / (0.75 * 0.75 * 517 * area)).max(1)
     nut = (T / (0.9 * fy * pi * (d**2 - (d / 2 + 3) ** 2))).max(1)
@@ -325,6 +336,16 @@ def transfer(r, data, ctr, F, a, C, cases, gamma):
     bearing = pressure / (0.75 * 0.85 * 0.6 * fc)
     rib = 3 * pressure * 45**2 / (0.9 * fy * 24**2)
     cjp = np.maximum(jacket, pressure * 45 / 24) / (0.75 * 0.6 * min(fu, 490))
+    if study := data.get("routing", {}).get("ribStudy"):
+        plan = study["schedule"]
+        t = np.asarray(plan["thicknessMM"])
+        k = ribs.contact.sensitivity(data["seat"]["fcMPa"])["stiffnessMPaMM"]
+        local = ribs.pressure(radius, t, np.diff(plan["depthMM"]), k, axial, moment)
+        # Retain the existing 25% imbalance floor even when the local peak falls.
+        a0, b0, c0 = ribs.checks(np.maximum(local, pressure[:, None]), t, fy, fu, fc)
+        bearing = a0.max(1)
+        rib = b0.max(1)
+        cjp = np.maximum(cjp, c0.max(1))
     connection = np.maximum.reduce([rod, nut, bending, q / (0.65 * 0.85 * fc)])
     sleeve = np.maximum.reduce([flange, jacket / (0.9 * fy), bearing, rib, cjp])
     combined = np.maximum(connection, sleeve)
@@ -415,6 +436,24 @@ def design(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles,
             for n in actions:
                 actions[n][:, 2:5] += gamma[:, None] * dead[n]
         ties = prepare(r, bars, xyz, bottom, cage, actions)
+        if "ribPlan" in g:
+            fy, fu = GRADES[r["assumptions"]["grade"]]
+            for name, item in ties.items():
+                T = transfer(r, dict(item, sizing=True), None, actions[name], None, None, None, None)
+                ribs.optimise(
+                    item,
+                    g["ribPlan"][name],
+                    r["pileD"] / 2,
+                    item["seat"]["fcMPa"],
+                    fy,
+                    fu,
+                    T,
+                    gamma,
+                    g["cap"][4],
+                    cases,
+                    g["contactMesh"][name],
+                )
+                item["routing"]["ribStudy"].update(fy=fy, fu=fu)
     except ValueError as exc:
         return dict(summary=dict(available=False, approved=False, reason=str(exc)))
     limit = min(min(s["plate"]) for s in g["supports"].values()) / 2 - 70

@@ -98,6 +98,35 @@ def law(u, old, p):
     return (pressure[..., 0] - pressure[..., 1], tangent.sum(axis=-1), (plastic, e, wear), loss)
 
 
+def flexibility(width, thickness):
+    """Mean cantilever deflection per unit pressure (mm/MPa). Unit-width
+    strip under uniform transverse pressure, integral of M²/EI over span.
+    This idealisation omits annular plate action and root weld flexibility.
+    """
+    return 0.6 * width**4 / (200000 * np.asarray(thickness, float) ** 3)
+
+
+def interface(total, old, p, compliance):
+    """Series compatibility: steel slip = concrete slip + c * pressure.
+    Recompute trials from the SAME committed concrete state, including when
+    the sign changes. Condense the strip out of the consistent tangent.
+    """
+    if compliance is None:
+        return (total, *law(total, old, p))
+    k = p["stiffnessMPaMM"]
+    slip = total / (1 + compliance * k)
+    for _ in range(16):
+        pressure, tangent, state, loss = law(slip, old, p)
+        residual = slip + compliance * pressure - total
+        factor = 1 + compliance * tangent
+        if not np.isfinite(factor).all() or np.any(factor <= 0):
+            raise ValueError("Rama inestable en serie con el nervio.")
+        if np.max(np.abs(residual)) <= 1e-12:
+            return slip, pressure, tangent / factor, state, loss
+        slip = slip - residual / factor
+    raise ValueError("No convergió la compatibilidad entre nervio y hormigón.")
+
+
 class Sleeve:
     def __init__(self, radius, ribs, sectors, detail):
         self.n = ribs
@@ -117,7 +146,16 @@ class Sleeve:
         A = pi * (outer**2 - radius**2)
         I = pi * (outer**4 - radius**4) / 4
         B = np.diff(np.eye(ribs), axis=0)
-        self.K = 200000 / detail["pitchMM"] * np.kron(B.T @ B, np.diag([A, I / radius**2, I / radius**2]))
+        self.compliance = None
+        if schedule := detail.get("schedule"):
+            self.compliance = flexibility(width, schedule["thicknessMM"])[:, None]
+            pitches = np.diff(schedule["depthMM"])
+            if len(pitches) != ribs - 1 or len(self.compliance) != ribs or not np.all(pitches > 0):
+                raise ValueError("Revisa la secuencia de nervios.")
+            chain = B.T @ (B / pitches[:, None])
+        else:
+            chain = B.T @ B / detail["pitchMM"]
+        self.K = 200000 * np.kron(chain, np.diag([A, I / radius**2, I / radius**2]))
         self.block = np.arange(ribs) * 3
         self.local = (self.B[:, :, None] * self.B[:, None, :] * self.area[:, None, None]).reshape(-1, 9)
 
@@ -139,7 +177,7 @@ class Sleeve:
 
         def evaluate(q):
             slips = q.reshape(n, self.n, 3) @ self.B.T
-            stress, tangent, state, loss = law(slips, old, p)
+            slips, stress, tangent, state, loss = interface(slips, old, p, self.compliance)
             resultant = (stress * self.area) @ self.B
             residual = q @ self.K.T + resultant.reshape(n, -1) - loads
             error = np.max(abs(residual), axis=1)
@@ -158,7 +196,8 @@ class Sleeve:
                     raise ValueError("Rama inestable del contacto. Revisar la calibración y el incremento.")
                 return (u, state), slips, stress, loss, float(error.max())
             cold = previous is None and _ == 0 and p["gapMM"] == 0
-            slope = np.full_like(tangent, k) if cold else np.maximum(tangent, 0)
+            initial = k if self.compliance is None else k / (1 + k * self.compliance)
+            slope = np.broadcast_to(initial, tangent.shape) if cold else np.maximum(tangent, 0)
             # Open sectors have no reaction. Use a small search stiffness
             # to cross a free gap or a plastically indented unloaded surface.
             slope = np.where(slope > 0, slope, (1e-7 if p["gapMM"] > 0 else 0.003) * k)

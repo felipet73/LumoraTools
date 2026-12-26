@@ -153,6 +153,16 @@ def draw(kit, tied, stage):
             if kind == "Nervio" and contact.get("rings"):
                 obj = coloured_ring(kit, piece, next(rings), site["name"], contact["limitMPa"])
                 obj["Estudio_sin_calibrar"] = contact["sensitivity"]
+                if study := contact.get("study"):
+                    station = study["stations"][obj["Nervio"] - 1]
+                    obj["Profundidad_mm"] = station["depthMM"]
+                    obj["Espesor_mm"] = station["thicknessMM"]
+                    if "edgeMPa" in station:
+                        obj["Borde_elástico_MPa"] = station["edgeMPa"]
+                        obj["Revisar_borde"] = station["edgeMPa"] >= study["thresholdMPa"]
+                    obj["Paso_mm"] = station["pitchMM"]
+                    obj["Rigidez_inicial_MPa_mm"] = station["effectiveMPaMM"]
+                    obj["Separación_libre_mínima_mm"] = study["gapMM"]
                 group.append(piece["id"])
             else:
                 obj = drilled(

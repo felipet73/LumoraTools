@@ -724,6 +724,34 @@ def path_label(box, info):
                     }[test["status"]]
                     _line(box, f"{a['pile']} · Δp {test['rangeMPa']:.2f} MPa · {state}")
                     if n := test.get("nonlinear"):
+                        if study := n.get("study"):
+                            _line(
+                                box,
+                                f"Nervios · {study['trials']} opciones · {study['originalKg']:.1f} → {study['kg']:.1f} kg",
+                            )
+                            _line(
+                                box,
+                                "Espesores (mm) · "
+                                + " / ".join(str(v["thicknessMM"]) for v in study["stations"]),
+                            )
+                            _line(
+                                box,
+                                "Pasos (mm) · "
+                                + " / ".join(str(v["pitchMM"]) for v in study["stations"][1:]),
+                            )
+                            if "after" in study:
+                                b, aft = study["before"], study["after"]
+                                _line(
+                                    box,
+                                    f"Sensibilidad · {b['peakMPa']:.2f} → {aft['peakMPa']:.2f} MPa · pérdida {b['loss']:.2%} → {aft['loss']:.2%}",
+                                )
+                            if study.get("edgeWarning"):
+                                _line(
+                                    box,
+                                    f"Revisar borde · {study['edgeMPa']:.3f} MPa ≥ {study['thresholdMPa']:.3f} MPa",
+                                )
+                            if study.get("reason"):
+                                _line(box, study["reason"])
                         if n["rings"]:
                             _line(
                                 box,

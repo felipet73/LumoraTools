@@ -622,6 +622,19 @@ def compare_nodes(
                             "jacketFit",
                             "contactMesh",
                         },
+                        expected
+                        | {
+                            "shaft",
+                            "angleGoal",
+                            "joint",
+                            "surface",
+                            "embedded",
+                            "capFrame",
+                            "pileTie",
+                            "jacketFit",
+                            "contactMesh",
+                            "ribPlan",
+                        },
                         expected | {"shaft"},
                         expected | {"shaft", "angleGoal"},
                         expected | {"shaft", "angleGoal", "joint"},
@@ -641,6 +654,16 @@ def compare_nodes(
                             "pileTie",
                             "jacketFit",
                         },
+                    )
+                )
+            )
+            or (
+                "ribPlan" in step
+                and (
+                    not isinstance(step["ribPlan"], list)
+                    or len(step["ribPlan"]) != len(names)
+                    or any(
+                        not isinstance(v, str) or v not in reinforced.lift.ribs.GOALS for v in step["ribPlan"]
                     )
                 )
             )
@@ -794,6 +817,7 @@ def compare_nodes(
                     tuple(step.get("pileTie", [])),
                     tuple(step.get("jacketFit", [])),
                     tuple(step.get("contactMesh", [])),
+                    tuple(step.get("ribPlan", [])),
                 )
                 if tuning
                 else (step["fan"], tuple(step["collectors"]))
@@ -843,6 +867,7 @@ def compare_nodes(
                             else (),
                             (),
                             "COMBINED",
+                            (),
                             (),
                             (),
                             (),
@@ -955,6 +980,7 @@ def compare_nodes(
                         trial.pop("pileTie", None)
                         trial.pop("jacketFit", None)
                         trial.pop("contactMesh", None)
+                        trial.pop("ribPlan", None)
                         if "embedded" in trial:
                             trial["capFrame"] = dict(
                                 zip(
@@ -979,6 +1005,13 @@ def compare_nodes(
                             )
                             trial["contactMesh"] = dict(
                                 zip(names, fan[12] or [contact.DEFAULTS[v] for v in fan[2]], strict=True)
+                            )
+                            trial["ribPlan"] = dict(
+                                zip(
+                                    names,
+                                    fan[13] or [reinforced.lift.ribs.DEFAULTS[v] for v in fan[2]],
+                                    strict=True,
+                                )
                             )
                         if fan[4]:
                             trial["shaft"] = list(fan[4])

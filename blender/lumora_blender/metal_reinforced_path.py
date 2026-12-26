@@ -429,6 +429,8 @@ def check_development(r, existing, added):
 
 
 def validate(g):
+    if "ribPlan" in g and "pileTie" not in g:
+        raise ValueError("La optimización requiere camisas de pilote.")
     if "contactMesh" in g:
         from .metal_jacket_contact import MESH
 

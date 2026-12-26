@@ -126,7 +126,11 @@ def _local_state(obj):
     return digest.hexdigest()
 
 
-def _publish(items, document):
+def fingerprint(item):
+    return sha256(json.dumps(item, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _publish(items, document, *, reviewed=False):
     ctx = bpy.context
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
@@ -143,14 +147,14 @@ def _publish(items, document):
                 obj = index.resolve(it["id"])
             except SyncError as exc:
                 raise LinkError("REVIT_DUPLICATE") from exc
-            fingerprint = sha256(json.dumps(it, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            signature = fingerprint(it)
             if obj is not None:
                 touched.append(obj)
-                if obj.get(REMOTE) == fingerprint:
+                if not reviewed and obj.get(REMOTE) == signature:
                     kept += 1
                     continue
                 # Never flatten an authored Blender object or overwrite an ambiguous legacy import.
-                if not obj.get(REMOTE) or not obj.get(LOCAL) or _local_state(obj) != obj[LOCAL]:
+                if not reviewed and (not obj.get(REMOTE) or not obj.get(LOCAL) or _local_state(obj) != obj[LOCAL]):
                     conflicts.append(it["id"])
                     continue
             mesh = bpy.data.meshes.new(it["name"])
@@ -176,7 +180,7 @@ def _publish(items, document):
                 **it["properties"],
                 IDENTITY: it["id"],
                 DOCUMENT: document,
-                REMOTE: fingerprint,
+                REMOTE: signature,
                 REVISION: it.get("revision") or "",
                 FIELDS: json.dumps(list(it["properties"])),
                 "ifc_class": it["category"],
@@ -194,8 +198,12 @@ def _publish(items, document):
             old_keys = set(json.loads(obj.get(FIELDS, "[]")))
             if obj.data != mesh:
                 keys = old_keys | set(attrs) | {LOCAL}
-                undo.append((obj, obj.data, obj.location.copy(), {k: obj.get(k) for k in keys}))
+                undo.append((obj, obj.data, obj.location.copy(), obj.rotation_euler.copy(), obj.scale.copy(),
+                             {k: obj.get(k) for k in keys}))
                 obj.data = mesh
+                if reviewed:
+                    obj.rotation_euler = (0, 0, 0)
+                    obj.scale = (1, 1, 1)
             obj.location = position
             for k in old_keys - attrs.keys():
                 if k in obj:
@@ -207,7 +215,8 @@ def _publish(items, document):
             target.objects.link(obj)
         ctx.view_layer.update()
     except Exception:
-        for obj, old, position, attrs in reversed(undo):
+        for obj, old, position, rotation, scale_before, attrs in reversed(undo):
+            obj.rotation_euler, obj.scale = rotation, scale_before
             obj.data, obj.location = old, position
             for k, v in attrs.items():
                 if v is not None:
@@ -295,12 +304,16 @@ def batch(message):
     key, index, op = b.get("transfer"), b.get("index"), b.get("op")
     _check(isinstance(key, str) and len(key) == 32 and type(index) is int and index >= 0)
     document = _document(b)
-    if message.get("type") == "lumora.blender.revitSync":
+    from . import revit_review
+    review = message.get("type") == "lumora.blender.revitReview"
+    if review or message.get("type") == "lumora.blender.revitSync":
         _check(document)
     if _snapshot is not None or (_transfer is not None and _transfer["key"] != key):
         raise LinkError("REVIT_BUSY")
     if op == "commit" and _receipt and _receipt[0] == b:
         return _receipt[1]
+    if revit_review.active():
+        raise LinkError("REVIT_REVIEW_BUSY")
     if op == "abort":
         reset()
         return {"aborted": True}
@@ -311,7 +324,7 @@ def batch(message):
         if _transfer is None and op == "append" and index == 0:
             _receipt = None
             _transfer = dict(
-                document=document, key=key,
+                document=document, key=key, review=review,
                 index=0,
                 scene=scene,
                 scale=scene.unit_settings.scale_length,
@@ -322,6 +335,7 @@ def batch(message):
         if (
             not t
             or t["document"] != document
+            or t["review"] != review
             or t["scene"] != scene
             or t["scale"] != scene.unit_settings.scale_length
             or type(b.get("bytes")) is not int
@@ -353,8 +367,12 @@ def batch(message):
         if index != t["index"] or b["bytes"] != stream.tell():
             raise LinkError("REVIT_SEQUENCE")
         _check(op == "commit" and type(b.get("count")) is int and 1 <= b["count"] <= MAX_ITEMS)
-        result = _publish(_pieces(stream, b["count"]), document)
-        reset()
+        if review:
+            result = revit_review.stage(stream, b["count"], document)
+            _transfer = None  # review now owns the validated file
+        else:
+            result = _publish(_pieces(stream, b["count"]), document)
+            reset()
         _receipt = (b.copy(), result, time.monotonic())
         return result
     except OSError as exc:
@@ -459,6 +477,8 @@ def _export(message, document="", streaming=False):
         )
         if obj.get(REVISION):
             piece["revision"] = obj[REVISION]
+            if obj.get(LOCAL):
+                piece["edited"] = _local_state(obj) != obj[LOCAL]
         count += 1
         if streaming:
             _validate(dict(format=FORMAT, units="m", elements=[piece]), single=True)
@@ -489,6 +509,9 @@ def read(message):
         reset()
         return {"closed": True}
     _check(b.get("op") == "read")
+    from . import revit_review
+    if revit_review.active():
+        raise LinkError("REVIT_REVIEW_BUSY")
     try:
         if _snapshot is None:
             if index or offset:

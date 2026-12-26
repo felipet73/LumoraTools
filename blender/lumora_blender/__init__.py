@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 123, 0),
+    "version": (0, 124, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import frame_link, structural_panel, technical, bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -52,6 +52,7 @@ def start_link() -> LinkServer:
             {
                 "revitBatch": revit_link.batch, "revitPush": revit_link.receive, "revitPull": revit_link.send,
                 "revitRead": revit_link.read, "revitSync": revit_link.batch,
+                "revitReview": revit_link.batch,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -70,6 +71,7 @@ def start_link() -> LinkServer:
 
 
 def stop_link():
+    revit_review.cancel()
     revit_link.reset()
     frame_link.member_sync.reset()
     global _server
@@ -331,6 +333,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
     bl_category = "Lumora"
 
     def draw(self, context):
+        revit_review.draw(self.layout, context)
         col = self.layout.column(align=True)
         if web_pane.executable():
             col.operator(LUMORA_OT_open.bl_idname, text="Lumora en Blender", icon="WINDOW")
@@ -428,6 +431,7 @@ classes = (
     cad_water.LUMORA_OT_cad_boundary,
     cad_water.LUMORA_OT_cad_validate,
     cad_water.LUMORA_OT_cad_set_k,
+    *revit_review.CLASSES,
     LUMORA_PT_panel,
     *structural_panel.CLASSES,
     bim.LUMORA_OT_classify,
@@ -451,6 +455,7 @@ def register():
         handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    revit_review.install(True)
     structural_panel.install(True)
     cad_live.install(True)
     bim_restore.register_pick()
@@ -458,6 +463,7 @@ def register():
 
 
 def unregister():
+    revit_review.install(False)
     structural_panel.install(False)
     cad_live.install(False)
     bim_restore.unregister_pick()

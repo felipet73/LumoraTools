@@ -27,6 +27,25 @@ Lumora administra el contexto, proyecto, participantes, revisiones, actividades 
 3. Verificar archivos, derechos de redistribución y términos antes de ofrecer la ficha. Reutilizar clasificación, visibilidad privada, acceso gratuito o de pago y adquisición existentes. Guardar precio, moneda, texto, versión de licencia y alcance autorizado por formato. Una compra de uso visual puede excluir los archivos fuente.
 4. Guardar en Lumora la revisión origen, el identificador de archivo y la versión de cada representación. Las claves del modelo identifican ocurrencias, no pagos ni permisos. Autorizar en el servidor cada apertura, descarga e importación. Evitar enlaces permanentes a archivos privados.
 
+## Cuantificación y creación de Mediciones en Presupuestos · pendiente
+
+**Objetivo.** Desde Revit y desde Blender, elegir una selección, una vista o el modelo completo y abrir **Cuantificar en Lumora → Presupuestos → Mediciones**. El participante elige proyecto, presupuesto, capítulo y rubro de destino, revisa las filas propuestas y confirma cuáles crear o actualizar. La selección de un rubro o una medición debe enfocar sus piezas en Modelos BIM y en el conector de origen.
+
+**Base disponible.** Presupuestos ya calcula, agrupa y recalcula filas con `BudgetTakeoff`, `BudgetMeasurement`, `measureElements` y `recalculateMeasurements`. El exportador de Blender con IfcOpenShell escribe superficie bruta y, cuando está disponible, volumen en `Qto_LumoraCantidades`. Falta conectar ambos programas al flujo de creación y revisión de mediciones en Lumora.
+
+| Origen | Información y controles previstos |
+| --- | --- |
+| Revit | Leer cantidades nativas, cómputos por material y parámetros de ejemplar y tipo. Conservar documento, UniqueId, GlobalId IFC cuando exista, fase, categoría, familia, tipo y nivel. Convertir las unidades internas con la API de Revit. Distinguir instancias de vínculos repetidos. |
+| Blender con Bonsai | Leer cantidades IFC y sus unidades, reglas del proyecto, tipo, contenedor espacial y GlobalId. Presentar por separado los valores del IFC y los obtenidos al recalcular la geometría. |
+| Blender sin Bonsai | Medir la geometría evaluada con modificadores, transformaciones y unidades de escena. Identificar instancias y material. Señalar mallas abiertas o medidas ambiguas y dejar en revisión los volúmenes sin respaldo. |
+
+1. Aplicar las reglas de metrado del BEP y del rubro. Admitir unidades, longitudes, superficies, volúmenes y masa cuando exista densidad o peso unitario documentado. Distinguir magnitudes brutas, netas y descuentos por vanos. Una superficie total de malla puede incluir caras que no corresponden al rubro.
+2. Previsualizar por elemento la descripción, unidad original y de destino, propiedad o fórmula, cantidad y parcial. Permitir cantidad directa o número × largo × ancho × alto. Agrupar por nivel, zona, clase, familia, tipo y material. Vincular al rubro y a su APU sin modificar precios automáticamente.
+3. Resolver en Lumora la identidad entre revisiones y formatos. Reutilizar la misma línea lógica por presupuesto, rubro, modelo de origen, ocurrencia, regla y partida parcial. Registrar la revisión y el envío por separado. No sumar de nuevo una puerta recibida desde Revit, Blender y su IFC. Una misma puerta puede participar en varios rubros. Pedir revisión si no hay equivalencia segura o se divide una pieza.
+4. Mostrar altas, cambios, bajas y diferencias con el total aprobado. Preservar filas manuales, descuentos y líneas de otros modelos. Validar permisos, unidades y revisión en el servidor antes de confirmar. Registrar actividad, autor, participantes, fuente, regla, valores anterior y nuevo y vínculo a la medición. Proponer la actualización de cantidades en Planificación sin sobrescribir la línea base ni el avance ejecutado.
+
+**Prueba de aceptación.** Enviar un muro de 5 × 3 m con una puerta de 1 × 2 m. Para un rubro de enlucido de una cara con deducción completa, comprobar 15 m² brutos, 2 m² de descuento y 13 m² netos. Para carpintería contar una puerta. Repetir desde Blender sin duplicar las filas. Ampliar el vano a 1,20 × 2 m y mostrar 12,60 m² netos como propuesta. Conservar el valor anterior hasta la aprobación y verificar la trazabilidad desde Presupuestos, Modelos BIM, Planificación y Actividades.
+
 ## Planificación 4D con Blender y Bonsai · pendiente
 
 **Prioridad 1. Editar el cronograma de Lumora junto al modelo de Blender.** Reutilizar el editor web de Planificación, su vista de modelo, los rubros, las mediciones y la simulación que ya existen en Lumora. Abrirlo desde el panel vinculado de Blender o en el navegador con el mismo contexto, proyecto, modelo y revisión. El vínculo local transmite la selección y el estado visual. El servidor de Lumora comprueba los permisos de cada operación y conserva el cronograma aprobado.

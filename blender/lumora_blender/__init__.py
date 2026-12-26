@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 133, 0),
+    "version": (0, 134, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -55,7 +55,8 @@ def start_link() -> LinkServer:
                 "revitRead": revit_link.read, "revitSync": revit_link.batch,
                 "revitReview": revit_link.batch, "revitTransfer": revit_link.transfer,
                 "revitTransfer2": revit_link.transfer, "revitTransfer3": revit_link.transfer,
-                "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer, "revitHistory": revit_link.history.control,
+                "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer,
+                "revitTransfer6": revit_link.transfer, "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -357,9 +358,19 @@ class LUMORA_OT_native_record(bpy.types.Operator):
         notes = data.get("notes", [])
         lines.append("Familia RFA incluida" if data.get("rfa") else "Requiere el tipo cargado en Revit")
         lines.append(f'Cotas y restricciones · {sum(n.get("kind") != "tag" for n in notes)}')
+        angles = sum(n.get("kind") == "angular" for n in notes)
+        radii = sum(n.get("kind") in ("radial", "diameter") for n in notes)
+        viewless = sum(n.get("context") is not None and not n.get("viewId") for n in notes)
+        if angles or radii:
+            lines.append(f'Angulares · {angles}    Radios y diámetros · {radii}')
+        if viewless:
+            lines.append(f'Restricciones sin vista · {viewless} · Revisa el destino en Revit')
         tags = [n for n in notes if n.get("kind") == "tag"]
         backed = sum(bool(n.get("rfa")) for n in tags)
         lines.append(f'Etiquetas · {len(tags)} · Con RFA · {backed}')
+        groups = [n for n in tags if n.get("group")]
+        if groups:
+            lines.append(f'Etiquetas múltiples · {len(groups)} · Referencias · {sum(len(n["references"]) for n in groups)}')
         if backed < len(tags):
             lines.append("Conserva los tipos de etiqueta sin RFA en el proyecto.")
         if data.get("omitted"):
@@ -372,6 +383,27 @@ class LUMORA_OT_native_record(bpy.types.Operator):
             for line in lines:
                 menu.layout.label(text=line)
         context.window_manager.popup_menu(draw, title="Respaldo nativo · Revit", icon="INFO")
+        return {"FINISHED"}
+
+
+class LUMORA_OT_annotation_targets(bpy.types.Operator):
+    bl_idname = "lumora.annotation_targets"
+    bl_label = "Seleccionar referencias de cotas y etiquetas"
+    bl_description = "Añade a la selección las piezas visibles que comparten anotaciones con la pieza activa"
+    bl_options = {"UNDO"}
+
+    def execute(self, context):
+        try:
+            targets, skipped = revit_link.history.annotation_targets(context)
+        except (revit_link.LinkError, revit_link.SyncError):
+            self.report({"ERROR"}, "Revisa el respaldo y las identidades duplicadas del vínculo.")
+            return {"CANCELLED"}
+        if not targets:
+            self.report({"INFO"}, "Sin referencias visibles en este vínculo.")
+            return {"CANCELLED"}
+        for obj in targets:
+            obj.select_set(True)
+        self.report({"INFO"}, f"Piezas seleccionadas · {len(targets)} · No disponibles · {skipped}")
         return {"FINISHED"}
 
 
@@ -404,6 +436,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
         col.operator(LUMORA_OT_copy_code.bl_idname, text="Copiar código · Revit / AutoCAD", icon="COPYDOWN")
         if context.active_object and context.active_object.get(revit_link.DOCUMENT):
             col.operator(LUMORA_OT_native_record.bl_idname, icon="FILE_TICK")
+            if context.mode == "OBJECT":
+                col.operator(LUMORA_OT_annotation_targets.bl_idname, icon="RESTRICT_SELECT_OFF")
         bim_sheets.draw(col, context.scene)
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
@@ -485,6 +519,7 @@ classes = (
     cad_water.LUMORA_OT_cad_set_k,
     *revit_review.CLASSES,
     LUMORA_OT_native_record,
+    LUMORA_OT_annotation_targets,
     LUMORA_PT_panel,
     *structural_panel.CLASSES,
     bim.LUMORA_OT_classify,

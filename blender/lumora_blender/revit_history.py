@@ -8,8 +8,9 @@ from .link import LinkError
 from . import revit_rfa
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer5"
-TRACKED = (ACTION, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
+ACTION = "lumora.blender.revitTransfer6"
+PREVIOUS = "lumora.blender.revitTransfer5"
+TRACKED = (ACTION, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
 
 
 def _key(document):
@@ -42,6 +43,36 @@ def save(scene, document, data):
         scene[_key(document)] = json.dumps(data, separators=(",", ":"))
 
 
+def extended(note):
+    return (note.get("kind") in ("angular", "radial", "diameter")
+            or note.get("group") is not None or note.get("context") is not None)
+
+
+def annotation_targets(context):
+    from . import revit_link as link
+    obj = context.active_object
+    document = obj.get(link.DOCUMENT) if obj else None
+    key = obj.get(link.IDENTITY) if obj else None
+    require(document and key)
+    row = read(context.scene, document).get(key, {})
+    piece = dict(id=key, revision=row.get("revision"))
+    attach_native(piece, row, document)
+    related = {ref["key"] for note in piece.get("native", {}).get("notes", [])
+               for ref in note.get("references", [])}
+    if not related:
+        return [], 0
+    index = link.SourceIndex(context.scene.objects, document, link.IDENTITY, link.DOCUMENT)
+    # Resolve everything before selecting. Do not change view-layer visibility
+    # or adopt objects outside the active RVT's namespace.
+    targets = []
+    for source in sorted(related):
+        target = index.resolve(source)
+        if (target and target.get(link.DOCUMENT) == document and not target.hide_select
+                and target.visible_get(view_layer=context.view_layer)):
+            targets.append(target)
+    return targets, len(related)-len(targets)
+
+
 def native_digest(data, document, key, revision):
     # Data only. Never derive family parameters from editable IFC properties.
     require(isinstance(data, dict) and data.get("document") == document and document
@@ -50,6 +81,24 @@ def native_digest(data, document, key, revision):
             and all(text(data.get(k), 256) for k in ("typeId", "typeRevision", "levelId"))
             and isinstance(data.get("parameters"), list) and len(data["parameters"]) <= 256
             and isinstance(data.get("ports"), list) and len(data["ports"]) <= 128)
+    notes = data.get("notes", [])
+    require(isinstance(notes, list) and len(notes) <= 256)
+    for note in notes:
+        require(isinstance(note, dict))
+        refs = note.get("references", [])
+        require(isinstance(refs, list) and len(refs) <= 128 and
+                all(isinstance(r, dict) and text(r.get("key"), 256) for r in refs))
+        if extended(note):
+            require(any(r["key"] == key for r in refs))
+        group = note.get("group")
+        if group is not None:
+            require(isinstance(group, dict) and note.get("kind") == "tag")
+            branches = group.get("branches")
+            require(isinstance(branches, list) and len(branches) == len(refs) > 1
+                    and all(isinstance(b, dict) and text(b.get("stable"), 2048) for b in branches)
+                    and all(text(r.get("stable"), 2048) for r in refs)
+                    and len({r["stable"] for r in refs}) == len(refs)
+                    and {b["stable"] for b in branches} == {r["stable"] for r in refs})
     try:
         raw = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     except (ValueError, TypeError, RecursionError) as exc:

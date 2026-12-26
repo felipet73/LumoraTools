@@ -1,8 +1,35 @@
-# Blender 0.130 y Revit 2027 · sincronización local
+# Blender 0.131 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
 
+
+## Resolver cambios y eliminaciones en 0.131
+
+1. Actualiza ambos complementos. Termina antes las transferencias pendientes de otra versión. Abre una copia de prueba del RVT y su escena de Blender. Activa el vínculo en **Modo Objeto → N → Lumora → Copiar código**. Si el archivo viene de una versión anterior, vuelve a enviar el modelo con revisión para establecer la referencia. Guarda el `.blend` después de sincronizar en cualquier sentido.
+2. En Revit entra en **Lumora → Enviar a Blender** para decidir en Blender o **Recibir de Blender** para decidir en Revit. Elige **Modelo visible en 3D · revisar bajas del vínculo**. Deja desactivado el envío rápido. Las selecciones parciales actualizan piezas concretas. La comparación de bajas del documento requiere el modo de modelo visible con revisión.
+3. Revisa la geometría y los datos de la fila. Busca por nombre, clase, nivel o ID y filtra por conflictos o bajas. En Blender usa **N → Lumora → Comparar con Revit** y la lupa. El rojo identifica una pieza que se eliminaría. En Revit usa Ctrl o Mayús para seleccionar varias filas.
+4. Elige la versión por elemento o aplica la decisión a los filtrados. **Aceptar sin bajas** en Blender y **Aceptar filtrados** en Revit, con todos los estados visibles, excluyen eliminaciones y restauraciones. Filtra por estado para aceptarlas por lote. Las marcas permanecen al cambiar de filtro. Revisa el total de todas las páginas antes de confirmar.
+5. La aplicación de destino cambia solo lo aceptado. Al conservar la versión local se mantiene la otra copia para una revisión posterior. Para llevar la versión elegida al otro programa inicia el envío de vuelta. Cancelar deja intacta la revisión del modelo. Las decisiones sin aplicar se descartan al cerrar el diálogo o finalizar el vínculo.
+
+| Situación desde la última revisión aplicada | Decisión |
+| --- | --- |
+| Solo cambió el origen | Revisar y aceptar los cambios compatibles. |
+| Ambos modificaron la pieza | Comparar y escoger una versión. Se pide confirmación adicional antes de sobrescribir. |
+| El origen eliminó la pieza y el destino la conserva | Aceptar la baja explícitamente o conservar la pieza. Una edición local aparece como conflicto. |
+| La pieza se eliminó en destino | Mantener la baja o restaurar la copia del origen. En Revit la restauración requiere permitir DirectShape. Crea una malla con el ID de Lumora y un nuevo ID de Revit. Las restricciones, anfitriones y conexiones nativas se deben reconstruir. |
+| Ambos la eliminaron | No se crea ninguna pieza. |
+| Elemento protegido | Revisar el motivo y corregir la dependencia antes de repetir la comparación. |
+
+### Qué protege la comparación
+
+El registro por escena y documento guarda el identificador y la revisión de cada pieza aplicada. Recupera los vínculos anteriores que aún existen al iniciar el vínculo. Una pieza eliminada antes de establecer esa referencia no se puede deducir. Revit comprueba la existencia en el documento completo, incluidos reemplazos y conversiones de Lumora. Blender comprueba los objetos del archivo, incluidos los ocultos y los de otras escenas. Una pieza fuera del encuadre, excluida de una vista o ausente de una selección parcial no se considera eliminada.
+
+Antes de aplicar se vuelve a comprobar el estado local. Revit consulta de nuevo a Blender antes de borrar y revierte la transacción si la eliminación arrastra otros identificadores. Los elementos fijados, agrupados, anotados o conectados pueden requerir una revisión conjunta. Las mallas de Blender compartidas, con armaduras o modificadores se protegen. Aceptar la versión de Revit en una pieza editable puede sustituir las propiedades BIM editadas en Blender.
+
+La comparación usa una instantánea del origen. Evita editarlo durante la revisión. Si Revit confirma una transacción y se interrumpe el registro en Blender, repite **Enviar a Blender** con revisión y guarda ambos archivos. Las decisiones de un diálogo cancelado o cerrado se deben repetir. Mantén escenas independientes para copias de un RVT que conserven el mismo GUID.
+
+**Prueba pendiente en Windows.** Repetir en Revit 2027 con una copia local y otra de Autodesk Docs. Probar un elemento oculto, dos ediciones simultáneas, una baja frente a una edición, una pieza anotada y una red conectada. Confirmar solo parte del lote y verificar el resultado al reabrir ambos modelos.
 
 ## Reanudar una transferencia
 
@@ -20,7 +47,7 @@ La malla mantiene coordenadas internas en metros, escala de Blender, triángulos
 
 ## Ubicación compartida y texturas PBR
 
-1. Actualiza los dos complementos a la revisión 0.130. Si tienes una transferencia anterior en curso, termínala antes de actualizar. Para añadir los nuevos datos a un vínculo existente, envía desde Revit una revisión nueva con el emplazamiento activo correcto.
+1. Actualiza los dos complementos a la revisión 0.131. Si tienes una transferencia anterior en curso, termínala antes de actualizar. Para añadir los nuevos datos a un vínculo existente, envía desde Revit una revisión nueva con el emplazamiento activo correcto.
 2. En Blender elige las piezas en **N → Lumora → Comparar con Revit**. Si cambia la ubicación, revisa los valores antes de confirmar. **Aplicar ubicación** actualiza el marco de todas las piezas del mismo documento en esa escena, incluso si dejas la geometría intacta. El envío directo actualiza el marco al confirmar la transferencia.
 3. Selecciona una pieza vinculada. **N → Lumora** muestra el emplazamiento, sistema de referencia, ángulo de norte real de Revit, dirección del norte en XY local, latitud y longitud en grados. Consulta **Este, Norte y Cota** del origen del objeto o del cursor 3D en metros. Para revisar un vértice coloca el cursor con el ajuste a vértices.
 4. Activa **Vista previa de material** o **Renderizado** para evaluar las texturas. Guarda el `.blend` para llevarte las imágenes empaquetadas y los marcos de los distintos documentos.
@@ -63,15 +90,15 @@ Se requieren tramos rectos de dos puertos, con sección circular o rectangular t
 
 1. En **Enviar a Blender** deja desmarcada la opción de envío rápido. En Blender abre **N → Lumora → Comparar con Revit**. El intercambio queda pendiente hasta que apliques o canceles.
 2. Pulsa la lupa de una fila para encuadrar ambas geometrías en el visor. El cian identifica Blender y el naranja identifica Revit. Puedes girar y acercar la vista. Las medidas mostradas son extensiones en los ejes globales, en metros. Las mallas muy grandes se simplifican solo para dibujar la comparación.
-3. Busca por nombre, clase, nivel o identificador y filtra por estado. Marca por pieza o usa **Aceptar filtrados**. La selección del filtro cubre todas sus páginas. **Conservar** desmarca las filas del filtro. El total incluye las decisiones de otros filtros.
+3. Busca por nombre, clase, nivel o identificador y filtra por estado. Marca por pieza o usa **Usar Revit · filtrados**. La selección del filtro cubre todas sus páginas. **Conservar** desmarca las filas del filtro. El total incluye las decisiones de otros filtros.
 4. Pulsa **Aplicar** y confirma el total. Se reemplazan los datos de las piezas marcadas con la versión de Revit. Las demás conservan Blender. El aviso distingue cuántas ediciones locales se sobrescribirían. Si una pieza marcada cambió después de comparar, cancela y vuelve a enviar.
-5. Las piezas sin una base fiable, con modificadores, armaduras, UV, propiedades BIM sobrescritas o mallas compartidas quedan protegidas. La revisión pendiente es temporal. Se cierra al cancelar, deshacer, cargar otro archivo o cerrar el vínculo. El envío rápido conserva automáticamente los conflictos.
+5. Las piezas sin una base fiable, con modificadores, armaduras, UV personalizadas sin base de sincronización o mallas compartidas quedan protegidas. La revisión pendiente es temporal. Se cierra al cancelar, deshacer, cargar otro archivo o cerrar el vínculo. El envío rápido conserva automáticamente los conflictos.
 
 ## Revisar en Revit
 
 En **Recibir de Blender**, elige el modo de creación y revisa la tabla. Selecciona una o varias filas con Ctrl o Mayús, o filtra y aplica una decisión al conjunto visible. La columna **Elegido** identifica qué versión quedará. Las marcas de los filtros anteriores se conservan. Activa o desactiva cada geometría, arrastra para girar y usa la rueda para el zoom. Los conflictos compatibles requieren una segunda confirmación. Puedes cancelar antes de abrir la transacción.
 
-En modo nativo se proponen cambios sobre la misma instancia. El resumen identifica los parámetros y ejes editables. Los demás datos BIM, materiales y geometría se muestran como referencia. En modo DirectShape se protegen los nativos. El cambio de un tipo compartido, la eliminación por ausencia y la reconexión automática de una red existente quedan fuera de este flujo.
+En modo nativo se proponen cambios sobre la misma instancia. El resumen identifica los parámetros y ejes editables. Los demás datos BIM, materiales y geometría se muestran como referencia. En modo DirectShape se protegen los nativos. El cambio de tipos compartidos y la reconstrucción de conexiones nativas al restaurar una malla quedan fuera de este flujo.
 
 | Elemento | Edición sobre la instancia existente |
 | --- | --- |
@@ -107,11 +134,11 @@ Se conserva la clave de Lumora de los originales. La edición de tipos compartid
 
 - La identidad combina el documento de Revit y el identificador de origen. Las piezas nuevas van a la colección del documento. Al cambiar la geometría de una pieza vinculada se actualiza el objeto existente. Una selección parcial deja intacto el resto de la escena.
 - El modelo local usa el GUID de creación de Revit. Copias que conservan ese GUID se consideran revisiones de un mismo proyecto. Usa escenas independientes para ramas de diseño distintas. Los modelos en la nube usan el proyecto y el modelo de Autodesk.
-- Se detiene el intercambio ante identidades ambiguas. Los duplicados anteriores deben revisarse manualmente. El retorno excluye las piezas vinculadas a otro documento. Los objetos locales sin documento participan en la selección o vista. Una pieza original eliminada en Revit se omite.
+- Se detiene el intercambio ante identidades ambiguas. Los duplicados anteriores deben revisarse manualmente. El retorno excluye las piezas vinculadas a otro documento. Los objetos locales sin documento participan en la selección o vista. La restauración de una pieza original eliminada en Revit requiere una decisión expresa.
 
 ## Transporte común y recuperación
 
-El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.130 usa `revitTransfer2` en ambos sentidos. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
+El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.131 usa `revitTransfer3` en ambos sentidos y `revitHistory` para consultar el registro y confirmar los elementos aplicados. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
 
 `connector_sync.py` separa el índice de origen y la instantánea de salida de las llamadas a Blender. En el receptor .NET, `ConnectorInbox<T>` recibe un decodificador, la clave y la función de vista previa. Otro conector puede aportar sus datos y reglas sin importar la API de Revit. AutoCAD, Tekla y ETABS conservan sus contratos actuales.
 

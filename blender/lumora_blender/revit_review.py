@@ -13,7 +13,12 @@ from .link import LinkError
 
 _session = None
 LABELS = {"NEW": "Nuevo", "CHANGE": "Modificado", "LOCAL": "Cambio local", "BOTH": "Conflicto",
-          "LOCK": "Protegido", "SAME": "Sin cambios"}
+          "DELETE": "Eliminado en Revit", "DELETE_EDIT": "Revit borró · Blender editó",
+          "RESTORE": "Eliminado en Blender", "RESTORE_EDIT": "Blender borró · Revit editó",
+          "GONE": "Eliminado en ambos", "LOCK": "Protegido", "SAME": "Sin cambios"}
+DELETIONS = {"DELETE", "DELETE_EDIT"}
+RESTORES = {"RESTORE", "RESTORE_EDIT"}
+CONFLICTS = {"BOTH", "DELETE_EDIT", "RESTORE_EDIT"}
 
 
 @dataclass
@@ -28,34 +33,55 @@ class Row:
 
     @property
     def editable(self):
-        return self.status not in {"LOCK", "SAME"}
+        return self.status not in {"LOCK", "SAME", "GONE"}
 
 
 def _stamp(obj):
     if obj is None:
         return ()
-    return obj.as_pointer(), obj.get(link.REMOTE), link._local_state(obj)
+    return obj.as_pointer(), obj.get(link.REMOTE), link._local_state(obj), obj.name, obj.get(link.REVISION)
 
 
-def _classify(obj, stamp, item):
+def _classify(obj, stamp, item, base=None):
+    deleted = item.get("deleted")
+    if deleted and (not base or base["revision"] != item.get("revision")):
+        return "LOCK"
     if obj is None:
+        if deleted:
+            return "GONE"
+        if base:
+            return "RESTORE_EDIT" if item.get("revision") != base["revision"] else "RESTORE"
         return "NEW"
-    # A mesh replacement cannot preserve authored rigs, UVs or procedural stacks.
-    if (not stamp[2] or not stamp[1] or obj.data.users > 1 or link.bim.edits(obj) or
+    # A mesh replacement cannot preserve authored rigs or procedural stacks.
+    if (not stamp[2] or (not stamp[1] and not (base and base.get("stamp"))) or obj.data.users > 1 or
             any(obj.delta_location) or any(obj.delta_rotation_euler) or tuple(obj.delta_scale) != (1, 1, 1)):
         return "LOCK"
-    local = stamp[2] != obj.get(link.LOCAL)
-    remote = stamp[1] != link.fingerprint(item)
+    if base and base.get("stamp"):
+        local = link.fingerprint([obj.name, stamp[2]]) != base["stamp"]
+        remote = base["revision"] != item.get("revision")
+    else:
+        local = stamp[2] != obj.get(link.LOCAL) or bool(base and base["name"] != obj.name)
+        remote = stamp[1] != link.fingerprint(item)
+    if deleted:
+        if (obj.users != 1 or len(obj.users_collection) != 1 or len(obj.users_scene) != 1
+                or obj.users_collection[0].library or obj.override_library or obj.children):
+            return "LOCK"
+        return "DELETE_EDIT" if local else "DELETE"
     if local:
         return "BOTH" if remote else "LOCAL"
+    if base and base.get("stamp") and item.get("relations") and stamp[1] != link.fingerprint(item):
+        # A committed move can change the native axis and its connected ports.
+        # Allow a fresh relation baseline even if the element revision matches.
+        return "CHANGE"
     return "CHANGE" if remote else "SAME"
 
 
 class Review:
-    def __init__(self, file, count, document):
+    def __init__(self, file, count, document, *, allow_deletes=False):
         self.scene = bpy.context.scene
         self.scale = self.scene.unit_settings.scale_length
         self.document, self.file = document, file
+        self.entries = link.history.read(self.scene, document)
         self.resources = exchange.Resources()
         self.old_site = exchange.read_site(self.scene, document)
         self.rows = []
@@ -65,13 +91,22 @@ class Review:
         self.cache = self.summary = None
         self.total = 0
         index = self.index()
+        occupied = link.history.present(document)
+        scope = link.scene_scope(self.scene)
         offset = 0
         try:
             for item in link._pieces(file, count):
                 self.resources.ingest(item)
                 obj = index.resolve(item["id"])
                 stamp = _stamp(obj)
-                status = _classify(obj, stamp, item)
+                if item.get("deleted") and (not allow_deletes or scope != item.get("scope")):
+                    raise LinkError("REVIT_SEQUENCE")
+                base = self.entries.get(item["id"])
+                status = _classify(obj, stamp, item, base)
+                if obj is None and item["id"] in occupied:
+                    status = "LOCK"
+                if item.get("deleted") and base:
+                    item.update({k: base[k] for k in ("name", "category", "level")})
                 self.rows.append(Row(item["id"], item["name"], item["category"] + " · " + item["level"],
                                      status, offset, stamp))
                 peers = set(rel.related(item.get("relations")))
@@ -99,7 +134,9 @@ class Review:
         if not self.cache or self.cache[0] != key:
             mode, query = key
             self.cache = key, [i for i, row in enumerate(self.rows)
-                               if (mode == "ALL" or row.status == mode)
+                               if (mode == "ALL" or row.status == mode or mode == "CONFLICTS" and row.status in CONFLICTS
+                                   or mode == "DELETIONS" and row.status in DELETIONS
+                                   or mode == "RESTORES" and row.status in RESTORES)
                                and query in f"{row.name} {row.key} {row.detail}".casefold()]
             self.page = 0
         return self.cache[1]
@@ -126,7 +163,8 @@ class Review:
         if not self.valid_scene() or bpy.context.mode != "OBJECT":
             raise LinkError("REVIT_SEQUENCE")
         chosen = [r for r in self.rows if r.accept and r.editable]
-        if exchange.read_site(self.scene, self.document) != self.old_site:
+        if (exchange.read_site(self.scene, self.document) != self.old_site
+                or link.history.read(self.scene, self.document) != self.entries):
             raise LinkError("REVIT_STALE")
         if not chosen:
             if not self.site_changed:
@@ -140,12 +178,26 @@ class Review:
             if row.key in required and not row.accept:
                 if row.status != "SAME" or _stamp(index.resolve(row.key)) != row.snapshot:
                     raise LinkError("REVIT_RELATED")
+        occupied = link.history.present(self.document)
+        removals = {row.key for row in chosen if row.status in DELETIONS}
+        if removals:
+            # A surviving host, opening or MEP branch must not retain a
+            # reference to an element about to disappear.
+            updates = {r.key: r for r in chosen}
+            for peer in self.scene.objects:
+                key = peer.get(link.IDENTITY)
+                if key in removals or peer.get(link.DOCUMENT) != self.document or not peer.get(rel.KEY):
+                    continue
+                data = self.item(updates[key]).get("relations") if key in updates else rel.read(peer)["base"]
+                if removals.intersection(rel.related(data)):
+                    raise LinkError("REVIT_RELATED")
         for row in chosen:
             obj = index.resolve(row.key)
-            if _stamp(obj) != row.snapshot or _classify(obj, row.snapshot, self.item(row)) != row.status:
+            if ((obj is None and row.key in occupied) or _stamp(obj) != row.snapshot or
+                    _classify(obj, row.snapshot, self.item(row), self.entries.get(row.key)) != row.status):
                 raise LinkError("REVIT_STALE")
-        return link._publish((self.item(row) for row in chosen), self.document,
-                             reviewed=True, resources=self.resources)
+        return link._publish((self.item(row) for row in chosen if row.key not in removals), self.document,
+                             reviewed=True, resources=self.resources, remove=[index.resolve(key) for key in removals])
 
     def focus(self, context, index):
         self.current = index
@@ -159,6 +211,8 @@ class Review:
                 if obj.visible_get():
                     obj.select_set(True)
                     context.view_layer.objects.active = obj
+            if not points:
+                return
             lo = Vector(min(v[i] for v in points) for i in range(3))
             hi = Vector(max(v[i] for v in points) for i in range(3))
             view = context.space_data.region_3d
@@ -178,7 +232,10 @@ class Review:
             info = []
             if obj and obj.type == "MESH":
                 info.append("Blender  " + size([obj.matrix_world @ Vector(p) for p in obj.bound_box], self.scale))
-            info.append("Revit      " + size(item["vertices"], 1))
+            if item.get("deleted"):
+                info.append("Revit · eliminado")
+            else:
+                info.append("Revit      " + size(item["vertices"], 1))
             if obj:
                 local = link.bim.properties(obj)
                 for key, value in item["properties"].items():
@@ -201,7 +258,7 @@ class Review:
             step = max(1, (len(item["faces"]) + 79999) // 80000)
             triangles = item["faces"][::step]
             coords = [Vector(item["vertices"][v]) / self.scale for tri in triangles for v in tri]
-            incoming = batch_for_shader(shader, "TRIS", {"pos": coords})
+            incoming = batch_for_shader(shader, "TRIS", {"pos": coords}) if coords else None
             before = local_faces = None
             try:
                 obj = self.index().resolve(item["id"])
@@ -228,9 +285,10 @@ class Review:
             gpu.state.depth_test_set("NONE")
             shader.bind()
             shader.uniform_float("color", (1, .38, .06, .32))
-            incoming.draw(shader)
+            if incoming:
+                incoming.draw(shader)
             if local_faces:
-                shader.uniform_float("color", (.05, .55, .82, .42))
+                shader.uniform_float("color", (.05, .55, .82, .42) if incoming else (1, .09, .06, .55))
                 local_faces.draw(shader)
             if before:
                 shader.uniform_float("color", (.12, .96, 1, 1))
@@ -261,14 +319,14 @@ def cancel(*_):
         redraw()
 
 
-def stage(stream, count, document):
+def stage(stream, count, document, *, allow_deletes=False):
     global _session
     if active():
         raise LinkError("REVIT_REVIEW_BUSY")
     wm = bpy.context.window_manager
     wm.lm_revit_filter, wm.lm_revit_find = "ALL", ""
     wm.lm_revit_overlay = True
-    _session = Review(stream, count, document)
+    _session = Review(stream, count, document, allow_deletes=allow_deletes)
     redraw()
     return dict(count=count, pending=True, created=0, updated=0, kept=0, conflicts=0, examples=[])
 
@@ -296,9 +354,13 @@ class LUMORA_OT_revit_decide(bpy.types.Operator):
             session.focus(context, self.index)
         elif self.action in ("linked", "unlink"):
             session.choose(session.linked_rows(), self.action == "linked")
+        elif self.action in ("incoming", "local"):
+            session.choose([self.index], self.action == "incoming")
         elif self.action == "toggle":
             session.choose([self.index], not session.rows[self.index].accept)
         else:
+            if self.action == "accept" and context.window_manager.lm_revit_filter == "ALL":
+                rows = [i for i in rows if session.rows[i].status not in DELETIONS | RESTORES]
             session.choose(rows, self.action == "accept")
         redraw()
         return {"FINISHED"}
@@ -316,12 +378,19 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
 
     def draw(self, context):
         if _session:
-            conflicts = sum(r.accept and r.status in {"BOTH", "LOCAL"} for r in _session.rows)
+            conflicts = sum(r.accept and r.status in CONFLICTS | {"LOCAL"} for r in _session.rows)
             self.layout.label(text=f"Aplicar {_session.total} piezas de Revit")
+            deleted = sum(r.accept and r.status in DELETIONS for r in _session.rows)
+            restored = sum(r.accept and r.status in RESTORES for r in _session.rows)
+            if deleted:
+                self.layout.label(text=f"Eliminar de Blender · {deleted}", icon="ERROR")
+            if restored:
+                self.layout.label(text=f"Restaurar desde Revit · {restored}", icon="LOOP_BACK")
             if _session.site_changed:
                 self.layout.label(text="Se actualizará la ubicación de todo el vínculo.", icon="WORLD")
             if conflicts:
-                self.layout.label(text=f"Se reemplazarán {conflicts} ediciones locales", icon="ERROR")
+                self.layout.label(text=f"Ediciones locales o bajas en conflicto · {conflicts}", icon="ERROR")
+                self.layout.label(text="Usar Revit sustituye las propiedades BIM editadas.")
             self.layout.label(text="Las demás piezas se conservan.")
 
     def execute(self, context):
@@ -336,7 +405,7 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
             self.report({"ERROR"}, "Cambió la escena o una pieza. Cancela y vuelve a comparar.")
             return {"CANCELLED"}
         cancel()
-        self.report({"INFO"}, f"Nuevos {result['created']} · Actualizados {result['updated']}")
+        self.report({"INFO"}, f"Nuevos {result['created']} · Actualizados {result['updated']} · Eliminados {result.get('deleted', 0)}")
         return {"FINISHED"}
 
 
@@ -511,12 +580,12 @@ def draw(layout, context):
     if s.site_changed:
         exchange.draw_site(box, s.resources.site)
     button(header, "", "focus", s.current, "ZOOM_SELECTED")
-    box.prop(wm, "lm_revit_overlay", text="Cian · Blender    Naranja · Revit")
+    box.prop(wm, "lm_revit_overlay", text="Cian · Blender   Naranja · Revit   Rojo · Baja")
     box.prop(wm, "lm_revit_find", text="", icon="VIEWZOOM")
     box.prop(wm, "lm_revit_filter", text="")
     matches = s.filtered(wm)
     bar = box.row(align=True)
-    button(bar, "Aceptar filtrados", "accept")
+    button(bar, "Aceptar sin bajas" if wm.lm_revit_filter == "ALL" else "Usar Revit · filtrados", "accept")
     button(bar, "Conservar", "keep")
     for i in matches[s.page * 6:s.page * 6 + 6]:
         row = s.rows[i]
@@ -535,6 +604,16 @@ def draw(layout, context):
     box.separator()
     box.label(text=current.name + " · " + LABELS[current.status], icon="OBJECT_DATA")
     box.label(text=current.detail)
+    if current.editable:
+        choices = box.row(align=True)
+        accept = ("Eliminar en Blender" if current.status in DELETIONS else
+                  "Restaurar de Revit" if current.status in RESTORES else "Usar Revit")
+        button(choices, accept, "incoming", s.current, depress=current.accept)
+        button(choices, "Conservar Blender", "local", s.current, depress=not current.accept)
+    if current.editable and current.snapshot and not current.snapshot[1]:
+        box.label(text="Usar Revit sustituye la malla de Blender", icon="ERROR")
+    if current.status in DELETIONS | RESTORES | CONFLICTS:
+        box.label(text="Filtra por estado para decidir en lote", icon="INFO")
     if current.key in s.graph:
         group = box.split(factor=.65, align=True)
         button(group, "Aceptar conjunto", "linked", icon="LINKED")
@@ -563,7 +642,10 @@ def install(enable):
     if enable:
         wm.lm_revit_find = StringProperty(name="Buscar pieza, nivel o clase", options={"SKIP_SAVE"})
         wm.lm_revit_overlay = BoolProperty(name="Comparar en 3D", default=True, options={"SKIP_SAVE"})
-        wm.lm_revit_filter = EnumProperty(items=[("ALL", "Todos los cambios", "")] +
+        wm.lm_revit_filter = EnumProperty(items=[("ALL", "Todos los cambios", ""),
+                                         ("CONFLICTS", "Todos los conflictos", ""),
+                                         ("DELETIONS", "Bajas en Revit", ""),
+                                         ("RESTORES", "Bajas en Blender", "")] +
                                          [(k, v, "") for k, v in LABELS.items()], options={"SKIP_SAVE"})
     else:
         del wm.lm_revit_find, wm.lm_revit_filter, wm.lm_revit_overlay

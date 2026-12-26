@@ -146,9 +146,15 @@ except LinkError as exc:
 else:
     raise AssertionError("Short elbow clearance accepted")
 assert [link._local_state(objects[k]) for k in "ABC"] == before
+# Simulate a fresh edit after the previous timer has finished. Returning
+# exactly to the baseline still has to retire the preview via depsgraph.
+branches.reset()
 fit.location.y -= 10
 ctx.view_layer.update()
-branches.follow(scene,[fit])
+assert (scene.as_pointer(), fit.name) in branches._pending
+for key in branches._pending:
+    branches._pending[key] = 0
+branches.tick()
 assert run.data == base_mesh and not run.data.get(preview.ROUTE)
 assert all(link._local_state(objects[k]) == objects[k][link.LOCAL] for k in "ABC")
 # A compound offset must restore the orientation of the rectangular socket.

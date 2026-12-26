@@ -192,8 +192,13 @@ def changed(scene, graph):
     if _busy or graph.mode != "VIEWPORT":
         return
     for update in graph.updates:
-        obj = update.id
-        if isinstance(obj, bpy.types.Object) and update.is_updated_transform and fitting(obj):
+        # Selection and warning keys belong to the original datablock.
+        # The evaluated copy reports select_get() == False even when the
+        # user returns a selected fitting exactly to its imported position.
+        if not update.is_updated_transform or not isinstance(update.id, bpy.types.Object):
+            continue
+        obj = update.id.original
+        if fitting(obj):
             key = scene.as_pointer(), obj.name
             try:
                 if key in _pending or moved(scene, obj) or obj.as_pointer() in _warning or obj.select_get():

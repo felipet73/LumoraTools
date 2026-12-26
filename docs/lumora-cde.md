@@ -46,6 +46,30 @@ Lumora administra el contexto, proyecto, participantes, revisiones, actividades 
 
 **Prueba de aceptación.** Enviar un muro de 5 × 3 m con una puerta de 1 × 2 m. Para un rubro de enlucido de una cara con deducción completa, comprobar 15 m² brutos, 2 m² de descuento y 13 m² netos. Para carpintería contar una puerta. Repetir desde Blender sin duplicar las filas. Ampliar el vano a 1,20 × 2 m y mostrar 12,60 m² netos como propuesta. Conservar el valor anterior hasta la aprobación y verificar la trazabilidad desde Presupuestos, Modelos BIM, Planificación y Actividades.
 
+## Dibujos auxiliares de Mediciones en los visores web · pendiente
+
+**Regla de separación.** Lumora conserva el dibujo y la medición en una capa del presupuesto vinculada a la revisión del modelo. Cada aplicación web autorizada compone la capa sobre la vista al abrirla. Activar, ocultar, editar o borrar el dibujo deja intactos el archivo de origen, la geometría BIM, sus propiedades, sus identificadores y las cantidades nativas. Al exportar o sincronizar el modelo, excluir la capa de IFC, RVT, GLB, escenas de autor y derivados de Autodesk. Mantener la acción explícita de enviar una copia a Blender separada de la visualización web.
+
+**Qué se puede reutilizar.** Presupuestos guarda la configuración de obra temporal del rubro en `BudgetTemporary`. El panel llama a `computeTemporary` para medir y a `temporarySolids` para dibujar. Los visores IFC de Three.js y Autodesk tienen mecanismos de superposición con limpieza al cerrar la vista. La visualización actual es temporal. Falta conservar y reconstruir los dibujos al abrir la misma revisión desde otra aplicación o equipo.
+
+| Tipo de rubro | Referencia espacial y comportamiento previsto |
+| --- | --- |
+| Independiente, sin elemento BIM | Permitir medir sin asociar una pieza ficticia. Dibujar por punto, línea, polígono, volumen o familia, con posición, nivel, orientación, cotas y unidades del proyecto. Si solo hay una cantidad, ofrecer **Ubicar en la vista** y conservar la medición mientras siga sin ubicación. |
+| Complementario a elementos reales | Referenciar una o varias piezas y, cuando proceda, sus caras. Para encofrados mostrar las superficies de contacto, aberturas, caras excluidas, paneles y repeticiones. El metrado del complemento se registra en su rubro. La columna o el muro conserva sus propias cantidades. |
+| Obra de sitio o elementos colocados | Conservar contornos, ejes, separaciones, repeticiones y posiciones de bodegas, cercos, andamios, señalética y demás familias. Permitir definir el emplazamiento manualmente sin depender de la caja envolvente de un objeto. |
+
+**Implementación prioritaria.**
+
+1. Guardar en LumoraCloud el identificador propio del dibujo, proyecto, presupuesto, rubro, fila de medición, modelo y revisión, referencias opcionales a anfitriones, coordenadas locales, transformación al proyecto, parámetros, regla, estilo y versión. Reconstruir la vista desde esos datos. Evitar que una malla auxiliar se mida de nuevo como un elemento BIM.
+2. Mostrar la capa automáticamente al cuantificar el rubro en Presupuestos. Permitir dibujar, ajustar vértices y dimensiones, ajustar a caras y ejes, deshacer, duplicar y comparar el resultado antes de confirmar. Separar **Ocultar dibujo**, **Eliminar dibujo** y **Eliminar medición**. Cambiar solo la visibilidad nunca altera un total.
+3. Reutilizar una capa con **Mostrar mediciones** en Modelos BIM (IFC, GLB y Autodesk), Planificación 4D, Planillas, Interiorismo y Lumora Scene. Filtrar por rubro, fecha, nivel, actividad y responsable. Permitir aislar, enfocar, ajustar transparencia y abrir la medición al pulsar el dibujo. Respetar permisos de edición y separar acceso visual de acceso a precios y costos.
+4. Mantener la alineación con origen, unidades, ejes, georreferenciación y transformaciones de cada visor. Ante cambios de anfitrión proponer el ajuste y el nuevo metrado. Si desaparece o hay varias coincidencias, marcarlo para revisión y preservar la última posición aprobada. Los dibujos independientes conservan su emplazamiento. Registrar revisiones, autores, participantes y decisiones en Actividades.
+5. Revisar los límites de lectura de la selección. Actualmente el panel recoge hasta 1.000 identificadores para consultar geometría y propiedades. Procesar selecciones grandes por lotes, informar faltantes y evitar aprobar un cálculo parcial como si estuviera completo.
+
+**Casos reproducidos con el motor de Presupuestos.** Una bodega provisional de 4 × 6 m sin selección genera 24 m² y cero sólidos de vista previa. Falta proporcionar su emplazamiento independiente. Una columna de 0,40 × 0,40 × 3 m produce 4,80 m² de encofrado de madera con una representación auxiliar. Deben mantenerse separados el área medida, el número de representaciones visuales y las piezas de la lista de materiales.
+
+**Prueba de aceptación.** Ubicar la bodega, guardar los dos rubros, cerrar la sesión y abrir la misma revisión desde otro equipo en los visores compatibles. Verificar 24 m² y 4,80 m² una sola vez, las ubicaciones, el filtro por rubro y el enlace desde cada dibujo a su medición. Ocultar, reactivar y retirar las capas. Confirmar que los archivos originales y el número de objetos BIM no cambiaron. Probar también un usuario sin acceso a precios y otro sin permiso para la capa.
+
 ## Planificación 4D con Blender y Bonsai · pendiente
 
 **Prioridad 1. Editar el cronograma de Lumora junto al modelo de Blender.** Reutilizar el editor web de Planificación, su vista de modelo, los rubros, las mediciones y la simulación que ya existen en Lumora. Abrirlo desde el panel vinculado de Blender o en el navegador con el mismo contexto, proyecto, modelo y revisión. El vínculo local transmite la selección y el estado visual. El servidor de Lumora comprueba los permisos de cada operación y conserva el cronograma aprobado.

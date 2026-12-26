@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 135, 0),
+    "version": (0, 136, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -57,7 +57,7 @@ def start_link() -> LinkServer:
                 "revitTransfer2": revit_link.transfer, "revitTransfer3": revit_link.transfer,
                 "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer,
                 "revitTransfer6": revit_link.transfer, "revitTransfer7": revit_link.transfer,
-                "revitHistory": revit_link.history.control,
+                "revitTransfer8": revit_link.transfer, "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -361,8 +361,23 @@ class LUMORA_OT_native_record(bpy.types.Operator):
         lines.append(f'Cotas y restricciones · {sum(n.get("kind") != "tag" for n in notes)}')
         if data.get("bars"):
             bars = data["bars"]
-            lines.append(f'Armadura · {bars["count"]} posiciones · {bars["layout"]}')
-            lines.append("Selecciona las referencias para incluir el anfitrión.")
+            names = {"Single": "Individual", "FixedNumber": "Número fijo", "NumberWithSpacing": "Número y separación",
+                     "MaximumSpacing": "Separación máxima", "MinimumClearSpacing": "Separación libre mínima",
+                     "CustomSpacing": "Separación personalizada", "FreeForm": "Forma libre"}
+            lines.append(f'Armadura · {bars["count"]} posiciones · {names.get(bars["layout"],bars["layout"])}')
+            if bars.get("free"):
+                if bars["free"].get("varying"):
+                    lines.append("Longitudes variables por posición")
+                lines.append("Forma libre por curvas · Sin reglas del generador original")
+            if bars.get("formula"):
+                lines.append("Fórmula en pies de Revit · " + bars["formula"][:60])
+            if bars.get("excluded") or bars.get("moves"):
+                lines.append(f'Excluidas · {len(bars.get("excluded", []))}    Desplazadas · {len(bars.get("moves", []))}')
+            if data.get("splice"):
+                lines.append(f'Empalmes · {len(data["splice"]["cuts"])} · Restaura la cadena completa')
+            if data.get("couplers"):
+                lines.append(f'Acopladores · {len(data["couplers"])} · Conserva sus tipos en Revit')
+            lines.append("Selecciona las referencias para incluir barras conectadas y anfitriones.")
         composite = sum(n.get("kind") == "rebarAnnotation" for n in notes)
         elevations = sum(n.get("kind") == "elevation" for n in notes)
         finishes = [n["finish"] for n in notes if n.get("finish")]
@@ -403,7 +418,7 @@ class LUMORA_OT_native_record(bpy.types.Operator):
 class LUMORA_OT_annotation_targets(bpy.types.Operator):
     bl_idname = "lumora.annotation_targets"
     bl_label = "Seleccionar referencias de cotas y etiquetas"
-    bl_description = "Añade a la selección las piezas visibles que comparten anotaciones y los anfitriones de las armaduras"
+    bl_description = "Añade a la selección las piezas visibles que comparten anotaciones, las barras conectadas y sus anfitriones"
     bl_options = {"UNDO"}
 
     def execute(self, context):

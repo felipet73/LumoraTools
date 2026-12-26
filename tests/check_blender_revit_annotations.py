@@ -100,5 +100,39 @@ assert {r["id"]:r["native"] for r in export(history.ACTION)} == {r["id"]:r["nati
 for old in (history.V6,history.PREVIOUS,"lumora.blender.revitTransfer4"):
     reject(lambda: export(old))
 print("PASS · Rebar annotation and host selection, elevation, material and legacy protection")
+assert len(export(history.V7)) == 3
+# Traverse a lap followed by a coupler without using an annotation.
+c = dict(a,id="revit-c",name="Variable")
+path = bars["path"]
+free = dict(bars,layout="FreeForm",path=[],shape=None,free=dict(style="Standard",varying=True,
+            rows=[path,[dict(a=[0,0,1],b=[2,0,1])],[dict(a=[0,0,2],b=[3,0,2])]]))
+custom = dict(bars,layout="CustomSpacing",formula="1 2",excluded=[1],moves=[dict(index=2)])
+cut = dict(leftEnd=1,rightEnd=0,position="Middle")
+chain = dict(keys=[a["id"],b["id"]],cuts=[cut],parent=custom)
+joint = dict(id="revit-j",sockets=[dict(key=b["id"],end=1),dict(key=c["id"],end=0)])
+c["native"] = dict(a["native"],id=c["id"],bars=free,couplers=[joint],notes=[])
+a["native"] = dict(a["native"],bars=custom,splice=chain,notes=[])
+b["native"] = dict(b["native"],bars=custom,splice=chain,couplers=[joint],notes=[])
+for bad in (dict(b["native"],splice=dict(chain,cuts=[dict(cut,rightEnd=1)])),
+            dict(b["native"],bars=dict(custom,excluded=[2])),dict(b["native"],couplers=[joint,joint]),
+            dict(b["native"],bars=dict(free,count=4)),dict(b["native"],splice=dict(chain,keys=["dup","dup"]))):
+    reject(lambda: history.native_digest(bad,doc,b["id"],"r1"))
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete()
+history.save(ctx.scene,doc,{})
+link._publish([a,b,c,host],doc)
+with tempfile.TemporaryDirectory() as tmp:
+    path = str(Path(tmp) / "joins.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+ctx = bpy.context
+pieces = {o[link.IDENTITY]:o for o in ctx.scene.objects if o.get(link.DOCUMENT)==doc}
+bpy.ops.object.select_all(action="DESELECT")
+ctx.view_layer.objects.active = pieces[c["id"]]
+assert bpy.ops.lumora.annotation_targets() == {"FINISHED"}
+assert len(ctx.selected_objects)==4 and set(ctx.selected_objects)==set(pieces.values())
+assert {r["id"]:r["native"] for r in export(history.ACTION)} == {r["id"]:r["native"] for r in (a,b,c,host)}
+reject(lambda: export(history.V7))
+print("PASS · Splice and coupler chain, excluded bars, free rows, variable lengths and legacy protection")
 addon.unregister()
 print("PASS · Angular and radial dimensions, multi-tags, viewless locks, RVT-scoped selection and .blend")

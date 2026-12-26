@@ -8,10 +8,11 @@ from .link import LinkError
 from . import revit_rfa
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer7"
+ACTION = "lumora.blender.revitTransfer8"
+V7 = "lumora.blender.revitTransfer7"
 V6 = "lumora.blender.revitTransfer6"
 PREVIOUS = "lumora.blender.revitTransfer5"
-TRACKED = (ACTION, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
+TRACKED = (ACTION, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
 
 
 def _key(document):
@@ -55,6 +56,64 @@ def specialized(native):
         for n in native.get("notes", []))
 
 
+def advanced_bars(native):
+    bars = native.get("bars") or {}
+    return bool(native.get("splice") or native.get("couplers") or any(
+        bars.get(k) is not None for k in ("formula", "free", "moves", "excluded")))
+
+
+def check_bars(data, key):
+    bars = data.get("bars")
+    require(isinstance(bars, dict) and text(data.get("hostId"), 256) and data["hostId"] != key
+            and text(data.get("hostType"), 256) and isinstance(bars.get("path"), list)
+            and type(bars.get("count")) is int and 1 <= bars["count"] <= 1002
+            and text(bars.get("layout"), 64) and text(bars.get("centerlines"), 64)
+            and len(bars["centerlines"]) == 64)
+    free = bars.get("free")
+    if free is None:
+        require(isinstance(bars.get("shape"), dict) and 0 < len(bars["path"]) <= 128
+                and bars["layout"] != "FreeForm")
+    else:
+        require(isinstance(free, dict) and bars["layout"] == "FreeForm"
+                and free.get("style") in ("Standard", "StirrupTie") and not bars["path"]
+                and isinstance(free.get("rows"), list) and len(free["rows"]) == bars["count"]
+                and all(isinstance(path, list) and 0 < len(path) <= 128 for path in free["rows"]))
+    if bars["layout"] == "CustomSpacing":
+        require(text(bars.get("formula"), 2048))
+    excluded = bars.get("excluded", [])
+    require(isinstance(excluded, list) and len(excluded) < bars["count"]
+            and all(type(i) is int and 0 <= i < bars["count"] for i in excluded)
+            and len(set(excluded)) == len(excluded))
+    moves = bars.get("moves", [])
+    require(isinstance(moves, list) and all(isinstance(m, dict) and type(m.get("index")) is int
+            and 0 <= m["index"] < bars["count"] and m["index"] not in excluded for m in moves)
+            and len({m["index"] for m in moves}) == len(moves))
+    used = set()
+    chain = data.get("splice")
+    if chain is not None:
+        require(isinstance(chain, dict) and isinstance(chain.get("parent"), dict))
+        keys, cuts = chain.get("keys"), chain.get("cuts")
+        require(isinstance(keys, list) and 2 <= len(keys) <= 128 and key in keys
+                and all(text(k, 256) for k in keys) and len(set(keys)) == len(keys)
+                and isinstance(cuts, list) and len(cuts) == len(keys)-1)
+        for index, cut in enumerate(cuts):
+            require(isinstance(cut, dict) and cut.get("position") in ("End1", "End2", "Middle"))
+            for k, end in zip(keys[index:index+2], ("leftEnd", "rightEnd")):
+                require(type(cut.get(end)) is int and cut[end] in (0, 1) and (k, cut[end]) not in used)
+                used.add((k, cut[end]))
+    couplers = data.get("couplers", [])
+    require(isinstance(couplers, list) and len(couplers) <= 2)
+    for part in couplers:
+        require(isinstance(part, dict) and text(part.get("id"), 256))
+        sockets = part.get("sockets")
+        require(isinstance(sockets, list) and 1 <= len(sockets) <= 2)
+        for port in sockets:
+            require(isinstance(port, dict) and text(port.get("key"), 256) and type(port.get("end")) is int
+                    and port["end"] in (0, 1) and (port["key"], port["end"]) not in used)
+            used.add((port["key"], port["end"]))
+        require(sum(port["key"] == key for port in sockets) == 1)
+
+
 def annotation_targets(context):
     from . import revit_link as link
     obj = context.active_object
@@ -67,13 +126,23 @@ def annotation_targets(context):
     attach_native(piece, row, document)
     related = {ref["key"] for note in piece.get("native", {}).get("notes", [])
                for ref in note.get("references", [])}
-    # Rebar is hosted, so also include the host of each participating set.
-    for source in related.copy() | {key}:
+    # Follow only archived connections, never proximity. Do not fan out
+    # into all the unrelated bars sharing the same host.
+    pending, seen = related | {key}, set()
+    while pending:
+        source = pending.pop()
+        seen.add(source)
         entry = entries.get(source, {})
-        if (entry.get("native") or {}).get("kind") == "rebar":
-            bar = dict(id=source, revision=entry["revision"])
-            attach_native(bar, entry, document)
-            related.update((source, bar["native"]["hostId"]))
+        if (entry.get("native") or {}).get("kind") != "rebar":
+            continue
+        bar = dict(id=source, revision=entry["revision"])
+        attach_native(bar, entry, document)
+        native = bar["native"]
+        peers = set(native.get("splice", {}).get("keys", []))
+        peers.update(p["key"] for c in native.get("couplers", []) for p in c["sockets"])
+        related.update((source, native["hostId"]))
+        related.update(peers)
+        pending.update(peers - seen)
     if not related:
         return [], 0
     index = link.SourceIndex(context.scene.objects, document, link.IDENTITY, link.DOCUMENT)
@@ -96,16 +165,10 @@ def native_digest(data, document, key, revision):
             and all(text(data.get(k), 256) for k in ("typeId", "typeRevision", "levelId"))
             and isinstance(data.get("parameters"), list) and len(data["parameters"]) <= 256
             and isinstance(data.get("ports"), list) and len(data["ports"]) <= 128)
-    bars = data.get("bars")
     if data["kind"] == "rebar":
-        require(isinstance(bars, dict) and text(data.get("hostId"), 256) and data["hostId"] != key
-                and text(data.get("hostType"), 256) and isinstance(bars.get("shape"), dict)
-                and isinstance(bars.get("path"), list) and 0 < len(bars["path"]) <= 128
-                and type(bars.get("count")) is int and 1 <= bars["count"] <= 1002
-                and text(bars.get("layout"), 64) and text(bars.get("centerlines"), 64)
-                and len(bars["centerlines"]) == 64)
+        check_bars(data, key)
     else:
-        require(bars is None)
+        require(all(data.get(k) is None for k in ("bars", "couplers", "splice")))
     notes = data.get("notes", [])
     require(isinstance(notes, list) and len(notes) <= 256)
     for note in notes:

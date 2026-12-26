@@ -1,5 +1,7 @@
 """The last applied revision belongs to a scene and an RVT, never to a view."""
 import json
+import math
+import uuid
 from hashlib import sha256
 
 import bpy
@@ -8,11 +10,12 @@ from .link import LinkError
 from . import revit_rfa
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer8"
+ACTION = "lumora.blender.revitTransfer9"
+V8 = "lumora.blender.revitTransfer8"
 V7 = "lumora.blender.revitTransfer7"
 V6 = "lumora.blender.revitTransfer6"
 PREVIOUS = "lumora.blender.revitTransfer5"
-TRACKED = (ACTION, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
+TRACKED = (ACTION, V8, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
 
 
 def _key(document):
@@ -62,6 +65,72 @@ def advanced_bars(native):
         bars.get(k) is not None for k in ("formula", "free", "moves", "excluded")))
 
 
+def free_sets(native):
+    chain = native.get("splice") or {}
+    for bars in (native.get("bars"), chain.get("parent")):
+        if bars and bars.get("free"):
+            yield bars["free"]
+
+
+def mixed_chain(chain):
+    cuts = chain.get("cuts", [])
+    return len({((c.get("type") or {}).get("id"), c["position"]) for c in cuts}) > 1
+
+
+def needs_generator_client(native):
+    return (mixed_chain(native.get("splice") or {}) or
+            any(f.get("generator") or f.get("omittedServer") for f in free_sets(native)))
+
+
+def check_generator(free, key):
+    g = free.get("generator")
+    if free.get("omittedServer") is not None:
+        require(g is None and text(free["omittedServer"], 64))
+    if g is None:
+        return
+    require(isinstance(g, dict) and text(g.get("server"), 64) and
+            g.get("kind") in ("Surface", "Aligned", "Path3D", "Morphed", "External") and
+            type(g.get("cycle")) is int and g["cycle"] >= 0 and text(g.get("workshop"), 256))
+    try:
+        require(uuid.UUID(g["server"]).int != 0)
+    except ValueError as exc:
+        raise LinkError("REVIT_STALE") from exc
+    layout = g.get("layout")
+    require(layout in ("Single", "FixedNumber", "NumberWithSpacing", "MaximumSpacing",
+                       "MinimumClearSpacing", "CustomSpacing"))
+    require(text(g.get("formula"), 2048) if layout == "CustomSpacing" else g.get("formula") is None)
+    spacing = g.get("spacing")
+    require(type(spacing) in (int, float) and (0 < spacing < 10000 if layout in
+            ("NumberWithSpacing", "MaximumSpacing", "MinimumClearSpacing") else spacing == 0))
+    require((g["kind"] == "Path3D") == isinstance(g.get("section"), dict))
+    params, rules = g.get("parameters"), g.get("rules")
+    require(isinstance(params, list) and len(params) <= 128 and all(text(k, 256) for k in params)
+            and len(set(params)) == len(params) and isinstance(rules, list) and 0 < len(rules) <= 128)
+    tags = set()
+    for r in rules:
+        require(isinstance(r, dict) and type(r.get("tag")) is int and r["tag"] not in tags)
+        tags.add(r["tag"])
+        kind, targets, edges, offset = r.get("kind"), r.get("targets"), r.get("edges"), r.get("offset")
+        require(isinstance(targets, list) and len(targets) <= 128 and isinstance(edges, list) and len(edges) <= 128)
+        if kind == "ToOtherRebar":
+            require(not targets and offset is None and edges and all(
+                isinstance(e, dict) and text(e.get("key"), 256) and e["key"] != key
+                and type(e.get("index")) is int and 0 <= e["index"] <= 2048
+                and type(e.get("distance")) in (int, float) and math.isfinite(e["distance"])
+                and type(e.get("positive")) is bool for e in edges))
+            continue
+        require(not edges and ((kind == "ToHostEdge" and offset is None) or
+                (type(offset) in (int, float) and math.isfinite(offset))))
+        if kind == "ToCustomTarget":
+            require(not targets)
+            continue
+        require(kind in ("ToHostEdge", "ToHostEdgeCover", "ToCover", "FixedDistanceToHostFace") and targets)
+        for target in targets:
+            require(isinstance(target, dict) and text(target.get("key"), 256) and target["key"] != key and
+                    text(target.get("stable"), 2048) and text(target.get("geometry"), 64) and
+                    len(target["geometry"]) == 64)
+
+
 def check_bars(data, key):
     bars = data.get("bars")
     require(isinstance(bars, dict) and text(data.get("hostId"), 256) and data["hostId"] != key
@@ -98,9 +167,13 @@ def check_bars(data, key):
                 and isinstance(cuts, list) and len(cuts) == len(keys)-1)
         for index, cut in enumerate(cuts):
             require(isinstance(cut, dict) and cut.get("position") in ("End1", "End2", "Middle"))
+            require(cut.get("type") is None or isinstance(cut["type"], dict) and text(cut["type"].get("id"), 256))
             for k, end in zip(keys[index:index+2], ("leftEnd", "rightEnd")):
                 require(type(cut.get(end)) is int and cut[end] in (0, 1) and (k, cut[end]) not in used)
                 used.add((k, cut[end]))
+    for item in free_sets(data):
+        require(isinstance(item, dict))
+        check_generator(item, key)
     couplers = data.get("couplers", [])
     require(isinstance(couplers, list) and len(couplers) <= 2)
     for part in couplers:
@@ -140,6 +213,9 @@ def annotation_targets(context):
         native = bar["native"]
         peers = set(native.get("splice", {}).get("keys", []))
         peers.update(p["key"] for c in native.get("couplers", []) for p in c["sockets"])
+        for free in free_sets(native):
+            for rule in (free.get("generator") or {}).get("rules", []):
+                peers.update(t["key"] for t in rule["targets"] + rule["edges"])
         related.update((source, native["hostId"]))
         related.update(peers)
         pending.update(peers - seen)

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 136, 0),
+    "version": (0, 137, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -57,7 +57,8 @@ def start_link() -> LinkServer:
                 "revitTransfer2": revit_link.transfer, "revitTransfer3": revit_link.transfer,
                 "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer,
                 "revitTransfer6": revit_link.transfer, "revitTransfer7": revit_link.transfer,
-                "revitTransfer8": revit_link.transfer, "revitHistory": revit_link.history.control,
+                "revitTransfer8": revit_link.transfer, "revitTransfer9": revit_link.transfer,
+                "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -368,13 +369,29 @@ class LUMORA_OT_native_record(bpy.types.Operator):
             if bars.get("free"):
                 if bars["free"].get("varying"):
                     lines.append("Longitudes variables por posición")
-                lines.append("Forma libre por curvas · Sin reglas del generador original")
+                g = bars["free"].get("generator")
+                if g:
+                    label = {"Aligned": "Alineado", "Surface": "Superficie", "Path3D": "Trayectoria 3D",
+                             "Morphed": "Adaptado", "External": "Externo"}[g["kind"]]
+                    lines.append(f'Generador · {label} · {len(g["rules"])} reglas · Ciclo {g["cycle"]}')
+                    lines.append(f'Distribución · {names[g["layout"]]} · {len(g["parameters"])} parámetros vinculados')
+                    if g.get("formula"):
+                        lines.append("Fórmula en pies de Revit · " + g["formula"][:60])
+                    if g["kind"] == "External":
+                        lines.append("Requiere el generador instalado en Revit · " + g["server"])
+                else:
+                    lines.append("Solo curvas · Sin reglas del generador original")
+                    if bars["free"].get("omittedServer"):
+                        lines.append("Reglas sin respaldo · Conserva el original en Revit")
             if bars.get("formula"):
                 lines.append("Fórmula en pies de Revit · " + bars["formula"][:60])
             if bars.get("excluded") or bars.get("moves"):
                 lines.append(f'Excluidas · {len(bars.get("excluded", []))}    Desplazadas · {len(bars.get("moves", []))}')
             if data.get("splice"):
-                lines.append(f'Empalmes · {len(data["splice"]["cuts"])} · Restaura la cadena completa')
+                chain = data["splice"]
+                mixed = "mixtos " if revit_link.history.mixed_chain(chain) else ""
+                lines.append(f'Empalmes {mixed}· {len(chain["cuts"])} · Incluye los {len(chain["keys"])} tramos')
+                lines.append("Si quedan tramos en Revit, revisa la sustitución y sus nuevos ID.")
             if data.get("couplers"):
                 lines.append(f'Acopladores · {len(data["couplers"])} · Conserva sus tipos en Revit')
             lines.append("Selecciona las referencias para incluir barras conectadas y anfitriones.")

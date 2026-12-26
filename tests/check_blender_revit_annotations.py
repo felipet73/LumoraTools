@@ -134,5 +134,49 @@ assert len(ctx.selected_objects)==4 and set(ctx.selected_objects)==set(pieces.va
 assert {r["id"]:r["native"] for r in export(history.ACTION)} == {r["id"]:r["native"] for r in (a,b,c,host)}
 reject(lambda: export(history.V7))
 print("PASS · Splice and coupler chain, excluded bars, free rows, variable lengths and legacy protection")
+assert len(export(history.V8)) == 4
+# A variable bar uses the faces of a second host and the edge of a
+# neighbour. The graph also contains two different splice options.
+other = dict(host, id="revit-extra", name="Second host")
+other["native"] = dict(host["native"], id=other["id"], notes=[])
+d = dict(a,id="revit-d", name="Third segment")
+mixed = dict(chain,keys=[d["id"],a["id"],b["id"]],cuts=[
+    dict(cut,type=dict(id="lap1",revision="v1")),
+    dict(cut,type=dict(id="lap2",revision="v1"),position="End2")])
+assert history.mixed_chain(mixed)
+d["native"] = dict(a["native"],id=d["id"],splice=mixed)
+for row in (a,b):
+    row["native"] = dict(row["native"],splice=mixed,couplers=[])
+cover = dict(tag=1, kind="ToCover", offset=.025, edges=[],
+             targets=[dict(face, key=other["id"], stable="extra:1")])
+edge = dict(tag=2, kind="ToOtherRebar", targets=[], offset=None,
+            edges=[dict(key=b["id"], index=2, distance=.04, positive=True)])
+generator = dict(kind="Morphed", server="3e93bc3d-cc54-4af4-8296-4f201531a34b", cycle=2,
+                 rules=[cover,edge], spacing=0, layout="CustomSpacing", formula="1 2",
+                 workshop="Bent", parameters=["param"])
+def generated(g):
+    return dict(c["native"],bars=dict(free,free=dict(free["free"],generator=g)),couplers=[])
+c["native"] = generated(generator)
+for change in (dict(server="missing"),dict(rules=[cover,cover]),dict(formula=""),dict(cycle=-1),
+               dict(rules=[dict(cover,targets=[])]),dict(rules=[dict(edge,edges=[])])):
+    reject(lambda: history.native_digest(generated(dict(generator,**change)),doc,c["id"],"r1"))
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete()
+history.save(ctx.scene,doc,{})
+model = [a,b,c,d,host,other]
+link._publish(model,doc)
+with tempfile.TemporaryDirectory() as tmp:
+    path = str(Path(tmp) / "rules.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+ctx = bpy.context
+pieces = {o[link.IDENTITY]:o for o in ctx.scene.objects if o.get(link.DOCUMENT)==doc}
+bpy.ops.object.select_all(action="DESELECT")
+ctx.view_layer.objects.active = pieces[c["id"]]
+assert bpy.ops.lumora.annotation_targets() == {"FINISHED"}
+assert len(ctx.selected_objects)==6 and set(ctx.selected_objects)==set(pieces.values())
+assert {r["id"]:r["native"] for r in export(history.ACTION)} == {r["id"]:r["native"] for r in model}
+reject(lambda: export(history.V8))
+print("PASS · Server rules, host faces, rebar targets, mixed laps, disk and legacy gate")
 addon.unregister()
 print("PASS · Angular and radial dimensions, multi-tags, viewless locks, RVT-scoped selection and .blend")

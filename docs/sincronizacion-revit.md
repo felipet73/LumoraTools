@@ -1,6 +1,8 @@
-# Blender 0.127 y Revit 2027 · sincronización local
+# Blender 0.128 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
+Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
+
 
 ## Reenrutar ramales y actualizar vanos en 0.127
 

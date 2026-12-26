@@ -1,0 +1,130 @@
+"""Native Revit anchors in metres. Never infer connectivity from close meshes."""
+import json
+from array import array
+from hashlib import sha256
+
+from .link import LinkError
+
+KEY = "_lumora_revit_relations"
+LABELS = {"door": "Puerta", "window": "Ventana", "beam": "Viga", "column": "Columna",
+          "network": "Red MEP", "wall": "Muro con vanos"}
+TOL = 1e-4
+
+
+def validate(r, owner):
+    def key(k):
+        return isinstance(k, str) and 0 < len(k) <= 256 and "\0" not in k
+
+    def point(v):
+        return isinstance(v, list) and len(v) == 3 and all(
+            type(x) in (float, int) and -100000 <= x <= 100000 for x in v)
+
+    def port_id(n):
+        return type(n) is int and 0 <= n <= 2147483647
+
+    def check(ok):
+        if not ok:
+            raise LinkError("REVIT_INVALID")
+
+    check(isinstance(r, dict) and isinstance(r.get("kind"), str) and r["kind"] in LABELS)
+    check(key(r.get("typeId")) and point(r.get("start")))
+    for name in ("levelId", "topLevelId", "hostId", "hostRevision", "orientation"):
+        check(r.get(name) is None or key(r[name]))
+    for name in ("end", "delta", "endDelta"):
+        check(r.get(name) is None or point(r[name]))
+    check(r.get("hostId") != owner and (r["kind"] not in ("door", "window") or r.get("hostId")))
+    check(r["kind"] not in ("beam", "column") or r.get("end"))
+    links, ports = r.get("links"), r.get("ports")
+    check(isinstance(links, list) and len(links) <= 4096 and all(key(k) and k != owner for k in links)
+          and len(links) == len(set(links)))
+    check(isinstance(ports, list) and len(ports) <= 4096)
+    seen = set()
+    for p in ports:
+        check(isinstance(p, dict) and port_id(p.get("id")) and p["id"] not in seen and point(p.get("point")))
+        seen.add(p["id"])
+        peer = p.get("peerId")
+        check((peer is None and p.get("peerPort") is None) or
+              (key(peer) and peer != owner and port_id(p.get("peerPort"))))
+        check(p.get("systemId") is None or key(p["systemId"]))
+    check((r["kind"] == "network") == bool(ports))
+
+
+def related(r):
+    if not r:
+        return ()
+    return tuple(dict.fromkeys([*r["links"], *([r["hostId"]] if r.get("hostId") else []),
+                               *(p["peerId"] for p in r["ports"] if p.get("peerId"))]))
+
+
+def mesh_digest(mesh):
+    digest = sha256()
+    for seq, field, size, kind in ((mesh.vertices, "co", 3, "f"), (mesh.loops, "vertex_index", 1, "i"),
+                                   (mesh.polygons, "loop_total", 1, "i")):
+        buf = array(kind, [0]) * (size * len(seq))
+        seq.foreach_get(field, buf)
+        digest.update(buf)
+    return digest
+
+
+def store(item, mesh, origin, scale):
+    if not item.get("relations"):
+        return ""
+    return json.dumps(dict(base=item["relations"], origin=list(origin), scale=scale,
+                           mesh=mesh_digest(mesh).hexdigest()), separators=(",", ":"))
+
+
+def read(obj):
+    if not obj or not obj.get(KEY):
+        return None
+    try:
+        data = json.loads(obj[KEY])
+        validate(data["base"], obj.get("_lumora_revit_id"))
+        return data
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise LinkError("REVIT_INVALID") from exc
+
+
+def export(obj, matrix, scale):
+    data = read(obj)
+    if not data:
+        return None
+    # A missing delta tells Revit to protect this instance. Returning the
+    # baseline even for unsupported edits prevents a generic mesh fallback.
+    r = dict(data["base"], delta=None, endDelta=None)
+    if (obj.type != "MESH" or obj.modifiers or obj.data.shape_keys or obj.parent or obj.constraints
+            or obj.animation_data or mesh_digest(obj.data).hexdigest() != data.get("mesh")
+            or scale != data.get("scale")):
+        return r
+    # Use the original Blender origin for differences, not the tessellated
+    # bounding box. Revit insertion points are often outside the mesh.
+    origin = data["origin"]
+    linear = [[matrix[i][j] - int(i == j) for j in range(3)] for i in range(3)]
+    if any(abs(x) > 1e-6 for row in linear for x in row):
+        if r["kind"] not in ("column", "beam") or r["links"] or r.get("hostId"):
+            return r
+        direction = [b - a for a, b in zip(r["start"], r["end"])]
+        axis = max(range(3), key=lambda i: abs(direction[i]))
+        if (any(abs(d) > TOL for i, d in enumerate(direction) if i != axis)
+                or matrix[axis][axis] <= 0
+                or any(abs(linear[i][j]) > 1e-6 for i in range(3) for j in range(3) if i != axis or j != axis)):
+            return r
+
+    def displacement(point):
+        return [round((matrix[i][3] - origin[i]) * scale +
+                      sum(linear[i][j] * (point[j] - origin[j] * scale) for j in range(3)), 7)
+                for i in range(3)]
+
+    r["delta"] = displacement(r["start"])
+    if r.get("end") is not None:
+        r["endDelta"] = displacement(r["end"])
+    return r
+
+
+def component(graph, root):
+    pending, seen = [root], set()
+    while pending:
+        key = pending.pop()
+        if key not in seen:
+            seen.add(key)
+            pending.extend(graph.get(key, ()))
+    return seen

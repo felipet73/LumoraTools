@@ -6,14 +6,13 @@ import json
 import tempfile
 import time
 import math
-from array import array
 from hashlib import sha256
 from uuid import uuid4
 
 import bpy
 from mathutils import Vector
 
-from . import bim
+from . import bim, revit_relations as relations
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
 
@@ -48,6 +47,8 @@ def _validate(message, *, single=False):
         _check(item["id"] not in ids)
         rev = item.get("revision")
         _check(rev is None or isinstance(rev, str) and len(rev) <= 64 and "\0" not in rev)
+        if item.get("relations") is not None:
+            relations.validate(item["relations"], item["id"])
         ids.add(item["id"])
         vertices, faces = item.get("vertices"), item.get("faces")
         _check(isinstance(vertices, list) and isinstance(faces, list) and faces)
@@ -112,12 +113,9 @@ def _local_state(obj):
             or obj.vertex_groups or len(mesh.materials) != 1 or not obj.active_material
             or obj.active_material.use_nodes or obj.rotation_mode != "XYZ"):
         return None
-    digest = sha256()
-    for seq, field, size, kind in ((mesh.vertices, "co", 3, "f"), (mesh.loops, "vertex_index", 1, "i"),
-                                   (mesh.polygons, "loop_total", 1, "i")):
-        buf = array(kind, [0]) * (size * len(seq))
-        seq.foreach_get(field, buf)
-        digest.update(buf)
+    digest = relations.mesh_digest(mesh)
+    if obj.get(relations.KEY):
+        digest.update(obj[relations.KEY].encode())
     mat = obj.active_material
     state = (list(obj.location), list(obj.rotation_euler), list(obj.scale), list(obj.delta_location),
              list(obj.delta_rotation_euler), list(obj.delta_scale), list(mat.diffuse_color),
@@ -141,16 +139,23 @@ def _publish(items, document, *, reviewed=False):
     meshes, materials, created, changes, touched, undo = [], {}, [], [], [], []
     conflicts, kept, previous = [], 0, []
     made_collection = False
+    graph, blocked = {}, set()
     try:
         for it in items:
             try:
                 obj = index.resolve(it["id"])
             except SyncError as exc:
                 raise LinkError("REVIT_DUPLICATE") from exc
+            if not reviewed:
+                for peer in relations.related(it.get("relations")):
+                    graph.setdefault(it["id"], set()).add(peer)
+                    graph.setdefault(peer, set()).add(it["id"])
             signature = fingerprint(it)
             if obj is not None:
                 touched.append(obj)
                 if not reviewed and obj.get(REMOTE) == signature:
+                    if it["id"] in graph and _local_state(obj) != obj.get(LOCAL):
+                        blocked.add(it["id"])
                     kept += 1
                     continue
                 # Never flatten an authored Blender object or overwrite an ambiguous legacy import.
@@ -182,11 +187,25 @@ def _publish(items, document, *, reviewed=False):
                 DOCUMENT: document,
                 REMOTE: signature,
                 REVISION: it.get("revision") or "",
+                relations.KEY: relations.store(it, mesh, origin / scale, scale),
                 FIELDS: json.dumps(list(it["properties"])),
                 "ifc_class": it["category"],
                 "ifc_storey": it["level"],
             }
             changes.append((obj, mesh, origin / scale, attrs))
+
+        # A quick send must not move a pipe past a locally edited elbow,
+        # or replace a wall while keeping a conflicting opening.
+        if graph and changes:
+            pending = list(blocked | set(conflicts))
+            affected = set()
+            while pending:
+                key = pending.pop()
+                if key not in affected:
+                    affected.add(key)
+                    pending.extend(graph.get(key, ()))
+            if any(attrs[IDENTITY] in affected for _, _, _, attrs in changes):
+                raise LinkError("REVIT_RELATED")
 
         # No linked object is changed until the entire stream has been validated.
         if created and target is None:
@@ -290,6 +309,8 @@ def _pieces(stream, count):
         _validate(dict(format=FORMAT, units="m", elements=[item]), single=True)
         if item["id"] in ids:
             raise LinkError("REVIT_DUPLICATE")
+        if item.get("relations") is not None:
+            relations.validate(item["relations"], item["id"])
         ids.add(item["id"])
         yield item
     if len(ids) != count:
@@ -475,6 +496,8 @@ def _export(message, document="", streaming=False):
             section=_section(obj, category, vertices),
             fitting=_fitting(obj, category, scale),
         )
+        if obj.get(relations.KEY):
+            piece["relations"] = relations.export(obj, mw, scale)
         if obj.get(REVISION):
             piece["revision"] = obj[REVISION]
             if obj.get(LOCAL):

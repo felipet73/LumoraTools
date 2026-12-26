@@ -1,4 +1,4 @@
-# Blender 0.124 y Revit 2027 · sincronización local
+# Blender 0.125 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 
@@ -26,6 +26,26 @@ En modo nativo se proponen cambios sobre la misma instancia. El resumen identifi
 
 Comprueba las unidades y vuelve a enviar desde Revit después de aplicar para actualizar la referencia. La verificación en Revit usa una tolerancia de 0,1 mm. Si la relectura de un cambio paramétrico falla, se revierte la transacción.
 
+## Puertas, ventanas, estructura y redes conectadas
+
+Actualiza los dos complementos y realiza un envío nuevo desde Revit para guardar los puntos de inserción, niveles, anfitriones y puertos del modelo original. Las mallas antiguas carecen de esos datos. Usa primero una copia del proyecto.
+
+1. En Revit usa **Enviar a Blender → Selección de Revit**. Al elegir una puerta o ventana se incluyen el muro y sus otras puertas y ventanas. Para un sistema MEP incluye todos los ramales, accesorios y equipos. En la vista 3D solo se envía la geometría visible.
+2. En Blender revisa las piezas vinculadas con **Aceptar conjunto**. El botón comprende las filas relacionadas de la revisión, incluso si están fuera del filtro. **Omitir** las desmarca. Los cambios incompatibles en un conjunto bloquean su aplicación. Una selección parcial de Revit puede incluir referencias a piezas fuera del envío.
+3. En Modo Objeto, selecciona una pieza y abre **N → Lumora → Revit**. En una abertura pulsa **Ajustar en el muro** e introduce desplazamientos en metros desde su posición actual. El signo positivo sigue el eje del muro, de inicio a fin. En una red usa **Seleccionar conjunto** y mueve todo con **G**. Si falta una pieza o está oculta se conserva la selección anterior.
+4. En Revit pulsa **Recibir de Blender**, elige un modo nativo y revisa el cambio. Usa **Aceptar conjunto** para una red o una unión estructural. La selección debe contener el conjunto con el mismo desplazamiento en todas las piezas. Al aplicar se comprueban las relaciones y posiciones tras regenerar. Un fallo revierte el lote.
+5. Reenvía desde Revit y confirma la revisión en Blender. El hueco de la malla del muro se actualiza en este paso. Revit conserva la familia y calcula el corte. En Blender, antes del reenvío, se mueve la abertura y se conserva el último corte recibido.
+
+| Instancia existente | Edición admisible |
+| --- | --- |
+| Puerta o ventana hospedada en muro recto | Desplazamiento longitudinal y cambio de antepecho si es editable. Se conserva muro, tipo y orientación. |
+| Viga recta | Traslación y cambio de longitud sobre el eje global correspondiente si no tiene uniones. |
+| Columna vertical con nivel inferior y superior | Desplazamiento y escala Z con actualización de desfases. Conserva ambos niveles. |
+| Estructura con uniones detectadas | Traslación conjunta cuando todas las piezas vinculadas son compatibles y están aprobadas. |
+| Red conectada de tuberías o ductos | Traslación rígida completa. Se cotejan puertos físicos, puntos, sistema y conexiones recíprocas, incluidos ramales. |
+
+Se conserva la identidad de los originales. Los tipos compartidos, el cambio de anfitrión, las rotaciones, el cambio de topología, el estiramiento de ramales y la creación de nuevas familias hospedadas a partir de una malla libre quedan fuera de esta versión. Los vínculos se guardan con el archivo de Blender. La posición de una pieza se verifica con tolerancia de 0,1 mm. Las restricciones y familias de cada proyecto requieren una prueba en Revit 2027 en Windows.
+
 ## Qué cambia al repetir un envío
 
 - La identidad combina el documento de Revit y el identificador de origen. Las piezas nuevas van a la colección del documento. Al cambiar la geometría de una pieza vinculada se actualiza el objeto existente. Una selección parcial deja intacto el resto de la escena.
@@ -50,3 +70,5 @@ Si se interrumpe el vínculo, ciérralo o espera cinco minutos sin actividad y v
 4. Interrumpir un envío, reiniciar el vínculo y repetir. Comprobar los recuentos y tres coordenadas conocidas. Validar las revisiones con dos documentos diferentes.
 
 Las pruebas locales se ejecutan con `python -m unittest discover -s tests -p test_connector_sync.py` y `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_revit_batches.py`. Repite el comando de Blender con `tests/check_blender_revit_review.py` para comprobar decisiones, filtros, conflictos y cancelación.
+
+Ejecuta también `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_revit_relations.py` para comprobar los conjuntos, el desplazamiento sobre el muro, los ejes, las unidades y los conflictos de red.

@@ -3,10 +3,10 @@ from dataclasses import dataclass
 import json
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from mathutils import Vector
 
-from . import revit_link as link
+from . import revit_link as link, revit_relations as rel
 from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
 
@@ -56,6 +56,7 @@ class Review:
         self.scale = self.scene.unit_settings.scale_length
         self.document, self.file = document, file
         self.rows = []
+        self.graph = {}
         self.page = self.current = 0
         self.handler = self.overlay = None
         self.cache = self.summary = None
@@ -69,6 +70,9 @@ class Review:
                 status = _classify(obj, stamp, item)
                 self.rows.append(Row(item["id"], item["name"], item["category"] + " · " + item["level"],
                                      status, offset, stamp))
+                for peer in rel.related(item.get("relations")):
+                    self.graph.setdefault(item["id"], set()).add(peer)
+                    self.graph.setdefault(peer, set()).add(item["id"])
                 offset = file.tell()
         except SyncError as exc:
             raise LinkError("REVIT_DUPLICATE") from exc
@@ -100,6 +104,10 @@ class Review:
                 self.total += 1 if accept else -1
                 row.accept = accept
 
+    def linked_rows(self):
+        keys = rel.component(self.graph, self.rows[self.current].key)
+        return [i for i, row in enumerate(self.rows) if row.key in keys]
+
     def valid_scene(self):
         return bpy.context.scene == self.scene and self.scene.unit_settings.scale_length == self.scale
 
@@ -111,6 +119,11 @@ class Review:
             raise LinkError("REVIT_EMPTY")
         # Re-check the complete decision set before the first mutation.
         index = self.index()
+        required = {key for r in chosen for key in self.graph.get(r.key, ())}
+        for row in self.rows:
+            if row.key in required and not row.accept:
+                if row.status != "SAME" or _stamp(index.resolve(row.key)) != row.snapshot:
+                    raise LinkError("REVIT_RELATED")
         for row in chosen:
             obj = index.resolve(row.key)
             if _stamp(obj) != row.snapshot or _classify(obj, row.snapshot, self.item(row)) != row.status:
@@ -264,6 +277,8 @@ class LUMORA_OT_revit_decide(bpy.types.Operator):
             session.page = self.index
         elif self.action == "focus":
             session.focus(context, self.index)
+        elif self.action in ("linked", "unlink"):
+            session.choose(session.linked_rows(), self.action == "linked")
         elif self.action == "toggle":
             session.choose([self.index], not session.rows[self.index].accept)
         else:
@@ -295,7 +310,10 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
             return {"CANCELLED"}
         try:
             result = _session.apply()
-        except (LinkError, SyncError):
+        except (LinkError, SyncError) as exc:
+            if getattr(exc, "code", "") == "REVIT_RELATED":
+                self.report({"ERROR"}, "Revisa y acepta el conjunto vinculado. Comprueba las piezas protegidas.")
+                return {"CANCELLED"}
             self.report({"ERROR"}, "Cambió la escena o una pieza. Cancela y vuelve a comparar.")
             return {"CANCELLED"}
         cancel()
@@ -308,9 +326,125 @@ def button(layout, text, action, index=-1, icon="NONE", depress=False):
     op.action, op.index = action, index
 
 
+class LUMORA_OT_revit_slide(bpy.types.Operator):
+    bl_idname = "lumora.revit_slide"
+    bl_label = "Ajustar en el muro"
+    bl_description = "Desplaza la abertura desde la posición actual según el sentido del muro de Revit"
+    bl_options = {"REGISTER", "UNDO"}
+
+    distance: FloatProperty(name="A lo largo (m)", precision=4)
+    rise: FloatProperty(name="En vertical (m)", precision=4)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        obj = context.active_object
+        if not obj or context.mode != "OBJECT" or not obj.get(rel.KEY):
+            return {"CANCELLED"}
+        scale = context.scene.unit_settings.scale_length
+        try:
+            r = rel.export(obj, obj.matrix_world, scale)
+            if r["kind"] not in ("door", "window") or r["delta"] is None:
+                raise LinkError("REVIT_INVALID")
+            doc = obj.get(link.DOCUMENT, "")
+            wall = SourceIndex(context.scene.objects, doc, link.IDENTITY, link.DOCUMENT).resolve(r["hostId"])
+            if not wall or wall.get(link.DOCUMENT, "") != doc or not wall.get(rel.KEY):
+                raise LinkError("REVIT_RELATED")
+            host = rel.export(wall, wall.matrix_world, scale)
+            if (host["kind"] != "wall" or not host.get("end") or host.get("orientation") == "curved"
+                    or host["delta"] is None or Vector(host["delta"]).length > rel.TOL
+                    or obj[link.IDENTITY] not in host["links"]
+                    or r.get("hostRevision") and r["hostRevision"] != wall.get(link.REVISION)):
+                raise LinkError("REVIT_RELATED")
+        except (LinkError, SyncError):
+            self.report({"WARNING"}, "Actualiza la abertura y su muro recto desde Revit.")
+            return {"CANCELLED"}
+        axis = Vector(host["end"]) - Vector(host["start"])
+        if axis.length < rel.TOL or abs(axis.z) > rel.TOL:
+            self.report({"WARNING"}, "Se requiere un eje horizontal de muro.")
+            return {"CANCELLED"}
+        unit = axis.normalized()
+        delta = Vector(r["delta"])
+        along = delta.dot(unit) + self.distance
+        position = (Vector(r["start"]) - Vector(host["start"])).dot(unit) + along
+        if not 0 <= position <= axis.length:
+            self.report({"WARNING"}, "El punto de inserción quedaría fuera del muro.")
+            return {"CANCELLED"}
+        obj.location += (unit * along + Vector((0, 0, delta.z + self.rise)) - delta) / scale
+        context.view_layer.update()
+        return {"FINISHED"}
+
+
+class LUMORA_OT_revit_related(bpy.types.Operator):
+    bl_idname = "lumora.revit_related"
+    bl_label = "Seleccionar conjunto vinculado"
+    bl_description = "Selecciona solo el conjunto del mismo documento, incluidos ramales y accesorios"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        active = context.active_object
+        if not active or context.mode != "OBJECT" or not active.get(rel.KEY):
+            return {"CANCELLED"}
+        doc = active.get(link.DOCUMENT, "")
+        index = SourceIndex(context.scene.objects, doc, link.IDENTITY, link.DOCUMENT)
+        pending = [active[link.IDENTITY]]
+        selected = {}
+        try:
+            while pending:
+                key = pending.pop()
+                if key in selected:
+                    continue
+                obj = index.resolve(key)
+                if (not obj or obj.get(link.DOCUMENT, "") != doc or obj.hide_select
+                        or context.view_layer.objects.get(obj.name) != obj or not obj.visible_get()):
+                    self.report({"WARNING"}, "Falta una pieza vinculada. Envía o muestra el conjunto completo.")
+                    return {"CANCELLED"}
+                selected[key] = obj
+                data = rel.read(obj)
+                if data:
+                    pending.extend(rel.related(data["base"]))
+        except (LinkError, SyncError):
+            self.report({"WARNING"}, "Revisa el vínculo o los identificadores duplicados.")
+            return {"CANCELLED"}
+        for obj in list(context.selected_objects):
+            obj.select_set(False)
+        for obj in selected.values():
+            obj.select_set(True)
+        self.report({"INFO"}, f"Conjunto de Revit · {len(selected)} piezas")
+        return {"FINISHED"}
+
+
+def draw_native(layout, context):
+    obj = context.active_object
+    if not obj or not obj.get(rel.KEY) or not obj.select_get() or context.mode != "OBJECT":
+        return
+    box = layout.box()
+    try:
+        r = rel.read(obj)["base"]
+    except LinkError:
+        box.label(text="Actualiza el vínculo con Revit", icon="ERROR")
+        return
+    box.label(text="Revit · " + rel.LABELS[r["kind"]], icon="LINKED")
+    if r["kind"] == "network":
+        n = sum(bool(p.get("peerId")) for p in r["ports"])
+        box.label(text=f"{n} de {len(r['ports'])} conectores unidos")
+        box.label(text="Mueve la red completa con G")
+    elif r["kind"] in ("door", "window"):
+        box.operator("lumora.revit_slide", icon="ORIENTATION_LOCAL")
+        box.label(text="Revit recalculará el vano")
+    elif r["kind"] == "wall":
+        box.label(text="Conserva el muro anfitrión")
+    else:
+        box.label(text="Eje y niveles vinculados")
+    if rel.related(r):
+        box.operator("lumora.revit_related", text="Seleccionar conjunto", icon="RESTRICT_SELECT_OFF")
+
+
 def draw(layout, context):
     s = _session
     if not s:
+        draw_native(layout, context)
         return
     wm = context.window_manager
     box = layout.box()
@@ -341,6 +475,10 @@ def draw(layout, context):
     box.separator()
     box.label(text=current.name + " · " + LABELS[current.status], icon="OBJECT_DATA")
     box.label(text=current.detail)
+    if current.key in s.graph:
+        group = box.split(factor=.65, align=True)
+        button(group, "Aceptar conjunto", "linked", icon="LINKED")
+        button(group, "Omitir", "unlink")
     if s.valid_scene():
         for text in s.details():
             box.label(text=text)
@@ -355,7 +493,7 @@ def draw(layout, context):
     button(bar, "Cancelar", "cancel")
 
 
-CLASSES = (LUMORA_OT_revit_decide, LUMORA_OT_revit_apply)
+CLASSES = (LUMORA_OT_revit_slide, LUMORA_OT_revit_related, LUMORA_OT_revit_decide, LUMORA_OT_revit_apply)
 
 
 def install(enable):

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 137, 0),
+    "version": (0, 138, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -344,7 +344,8 @@ class LUMORA_OT_native_record(bpy.types.Operator):
             return {"CANCELLED"}
         history = revit_link.history
         try:
-            row = history.read(context.scene, document).get(key, {})
+            entries = history.read(context.scene, document)
+            row = entries.get(key, {})
             piece = dict(id=key, revision=row.get("revision"))
             history.attach_native(piece, row, document)
             revit_link.revit_rfa.Pack().export(piece, context.scene, document)
@@ -391,7 +392,18 @@ class LUMORA_OT_native_record(bpy.types.Operator):
                 chain = data["splice"]
                 mixed = "mixtos " if revit_link.history.mixed_chain(chain) else ""
                 lines.append(f'Empalmes {mixed}· {len(chain["cuts"])} · Incluye los {len(chain["keys"])} tramos')
-                lines.append("Si quedan tramos en Revit, revisa la sustitución y sus nuevos ID.")
+                try:
+                    summary = history.chain_summary(entries, document, chain)
+                except revit_link.LinkError:
+                    summary = None
+                if summary is None:
+                    lines.append("Respaldo incompleto o en conflicto · Revisa todos los tramos")
+                else:
+                    dims, tags, locks, joints = summary
+                    lines.append(f'Cadena · {dims} cotas y restricciones · {tags} etiquetas')
+                    lines.append(f'Cadena · {locks} restricciones de cota · {joints} acopladores')
+                lines.append("Revit comprueba los vínculos actuales antes de sustituir los tramos.")
+                lines.append("Revisa los nuevos ID físicos al confirmar la reconstrucción.")
             if data.get("couplers"):
                 lines.append(f'Acopladores · {len(data["couplers"])} · Conserva sus tipos en Revit')
             lines.append("Selecciona las referencias para incluir barras conectadas y anfitriones.")

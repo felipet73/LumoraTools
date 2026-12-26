@@ -178,5 +178,38 @@ assert len(ctx.selected_objects)==6 and set(ctx.selected_objects)==set(pieces.va
 assert {r["id"]:r["native"] for r in export(history.ACTION)} == {r["id"]:r["native"] for r in model}
 reject(lambda: export(history.V8))
 print("PASS · Server rules, host faces, rebar targets, mixed laps, disk and legacy gate")
+# A dimension on a different surviving segment reaches a witness outside
+# the splice. Updated notes and couplers come back in the commit receipt.
+other = dict(other, id="revit-outside", native=dict(other["native"], id="revit-outside"))
+lock = dict(id="dim", kind="dimension", references=[refs[1], dict(key=other["id"],stable="x")],
+            segments=[dict(locked=True,prefix="L")])
+new_tag = dict(tag, origin=[3,2,1])
+new_joint = dict(joint, mark="A-7")
+link._publish([other],doc)
+updates = []
+for row in (a,b,c):
+    data = dict(row["native"], revision="r2")
+    if row is not c:
+        data["notes"] = [new_tag] + ([lock] if row is b else [])
+    if row is not a:
+        data["couplers"] = [new_joint]
+    updates.append(dict(id=row["id"], revision="r2", before="r1", stamp="a"*64, native=data))
+batch = dict(op="commit", document=doc, scope=link.scene_scope(ctx.scene), rows=updates)
+assert history.control(dict(format=link.FORMAT,batch=batch)) == {"count":3}
+with tempfile.TemporaryDirectory() as tmp:
+    path = str(Path(tmp) / "partial.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+ctx = bpy.context
+entries = history.read(ctx.scene,doc)
+assert history.chain_summary(entries,doc,mixed) == (1,1,1,1)
+assert history.chain_summary({k:r for k,r in entries.items() if k!=b["id"]},doc,mixed) is None
+pieces = {o[link.IDENTITY]:o for o in ctx.scene.objects if o.get(link.DOCUMENT)==doc}
+ctx.view_layer.objects.active = pieces[a["id"]]
+targets, missing = history.annotation_targets(ctx)
+assert not missing and pieces[other["id"]] in targets
+returned = {r["id"]:r["native"] for r in export(history.ACTION)}
+assert all(returned[r["id"]] == r["native"] for r in updates)
+print("PASS · Partial splice, transitive witness, shared tag, lock and current coupler after receipt and reopen")
 addon.unregister()
 print("PASS · Angular and radial dimensions, multi-tags, viewless locks, RVT-scoped selection and .blend")

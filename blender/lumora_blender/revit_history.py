@@ -187,6 +187,28 @@ def check_bars(data, key):
         require(sum(port["key"] == key for port in sockets) == 1)
 
 
+def chain_summary(entries, document, chain):
+    """Count shared records once. The RVT still owns the current constraints."""
+    notes, joints = {}, {}
+    for key in chain["keys"]:
+        entry = entries.get(key, {})
+        piece = dict(id=key, revision=entry.get("revision"))
+        attach_native(piece, entry, document)
+        native = piece.get("native", {})
+        if native.get("splice") != chain or native.get("omitted"):
+            return None
+        for field, index in (("notes", notes), ("couplers", joints)):
+            for record in native.get(field, []):
+                uid = record.get("id")
+                if not text(uid, 256) or index.setdefault(uid, record) != record:
+                    return None
+    tags = sum(n.get("kind") == "tag" for n in notes.values())
+    locks = sum(bool(n.get("kind") == "alignment" or n.get("equal") or n.get("globalId")
+                     or any(isinstance(t, dict) and t.get("locked") for t in (n.get("segments") or [])))
+                for n in notes.values())
+    return len(notes) - tags, tags, locks, len(joints)
+
+
 def annotation_targets(context):
     from . import revit_link as link
     obj = context.active_object
@@ -212,6 +234,7 @@ def annotation_targets(context):
         attach_native(bar, entry, document)
         native = bar["native"]
         peers = set(native.get("splice", {}).get("keys", []))
+        peers.update(ref["key"] for n in native.get("notes", []) for ref in n.get("references", []))
         peers.update(p["key"] for c in native.get("couplers", []) for p in c["sockets"])
         for free in free_sets(native):
             for rule in (free.get("generator") or {}).get("rules", []):

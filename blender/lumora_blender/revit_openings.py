@@ -150,7 +150,6 @@ def update(scene, objects):
 
 
 def refresh(scene, scale, doc, dirty):
-    index = SourceIndex(scene.objects, doc, ID, DOC)
     walls, affected, moves, changes = {}, set(), [], []
     keys = {obj[ID] for obj in dirty}
     previous = {}
@@ -166,17 +165,19 @@ def refresh(scene, scale, doc, dirty):
         data = rel.read(obj)
         if not data.get("rehost") and (obj.location-Vector(data["origin"])).length * scale <= rel.TOL:
             continue
-        r = rel.export(obj, obj.matrix_world, scale)
-        source = r["hostId"]
+        source = data["base"]["hostId"]
         target = data.get("rehost", {}).get("id", source)
-        moves.append((obj,r,source,target))
+        moves.append((obj,source,target))
         if obj[ID] in keys:
             affected.update((source, target))
     # Include other pending changes on these same walls, even when an
     # opening has crossed to another wall since the previous update.
+    if not affected:
+        return
+    index = SourceIndex(scene.objects, doc, ID, DOC)
     while True:
         before = len(affected)
-        for _,_,a,b in moves:
+        for _,a,b in moves:
             if a in affected or b in affected:
                 affected.update((a,b))
         if len(affected) == before:
@@ -189,9 +190,10 @@ def refresh(scene, scale, doc, dirty):
             walls[key] = measure(obj, scale)
         return walls[key]
 
-    for obj,r,a,b in moves:
+    for obj,a,b in moves:
         if a not in affected:
             continue
+        r = rel.export(obj, obj.matrix_world, scale)
         check(index.resolve(obj[ID]) == obj and r["delta"] is not None, "Abertura duplicada o editada")
         source, target = wall(a), wall(b)
         check(obj[ID] in source["links"] and source["obj"].get(REV) == r.get("hostRevision"),
@@ -218,7 +220,7 @@ def refresh(scene, scale, doc, dirty):
             if (Matrix.Rotation(turn,3,'Z') @ source["axis"]).dot(target["axis"]) < 0:
                 left, right = -right, -left
         target["add"].append([v+left,v+right,z+new.z-old.z,t+new.z-old.z])
-        for w in (source,target):
+        for w in ((source,target) if a != b else (source,)):
             w["owners"].append(obj[ID])
     for key in affected:
         if key in walls:
@@ -231,7 +233,8 @@ def refresh(scene, scale, doc, dirty):
 
 
 def is_opening(obj):
-    return obj and obj.get(rel.KEY) and obj.get("ifc_class") in ("IfcDoor","IfcWindow")
+    return (obj and obj.get(DOC) and obj.get(ID) and obj.get(rel.KEY)
+            and obj.get("ifc_class") in ("IfcDoor", "IfcWindow"))
 
 
 def warning(obj):

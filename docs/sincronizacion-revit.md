@@ -61,9 +61,9 @@ Actualiza los dos complementos y realiza un envío nuevo desde Revit para guarda
 | Viga recta | Traslación y cambio de longitud sobre el eje global correspondiente si no tiene uniones. |
 | Columna vertical con nivel inferior y superior | Desplazamiento y escala Z con actualización de desfases. Conserva ambos niveles. |
 | Estructura con uniones detectadas | Traslación conjunta cuando todas las piezas vinculadas son compatibles y están aprobadas. |
-| Red conectada de tuberías o ductos | Traslación rígida completa o ajuste de ramales. Se cotejan puertos físicos, puntos, sistema y conexiones recíprocas, incluidos ramales. |
+| Red conectada de tuberías o ductos | Traslación rígida completa, estiramiento y desvíos con codos. Se cotejan puertos físicos, puntos, sistema y conexiones recíprocas, incluidos ramales. |
 
-Se conserva la clave de Lumora de los originales. La edición de tipos compartidos, las rotaciones libres, el cambio de topología y la creación de nuevas familias hospedadas a partir de una malla libre quedan fuera de esta versión. Los vínculos se guardan con el archivo de Blender. La posición de una pieza se verifica con tolerancia de 0,1 mm. Las restricciones y familias de cada proyecto requieren una prueba en Revit 2027 en Windows.
+Se conserva la clave de Lumora de los originales. La edición de tipos compartidos, las rotaciones libres, los cambios de topología fuera de los desvíos previstos y la creación de nuevas familias hospedadas a partir de una malla libre quedan fuera de esta versión. Los vínculos se guardan con el archivo de Blender. La posición de una pieza se verifica con tolerancia de 0,1 mm. Las restricciones y familias de cada proyecto requieren una prueba en Revit 2027 en Windows.
 
 ## Qué cambia al repetir un envío
 

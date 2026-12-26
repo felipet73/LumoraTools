@@ -273,6 +273,10 @@ def _publish(items, document, *, reviewed=False):
             active = active or obj
     if active is not None:
         ctx.view_layer.objects.active = active
+    # Fast transfers run in the queue timer, outside an UNDO operator.
+    # Preserve this state before the first G / rehost can be undone.
+    if changes and not reviewed and not bpy.app.background and bpy.ops.ed.undo_push.poll():
+        bpy.ops.ed.undo_push(message="Lumora · Recibir de Revit")
     return dict(count=len(touched), collection=target.name if target else "", created=len(created),
                 updated=len(previous), kept=kept, conflicts=len(conflicts), examples=conflicts[:6])
 

@@ -119,3 +119,17 @@ En `cadRefresh`, `sourceCount` cuenta las cargas fijas, `atmosphere` y `vaporPre
 El cálculo se ejecuta en Blender. Se guardan las entradas y resultados completos en el .blend. Los operadores locales lumora.struct_seismic, lumora.struct_member y lumora.struct_report o lumora.struct_html procesan el edificio, las piezas y las memorias respectivamente. La memoria de escena rechaza resultados locales desactualizados. El índice interno de zona va de 0 a 5 para I a VI.
 
 En technicalRead, structure contiene las propiedades LM.Struct.* vigentes, un estado STALE si se debe recalcular o un objeto vacío. PRELIMINARY indica un cálculo inicial, REVIEW identifica problemas de sección y Review contiene los avisos. Ningún estado acredita cumplimiento. Se transmiten los resúmenes al IFC, GLB de modelo y Revit. Al intercambio de ficha con IA solo se añade el estado. Las cargas, resultados numéricos y registros de control no se adjuntan al mensaje. El usuario controla los textos y campos libres que decide compartir.
+
+### Blender 0.60 · Pórticos
+
+Las tres acciones usan el vínculo local de Blender y requieren product igual a ETABS o SAP2000. Los mensajes llevan el prefijo lumora.blender.
+
+- **csiInspect** devuelve product, api (REGISTERED, NOT_FOUND o NOT_WINDOWS) y frame (revision, nodes, bars y warnings, o null si falta calcular). Solo comprueba el registro local de la API.
+- **csiPackage** requiere revision vigente. Devuelve un ToolFile con el archivo indicado en format (ifc, html o zip). La revisión se vuelve a comprobar contra la escena.
+- **csiCompare** requiere revision y json, el texto de resultados del producto indicado. Guarda únicamente la comparación validada en la escena y devuelve summary. El usuario guarda el .blend por separado.
+
+Estas acciones no aceptan rutas, ejecutables ni claves de CSI. Consulta [Pórtico espacial](portico.md).
+
+### Blender 0.61 · Armado y expedientes
+
+Para un pórtico calculado, `csiInspect` devuelve además `frame.detailRevision` y `frame.hosts` o `frame.steelError` cuando debe reajustarse el acero. En `csiPackage` enviar `format=municipal`, `product`, `revision`, `detailRevision`, `delivery` (OPEN_BIM o TRADITIONAL), `project`, `author` y `profile`. La respuesta es un ZIP en el formato habitual. El flujo es local e independiente del licenciamiento CSI. El perfil tiene esquema `lumora-municipio/1`, cuatro campos de texto (municipality, procedure, edition, source) y listas common, openBim y traditional. Se validan formato y revisiones sin leer rutas de archivos recibidas por el vínculo.

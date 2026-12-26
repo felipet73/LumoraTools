@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EtabsApi Condition="'$(EtabsApi)' == ''">$(ProgramFiles)\Computers and Structures\ETABS 22\ETABSv1.dll</EtabsApi>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Forces.cs;../Actions.cs;../Sync.cs;../Exchange.cs;../Panel.cs" />
+    <Reference Include="ETABSv1" HintPath="$(EtabsApi)" Private="false" />
+  </ItemGroup>
+  <Target Name="RequireEtabs" BeforeTargets="ResolveReferences" Condition="!Exists('$(EtabsApi)')">
+    <Error Text="Indica la ruta local de ETABSv1.dll con -p:EtabsApi=..." />
+  </Target>
+</Project>

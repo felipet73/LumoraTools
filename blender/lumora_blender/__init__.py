@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 59, 0),
+    "version": (0, 119, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -17,7 +17,7 @@ import bpy  # noqa: E402
 from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
-from . import structural_panel, technical, bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import frame_link, structural_panel, technical, bim_sheets, revit_link, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -38,6 +38,7 @@ def _web_url() -> str:
 
 
 def _drain():
+    revit_link.expire()
     _queue.drain()
     return 0.1 if _server is not None else None
 
@@ -49,10 +50,10 @@ def start_link() -> LinkServer:
             "blender",
             "Blender",
             {
-                "revitPush": revit_link.receive, "revitPull": revit_link.send,
+                "revitBatch": revit_link.batch, "revitPush": revit_link.receive, "revitPull": revit_link.send,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
-                **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
+                **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
                 **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS,
             },
             web_url=_web_url(),
@@ -68,6 +69,8 @@ def start_link() -> LinkServer:
 
 
 def stop_link():
+    revit_link.reset()
+    frame_link.member_sync.reset()
     global _server
     bim_ai.reset()
     bim_compare.reset()
@@ -213,13 +216,15 @@ class LUMORA_OT_open_interior(bpy.types.Operator):
 class LUMORA_OT_open_ai(bpy.types.Operator):
     bl_idname = "lumora.open_ai"
     classify: BoolProperty(default=False, options={"SKIP_SAVE"})
+    structural: BoolProperty(default=False, options={"SKIP_SAVE"})
+    cycle_tests: BoolProperty(default=False, options={"SKIP_SAVE"})
     bl_label = "Crear y modificar con IA"
     bl_description = "Propone objetos nuevos o cambios sobre la selección y permite revisarlos antes de aplicar"
 
     def execute(self, context):
         try:
             base, fragment = start_link().panel_url().split("#", 1)
-            view = "bim-ai" if self.classify else "ai"
+            view = "cycle-tests" if self.cycle_tests else "structural-ai" if self.structural else "bim-ai" if self.classify else "ai"
             location = _open_web(context, base + "?view=" + view + "#" + fragment, "Lumora · IA", False)
         except Exception as exc:
             self.report({"ERROR"}, f"No se pudo abrir la edición con IA: {getattr(exc, 'code', exc)}")

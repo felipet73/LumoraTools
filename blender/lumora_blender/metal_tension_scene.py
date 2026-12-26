@@ -1,0 +1,119 @@
+"""Virtual box frame and drilled tie-down assembly, isolated from the headed option."""
+
+from math import cos, sin, pi
+from mathutils import Vector
+from mathutils.geometry import tessellate_polygon
+from .metal_scene import material
+
+
+def circle(x, y, r, n=40):
+    return [(x + r * cos(i * 2 * pi / n), y + r * sin(i * 2 * pi / n)) for i in range(n)]
+
+
+def drilled(kit, label, center, height, outline, holes, mat):
+    paths = [outline] + [circle(x, y, r)[::-1] for x, y, r in holes]
+    loops = [[Vector((x, y, 0)) for x, y in pts] for pts in paths]
+    flat = [q for loop in loops for q in loop]
+    count = len(flat)
+    faces = []
+    index = 0
+    for path in paths:
+        for j in range(len(path)):
+            lo, hi = index + j, index + (j + 1) % len(path)
+            faces.append((lo, hi, hi + count, lo + count))
+        index += len(path)
+    triangles = tessellate_polygon(loops)
+    if not triangles:
+        raise ValueError("Perforación sin superficie.")
+    # Blender versions returning vector triplets instead of indices.
+    if not isinstance(triangles[0][0], int):
+        ids = {tuple(v): i for i, v in enumerate(flat)}
+        triangles = [tuple(ids[tuple(v)] for v in t) for t in triangles]
+    for i, j, k in triangles:
+        faces.extend([(k, j, i), (i + count, j + count, k + count)])
+    pts = [Vector((pt.x, pt.y, z)) * 0.001 for z in (-height / 2, height / 2) for pt in flat]
+    return kit.part(label, pts, faces, Vector(center) * 0.001, mat, "IfcVirtualElement", 0)
+
+
+def draw(kit, tied, stage):
+    kit.collection("Camisas y montantes cajón · alternativa")
+    info = tied["summary"]
+    steel = material("Cajón soldado", (0.14, 0.36, 0.51), 0.68)
+    gold = material("Barras roscadas", (0.87, 0.44, 0.09), 0.58)
+    sleeve = material("Camisa de pilote", (0.08, 0.56, 0.44), 0.53)
+    red = material("Exceso de la alternativa", (0.96, 0.06, 0.03))
+    rails = {v["name"]: v for v in info["rails"]}
+    plates = {
+        ob["layout_id"]: ob
+        for ob in kit.scene.objects
+        if "layout_id" in ob and ob["layout_id"].startswith("PL-")
+    }
+    items = []
+
+    def register(obj, tag, row):
+        obj["layout_id"] = tag
+        obj["Tracción_virtual"] = row["name"]
+        obj["DC_tracción"] = row["dc"]
+        obj["Caso_de_control"] = row["case"]
+        obj["Estado"] = "Ensayo · requiere verificación sísmica, geotécnica y de montaje"
+        obj.hide_viewport = True
+        obj.hide_render = True
+        items.append(tag)
+
+    for part in tied["parts"]:
+        row = rails[part["rail"]]
+        obj = kit.box(
+            part["kind"] + " · " + part["rail"],
+            Vector(part["xyz"]) * 0.001,
+            Vector(part["size"]) * 0.001,
+            red if row["dc"] > 1 else steel,
+            "IfcVirtualElement",
+            bevel=0,
+        )
+        obj["Acero_kg"] = part["kg"]
+        register(obj, "TD-" + part["id"], row)
+    count = len(items)
+    groups = []
+    for site, row in zip(tied["details"], info["rows"], strict=True):
+        start = len(items)
+        ref = plates["PL-" + row["name"]]
+        width, length, t = [
+            2 * max(abs(pt.co[k]) for pt in ref.data.vertices) * kit.scale * 1000 for k in range(3)
+        ]
+        outline = [(x * width / 2, y * length / 2) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        obj = drilled(
+            kit,
+            "Placa perforada · " + site["name"],
+            (ref.location * kit.scale - kit.origin) * 1000,
+            t,
+            outline,
+            site["holes"],
+            steel,
+        )
+        register(obj, "TD-PL-" + row["name"], row)
+        rods = iter(site["peakKN"])
+        for piece in site["pieces"]:
+            kind = piece["kind"]
+            mat = gold if kind in ("Tirante", "Tuerca") else sleeve
+            holes = list(piece["holes"])
+            if piece["inner"]:
+                holes.append([0, 0, piece["inner"]])
+            obj = drilled(
+                kit,
+                kind + " · " + site["name"],
+                piece["xyz"],
+                piece["height"],
+                circle(0, 0, piece["outer"], 6 if kind == "Tuerca" else 40),
+                holes,
+                red if row["dc"] > 1 else mat,
+            )
+            obj["Acero_kg"] = piece["kg"]
+            if kind == "Tirante":
+                obj["Tracción_kN"] = next(rods)
+                obj["Diámetro_mm"] = piece["outer"] * 2
+            register(obj, piece["id"], row)
+        groups.append((row, items[start:]))
+    stage(dict(name="Tracción · conjunto", case=info["case"], dc=info["peak"]), items)
+    stage(dict(name="Tracción · cajones", case=info["case"], dc=info["steelDC"]), items[:count])
+    for row, ids in groups:
+        stage(dict(row, name="Tracción · " + row["name"]), ids)

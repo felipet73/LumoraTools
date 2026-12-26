@@ -20,7 +20,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcWall", ("muro", "pared", "tabique", "wall", "mamposteria", "mampostería")),
     ("IfcSlab", ("losa", "contrapiso", "slab", "entrepiso", "piso", "floor")),
     ("IfcColumn", ("columna", "pilar", "column")),
-    ("IfcBeam", ("viga", "beam", "cadena")),
+    ("IfcBeam", ("viga", "beam", "cadena", "nervio", "vigueta", "joist", "rib")),
     ("IfcDoor", ("puerta", "door")),
     ("IfcWindow", ("ventana", "window")),
     ("IfcRoof", ("cubierta", "techo", "tejado", "roof")),

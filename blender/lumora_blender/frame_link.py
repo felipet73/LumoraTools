@@ -1,0 +1,214 @@
+"""Explicit Lumora Link operations. No code execution or CSI sign-in via the web."""
+
+import base64
+import json
+import sys
+
+import bpy
+
+from . import (
+    cycle_link,
+    member_sync,
+    steel_compare,
+    frame_exchange,
+    frame_panel,
+    municipal,
+    rebar_panel,
+    steel_checks,
+)
+from .frame_csi import TARGETS
+from .frame_geometry import identity
+from .link import LinkError
+
+
+def product(message):
+    choice = message.get("product")
+    if not isinstance(choice, str) or choice not in TARGETS:
+        raise LinkError("CSI_PRODUCT")
+    return choice
+
+
+def installed(choice):
+    if sys.platform != "win32":
+        return "NOT_WINDOWS"
+    import winreg
+
+    # Only query the known CSI helper registrations. This cannot verify a license.
+    library = TARGETS[choice][0]
+    try:
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, library + r".Helper\CLSID") as key:
+            if winreg.QueryValue(key, ""):
+                return "REGISTERED"
+    except OSError:
+        pass
+    return "NOT_FOUND"
+
+
+def detail_revision(model, cages):
+    if "fem" in model:
+        return identity("steel", frame_exchange.encode(cages), frame_exchange.encode(model["fem"]))
+    return identity("steel", frame_exchange.encode(cages))
+
+
+def inspect(message):
+    choice = product(message)
+    info = dict(product=choice, api=installed(choice), frame=None)
+    from . import metal_analysis as steel
+
+    from . import metal_space_ui as spatial
+
+    if spatial.KEY in bpy.context.scene:
+        try:
+            info["space"] = spatial.report.summary(spatial.inspect(bpy.context.scene, True))
+        except spatial.ERRORS:
+            info["spaceStale"] = True
+    if steel.KEY in bpy.context.scene:
+        try:
+            info["metal"] = steel.report.summary(steel.verified(bpy.context.scene))
+        except steel.ERRORS:
+            info["metalStale"] = True
+    try:
+        model = frame_panel.solved(bpy.context)
+    except ValueError:
+        return info
+    info["frame"] = dict(
+        revision=frame_exchange.revision(model),
+        nodes=len(model["nodes"]),
+        bars=len(model["bars"]),
+        warnings=len(model["warnings"]),
+    )
+    if "fem" in model:
+        info["frame"]["wallFEM"] = model["fem"]["summary"]
+    try:
+        cages = rebar_panel.collect(bpy.context.scene, model)
+        info["frame"].update(detailRevision=detail_revision(model, cages), hosts=len(cages))
+        report = steel_checks.audit(model, cages)
+        info["frame"]["steelReview"] = report["summary"]
+        if "resize" in report:
+            trace = report["resize"]
+            info["frame"]["resize"] = dict(
+                iterations=len(trace["history"]),
+                attempts=trace["attempts"],
+                initialOutside=trace["before"]["outside"],
+                remainingHosts=len(trace["unresolved"]),
+                stop=trace["stop"],
+            )
+    except (ValueError, TypeError, KeyError):
+        info["frame"]["steelError"] = True
+    return info
+
+
+def current(message):
+    product(message)
+    try:
+        model = frame_panel.solved(bpy.context)
+    except ValueError as exc:
+        raise LinkError("CSI_STALE") from exc
+    if frame_exchange.revision(model) != message.get("revision"):
+        raise LinkError("CSI_STALE")
+    return model
+
+
+def package(message):
+    if message.get("format") in ("metal", "space"):
+        from . import metal_analysis as steel
+
+        product(message)
+        try:
+            if message["format"] == "space":
+                from . import metal_space_ui as spatial
+
+                study = spatial.inspect(bpy.context.scene, True)
+                report = spatial.report
+            else:
+                study = steel.verified(bpy.context.scene)
+                report = steel.report
+            revision = report.summary(study)["revision"]
+        except steel.ERRORS as exc:
+            raise LinkError("CSI_STALE") from exc
+        if message.get("revision") != revision:
+            raise LinkError("CSI_STALE")
+        return dict(
+            name=f"Lumora-Acero-{revision[:8]}.pdf",
+            mime="application/pdf",
+            base64=base64.b64encode(report.document(study)).decode("ascii"),
+        )
+    model = current(message)
+    mode = message.get("format", "zip")
+    formats = {"zip": "application/zip", "ifc": "application/x-step", "html": "text/html"}
+    if not isinstance(mode, str) or mode not in (*formats, "municipal", "steel"):
+        raise LinkError("CSI_PRODUCT")
+    cages = None
+    if mode != "html":
+        try:
+            cages = rebar_panel.collect(bpy.context.scene, model)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise LinkError("CSI_STEEL") from exc
+        if (mode in ("municipal", "steel") or "detailRevision" in message) and message.get(
+            "detailRevision"
+        ) != detail_revision(model, cages):
+            raise LinkError("CSI_STALE")
+    if mode == "steel":
+        report = steel_checks.audit(model, cages)
+        meta = dict(
+            project="Control local de armado",
+            municipality="Modelo de Blender",
+            procedure=product(message),
+            revision=identity(
+                "steel-report",
+                message["revision"],
+                message["detailRevision"],
+                frame_exchange.encode(report),
+            ),
+            author="",
+        )
+        raw = municipal.review_pdf(model, report, meta)
+        mode = "pdf"
+        formats[mode] = "application/pdf"
+    elif mode == "municipal":
+        try:
+            # Only use explicit request fields. Do not read project notes, attachments or local paths.
+            raw = municipal.package(
+                model,
+                cages,
+                message.get("profile"),
+                message.get("delivery"),
+                message.get("project"),
+                message.get("author", ""),
+            )
+        except (ValueError, TypeError, KeyError) as exc:
+            raise LinkError("CSI_DOSSIER") from exc
+        mode = "zip"
+    else:
+        raw = frame_exchange.export(model, mode, cages)
+    return dict(
+        name=f"Lumora-{product(message)}-{message['revision'][:8]}.{mode}",
+        mime=formats[mode],
+        base64=base64.b64encode(raw).decode("ascii"),
+    )
+
+
+def compare(message):
+    model = current(message)
+    text = message.get("json")
+    if not isinstance(text, str) or len(text) > 12_000_000:
+        raise LinkError("CSI_RESULTS")
+    try:
+        data = json.loads(text.lstrip("\ufeff"))
+        if data.get("source") != product(message):
+            raise LinkError("CSI_PRODUCT")
+        comparison = frame_exchange.compare(model, data)
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
+        raise LinkError("CSI_RESULTS") from exc
+    frame_panel.save(bpy.context, dict(model, comparison=comparison))
+    return dict(summary=comparison["summary"])
+
+
+HANDLERS = {
+    **member_sync.HANDLERS,
+    **steel_compare.HANDLERS,
+    "cycleReview": cycle_link.review,
+    "csiInspect": inspect,
+    "csiPackage": package,
+    "csiCompare": compare,
+}

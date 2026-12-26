@@ -1,0 +1,587 @@
+"""Blender operators for reviewing, solving and exchanging an analytical frame."""
+
+import json
+import math
+from pathlib import Path
+
+import bpy
+import numpy as np
+from bpy.props import (
+    BoolProperty,
+    EnumProperty,
+    FloatProperty,
+    PointerProperty,
+    StringProperty,
+)
+from bpy_extras.io_utils import ExportHelper, ImportHelper
+
+from . import bim, frame_solver, frame_stability
+from . import frame_geometry as geo
+
+KEY = "_lumora_frame"
+FORMAT = "lumora-frame/1"
+OVERLAY = None
+CACHE = {}
+INPUTS = ("density", "fc", "fixed", "usage", *geo.LOADS)
+SUPPORTS = [
+    ("AUTO", "Por contacto", "Zapatas empotradas por defecto"),
+    ("FIXED", "Empotrado", "Restringe seis grados de libertad"),
+    ("PIN", "Articulado", "Solo traslaciones"),
+    ("FREE", "Sin apoyo", "La unión a otras barras se conserva"),
+]
+
+
+def changed(self, ctx):
+    CACHE.pop("valid", None)
+
+
+class FrameOptions(bpy.types.PropertyGroup):
+    tolerance: FloatProperty(update=changed, name="Tolerancia · mm", min=1, max=100, default=10)
+    infer: BoolProperty(
+        update=changed, name="Empotrar bases sin zapata", description="Solo en la cota mínima"
+    )
+    earthquake: BoolProperty(update=changed, name="Sismo estático X/Y")
+    rigid: BoolProperty(
+        update=changed,
+        name="Diafragma rígido por cota",
+        description="Compatibiliza desplazamientos horizontales en todo el nivel",
+    )
+    beam: FloatProperty(update=changed, name="I efectiva / Ig · vigas", default=1, min=0.05, max=1)
+    column: FloatProperty(update=changed, name="I efectiva / Ig · columnas", default=1, min=0.05, max=1)
+    overlay: BoolProperty(name="Ver ejes, nudos y áreas", default=False, options={"SKIP_SAVE"})
+    view: EnumProperty(
+        name="Desplazamientos nodales",
+        items=[
+            ("NONE", "Geometría", ""),
+            ("D", "Permanente", ""),
+            ("EX", "Sismo X", ""),
+            ("EY", "Sismo Y", ""),
+            ("WX", "Viento X", ""),
+            ("WY", "Viento Y", ""),
+        ],
+        options={"SKIP_SAVE"},
+    )
+    gain: FloatProperty(name="Ampliación ×", default=50, min=1, max=500, options={"SKIP_SAVE"})
+
+
+class FramePart(bpy.types.PropertyGroup):
+    shear_wall: BoolProperty(
+        update=changed,
+        name="Muro de corte",
+        description="El pórtico usa la referencia bruta. En Acero → Elementos finitos se consideran vanos pasantes",
+    )
+    wx: FloatProperty(update=changed, name="W X en cabeza · kN")
+    wy: FloatProperty(update=changed, name="W Y en cabeza · kN")
+    exclude: BoolProperty(update=changed, name="Excluir del pórtico")
+    support: EnumProperty(update=changed, name="Apoyo inferior", items=SUPPORTS)
+    distribution: EnumProperty(
+        update=changed,
+        name="Trabajo de losa",
+        items=[
+            ("AUTO", "Por paño", ""),
+            ("X", "Unidireccional X", ""),
+            ("Y", "Unidireccional Y", ""),
+            ("TWO", "Dos direcciones · 45°", ""),
+        ],
+    )
+
+
+def _points(obj, graph, scale, *, wall=False):
+    from .structural_panel import _rectangular
+
+    evaluated = obj.evaluated_get(graph)
+    matrix = np.array(evaluated.matrix_world)
+    sizes = np.linalg.norm(matrix[:3, :3], axis=0)
+    if min(sizes) <= 0 or abs(matrix[2, 2]) < 0.999999 * sizes[2]:
+        raise ValueError("Z local debe ser vertical")
+    axes = matrix[:3, :3] / sizes
+    if np.max(abs(axes.T @ axes - np.eye(3))) > 1e-5:
+        raise ValueError("Transformación con sesgo")
+    mesh = evaluated.data
+    if not wall:
+        _rectangular(mesh, scale * sizes)
+    elif len(mesh.vertices) < 8:
+        raise ValueError("Muro incompleto")
+    raw = np.empty(3 * len(mesh.vertices), dtype=np.float32)
+    mesh.vertices.foreach_get("co", raw)
+    return (raw.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]) * scale
+
+
+def grid_basis(obj):
+    normals = np.array([tuple(face.normal) for face in obj.data.polygons])
+    transform = np.array(obj.matrix_world)[:3, :3]
+    normals = normals @ np.linalg.inv(transform)
+    dx, dy = normals[np.argmax(np.linalg.norm(normals[:, :2], axis=1)), :2]
+    angle = (math.atan2(dy, dx) + math.pi / 4) % (math.pi / 2) - math.pi / 4
+    if abs(abs(angle) - math.pi / 4) < 1e-6:
+        angle = math.pi / 4
+    c, s = round(math.cos(angle), 8), round(math.sin(angle), 8)
+    return c, s
+
+
+def inputs(ctx):
+    from .structural_panel import site_data
+
+    scene = ctx.scene
+    opts = scene.lumora_frame
+    graph = ctx.evaluated_depsgraph_get()
+    points = []
+    triangles = {}
+    parts = []
+    ignored = []
+    for obj in sorted(scene.objects, key=lambda o: o.name):
+        if obj.type != "MESH":
+            continue
+        kind, storey = bim.current(obj)
+        setting = obj.lumora_frame
+        if setting.exclude or (
+            kind not in (geo.BEAM, geo.COLUMN, geo.SLAB, geo.FOOTING)
+            and not (kind == geo.WALL and setting.shear_wall)
+        ):
+            if setting.exclude or kind.startswith(
+                ("IfcWall", "IfcMember", "IfcPile", "IfcPlate", "IfcStair")
+            ):
+                ignored.append(obj.name)
+            continue
+        if len(parts) >= 800:
+            raise ValueError("Límite de 800 piezas")
+        try:
+            xyz = _points(obj, graph, scene.unit_settings.scale_length, wall=kind == geo.WALL)
+            if kind == geo.WALL:
+                mesh = obj.evaluated_get(graph).data
+                tri = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int32)
+                mesh.loop_triangles.foreach_get("vertices", tri)
+                triangles[obj.name] = tri.reshape(-1, 3)
+        except ValueError as exc:
+            raise ValueError(obj.name + " · " + str(exc)) from exc
+        points.append(xyz)
+        p = dict(
+            name=obj.name,
+            kind=kind,
+            storey=storey,
+            support=setting.support,
+            distribution=setting.distribution,
+        )
+        if kind in geo.VERTICAL:
+            p.update(wx=setting.wx, wy=setting.wy)
+        p.update({key: getattr(obj.lumora_member, key) for key in INPUTS})
+        source = obj.get("GlobalId")
+        if not source:
+            from .scene import _bonsai_file
+
+            tool, _ = _bonsai_file()
+            source = getattr(bim.linked_entity(obj, tool), "GlobalId", None)
+        if isinstance(source, str):
+            p["sourceId"] = source
+        parts.append(p)
+    if not parts:
+        raise ValueError("Clasifica las mallas en Datos BIM antes de generar")
+    # Use a horizontal face edge of the first beam to recover the common rotated grid.
+    seed = next((i for i, p in enumerate(parts) if p["kind"] == geo.BEAM), 0)
+    obj = scene.objects[parts[seed]["name"]].evaluated_get(graph)
+    c, s = grid_basis(obj)
+    for p, xyz in zip(parts, points):
+        xyz[:, :2] = xyz[:, :2] @ np.array([[c, -s], [s, c]])
+        lo, hi = xyz.min(axis=0), xyz.max(axis=0)
+        # Check that all eight bounding corners exist in this common orientation.
+        corners = np.minimum(abs(xyz - lo), abs(xyz - hi)).max(axis=1) < 1e-4
+        if len(np.unique(xyz[corners] > (lo + hi) / 2, axis=0)) != 8:
+            raise ValueError(p["name"] + " · se requiere una retícula ortogonal común")
+        if p["name"] in triangles:
+            from .wall_openings import detect
+
+            try:
+                holes = detect(xyz, triangles[p["name"]])
+            except ValueError as exc:
+                raise ValueError(p["name"] + " · " + str(exc)) from exc
+            if holes:
+                p["openings"] = holes
+        p.update(lo=lo.round(5).tolist(), hi=hi.round(5).tolist())
+    ids = [p["sourceId"] for p in parts if p.get("sourceId")]
+    if len(ids) != len(set(ids)):
+        raise ValueError("GlobalId de origen repetido. Revisa las copias IFC.")
+    return dict(
+        parts=parts,
+        basis=[c, s],
+        tolerance=opts.tolerance / 1000,
+        assume=opts.infer,
+        ignored=ignored,
+        beam=opts.beam,
+        column=opts.column,
+        rigid=opts.rigid,
+        site=site_data(scene)["site"] if opts.earthquake else None,
+    )
+
+
+def state(ctx, fresh=False):
+    raw = ctx.scene.get(KEY)
+    if not raw:
+        return None
+    if CACHE.get("raw") != raw:
+        CACHE.clear()
+        data = json.loads(raw)
+        if data.get("format") != FORMAT:
+            raise ValueError("Vuelve a generar la estructura")
+        CACHE.update(raw=raw, data=data)
+    model = CACHE["data"]
+    if ctx.mode != "OBJECT":
+        raise ValueError("Vuelve al modo Objeto para revisar el pórtico")
+    if fresh or "valid" not in CACHE:
+        CACHE["valid"] = False
+        CACHE["valid"] = model["input"] == inputs(ctx)
+    if not CACHE["valid"]:
+        raise ValueError("Modelo desactualizado · vuelve a generar")
+    return model
+
+
+@bpy.app.handlers.persistent
+def invalidate(scene, graph):
+    if any(
+        u.is_updated_geometry
+        or u.is_updated_transform
+        or isinstance(u.id, (bpy.types.Object, bpy.types.Scene, bpy.types.Collection))
+        for u in graph.updates
+    ):
+        CACHE.pop("valid", None)
+        CACHE.pop("steel_source", None)
+
+
+def save(ctx, model):
+    ctx.scene[KEY] = json.dumps(model, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    CACHE.clear()
+    for area in ctx.screen.areas:
+        if area.type == "VIEW_3D":
+            area.tag_redraw()
+
+
+def calculate(ctx, solve):
+    if ctx.mode != "OBJECT":
+        raise ValueError("Usa modo Objeto")
+    data = inputs(ctx)
+    if solve:
+        previous = state(ctx, True)
+        if not previous:
+            raise ValueError("Genera y revisa el modelo antes de calcular")
+    model = geo.generate(data["parts"], data["tolerance"], data["assume"])
+    model.update(format=FORMAT, input=data, basis=data["basis"])
+    if data["ignored"]:
+        for i in range(0, len(data["ignored"]), 6):
+            model["warnings"].append("Fuera del análisis · " + ", ".join(data["ignored"][i : i + 6]))
+    if solve:
+        frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"])
+        if "comparison" in previous:
+            model["comparison"] = previous["comparison"]
+    save(ctx, model)
+
+
+class LUMORA_OT_frame_generate(bpy.types.Operator):
+    bl_idname = "lumora.frame_generate"
+    bl_label = "Generar modelo analítico"
+    bl_options = {"UNDO"}
+    solve: BoolProperty(default=False, options={"SKIP_SAVE"})
+
+    def execute(self, ctx):
+        try:
+            calculate(ctx, self.solve)
+            ctx.scene.lumora_frame.overlay = True
+            self.report(
+                {"INFO"},
+                "Revisa resultados preliminares"
+                if self.solve
+                else "Revisa apoyos y áreas antes de calcular",
+            )
+            return {"FINISHED"}
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+
+def solved(ctx):
+    m = state(ctx, True)
+    if not m or "result" not in m:
+        raise ValueError("Calcula el edificio primero")
+    return m
+
+
+class LUMORA_OT_frame_export(bpy.types.Operator, ExportHelper):
+    bl_idname = "lumora.frame_export"
+    bl_label = "Exportar análisis"
+    mode: EnumProperty(
+        items=[(n, n, "") for n in ("html", "json", "ifc", "zip")], options={"HIDDEN", "SKIP_SAVE"}
+    )
+
+    @property
+    def filename_ext(self):
+        return "." + self.mode
+
+    def execute(self, ctx):
+        try:
+            from . import frame_exchange
+
+            m = solved(ctx)
+            from . import rebar_panel
+
+            cages = rebar_panel.collect(ctx.scene, m) if self.mode in ("zip", "ifc") else None
+            raw = frame_exchange.export(m, self.mode, cages)
+            Path(bpy.path.ensure_ext(self.filepath, self.filename_ext)).write_bytes(raw)
+            return {"FINISHED"}
+        except (ValueError, OSError) as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+
+class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
+    bl_idname = "lumora.frame_compare"
+    bl_label = "Comparar resultados externos"
+    bl_options = {"UNDO"}
+    filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
+
+    def execute(self, ctx):
+        try:
+            from . import frame_exchange
+
+            m = solved(ctx)
+            f = Path(self.filepath)
+            if f.stat().st_size > 12000000:
+                raise ValueError("Archivo mayor de 12 MB")
+            comparison = frame_exchange.compare(m, json.loads(f.read_text(encoding="utf-8-sig")))
+            save(ctx, dict(m, comparison=comparison))
+            return {"FINISHED"}
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            self.report({"WARNING"}, "Comparación inválida · " + str(exc))
+            return {"CANCELLED"}
+
+
+def overlay_geometry(m, scale, view="NONE", gain=1):
+    def world(v):
+        return tuple(x / scale for x in geo.world(m, v))
+
+    faces = [[], []]
+    lines = []
+    supports = []
+    points = []
+    deformed = []
+    for n in m["nodes"]:
+        (supports if n["support"] else points).append(world(n["xyz"]))
+    for b in m["bars"]:
+        for i in (b["i"], b["j"]):
+            node = m["nodes"][i]
+            lines.append(world(node["xyz"]))
+            if "result" in m and view in m["result"]["cases"]:
+                u = np.asarray(node["displacements"]) @ m["result"]["cases"][view]
+                deformed.append(world(np.asarray(node["xyz"]) + gain * u[:3]))
+        for patch in b["patches"]:
+            vs = [world([x, y, b["start"][2]]) for x, y in patch["polygon"]]
+            faces[b["axis"]].extend(vs[i] for i in (0, 1, 2, 0, 2, 3))
+    return [
+        ("TRIS", faces[0], (0.05, 0.64, 1, 0.24)),
+        ("TRIS", faces[1], (0.78, 0.39, 1, 0.26)),
+        ("LINES", lines, (0.02, 0.93, 0.83, 1)),
+        ("LINES", deformed, (1, 0.31, 0.09, 1)),
+        ("POINTS", points, (1.0, 0.93, 0.48, 1)),
+        ("POINTS", supports, (1.0, 0.36, 0.1, 1)),
+    ]
+
+
+def draw_overlay():
+    ctx = bpy.context
+    opts = ctx.scene.lumora_frame
+    from . import resize_panel
+
+    from . import fem_panel
+
+    resize_panel.draw_overlay(ctx)
+    fem_panel.draw_overlay(ctx)
+    if not opts.overlay or ctx.mode != "OBJECT":
+        return
+    if not CACHE.get("valid") or CACHE.get("raw") != ctx.scene.get(KEY):
+        return
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+
+    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length)
+    if CACHE.get("settings") != settings:
+        shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        batches = [
+            (shader, batch_for_shader(shader, kind, {"pos": coords}), color)
+            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2])
+            if coords
+        ]
+        CACHE.update(batches=batches, settings=settings)
+    depth = gpu.state.depth_test_get()
+    mask = gpu.state.depth_mask_get()
+    blend = gpu.state.blend_get()
+    try:
+        gpu.state.depth_test_set("NONE")
+        gpu.state.depth_mask_set(False)
+        gpu.state.blend_set("ALPHA")
+        gpu.state.point_size_set(8)
+        for shader, batch, color in CACHE["batches"]:
+            shader.bind()
+            shader.uniform_float("color", color)
+            batch.draw(shader)
+    finally:
+        gpu.state.point_size_set(1)
+        gpu.state.blend_set(blend)
+        gpu.state.depth_test_set(depth)
+        gpu.state.depth_mask_set(mask)
+
+
+def draw(ui, ctx):
+    from .structural_panel import _line, site_fields
+
+    opts = ctx.scene.lumora_frame
+    _line(
+        ui,
+        "Escena completa · prismas rectangulares, ejes ortogonales y uniones rígidas. Losas como cargas. Revisa piezas excluidas y cargas.",
+        "INFO",
+    )
+    for prop in ("tolerance", "infer", "rigid", "beam", "column", "earthquake"):
+        ui.prop(opts, prop)
+    if opts.earthquake:
+        site_fields(ui.box(), ctx.scene.lumora_site)
+    obj = ctx.active_object
+    if obj and obj.type == "MESH":
+        box = ui.box()
+        kind = bim.current(obj)[0]
+        box.label(text=obj.name + " · " + kind)
+        box.prop(obj.lumora_frame, "exclude")
+        if not obj.lumora_frame.exclude:
+            if kind == geo.WALL:
+                box.prop(obj.lumora_frame, "shear_wall")
+                if obj.lumora_frame.shear_wall:
+                    _line(
+                        box,
+                        "Barras de referencia en sección bruta. Para incluir aberturas rectangulares calcula también en Acero → Elementos finitos.",
+                    )
+            if kind in (*geo.VERTICAL, geo.FOOTING):
+                box.prop(obj.lumora_frame, "support")
+            if kind in (geo.BEAM, *geo.VERTICAL):
+                box.prop(obj.lumora_member, "fc")
+                box.prop(
+                    obj.lumora_member,
+                    "fixed",
+                    text="D en cabeza · kN" if kind in geo.VERTICAL else "D lineal · kN/m",
+                )
+            if kind in geo.VERTICAL:
+                box.prop(obj.lumora_frame, "wx")
+                box.prop(obj.lumora_frame, "wy")
+            if kind == geo.SLAB:
+                box.prop(obj.lumora_frame, "distribution")
+                for prop in ("usage", *geo.LOADS):
+                    box.prop(obj.lumora_member, prop)
+            if kind in (geo.SLAB, *geo.VERTICAL, geo.BEAM):
+                box.prop(obj.lumora_member, "density")
+    ui.operator("lumora.frame_generate", text="1 · Generar y revisar", icon="MESH_GRID").solve = False
+    try:
+        m = state(ctx)
+    except ValueError as exc:
+        _line(ui, str(exc), "ERROR")
+        return
+    if not m:
+        return
+    count = sum(bool(n["support"]) for n in m["nodes"])
+    ui.label(text=f"{len(m['nodes'])} nudos · {len(m['bars'])} barras · {count} apoyos")
+    ui.label(
+        text=f"Eje X · {math.degrees(math.atan2(m['basis'][1], m['basis'][0])):.2f}° · {len(m['slabs'])} losas"
+    )
+    ui.prop(opts, "overlay")
+    if opts.overlay:
+        _line(
+            ui, "Turquesa · ejes. Amarillo · nudos. Naranja · apoyos. Azul y violeta · áreas tributarias."
+        )
+    for w in m["warnings"][:8]:
+        _line(ui, w, "ERROR")
+    if len(m["warnings"]) > 8:
+        ui.label(text="Más avisos en la memoria")
+    ui.operator("lumora.frame_generate", text="2 · Calcular edificio", icon="DRIVER_DISTANCE").solve = True
+    res = m.get("result")
+    if res:
+        ui.label(text=f"D {res['totals'][0]:.1f} kN · L {res['totals'][1]:.1f} kN")
+        if "stability" not in CACHE:
+            CACHE["stability"] = frame_stability.stories(m)
+        stability = CACHE["stability"]
+        if any(f["factor"] is None for f in stability):
+            ui.label(text="P-Delta fuera del método", icon="ERROR")
+        if res["seismic"]:
+            for key, d in res["seismic"]["directions"].items():
+                levels = [f for f in stability if f["action"] == "E" + key.upper()]
+                ui.label(
+                    text=f"{key.upper()} · V {d['base']:.1f} kN · Qi máx. {max((f['Qi'] or 0 for f in levels), default=0):.4f}"
+                )
+                if levels and all(f["factor"] for f in levels):
+                    drift = max(f["drift"] for f in levels)
+                    ui.label(
+                        text=f"Deriva media con P-Delta {drift:.3%}",
+                        icon="ERROR" if drift > 0.02 else "INFO",
+                    )
+        if opts.overlay:
+            ui.prop(opts, "view")
+            if opts.view != "NONE":
+                if opts.view in res["cases"]:
+                    ui.prop(opts, "gain")
+                else:
+                    ui.label(text="Caso sin cargas en el cálculo", icon="INFO")
+    if obj:
+        if obj.name in m["slabs"]:
+            ui.label(text=f"Área repartida · {m['slabs'][obj.name]['area']:.2f} m²")
+        for i, n in enumerate(m["nodes"]):
+            if n["support"] and (obj.name == n.get("footing") or obj.name in n["members"]):
+                ui.label(text=f"N{i + 1} · " + ("Empotrado" if n["support"] == "FIXED" else "Articulado"))
+                if res:
+                    ui.label(text=f"Reacción Z · D+L · {sum(n['reactions'][2][:2]):.2f} kN")
+        for i, b in enumerate(m["bars"]):
+            if obj.name != b["name"]:
+                continue
+            box = ui.box()
+            box.label(text=f"B{i + 1} · N{b['i'] + 1} → N{b['j'] + 1} · {b['length']:.2f} m")
+            if b["area"]:
+                box.label(text=f"Tributación · {b['area']:.2f} m²")
+            for key, pair in b.get("envelope", {}).items():
+                val = max(pair.values(), key=lambda x: abs(x["value"]))
+                unit = "kN" if key in ("N", "Vy", "Vz") else "kN·m"
+                box.label(text=f"{key} {val['value']:.2f} {unit} · {val['case']}")
+    if res:
+        _line(
+            ui,
+            "Envolvente local de primer orden. Viento nodal manual. Revisa P-Δ y combinaciones ortogonales. Verifica con el responsable estructural.",
+            "INFO",
+        )
+        for mode, name in (
+            ("html", "Memoria del edificio"),
+            ("json", "Datos abiertos · JSON"),
+            ("ifc", "IFC4 físico y analítico"),
+            ("zip", "ETABS / SAP2000 / OpenSees · ZIP"),
+        ):
+            ui.operator("lumora.frame_export", text=name, icon="EXPORT").mode = mode
+        ui.operator("lumora.frame_compare", icon="IMPORT")
+        if "comparison" in m:
+            for line in m["comparison"]["summary"]:
+                _line(ui, line)
+
+
+CLASSES = (
+    FrameOptions,
+    FramePart,
+    LUMORA_OT_frame_generate,
+    LUMORA_OT_frame_export,
+    LUMORA_OT_frame_compare,
+)
+
+
+def install(enabled):
+    global OVERLAY
+    if enabled:
+        bpy.types.Scene.lumora_frame = PointerProperty(type=FrameOptions)
+        bpy.types.Object.lumora_frame = PointerProperty(type=FramePart)
+        bpy.app.handlers.depsgraph_update_post.append(invalidate)
+        if not bpy.app.background:
+            OVERLAY = bpy.types.SpaceView3D.draw_handler_add(draw_overlay, (), "WINDOW", "POST_VIEW")
+    else:
+        if OVERLAY is not None:
+            bpy.types.SpaceView3D.draw_handler_remove(OVERLAY, "WINDOW")
+            OVERLAY = None
+        if invalidate in bpy.app.handlers.depsgraph_update_post:
+            bpy.app.handlers.depsgraph_update_post.remove(invalidate)
+        del bpy.types.Scene.lumora_frame, bpy.types.Object.lumora_frame
+        CACHE.clear()

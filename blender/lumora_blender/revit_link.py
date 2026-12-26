@@ -1,6 +1,10 @@
 """Explicit, local model transfers. Only data is accepted on the Blender main thread."""
 
+import base64
+import binascii
 import json
+import tempfile
+import time
 import math
 from uuid import uuid4
 
@@ -22,7 +26,7 @@ def _check(ok):
         raise LinkError("REVIT_INVALID")
 
 
-def _validate(message):
+def _validate(message, *, single=False):
     _check(message.get("format") == FORMAT and message.get("units") == "m")
     items = message.get("elements")
     _check(isinstance(items, list) and items)
@@ -39,7 +43,10 @@ def _validate(message):
         _check(isinstance(vertices, list) and isinstance(faces, list) and faces)
         nv += len(vertices)
         nf += len(faces)
-        if nv > MAX_VERTICES or nf > MAX_FACES or len(items) > MAX_ELEMENTS:
+        if single:
+            if len(items) != 1 or nv > 1500000 or nf > 2500000:
+                raise LinkError("REVIT_PIECE_LIMIT")
+        elif nv > MAX_VERTICES or nf > MAX_FACES or len(items) > MAX_ELEMENTS:
             raise LinkError("REVIT_LIMIT")
         for p in vertices:
             _check(
@@ -78,7 +85,10 @@ def _validate(message):
 
 
 def receive(message):
-    items = _validate(message)
+    return _publish(_validate(message))
+
+
+def _publish(items):
     ctx = bpy.context
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
@@ -122,7 +132,108 @@ def receive(message):
     for obj in collection.objects:
         obj.select_set(True)
     ctx.view_layer.objects.active = collection.objects[0]
-    return {"count": len(items), "collection": collection.name}
+    return {"count": len(meshes), "collection": collection.name}
+
+
+# One anonymous, bounded spool per local link. No partial collection is
+# attached to the active scene until the sender confirms the whole stream.
+_transfer = None
+BLOCK = 4 * 1024**2
+LINE = 160 * 1024**2
+LIMIT = 2 * 1024**3
+
+
+def reset():
+    global _transfer
+    if _transfer is not None:
+        _transfer["file"].close()
+        _transfer = None
+
+
+def expire():
+    if _transfer is not None and time.monotonic() - _transfer["last"] > 300:
+        reset()
+
+
+def _pieces(stream, count):
+    ids = set()
+    stream.seek(0)
+    while line := stream.readline(LINE + 1):
+        if len(line) > LINE or not line.endswith(b"\n") or len(ids) >= count:
+            raise LinkError("REVIT_SEQUENCE")
+        try:
+            item = json.loads(line)
+        except (ValueError, RecursionError) as exc:
+            raise LinkError("REVIT_INVALID") from exc
+        _validate(dict(format=FORMAT, units="m", elements=[item]), single=True)
+        if item["id"] in ids:
+            raise LinkError("REVIT_DUPLICATE")
+        ids.add(item["id"])
+        yield item
+    if len(ids) != count:
+        raise LinkError("REVIT_SEQUENCE")
+
+
+def batch(message):
+    global _transfer
+    expire()
+    b = message.get("batch")
+    _check(message.get("format") == FORMAT and message.get("units") == "m" and isinstance(b, dict))
+    key, index, op = b.get("transfer"), b.get("index"), b.get("op")
+    _check(isinstance(key, str) and len(key) == 32 and type(index) is int and index >= 0)
+    if _transfer is not None and _transfer["key"] != key:
+        raise LinkError("REVIT_BUSY")
+    if op == "abort":
+        reset()
+        return {"aborted": True}
+    try:
+        scene = bpy.context.scene
+        if bpy.context.mode != "OBJECT":
+            raise LinkError("REVIT_OBJECT_MODE")
+        if _transfer is None and op == "append" and index == 0:
+            _transfer = dict(
+                key=key,
+                index=0,
+                scene=scene,
+                scale=scene.unit_settings.scale_length,
+                last=time.monotonic(),
+                file=tempfile.TemporaryFile(),
+            )
+        t = _transfer
+        if (
+            not t
+            or t["index"] != index
+            or t["scene"] != scene
+            or t["scale"] != scene.unit_settings.scale_length
+            or type(b.get("bytes")) is not int
+            or b["bytes"] != t["file"].tell()
+        ):
+            raise LinkError("REVIT_SEQUENCE")
+        stream = t["file"]
+        if op == "append":
+            data = b.get("data")
+            _check(isinstance(data, str) and 0 < len(data) <= 4 * ((BLOCK + 2) // 3))
+            try:
+                raw = base64.b64decode(data, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise LinkError("REVIT_INVALID") from exc
+            if len(raw) > BLOCK or stream.tell() + len(raw) > LIMIT:
+                raise LinkError("REVIT_TRANSFER_LIMIT")
+            stream.write(raw)
+            t["index"] += 1
+            t["last"] = time.monotonic()
+            return {"bytes": stream.tell()}
+        _check(op == "commit" and type(b.get("count")) is int and 1 <= b["count"] <= 100000)
+        try:
+            return _publish(_pieces(stream, b["count"]))
+        finally:
+            reset()
+    except OSError as exc:
+        reset()
+        raise LinkError("REVIT_STORAGE") from exc
+    except Exception:
+        reset()
+        raise
 
 
 def send(message):
@@ -191,8 +302,8 @@ def send(message):
                 short.update({"LM.IFC." + k: v for k, v in info.get(group, {}).items()})
             props = {**props, **short}
         # Place current structural warnings before the generic 64-field cutoff.
-        current = {k: str(v)[:512] for k,v in structural_panel.properties(obj).items()}
-        props = {**current, **{k:v for k,v in props.items() if not k.startswith(structural_panel.PREFIX)}}
+        current = {k: str(v)[:512] for k, v in structural_panel.properties(obj).items()}
+        props = {**current, **{k: v for k, v in props.items() if not k.startswith(structural_panel.PREFIX)}}
         elements.append(
             dict(
                 id=identity,

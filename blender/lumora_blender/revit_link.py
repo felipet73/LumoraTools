@@ -12,7 +12,7 @@ from uuid import uuid4
 import bpy
 from mathutils import Vector
 
-from . import bim, revit_relations as relations
+from . import bim, revit_relations as relations, revit_branches
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
 
@@ -147,7 +147,10 @@ def _publish(items, document, *, reviewed=False):
             except SyncError as exc:
                 raise LinkError("REVIT_DUPLICATE") from exc
             if not reviewed:
-                for peer in relations.related(it.get("relations")):
+                peers = set(relations.related(it.get("relations")))
+                if obj and obj.get(relations.KEY):
+                    peers.update(relations.related(relations.read(obj)["base"]))
+                for peer in peers:
                     graph.setdefault(it["id"], set()).add(peer)
                     graph.setdefault(peer, set()).add(it["id"])
             signature = fingerprint(it)
@@ -187,6 +190,7 @@ def _publish(items, document, *, reviewed=False):
                 DOCUMENT: document,
                 REMOTE: signature,
                 REVISION: it.get("revision") or "",
+                revit_branches.ROLE: (it.get("relations") or {}).get("role") or "",
                 relations.KEY: relations.store(it, mesh, origin / scale, scale),
                 FIELDS: json.dumps(list(it["properties"])),
                 "ifc_class": it["category"],
@@ -410,6 +414,7 @@ def _export(message, document="", streaming=False):
         raise LinkError("REVIT_OBJECT_MODE")
     _check(type(message.get("selected")) is bool)
     candidates = ctx.selected_objects if message["selected"] else ctx.visible_objects
+    candidates = revit_branches.prepare(ctx.scene, candidates, document, message["selected"])
     scale = ctx.scene.unit_settings.scale_length or 1
     graph = ctx.evaluated_depsgraph_get()
     count = 0

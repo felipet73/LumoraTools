@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from mathutils import Vector
 
-from . import revit_link as link, revit_relations as rel
+from . import revit_link as link, revit_relations as rel, revit_host, revit_branches
 from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
 
@@ -70,7 +70,10 @@ class Review:
                 status = _classify(obj, stamp, item)
                 self.rows.append(Row(item["id"], item["name"], item["category"] + " · " + item["level"],
                                      status, offset, stamp))
-                for peer in rel.related(item.get("relations")):
+                peers = set(rel.related(item.get("relations")))
+                if obj and obj.get(rel.KEY):
+                    peers.update(rel.related(rel.read(obj)["base"]))
+                for peer in peers:
                     self.graph.setdefault(item["id"], set()).add(peer)
                     self.graph.setdefault(peer, set()).add(item["id"])
                 offset = file.tell()
@@ -421,7 +424,8 @@ def draw_native(layout, context):
         return
     box = layout.box()
     try:
-        r = rel.read(obj)["base"]
+        data = rel.read(obj)
+        r = data["base"]
     except LinkError:
         box.label(text="Actualiza el vínculo con Revit", icon="ERROR")
         return
@@ -429,12 +433,28 @@ def draw_native(layout, context):
     if r["kind"] == "network":
         n = sum(bool(p.get("peerId")) for p in r["ports"])
         box.label(text=f"{n} de {len(r['ports'])} conectores unidos")
-        box.label(text="Mueve la red completa con G")
+        if r.get("role") == "fitting":
+            box.label(text="G · Ajustar ramales al mover", icon="LINKED")
+            if warning := revit_branches.warning(obj):
+                import textwrap
+                for line in textwrap.wrap(warning, width=30):
+                    box.label(text=line, icon="ERROR")
+        elif "stretch" in data:
+            a, b = map(Vector, data["stretch"])
+            length = (Vector(r["end"]) + b - Vector(r["start"]) - a).length
+            box.label(text=f"Longitud propuesta · {length:.3f} m")
+        else:
+            box.label(text="Mueve la red completa con G")
     elif r["kind"] in ("door", "window"):
-        box.operator("lumora.revit_slide", icon="ORIENTATION_LOCAL")
+        if "rehost" in data:
+            box.label(text="Cambio de muro pendiente", icon="INFO")
+            box.operator("lumora.revit_rehost", text="Restaurar posición original", icon="LOOP_BACK").restore = True
+        else:
+            box.operator("lumora.revit_slide", icon="ORIENTATION_LOCAL")
+        box.operator("lumora.revit_rehost", icon="MOD_BUILD").restore = False
         box.label(text="Revit recalculará el vano")
     elif r["kind"] == "wall":
-        box.label(text="Conserva el muro anfitrión")
+        box.label(text=f"Aberturas vinculadas · {len(r['links'])}")
     else:
         box.label(text="Eje y niveles vinculados")
     if rel.related(r):
@@ -493,10 +513,11 @@ def draw(layout, context):
     button(bar, "Cancelar", "cancel")
 
 
-CLASSES = (LUMORA_OT_revit_slide, LUMORA_OT_revit_related, LUMORA_OT_revit_decide, LUMORA_OT_revit_apply)
+CLASSES = (revit_host.LUMORA_OT_revit_rehost, LUMORA_OT_revit_slide, LUMORA_OT_revit_related, LUMORA_OT_revit_decide, LUMORA_OT_revit_apply)
 
 
 def install(enable):
+    revit_branches.install(enable)
     wm = bpy.types.WindowManager
     if enable:
         wm.lm_revit_find = StringProperty(name="Buscar pieza, nivel o clase", options={"SKIP_SAVE"})

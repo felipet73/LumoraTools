@@ -7,7 +7,7 @@ import bpy
 from bpy.app.handlers import persistent
 from mathutils import Vector
 
-from . import revit_relations as rel
+from . import revit_relations as rel, revit_preview as preview, revit_routing
 from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
 
@@ -112,7 +112,7 @@ def follow(scene, fittings):
                     raise LinkError("REVIT_BRANCH", "Se requiere un tubo o ducto recto entre accesorios.")
                 continue
             touched[doc, run[ID]] = (run, r)
-    changes = []
+    changes, previews = [], []
     for (doc, key), (run, r) in touched.items():
         data = rel.read(run)
         ends = []
@@ -124,20 +124,33 @@ def follow(scene, fittings):
             second = far.get("role") == "run" and q["id"] == far["ports"][1]["id"]
             ends.append(Vector(far["endDelta" if second else "delta"]))
         old = data.get("stretch", [[0]*3, [0]*3])
-        shift = Vector(r["delta"]) - Vector(old[0])
+        shift = (run.matrix_world.translation - Vector(data["origin"])) * scale
+        routed = bool(run.data.get(preview.ROUTE))
         # A rigid translation of the whole component moves free ends too.
         if shift.length > rel.TOL:
             ends = [shift + Vector(v) if end is None else end for v, end in zip(old, ends)]
+        if all(end is not None for end in ends) and r.get("runSize"):
+            path = revit_routing.plan(r, *ends)
+            if path:
+                if (run.library or run.data.library or run.data.users != 1 or not run.visible_get()
+                        or run.hide_select or run.mode != 'OBJECT' or shift.length > rel.TOL):
+                    raise LinkError("REVIT_BRANCH", "Conserva la posición del tramo para enrutar.")
+                previews.append((run, revit_routing.sweep(r, path, data), preview.ROUTE,
+                                 [list(pt) for pt in path]))
+                continue
         a, b = targets(r, ends)
+        if routed:
+            previews.append((run, None, preview.ROUTE, None))
         if all((Vector(offset) + shift - goal).length <= rel.TOL for offset, goal in zip(old, (a, b))):
             continue
-        attr = run.data.attributes.get(BASE)
+        attr = preview.original(run.data).attributes.get(BASE)
         if (run.library or run.data.library or run.data.users != 1 or not run.visible_get() or run.hide_select
                 or run.mode != 'OBJECT' or bool(attr) != ("stretch" in data)
                 or attr and (attr.domain != "POINT" or attr.data_type != "FLOAT_VECTOR")
                 or shift.length > rel.TOL):
             raise LinkError("REVIT_BRANCH", "Muestra los tramos y conserva sus transformaciones originales.")
         changes.append((run, data, (a, b)))
+    preview.replace(previews)
     for change in changes:
         _reshape(*change)
     return [run for run, _ in touched.values()]

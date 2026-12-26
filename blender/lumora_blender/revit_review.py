@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from mathutils import Vector
 
-from . import revit_link as link, revit_relations as rel, revit_host, revit_branches
+from . import revit_link as link, revit_relations as rel, revit_host, revit_branches, revit_openings, revit_preview
 from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
 
@@ -376,6 +376,7 @@ class LUMORA_OT_revit_slide(bpy.types.Operator):
             return {"CANCELLED"}
         obj.location += (unit * along + Vector((0, 0, delta.z + self.rise)) - delta) / scale
         context.view_layer.update()
+        revit_openings.update(context.scene, [obj])
         return {"FINISHED"}
 
 
@@ -434,11 +435,15 @@ def draw_native(layout, context):
         n = sum(bool(p.get("peerId")) for p in r["ports"])
         box.label(text=f"{n} de {len(r['ports'])} conectores unidos")
         if r.get("role") == "fitting":
-            box.label(text="G · Ajustar ramales al mover", icon="LINKED")
+            box.label(text="G · Reenrutar ramales", icon="LINKED")
             if warning := revit_branches.warning(obj):
                 import textwrap
                 for line in textwrap.wrap(warning, width=30):
                     box.label(text=line, icon="ERROR")
+        elif obj.data.get(revit_preview.ROUTE):
+            pts = list(map(Vector, json.loads(obj.data[revit_preview.ROUTE])))
+            length = sum((a-b).length for a,b in zip(pts,pts[1:]))
+            box.label(text=f"{len(pts)-2} codos · Eje {length:.3f} m", icon="CURVE_DATA")
         elif "stretch" in data:
             a, b = map(Vector, data["stretch"])
             length = (Vector(r["end"]) + b - Vector(r["start"]) - a).length
@@ -452,9 +457,17 @@ def draw_native(layout, context):
         else:
             box.operator("lumora.revit_slide", icon="ORIENTATION_LOCAL")
         box.operator("lumora.revit_rehost", icon="MOD_BUILD").restore = False
-        box.label(text="Revit recalculará el vano")
+        if warning := revit_openings.warning(obj):
+            import textwrap
+            for line in textwrap.wrap(warning, width=30):
+                box.label(text=line, icon="ERROR")
+        else:
+            box.label(text="Vista previa de vanos activa", icon="VIEW3D")
     elif r["kind"] == "wall":
-        box.label(text=f"Aberturas vinculadas · {len(r['links'])}")
+        if obj.data.get(revit_preview.CUTS):
+            box.label(text="Vanos · Vista previa local", icon="VIEW3D")
+        else:
+            box.label(text=f"Aberturas vinculadas · {len(r['links'])}")
     else:
         box.label(text="Eje y niveles vinculados")
     if rel.related(r):
@@ -518,6 +531,7 @@ CLASSES = (revit_host.LUMORA_OT_revit_rehost, LUMORA_OT_revit_slide, LUMORA_OT_r
 
 def install(enable):
     revit_branches.install(enable)
+    revit_openings.install(enable)
     wm = bpy.types.WindowManager
     if enable:
         wm.lm_revit_find = StringProperty(name="Buscar pieza, nivel o clase", options={"SKIP_SAVE"})

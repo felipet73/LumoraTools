@@ -1,25 +1,25 @@
-# Blender 0.126 y Revit 2027 · sincronización local
+# Blender 0.127 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 
-## Ajustar ramales y cambiar el muro anfitrión en 0.126
+## Reenrutar ramales y actualizar vanos en 0.127
 
 Instala los dos complementos y vuelve a enviar los elementos desde Revit. El vínculo utiliza los identificadores de cada puerto, las revisiones y los ejes originales. Trabaja primero en una copia del RVT.
 
 **Ramales MEP**
 
 1. Envía la red o selecciona el accesorio en Revit. Se necesitan sus tubos o ductos rectos y los elementos del extremo opuesto. En Blender selecciona el accesorio y muévelo con **G**. Usa **X**, **Y** o **Z** para limitar el movimiento a un eje global.
-2. Al terminar el movimiento, los tramos compatibles ajustan su longitud sobre el eje original. Un extremo conectado a otro elemento fijo conserva su posición. Un extremo libre acompaña la componente transversal. Una derivación con extremos fijos incompatibles requiere otro desplazamiento. El panel avisa y el retorno se bloquea. Deshaz el movimiento o ajusta su dirección.
+2. Los tramos colineales se estiran. Un extremo libre acompaña el desplazamiento lateral. Si el extremo opuesto está conectado y fijo, Blender crea un desvío con dos codos de 90°. Para un ducto rectangular con dos desplazamientos transversales usa cuatro codos para conservar la orientación. En una te existente se revisa el conjunto de ramales antes de cambiar las mallas. Vuelve al punto inicial para recuperar las mallas originales.
 3. En **Recibir de Blender → Selección de Blender** el accesorio desplazado incluye los tramos afectados. Revisa sus longitudes y pulsa **Aceptar conjunto**. Se verifican las posiciones de los puertos, el sistema, la sección y las conexiones recíprocas. Para trasladar toda la red utiliza **Seleccionar conjunto** antes de moverla.
 
-Solo se estiran tuberías y ductos rectos con dos puertos físicos. No se crean codos, tomas ni desvíos. Un movimiento que cambia la dirección de un tramo fijo, lo invierte, lo deja por debajo del mínimo de edición de 10 mm o exige modificar una malla protegida se rechaza.
+Se requieren tramos rectos de dos puertos, con sección circular o rectangular transmitida por el complemento actualizado. La vista previa usa un radio de 1,5 veces la dimensión mayor y al menos 10 mm de recta libre entre curvas. Si falta espacio, corrige el movimiento. Revit divide los tramos y usa las familias de codo de sus preferencias de enrutamiento. Los radios finales pueden variar. Si faltan familias compatibles o se pierde una conexión, se revierte la operación. Se conservan las derivaciones existentes. La creación de tomas nuevas y la detección de obstáculos quedan fuera de este ajuste. Revisa interferencias y pendientes y sincroniza la red resultante para trabajar con los nuevos identificadores.
 
 **Puertas y ventanas**
 
 1. Envía la abertura con el muro actual y el de destino, incluso si este todavía no tiene vanos. Ambos deben ser muros básicos rectos y verticales del mismo nivel.
 2. Con la abertura activa, abre **N → Lumora → Cambiar muro anfitrión**. Busca el nombre del muro de destino o selecciónalo antes de activar la abertura. Proyecta su posición o indica la distancia en metros desde el inicio del eje de destino. Puedes pulsar **Restaurar posición original** antes de enviar.
 3. Revisa el cambio en Revit en modo nativo. Revit crea otra instancia de la misma familia y tipo, con un **ElementId y UniqueId nuevos**. Lumora conserva su clave de intercambio. Las referencias externas a los ID de Revit deben revisarse. La sustitución requiere confirmación. Se verifican el nivel, el antepecho, la orientación y los parámetros de instancia transferibles. Las dependencias incompatibles impiden la sustitución.
-4. Tras aplicar, vuelve a enviar la abertura y ambos muros para actualizar los cortes y las revisiones en Blender. Hasta entonces se conserva la malla de los muros de la revisión anterior.
+4. Blender mide el hueco en las dos caras del muro y actualiza el corte mientras desplazas la abertura en modo Objeto, al cambiar de muro y al restaurar. Conserva el resto de los huecos y la geometría original para el intercambio. No necesitas reenviar los muros para ver el resultado. Se admiten muros prismáticos verticales con vanos rectangulares independientes. Si hay solapes, perfiles complejos o ediciones locales incompatibles, revisa el aviso del panel. Se mantiene la última vista válida.
 
 ## Revisar en Blender
 
@@ -53,7 +53,7 @@ Actualiza los dos complementos y realiza un envío nuevo desde Revit para guarda
 2. En Blender revisa las piezas vinculadas con **Aceptar conjunto**. El botón comprende las filas relacionadas de la revisión, incluso si están fuera del filtro. **Omitir** las desmarca. Los cambios incompatibles en un conjunto bloquean su aplicación. Una selección parcial de Revit puede incluir referencias a piezas fuera del envío.
 3. En Modo Objeto, selecciona una pieza y abre **N → Lumora → Revit**. En una abertura pulsa **Ajustar en el muro** e introduce desplazamientos en metros desde su posición actual. El signo positivo sigue el eje del muro, de inicio a fin. En una red usa **Seleccionar conjunto** y mueve todo con **G**. Si falta una pieza o está oculta se conserva la selección anterior.
 4. En Revit pulsa **Recibir de Blender**, elige un modo nativo y revisa el cambio. Usa **Aceptar conjunto** para una red o una unión estructural. En una traslación rígida todas las piezas deben tener el mismo desplazamiento. En un ramal basta con que coincidan los extremos unidos. Al aplicar se comprueban las relaciones y posiciones tras regenerar. Un fallo revierte el lote.
-5. Reenvía desde Revit y confirma la revisión en Blender. El hueco de la malla del muro se actualiza en este paso. Revit conserva la familia y calcula el corte. En Blender, antes del reenvío, se mueve la abertura y se conserva el último corte recibido.
+5. Tras confirmar en Revit, sincroniza las revisiones nativas antes del siguiente intercambio. La vista previa local de los vanos ya está disponible desde el movimiento en Blender.
 
 | Instancia existente | Edición admisible |
 | --- | --- |
@@ -93,3 +93,5 @@ Las pruebas locales se ejecutan con `python -m unittest discover -s tests -p tes
 Ejecuta también `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_revit_relations.py` para comprobar los conjuntos, el desplazamiento sobre el muro, los ejes, las unidades y los conflictos de red.
 
 Para probar el cambio de muro y los ramales ejecuta `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_revit_adaptive.py`.
+
+Para comprobar los cortes locales y los desvíos en una derivación ejecuta `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_revit_routing.py`.

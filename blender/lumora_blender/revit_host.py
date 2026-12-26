@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty, StringProperty
 from mathutils import Matrix, Vector
 
-from . import revit_link as link, revit_relations as rel
+from . import revit_link as link, revit_relations as rel, revit_openings
 from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
 
@@ -74,6 +74,7 @@ def propose(context, obj, wall, distance):
     obj.rotation_euler.z = angle
     obj[rel.KEY] = json.dumps(data, separators=(",", ":"))
     context.view_layer.update()
+    revit_openings.update(context.scene, [obj])
 
 
 class LUMORA_OT_revit_rehost(bpy.types.Operator):
@@ -98,7 +99,7 @@ class LUMORA_OT_revit_rehost(bpy.types.Operator):
         if not self.project:
             self.layout.prop(self, "distance")
         self.layout.label(text="Revit recreará la instancia con otro ID.", icon="INFO")
-        self.layout.label(text="Los cortes se actualizan al reenviar los muros.")
+        self.layout.label(text="Vista previa local en muros rectos compatibles.")
 
     def execute(self, context):
         obj = context.active_object

@@ -5,6 +5,7 @@ from array import array
 from hashlib import sha256
 
 from .link import LinkError
+from . import revit_preview as preview
 
 KEY = "_lumora_revit_relations"
 LABELS = {"door": "Puerta", "window": "Ventana", "beam": "Viga", "column": "Columna",
@@ -54,6 +55,14 @@ def validate(r, owner):
     if r.get("role") == "run":
         check(len(ports) == 2 and r.get("end") and math.dist(r["start"], r["end"]) > .003)
         check(r["start"] == ports[0]["point"] and r["end"] == ports[1]["point"])
+    if r.get("runSize") is not None:
+        size = r["runSize"]
+        check(r.get("role") == "run" and isinstance(size, list) and len(size) == 2 and
+              all(type(x) in (int, float) and 0 <= x <= 100 for x in size) and size[0] >= .0001
+              and point(r.get("runUp")) and abs(math.hypot(*r["runUp"]) - 1) < TOL)
+    if r.get("route") is not None:
+        check(r.get("runSize") and isinstance(r["route"], list) and len(r["route"]) in (4, 6)
+              and all(point(v) for v in r["route"]))
     if r.get("normal") is not None:
         check(r["kind"] == "wall" and point(r["normal"]))
     h = r.get("rehost")
@@ -114,7 +123,8 @@ def export(obj, matrix, scale):
     # baseline even for unsupported edits prevents a generic mesh fallback.
     r = dict(data["base"], delta=None, endDelta=None)
     if (obj.type != "MESH" or obj.modifiers or obj.data.shape_keys or obj.parent or obj.constraints
-            or obj.animation_data or mesh_digest(obj.data).hexdigest() != data.get("mesh")
+            or obj.animation_data or not preview.intact(obj.data)
+            or mesh_digest(preview.original(obj.data)).hexdigest() != data.get("mesh")
             or scale != data.get("scale")):
         return r
     # Use the original Blender origin for differences, not the tessellated
@@ -146,7 +156,13 @@ def export(obj, matrix, scale):
     r["delta"] = displacement(r["start"])
     if r.get("end") is not None:
         r["endDelta"] = displacement(r["end"])
-        if "stretch" in data:
+        if obj.data.get(preview.ROUTE):
+            path = json.loads(obj.data[preview.ROUTE])
+            shift = r["delta"]
+            r["route"] = [[x+y for x, y in zip(pt, shift)] for pt in path]
+            for name, end, original in (("delta", 0, "start"), ("endDelta", -1, "end")):
+                r[name] = [x-y for x, y in zip(r["route"][end], r[original])]
+        elif "stretch" in data:
             for name, offset in zip(("delta", "endDelta"), data["stretch"]):
                 r[name] = [round(x + y, 7) for x, y in zip(r[name], offset)]
     return r

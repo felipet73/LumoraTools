@@ -12,7 +12,7 @@ from uuid import uuid4
 import bpy
 from mathutils import Vector
 
-from . import bim, revit_relations as relations, revit_branches
+from . import bim, revit_relations as relations, revit_branches, revit_preview
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
 
@@ -113,6 +113,8 @@ def _local_state(obj):
             or obj.vertex_groups or len(mesh.materials) != 1 or not obj.active_material
             or obj.active_material.use_nodes or obj.rotation_mode != "XYZ"):
         return None
+    if mesh.get(revit_preview.CUTS) and revit_preview.intact(mesh):
+        mesh = revit_preview.original(mesh)
     digest = relations.mesh_digest(mesh)
     if obj.get(relations.KEY):
         digest.update(obj[relations.KEY].encode())
@@ -436,7 +438,11 @@ def _export(message, document="", streaming=False):
         if document and scope and scope != document:
             continue
         evaluated = obj.evaluated_get(graph)
-        mesh = evaluated.to_mesh()
+        # A local wall cut is derived from the opening. Only send the
+        # opening edit to Revit, never a new wall inferred from its preview.
+        base_wall = (obj.type == "MESH" and obj.data.get(revit_preview.CUTS)
+                     and revit_preview.intact(obj.data))
+        mesh = revit_preview.original(obj.data) if base_wall else evaluated.to_mesh()
         try:
             mesh.calc_loop_triangles()
             if not mesh.loop_triangles:
@@ -452,7 +458,8 @@ def _export(message, document="", streaming=False):
             flip = mw.to_3x3().determinant() < 0
             faces = [list(t.vertices)[:: -1 if flip else 1] for t in mesh.loop_triangles]
         finally:
-            evaluated.to_mesh_clear()
+            if not base_wall:
+                evaluated.to_mesh_clear()
         identity = obj.get(IDENTITY)
         if not isinstance(identity, (str, type(None))) or (scope, identity) in ambiguous:
             raise LinkError("REVIT_DUPLICATE")
@@ -498,7 +505,7 @@ def _export(message, document="", streaming=False):
             faces=faces,
             color=color,
             properties=dict(list(props.items())[:64]),
-            section=_section(obj, category, vertices),
+            section=None if obj.data.get(revit_preview.ROUTE) else _section(obj, category, vertices),
             fitting=_fitting(obj, category, scale),
         )
         if obj.get(relations.KEY):

@@ -1,8 +1,22 @@
-# Blender 0.128 y Revit 2027 · sincronización local
+# Blender 0.129 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
 
+
+## Reanudar una transferencia
+
+1. Actualiza los dos complementos y reinicia ambos programas. Antes de iniciar una transferencia grande, guarda el archivo de Blender. Usa el mismo equipo y usuario de Windows en los dos programas.
+2. Si se corta el vínculo, abre el mismo RVT y el mismo archivo de Blender, con la misma escena y escala. Una escena sin guardar solo se reconoce durante su sesión de Blender. En Modo Objeto, pulsa **N → Lumora → Copiar código · Revit / AutoCAD**.
+3. En Revit repite **Lumora → Enviar a Blender** o **Recibir de Blender**, según el sentido original. El cuadro muestra fecha, alcance, modalidad y MiB confirmados localmente. Elige **Reanudar desde el último lote confirmado**. No necesitas repetir la selección.
+4. La copia de origen queda fija al empezar el transporte. Si quieres incluir cambios posteriores, elige **Descartar la copia** e inicia otra transferencia. **Cancelar** conserva el avance. Si se perdió una respuesta, el receptor puede haber guardado un bloque más que los indicados en el cuadro.
+5. Comprueba la revisión habitual antes de aceptar. Si aparece una confirmación incierta, revisa primero el destino. Si hace falta otro envío, descarta el avance y usa el modo de comparación para proteger ediciones locales.
+
+Se guarda una copia local por documento y sentido, en el perfil del usuario bajo `%LOCALAPPDATA%\Lumora\Transfers` en Windows. Reserva espacio para una copia por extremo, además de los modelos abiertos. Los archivos contienen datos del modelo en claro, sin código de vínculo. El cierre del vínculo invalida el código. Los avances caducan tras 24 horas de inactividad y se limpian al volver a utilizar el conector. El descarte sin conexión borra la copia de Revit y la otra caduca de forma independiente.
+
+La recuperación cubre el transporte de una instantánea completa. La extracción inicial, la revisión de decisiones y la transacción nativa tienen ciclos independientes. Si se interrumpe la extracción inicial, hay que generarla de nuevo. Si ya se abrió la revisión, termínala antes de cerrar el programa.
+
+La malla mantiene coordenadas internas en metros, escala de Blender, triángulos, nombre y color RGB por material, asignación por cara, nivel, propiedades del intercambio y vínculos compatibles. DirectShape admite el material por cara. En modo nativo prevalecen las restricciones de familia y tipo de Revit. El formato admite hasta 256 materiales y 64 propiedades escalares por pieza. Texturas, nodos de sombreado, asignaciones de pintura y parámetros ajenos al contrato requieren validación o ampliación. Para georreferenciación se mantiene pendiente la prueba con coordenadas compartidas y norte real.
 
 ## Reenrutar ramales y actualizar vanos en 0.127
 
@@ -75,13 +89,13 @@ Se conserva la clave de Lumora de los originales. La edición de tipos compartid
 
 ## Transporte común y recuperación
 
-El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente actualizado usa `revitReview` para comparar, `revitSync` para el envío rápido y `revitRead` al recibir. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
+El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.129 usa `revitTransfer` en ambos sentidos. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
 
 `connector_sync.py` separa el índice de origen y la instantánea de salida de las llamadas a Blender. En el receptor .NET, `ConnectorInbox<T>` recibe un decodificador, la clave y la función de vista previa. Otro conector puede aportar sus datos y reglas sin importar la API de Revit. AutoCAD, Tekla y ETABS conservan sus contratos actuales.
 
 Cada fila es un elemento en JSON UTF-8 seguido de LF. Los bloques de 4 MiB pueden dividir una fila. Se comprueban transferencia, documento, secuencia, bytes, identidad y cantidad. El reintento inmediato del último bloque es idempotente. La vista previa de Revit usa un archivo temporal indexado para recuperar cada malla cuando hace falta. Antes de confirmar se puede cancelar sin aplicar. La transferencia admite 100 000 piezas y 2 GiB de JSON, con 160 MiB, 1 500 000 vértices y 2 500 000 triángulos por pieza. Reserva espacio para temporales en ambos extremos.
 
-Si se interrumpe el vínculo, ciérralo o espera cinco minutos sin actividad y vuelve a enviar. Una transferencia nueva compara las piezas ya publicadas. El modo actual no reanuda desde un bloque arbitrario. La preparación de geometría y la aplicación en el programa pueden ocupar el hilo de la interfaz.
+La copia de envío de Revit y la instantánea de salida de Blender se generan una sola vez. El receptor confirma cada bloque después de escribirlo en disco. Se verifica la huella SHA-256 del conjunto antes de publicar o preparar la revisión. Una respuesta perdida al finalizar se recupera con el mismo identificador. Ante un cierre en mitad de la aplicación se evita repetir automáticamente una operación de resultado incierto.
 
 ## Validación en Windows
 

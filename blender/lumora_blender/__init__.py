@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 128, 0),
+    "version": (0, 129, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -52,7 +52,7 @@ def start_link() -> LinkServer:
             {
                 "revitBatch": revit_link.batch, "revitPush": revit_link.receive, "revitPull": revit_link.send,
                 "revitRead": revit_link.read, "revitSync": revit_link.batch,
-                "revitReview": revit_link.batch,
+                "revitReview": revit_link.batch, "revitTransfer": revit_link.transfer,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -446,6 +446,7 @@ def _review_handlers():
 
 
 def register():
+    bpy.app.handlers.load_pre.append(revit_link.new_session)
     bpy.app.handlers.load_pre.append(bim_draft.new_file)
     bpy.app.handlers.load_pre.append(bim_blend.reset_recovery)
     for handlers in _review_handlers():
@@ -471,6 +472,8 @@ def unregister():
     bim_blend.reset_recovery()
     if bim_blend.reset_recovery in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(bim_blend.reset_recovery)
+    if revit_link.new_session in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(revit_link.new_session)
     if bim_draft.new_file in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(bim_draft.new_file)
     for handlers in _review_handlers():

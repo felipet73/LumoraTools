@@ -37,10 +37,10 @@ class SourceIndex:
 class Snapshot:
     """Serialize once on the host thread. A retry can read the last block verbatim."""
 
-    def __init__(self, transfer, document, selected, rows):
+    def __init__(self, transfer, document, selected, rows, *, file=None):
         self.transfer, self.document, self.selected = transfer, document, selected
         self.index = self.offset = self.count = 0
-        self.file = tempfile.TemporaryFile()
+        self.file = file if file is not None else tempfile.TemporaryFile()
         seen = set()
         try:
             for row in rows:

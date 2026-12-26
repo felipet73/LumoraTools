@@ -2,26 +2,53 @@
 
 Lumora administra el contexto, proyecto, participantes, revisiones, actividades y permisos. Los conectores editan representaciones de la misma información. Los originales se conservan. Los derivados sirven para consultar, coordinar o intercambiar. Esta guía distingue las funciones disponibles de los requisitos para cerrar el flujo en Lumora.
 
-## Entrega 0.128
+## Hoja de ruta y pendientes por conector
 
-- En el editor de familias de Revit abre tu RFA y pulsa **Lumora → Datos y licencia de familia**. Confirma los parámetros faltantes y completa **Fabricante**, **Derecho de Autor** y **Tipo de Licencia** en **Tipos de familia**. Guarda y vuelve a cargar la familia. Se conservan las definiciones y valores existentes. Una licencia vacía queda pendiente de revisión.
-- La exportación IFC de **Lumora en Revit** agrega el conjunto de propiedades `Lumora_Revit` a las instancias reconocidas por su GlobalId. Contiene `Categoria`, `Familia`, `Tipo`, `Fabricante`, `Derecho de Autor` y `Tipo de Licencia`. Los nombres de la familia y del tipo proceden del modelo. Se respeta el idioma del valor de categoría. Los vínculos, los elementos descompuestos y las identidades ambiguas requieren revisión. La orden de exportación propia de Autodesk sigue su configuración habitual.
-- Para el recorrido por Blender, instala ambos complementos y actualiza las piezas desde Revit una vez. En un IFC nuevo, los dos exportadores de Lumora emplean las mismas identidades del proyecto, edificio, niveles y objetos. Las copias reciben otra identidad. Guarda el .blend tras exportar para conservar los identificadores generados. Al actualizar una copia de un IFC con Bonsai se respetan los objetos existentes del IFC. Un nivel local renombrado recibe otra clave de nivel.
-- El GLB del modelo lleva `Lumora.IfcProject` en la escena y `GlobalId`, `lumoraClass`, `lumoraLevel` y los campos `Lumora_Revit.*` en cada nodo aplicable. Los GLB de selección destinados a publicar familias mantienen la exclusión de datos privados del proyecto. La licencia comercial de la biblioteca se asigna por separado.
-- Para probarlo ejecuta `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_ifc_identity.py`. Comprueba en un RVT de prueba una familia propia con dos tipos, exporta por Lumora, abre el IFC en Modelos BIM y compara los seis campos con Revit. Repite tras mover la instancia y tras duplicarla. El objeto movido debe conservar su identidad y el duplicado debe ser distinto.
+[Revit](#fase-1--revit-y-blender) · [AutoCAD](#fase-2--autocad) · [ETABS](#fase-3--etabs) · [Tekla](#fase-4--tekla) · [Civil 3D](#civil-3d) · [Mediciones](#capas-de-mediciones-en-los-visores-web)
 
-## Evaluación de conectores y prioridades
+Las cuatro fases conservan la prioridad original. Lumora es el entorno común de datos para todas ellas. Mediciones, Planificación, Familias y coordinación civil avanzan en paralelo. Cada prueba de aceptación debe identificar archivo, revisión de origen, participante y proyecto de Lumora. Las casillas marcadas indican pruebas locales. La validación en obra sigue pendiente.
 
-Las capas y las Mediciones son trabajo transversal de Lumora. Las cuatro fases de integración se mantienen en este orden. En cada entrega se debe probar el recorrido desde la revisión de Lumora hasta el programa de autor y de vuelta, incluyendo permisos y registro de la actividad.
+### Fase 1 · Revit y Blender
 
-| Fase | Base para continuar | Próxima prueba de aceptación |
-| --- | --- | --- |
-| 1. Revit y sincronización común | Vínculo local Revit–Blender por lotes, identidad de origen, comparación, revisión por elemento y relaciones paramétricas compatibles. | Asignar una identidad permanente por proyecto, modelo y elemento. Interrumpir una transferencia grande en los dos sentidos, reanudar desde el último lote confirmado y repetir sin duplicados. Comparar visualmente y resolver ediciones concurrentes. Comprobar coordenadas, materiales, propiedades, niveles y anfitriones. |
-| 2. AutoCAD y modelado asistido por IA | Lectura de planos, bloques y generación de elementos de Blender. | Revisar una planta 2D modificada. Aplicar solo cambios aceptados conservando ediciones de Blender, vanos, elementos estructurales y continuidad MEP. |
-| 3. ETABS | Intercambio y comparación de resultados estructurales. | Contrastar el mismo edificio en Blender, ETABS y OpenSees con ejes locales, unidades, hipótesis y combinaciones equivalentes. Registrar diferencias y tolerancias antes de emitir planos. |
-| 4. Tekla | Intercambio de elementos y referencias de fabricación. | Completar conexiones, armados, despiece, cantidades y planos de taller. Conservar la identificación de cada pieza al actualizar el modelo. |
+**Disponible para probar** en [sincronización local 0.129](sincronizacion-revit.md). Comparación visual, decisiones por pieza o conjunto, actualización de instancias compatibles, anfitriones y redes MEP.
 
-### Civil 3D ↔ Revit ← Blender → Lumora · pendiente
+- [x] Transmitir en ambas direcciones con identidad por documento y pieza, reabrir el vínculo con un código nuevo y continuar por bloques sin publicar geometría parcial.
+- [x] Simular una respuesta perdida al guardar un lote y al confirmar el envío. Comprobar una única aplicación y la descarga de la copia original aun cuando cambien la selección y la escena. Verificar unidades, posición, materiales por cara, texto Unicode y recuentos con 5.001 piezas.
+- [ ] **Siguiente validación en Revit 2027.** Repetir los cortes con un RVT local y otro de Autodesk Docs, incluyendo un reinicio con el archivo de Blender guardado. Comprobar los dos sentidos en una selección y una vista completa. Contrastar los mismos puntos de control, niveles, anfitriones, puertos, materiales y parámetros antes y después. Registrar consumo de memoria, disco y tiempo.
+- [ ] Integrar el identificador permanente de proyecto, modelo, elemento y revisión de Lumora. Distinguir copias de un mismo RVT, ramas y modelos vinculados. Verificar origen compartido, norte real y georreferenciación contra tres puntos de control.
+- [ ] Conservar decisiones de una revisión pendiente al cerrar ambos programas. Resolver edición simultánea, bajas y sustituciones con comparación antes de aplicar, historial y reversión. Incorporar pausa voluntaria y progreso sin bloquear la interfaz.
+- [ ] Completar materiales físicos, mapas de textura y parámetros tipados de instancia y de tipo. Verificar las restricciones nativas de cada familia. Conectar la cuantificación y las actividades con Presupuestos y Planificación.
+
+### Fase 2 · AutoCAD
+
+**Base disponible.** Lectura de planos y bloques, modelado asistido en Blender, actualización de vanos y ajuste de recorridos MEP.
+
+- [ ] Adoptar el transporte reanudable de la fase 1. Asociar identificador de dibujo, referencia externa, bloque dinámico, entidad y revisión a los objetos de Blender.
+- [ ] Reconocer con IA muros, puertas, ventanas, ejes, columnas, vigas, tuberías, ductos y circuitos por planta. Mostrar confianza y solicitar revisión de clasificaciones ambiguas.
+- [ ] Comparar revisiones de un DWG, aprobar cambios por planta o disciplina y proteger las ediciones manuales. Conservar unidades, coordenadas, visibilidad de bloques, perforaciones y conectividad.
+- [ ] **Prueba de aceptación.** Mover un vano y un accesorio y retirar una entidad en la segunda versión de la planta. Verificar que las piezas aceptadas cambian una sola vez, que se conservan las demás y que los metrajes coinciden en Lumora.
+
+### Fase 3 · ETABS
+
+**Base disponible.** [Complemento experimental de ETABS 22](../structures/README.md) e intercambio de barras. El cálculo dentro de Blender y la ruta openBIM se mantienen.
+
+- [ ] Ampliar el intercambio a nudos, apoyos, liberaciones, diafragmas, muros, losas y masas. Conservar secciones, materiales, ejes locales, excentricidades, cargas y combinaciones.
+- [ ] Contrastar Blender, ETABS y OpenSees con un caso común. Acordar unidades, signos, hipótesis sísmicas y tolerancias por proyecto. Comparar reacciones, desplazamientos, derivas, períodos y esfuerzos por elemento y combinación.
+- [ ] **Prueba de aceptación.** Registrar versiones de los motores, archivos de entrada y resultado, máximos y divergencias en Lumora. Exigir revisión del especialista ante discrepancias antes de emitir planos o memorias.
+- [ ] Verificar el flujo con licencia propia de la empresa y el servicio de cálculo con especialista según las condiciones de licencia aplicables.
+
+### Fase 4 · Tekla
+
+**Base disponible.** [Complemento experimental de Tekla Structures 2025](../structures/README.md) e intercambio de elementos estructurales.
+
+- [ ] Conservar GUID, perfiles, materiales, orientación, fases y numeración de piezas y conjuntos en los dos sentidos. Proteger cambios de taller al actualizar Blender.
+- [ ] Completar placas, cartelas, pernos, anclajes, soldaduras, cortes y armaduras con diámetros, ganchos y empalmes. Revisar interferencias y tolerancias de fabricación.
+- [ ] Generar despieces, pesos, cantidades y planos de taller por revisión. Vincularlos a compras, montaje, inspecciones y actividades de Lumora.
+- [ ] **Prueba de aceptación.** Modificar una conexión en un pórtico de referencia y verificar que se mantiene la numeración de piezas sin cambios. Conciliar cantidades por conjunto entre Tekla, Blender y Presupuestos.
+
+### Civil 3D
+
+**Civil 3D ↔ Revit ← Blender → Lumora · pendiente**
 
 El conector de Civil 3D y los nodos de Dynamo ya permiten consultar alineamientos, superficies y cantidades de movimiento de tierras. El intercambio coordinado entre las cuatro aplicaciones requiere estas comprobaciones.
 
@@ -29,6 +56,14 @@ El conector de Civil 3D y los nodos de Dynamo ya permiten consultar alineamiento
 - **Blender → Revit.** Reutilizar el protocolo de la fase 1. Aplicar la transformación de la obra una sola vez y revisar diferencias de cota y orientación antes de aceptar la actualización.
 - **Blender → Lumora.** Publicar la revisión coordinada y enlazar sus cantidades con Presupuestos, Planificación y Actividades. Mostrar excavaciones y obras temporales en capas auxiliares. Evitar medir dos veces corte o relleno al recibir tanto las superficies de Civil 3D como su representación BIM.
 - **Piloto.** Configurar sistema de referencia, datum horizontal y vertical, unidades, norte, origen local y tolerancias del proyecto. Contrastar tres puntos de control no colineales y una cota conocida. Modificar un tramo del terreno, revisar el cambio de volumen y verificar que se conserva el edificio, el historial y los vínculos con las mediciones.
+
+## Entrega 0.128
+
+- En el editor de familias de Revit abre tu RFA y pulsa **Lumora → Datos y licencia de familia**. Confirma los parámetros faltantes y completa **Fabricante**, **Derecho de Autor** y **Tipo de Licencia** en **Tipos de familia**. Guarda y vuelve a cargar la familia. Se conservan las definiciones y valores existentes. Una licencia vacía queda pendiente de revisión.
+- La exportación IFC de **Lumora en Revit** agrega el conjunto de propiedades `Lumora_Revit` a las instancias reconocidas por su GlobalId. Contiene `Categoria`, `Familia`, `Tipo`, `Fabricante`, `Derecho de Autor` y `Tipo de Licencia`. Los nombres de la familia y del tipo proceden del modelo. Se respeta el idioma del valor de categoría. Los vínculos, los elementos descompuestos y las identidades ambiguas requieren revisión. La orden de exportación propia de Autodesk sigue su configuración habitual.
+- Para el recorrido por Blender, instala ambos complementos y actualiza las piezas desde Revit una vez. En un IFC nuevo, los dos exportadores de Lumora emplean las mismas identidades del proyecto, edificio, niveles y objetos. Las copias reciben otra identidad. Guarda el .blend tras exportar para conservar los identificadores generados. Al actualizar una copia de un IFC con Bonsai se respetan los objetos existentes del IFC. Un nivel local renombrado recibe otra clave de nivel.
+- El GLB del modelo lleva `Lumora.IfcProject` en la escena y `GlobalId`, `lumoraClass`, `lumoraLevel` y los campos `Lumora_Revit.*` en cada nodo aplicable. Los GLB de selección destinados a publicar familias mantienen la exclusión de datos privados del proyecto. La licencia comercial de la biblioteca se asigna por separado.
+- Para probarlo ejecuta `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_ifc_identity.py`. Comprueba en un RVT de prueba una familia propia con dos tipos, exporta por Lumora, abre el IFC en Modelos BIM y compara los seis campos con Revit. Repite tras mover la instancia y tras duplicarla. El objeto movido debe conservar su identidad y el duplicado debe ser distinto.
 
 ## Trabajo pendiente por aplicación
 

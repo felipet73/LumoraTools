@@ -5,6 +5,8 @@ import binascii
 import json
 import tempfile
 import time
+import os
+from pathlib import Path
 import math
 from hashlib import sha256
 from uuid import uuid4
@@ -12,7 +14,7 @@ from uuid import uuid4
 import bpy
 from mathutils import Vector
 
-from . import bim, revit_relations as relations, revit_branches, revit_preview
+from . import connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
 
@@ -78,6 +80,16 @@ def _validate(message, *, single=False):
             and len(color) == 3
             and all(type(x) is int and 0 <= x <= 255 for x in color)
         )
+        finishes, per_face = item.get("finishes"), item.get("faceFinishes")
+        if finishes is not None or per_face is not None:
+            _check(isinstance(finishes, list) and 0 < len(finishes) <= 256
+                   and isinstance(per_face, list) and len(per_face) == len(faces)
+                   and all(type(i) is int and 0 <= i < len(finishes) for i in per_face))
+            for mat in finishes:
+                _check(isinstance(mat, dict) and isinstance(mat.get("name"), str)
+                       and mat["name"].strip() and len(mat["name"]) <= 256 and "\0" not in mat["name"]
+                       and isinstance(mat.get("color"), list) and len(mat["color"]) == 3
+                       and all(type(c) is int and 0 <= c <= 255 for c in mat["color"]))
         props = item.get("properties")
         _check(
             isinstance(props, dict)
@@ -110,8 +122,8 @@ def _local_state(obj):
     mesh = obj.data
     if (obj.type != "MESH" or obj.library or obj.parent or obj.constraints or obj.modifiers
             or obj.animation_data or mesh.shape_keys or mesh.uv_layers or mesh.color_attributes
-            or obj.vertex_groups or len(mesh.materials) != 1 or not obj.active_material
-            or obj.active_material.use_nodes or obj.rotation_mode != "XYZ"):
+            or obj.vertex_groups or not 1 <= len(mesh.materials) <= 256 or not obj.active_material
+            or any(not m or m.use_nodes for m in mesh.materials) or obj.rotation_mode != "XYZ"):
         return None
     if mesh.get(revit_preview.CUTS) and revit_preview.intact(mesh):
         mesh = revit_preview.original(mesh)
@@ -119,6 +131,11 @@ def _local_state(obj):
     if obj.get(relations.KEY):
         digest.update(obj[relations.KEY].encode())
     mat = obj.active_material
+    # Keep old single-colour signatures stable for pre-0.129 imports.
+    if len(mesh.materials) > 1 or mat.get("_lumora_revit_name"):
+        palette = [(m.name, list(m.diffuse_color), m.metallic, m.roughness) for m in mesh.materials]
+        digest.update(json.dumps(palette).encode())
+        digest.update(bytes(p.material_index for p in mesh.polygons))
     state = (list(obj.location), list(obj.rotation_euler), list(obj.scale), list(obj.delta_location),
              list(obj.delta_rotation_euler), list(obj.delta_scale), list(mat.diffuse_color),
              mat.metallic, mat.roughness, bim.metadata(obj), bim.properties(obj))
@@ -174,12 +191,21 @@ def _publish(items, document, *, reviewed=False):
             if mesh.validate() or not mesh.polygons:
                 raise LinkError("REVIT_INVALID")
             mesh.update()
-            color = tuple(it["color"])
-            if color not in materials:
-                mat = materials[color] = bpy.data.materials.new("Revit · #%02X%02X%02X" % color)
-                mat.diffuse_color = (*((x / 255) ** 2.2 for x in color), 1)
-                mat["_lumora_revit_material"] = True
-            mesh.materials.append(materials[color])
+            palette = it.get("finishes") or [{"color": it["color"], "name": ""}]
+            for finish in palette:
+                color = tuple(finish["color"])
+                name = finish["name"]
+                key = (name, color)
+                if key not in materials:
+                    mat = materials[key] = bpy.data.materials.new(name or ("Revit · #%02X%02X%02X" % color))
+                    mat.diffuse_color = (*((x / 255) ** 2.2 for x in color), 1)
+                    mat["_lumora_revit_material"] = True
+                    if name:
+                        mat["_lumora_revit_name"] = name
+                        mat["_lumora_initial_name"] = mat.name
+                mesh.materials.append(materials[key])
+            if it.get("faceFinishes") is not None:
+                mesh.polygons.foreach_set("material_index", it["faceFinishes"])
             if obj is None:
                 obj = bpy.data.objects.new(it["name"], mesh)
                 created.append(obj)
@@ -299,7 +325,72 @@ def reset():
         _transfer = None
 
 
+_session_id = uuid4().hex
+_next_cleanup = 0
+
+
+@bpy.app.handlers.persistent
+def new_session(*_):
+    global _session_id
+    _session_id = uuid4().hex
+    reset()
+
+
+def _cache():
+    local = os.environ.get("LOCALAPPDATA") or bpy.utils.user_resource("CONFIG")
+    return Path(local) / "Lumora" / "Transfers" / "Blender-v1"
+
+
+def transfer(message):
+    from . import revit_review
+    b = message.get("batch")
+    _check(message.get("format") == FORMAT and message.get("units") == "m" and isinstance(b, dict))
+    _check(message.get("selected") is b.get("selected"))
+    document = _document(b)
+    scene = bpy.context.scene
+    name = os.path.normcase(os.path.realpath(bpy.data.filepath)) if bpy.data.filepath else (
+        _session_id + str(scene.as_pointer()))
+    scope = fingerprint([name, scene.name, scene.unit_settings.scale_length])
+    if b.get("op") != "close":
+        if _transfer or _snapshot:
+            raise LinkError("REVIT_BUSY")
+        if bpy.context.mode != "OBJECT":
+            raise LinkError("REVIT_OBJECT_MODE")
+        if revit_review.active() and b.get("op") not in ("commit", "status", "begin"):
+            raise LinkError("REVIT_REVIEW_BUSY")
+
+    def publish(stream, count):
+        if revit_review.active():
+            raise LinkError("REVIT_REVIEW_BUSY")
+        if b["review"]:
+            receipt = revit_review.stage(stream, count, document)
+            revit_review._session.transfer_id = b["transfer"]
+            return receipt
+        return _publish(_pieces(stream, count), document)
+
+    try:
+        result = connector_resume.exchange(_cache(), b, scope, _session_id,
+            lambda: _export(message, document, streaming=True), publish)
+        receipt = result.get("result")
+        if receipt and receipt.get("pending") and getattr(revit_review._session, "transfer_id", None) != b["transfer"]:
+            raise LinkError("REVIT_UNCERTAIN")
+        return result
+    except SyncError as exc:
+        raise LinkError("REVIT_" + str(exc)) from exc
+    except OSError as exc:
+        raise LinkError("REVIT_STORAGE") from exc
+    except (ValueError, KeyError) as exc:
+        raise LinkError("REVIT_INTEGRITY") from exc
+
+
 def expire():
+    global _next_cleanup
+    if time.monotonic() >= _next_cleanup:
+        _next_cleanup = time.monotonic() + 900
+        try:
+            connector_resume.purge(_cache())
+        except (OSError, SyncError):
+            pass
     if (_transfer is not None and time.monotonic() - _transfer["last"] > 300
             or _snapshot is not None and time.monotonic() - _snapshot.last > 300
             or _receipt is not None and time.monotonic() - _receipt[2] > 300):
@@ -414,6 +505,12 @@ def batch(message):
         raise
 
 
+def _rgb(material):
+    if not material:
+        return [185] * 3
+    return [round(255 * min(1, max(0, v)) ** (1 / 2.2)) for v in material.diffuse_color[:3]]
+
+
 def _export(message, document="", streaming=False):
     ctx = bpy.context
     if ctx.mode != "OBJECT":
@@ -459,6 +556,15 @@ def _export(message, document="", streaming=False):
                 raise LinkError("REVIT_LIMIT")
             mw = evaluated.matrix_world
             vertices = [[round(x * scale, 7) for x in mw @ v.co] for v in mesh.vertices]
+            finishes = []
+            if len(mesh.materials) > 256:
+                raise LinkError("REVIT_MATERIAL_LIMIT")
+            for slot in mesh.materials:
+                name = slot.name if slot else "Lumora"
+                if slot and name == slot.get("_lumora_initial_name"):
+                    name = slot["_lumora_revit_name"]
+                finishes.append(dict(name=name, color=_rgb(slot)))
+            per_face = [t.material_index for t in mesh.loop_triangles] if finishes else []
             flip = mw.to_3x3().determinant() < 0
             faces = [list(t.vertices)[:: -1 if flip else 1] for t in mesh.loop_triangles]
         finally:
@@ -473,10 +579,7 @@ def _export(message, document="", streaming=False):
             identity = "blend-" + uuid4().hex
             obj[IDENTITY] = identity
         category, level = bim.metadata(obj)
-        mat = obj.active_material
-        color = (
-            [round(255 * min(1, max(0, x)) ** (1 / 2.2)) for x in mat.diffuse_color[:3]] if mat else [185] * 3
-        )
+        color = _rgb(obj.active_material)
         props = {
             k: str(v)[:512]
             for k, v in bim.properties(obj).items()
@@ -512,6 +615,8 @@ def _export(message, document="", streaming=False):
             section=None if obj.data.get(revit_preview.ROUTE) else _section(obj, category, vertices),
             fitting=_fitting(obj, category, scale),
         )
+        if finishes:
+            piece.update(finishes=finishes, faceFinishes=per_face)
         if obj.get(relations.KEY):
             piece["relations"] = relations.export(obj, mw, scale)
         if obj.get(REVISION):

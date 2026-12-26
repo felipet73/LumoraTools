@@ -2,6 +2,8 @@
 
 Lumora administra el contexto, proyecto, participantes, revisiones, actividades y permisos. Los conectores editan representaciones de la misma información. Los originales se conservan. Los derivados sirven para consultar, coordinar o intercambiar. Esta guía distingue las funciones disponibles de los requisitos para cerrar el flujo en Lumora.
 
+**Para retomar el trabajo** consultar [Continuidad de add-ins y proyecto compartido](continuidad-addins.md). Empezar por la identidad de la revisión autorizada y la prueba de Revit en Windows. La guía distingue el vínculo de escritorio del permiso para publicar en el proyecto de la contratante.
+
 ## Hoja de ruta y pendientes por conector
 
 [Revit](#fase-1--revit-y-blender) · [AutoCAD](#fase-2--autocad) · [ETABS](#fase-3--etabs) · [Tekla](#fase-4--tekla) · [Civil 3D](#civil-3d) · [Mediciones](#capas-de-mediciones-en-los-visores-web)
@@ -37,7 +39,7 @@ Las cuatro fases conservan la prioridad original. Lumora es el entorno común de
 - [ ] **Siguiente validación en Revit 2027.** Revisar las bajas en un proyecto con anotaciones, dependencias y conexiones MEP. Verificar que una baja con efectos fuera del lote revierte toda la operación. Repetir los cortes con un RVT local y otro de Autodesk Docs, incluyendo un reinicio con el archivo de Blender guardado. Comprobar los dos sentidos en una selección y una vista completa. Contrastar los mismos puntos de control, niveles, anfitriones, puertos, materiales y parámetros antes y después. Registrar consumo de memoria, disco y tiempo.
 - [ ] Integrar el identificador permanente de proyecto, modelo, elemento y revisión de Lumora. Distinguir copias de un mismo RVT, ramas y modelos vinculados. Verificar origen compartido, norte real y georreferenciación contra tres puntos de control.
 - [ ] Conservar decisiones de una revisión pendiente al cerrar ambos programas. Sincronizar el historial en Lumora, gestionar edición simultánea entre usuarios y ampliar la cobertura a restricciones de generadores de barras libres, familias basadas en caras y tipos de sistema purgados. Incorporar pausa voluntaria y progreso sin bloquear la interfaz.
-- [ ] Validar proyección en caras curvas, recursos procedurales, pinturas y asignaciones por tipo. Completar parámetros tipados de instancia y de tipo. Verificar las restricciones nativas de cada familia. Conectar la cuantificación y las actividades con Presupuestos y Planificación.
+- [ ] Validar proyección en caras curvas, recursos procedurales, pinturas y asignaciones por tipo. Ampliar la cobertura de parámetros de instancia y tipo a referencias y fórmulas compatibles. Comprobar el lote de valores de 0.142 en un proyecto real. Verificar las restricciones nativas de cada familia. Conectar la cuantificación y las actividades con Presupuestos y Planificación.
 
 ### Fase 2 · AutoCAD
 
@@ -106,7 +108,7 @@ El conector de Civil 3D y los nodos de Dynamo ya permiten consultar alineamiento
 
 **Objetivo.** Desde Revit y desde Blender, elegir una selección, una vista o el modelo completo y abrir **Cuantificar en Lumora → Presupuestos → Mediciones**. El participante elige proyecto, presupuesto, capítulo y rubro de destino, revisa las filas propuestas y confirma cuáles crear o actualizar. La selección de un rubro o una medición debe enfocar sus piezas en Modelos BIM y en el conector de origen.
 
-**Base disponible.** Presupuestos ya calcula, agrupa y recalcula filas con `BudgetTakeoff`, `BudgetMeasurement`, `measureElements` y `recalculateMeasurements`. El exportador de Blender con IfcOpenShell escribe superficie bruta y, cuando está disponible, volumen en `Qto_LumoraCantidades`. Falta conectar ambos programas al flujo de creación y revisión de mediciones en Lumora.
+**Base disponible.** Presupuestos ya calcula, agrupa y recalcula filas con `BudgetTakeoff`, `BudgetMeasurement`, `measureElements` y `recalculateMeasurements`. El exportador de Blender con IfcOpenShell escribe superficie bruta y, cuando está disponible, volumen en `Qto_LumoraCantidades`. Para acero ya se puede [crear la medición desde el IFC en Modelos BIM](sincronizacion-revit.md#del-modelo-al-plano-de-corte-y-al-apu). Falta conectar directamente ambos programas al flujo general de creación y revisión de mediciones en Lumora.
 
 | Origen | Información y controles previstos |
 | --- | --- |

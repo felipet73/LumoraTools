@@ -1,5 +1,8 @@
 """Keep Revit annotation sets intact across selection, disk and transfer."""
 from pathlib import Path
+import base64
+from hashlib import sha256
+
 import sys
 import tempfile
 
@@ -244,5 +247,44 @@ assert history.note_counts(history.coupler_notes(returned[b["id"]])) == (2,1,2)
 assert history.chain_summary(history.read(ctx.scene,doc),doc,mixed) == (3,2,3,1)
 reject(lambda: export(history.V9))
 print("PASS · Coupler-only tag, global dimension and viewless lock without a mesh, old client rejected")
+# Two types share the same RFA. On the second position the physical
+# start and end are reversed by Revit's Bent workshop instructions.
+from lumora_blender import revit_rfa as rfa
+assert len(export(history.V10)) == len(returned)
+raw = rfa.MAGIC + b"TEST"*200
+digest = sha256(raw).hexdigest()
+encoded = base64.b64encode(raw).decode()
+meta = dict(hash=digest, category=-2009060, family="Sleeves", name="M16", typeId="sleeve", typeRevision="t1")
+mapping = dict(count=3, excluded=[], reversed=[1], workshop="Bent")
+left = dict(socket, rfa=meta, sockets=[socket["sockets"][0],dict(socket["sockets"][1],positions=mapping)])
+right = dict(id="revit-terminal", type=dict(id="terminal",revision="t2"),
+             rfa=dict(meta,typeId="terminal",typeRevision="t2",name="Terminal"),
+             sockets=[dict(key=c["id"],end=1,positions=mapping)])
+updates = []
+for row in (b,c):
+    data=dict(returned[row["id"]],revision="r4",couplers=[left] if row is b else [left,right])
+    updates.append(dict(id=row["id"],revision="r4",before="r3",stamp="a"*64,native=data))
+updates[0]["rfas"]={digest:encoded}
+for change in (dict(reversed=[1,1]),dict(excluded=[1]),dict(reversed=[3]),dict(workshop="Straight"),
+               dict(count=4),dict(reversed=[])):
+    altered = dict(right,sockets=[dict(right["sockets"][0],positions=dict(mapping,**change))])
+    reject(lambda: history.native_digest(dict(data,couplers=[left,altered]),doc,c["id"],"r4"))
+for bad in (dict(meta,category=0),dict(meta,typeRevision="wrong"),dict(meta,typeId="wrong")):
+    try:
+        rfa.keys(dict(data,couplers=[dict(left,rfa=bad)]))
+        raise AssertionError("wrong family accepted")
+    except LinkError as exc:
+        assert exc.code=="REVIT_RESTORE_RFA"
+assert history.control(dict(format=link.FORMAT,batch=dict(batch,scope=link.scene_scope(ctx.scene),rows=updates)))=={"count":2}
+with tempfile.TemporaryDirectory() as tmp:
+    path = str(Path(tmp) / "types.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+rows=export(history.ACTION)
+assert sum(1 for r in rows if r.get("rfas")=={digest:encoded})==1
+assert next(r["native"] for r in rows if r["id"]==c["id"])==data
+assert rfa.comparable(data)==rfa.comparable(dict(data,couplers=[dict(left,rfa=dict(meta,hash="0"*64)),right]))
+reject(lambda: export(history.V10))
+print("PASS · Two coupler types, mixed end positions, RFA deduplication, scoped receipt, reopen and legacy protection")
 addon.unregister()
 print("PASS · Angular and radial dimensions, multi-tags, viewless locks, RVT-scoped selection and .blend")

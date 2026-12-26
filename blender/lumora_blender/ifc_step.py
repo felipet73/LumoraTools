@@ -175,7 +175,8 @@ def export(scene, analysis=None):
             shape = step.add("IfcShapeRepresentation", body, "'Body'", "'Tessellation'", aggregate(parts))
             product = step.add("IfcProductDefinitionShape", "$", "$", aggregate([shape]))
             kind = item["ifc_class"]
-            optional = ["$"] * (6 if kind in ("IfcDoor", "IfcWindow") else 2)
+            optional = ["$"] * {"IfcDoor": 6, "IfcWindow": 6, "IfcMechanicalFastener": 4,
+                                "IfcReinforcingBar": 7}.get(kind, 2)
             identity = guid(item.get("frameId")) if analysis else label(item["ifcGlobalId"])
             element = step.add(kind, identity, "$", label(item["name"]), "$", "$", place, product, *optional)
             elements.append(element)

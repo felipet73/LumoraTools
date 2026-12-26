@@ -21,32 +21,45 @@ def keys(native):
     check(isinstance(native, dict))
     notes = native.get("notes", [])
     check(isinstance(notes, list) and len(notes) <= 256)
+    joints = native.get("couplers") or []
+    check(isinstance(joints, list) and len(joints) <= 2)
     result = set()
-    for row in [native, *notes]:
+    for row in [native, *notes, *joints]:
         check(isinstance(row, dict))
         file = row.get("rfa")
         if file is None:
             continue
-        check(isinstance(file, dict) and file.get("typeId") == row.get("typeId")
-              and file.get("typeRevision") == row.get("typeRevision"))
+        check(isinstance(file, dict))
+        if any(row is c for c in joints):
+            stamp = row.get("type")
+            check(native.get("kind") == "rebar" and isinstance(stamp, dict)
+                  and stamp.get("id") and file.get("typeId") == stamp["id"]
+                  and stamp.get("revision") and file.get("typeRevision") == stamp["revision"]
+                  and file.get("category") == -2009060  # Revit OST_Coupler
+                  and all(isinstance(file.get(k), str) and file[k] for k in ("name", "family")))
+        else:
+            check(file.get("typeId") == row.get("typeId") and file.get("typeRevision") == row.get("typeRevision"))
         key = file.get("hash")
         check(isinstance(key, str) and len(key) == 64 and all(c in "0123456789abcdef" for c in key))
         result.add(key)
     return result
 
 
+def normalized(row):
+    if not row.get("rfa"):
+        return row
+    return dict(row, rfa={k: v for k, v in row["rfa"].items() if k != "hash"})
+
+
 def comparable(native):
-    # EditFamily.SaveAs may produce different bytes for an unchanged family.
-    # Type, revision, signature and annotations still participate in the diff.
+    # SaveAs may produce different bytes for an unchanged RFA.
     if not native:
         return native
-
-    def normalized(row):
-        if not row.get("rfa"):
-            return row
-        return dict(row, rfa={k: v for k, v in row["rfa"].items() if k != "hash"})
-    copy = normalized(native)
-    return dict(copy, notes=[normalized(n) for n in copy["notes"]]) if "notes" in copy else copy
+    copy = dict(normalized(native))
+    for field in ("notes", "couplers"):
+        if copy.get(field):
+            copy[field] = [normalized(n) for n in copy[field]]
+    return copy
 
 
 def prefix(document):

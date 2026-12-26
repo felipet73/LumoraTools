@@ -59,5 +59,13 @@ with tempfile.TemporaryDirectory() as directory:
     bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path)
     assert set(export()) == set(both)
+link.receive(dict(format=link.FORMAT, units="m", document="demo", elements=[
+    dict(piece, id="revit-joint", name="Manguito", category="IfcMechanicalFastener",
+         properties={"Revit.Category":"Acopladores", "Revit.Family":"Manguito", "Revit.Type":"M16"}),
+    dict(piece, id="revit-bar", name="Barra", category="IfcReinforcingBar",
+         properties={"Revit.Category":"Armaduras", "Revit.Family":"Barra", "Revit.Type":"T16"})]))
+raw = scene.ifc_bytes().decode()
+assert "IFCMECHANICALFASTENER(" in raw and "IFCREINFORCINGBAR(" in raw
+assert all(value in raw for value in ("Acopladores", "Manguito", "M16", "Armaduras", "T16"))
 addon.unregister()
 print("PASS · native Revit identity in IFC and GLB, duplicate, hidden source, reload and private selection")

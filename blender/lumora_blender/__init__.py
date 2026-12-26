@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 139, 0),
+    "version": (0, 140, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -58,7 +58,7 @@ def start_link() -> LinkServer:
                 "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer,
                 "revitTransfer6": revit_link.transfer, "revitTransfer7": revit_link.transfer,
                 "revitTransfer8": revit_link.transfer, "revitTransfer9": revit_link.transfer,
-                "revitTransfer10": revit_link.transfer,
+                "revitTransfer10": revit_link.transfer, "revitTransfer11": revit_link.transfer,
                 "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
@@ -406,7 +406,20 @@ class LUMORA_OT_native_record(bpy.types.Operator):
                 lines.append("Revit comprueba los vínculos actuales antes de sustituir los tramos.")
                 lines.append("Revisa los nuevos ID físicos al confirmar la reconstrucción.")
             if data.get("couplers"):
-                lines.append(f'Acopladores · {len(data["couplers"])} · Conserva sus tipos en Revit')
+                joints = data["couplers"]
+                count = sum(bool(c.get("rfa")) for c in joints)
+                lines.append(f'Acopladores · {len(joints)} · Con RFA · {count}')
+                for joint in joints:
+                    port = next(t for t in joint["sockets"] if t["key"] == key)
+                    file = joint.get("rfa")
+                    title = (file["family"] + " · " + file["name"]) if file else "Sin RFA · Conserva el tipo en Revit"
+                    lines.append(f'Extremo {port["end"] + 1} · {title}')
+                    mapping = port.get("positions")
+                    if mapping and mapping["reversed"]:
+                        numbers = ", ".join(str(i + 1) for i in mapping["reversed"][:12])
+                        if len(mapping["reversed"]) > 12:
+                            numbers += "…"
+                        lines.append(f'En extremo {2 - port["end"]} para posiciones · {numbers}')
             direct = history.coupler_notes(data)
             if direct:
                 dims, tags, locks = history.note_counts(direct)

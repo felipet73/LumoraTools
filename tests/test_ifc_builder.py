@@ -312,6 +312,21 @@ class RevisionIdentityTest(unittest.TestCase):
                              ["Muros","Fachada O'Brien","Exterior 200 mm","Taller Sur","© Pérez","Uso en proyecto"])
             self.assertFalse(eu.get_pset(model.by_type("IfcColumn")[0],"Lumora_Revit"))
 
+    def test_revit_bar_and_coupler_identity_and_classes(self):
+        import ifcopenshell
+        import ifcopenshell.util.element as eu
+        data = scene()
+        expected = {"IfcReinforcingBar": ("Armaduras", "Barra", "T16"),
+                    "IfcMechanicalFastener": ("Acopladores", "Manguito", "M16")}
+        for obj, (kind, values) in zip(data["objects"], expected.items()):
+            obj.update(ifc_class=kind, properties=dict(zip(("Revit.Category","Revit.Family","Revit.Type"),values)))
+        for model in (ib.build_ifc(data), ifcopenshell.file.from_string(step.export(data).decode("ascii"))):
+            for kind, values in expected.items():
+                element, = model.by_type(kind)
+                self.assertEqual(len(element), 11 if kind == "IfcMechanicalFastener" else 14)
+                fields = eu.get_pset(element,"Lumora_Revit")
+                self.assertEqual(tuple(fields[k] for k in ("Categoria","Familia","Tipo")), values)
+
     def test_duplicate_references_are_distinct_and_repeatable(self):
         from copy import deepcopy
         data = scene()

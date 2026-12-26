@@ -32,7 +32,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcPlate", ("placa", "plate")),
     ("IfcMember", ("perfil", "correa", "member")),
 ]
-IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy"}
+IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy", "IfcReinforcingBar", "IfcMechanicalFastener"}
 IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcPump", "IfcValve", "IfcTank"})
 
 

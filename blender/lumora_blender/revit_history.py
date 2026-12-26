@@ -10,13 +10,14 @@ from .link import LinkError
 from . import revit_rfa
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer10"
+ACTION = "lumora.blender.revitTransfer11"
+V10 = "lumora.blender.revitTransfer10"
 V9 = "lumora.blender.revitTransfer9"
 V8 = "lumora.blender.revitTransfer8"
 V7 = "lumora.blender.revitTransfer7"
 V6 = "lumora.blender.revitTransfer6"
 PREVIOUS = "lumora.blender.revitTransfer5"
-TRACKED = (ACTION, V9, V8, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
+TRACKED = (ACTION, V10, V9, V8, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
 
 
 def _key(document):
@@ -81,6 +82,23 @@ def mixed_chain(chain):
 def needs_generator_client(native):
     return (mixed_chain(native.get("splice") or {}) or
             any(f.get("generator") or f.get("omittedServer") for f in free_sets(native)))
+
+
+def needs_coupler_client(native):
+    return any(c.get("rfa") or any("positions" in t or "treatmentText" in t for t in c["sockets"])
+               for c in native.get("couplers", []))
+
+
+def check_socket_positions(mapping):
+    require(isinstance(mapping, dict) and type(mapping.get("count")) is int
+            and 1 <= mapping["count"] <= 1002 and mapping.get("workshop") in ("Bent", "Straight"))
+    excluded, reversed_rows = mapping.get("excluded"), mapping.get("reversed")
+    for rows in (excluded, reversed_rows):
+        require(isinstance(rows, list) and len(rows) < mapping["count"]
+                and all(type(i) is int and 0 <= i < mapping["count"] for i in rows)
+                and rows == sorted(set(rows)))
+    require(not set(excluded).intersection(reversed_rows)
+            and (not reversed_rows or mapping["workshop"] == "Bent"))
 
 
 def check_generator(free, key):
@@ -177,6 +195,7 @@ def check_bars(data, key):
         check_generator(item, key)
     couplers = data.get("couplers", [])
     require(isinstance(couplers, list) and len(couplers) <= 2)
+    layouts = []
     for part in couplers:
         require(isinstance(part, dict) and text(part.get("id"), 256))
         sockets = part.get("sockets")
@@ -185,7 +204,20 @@ def check_bars(data, key):
             require(isinstance(port, dict) and text(port.get("key"), 256) and type(port.get("end")) is int
                     and port["end"] in (0, 1) and (port["key"], port["end"]) not in used)
             used.add((port["key"], port["end"]))
+            if "treatmentText" in port:
+                require(isinstance(port["treatmentText"], str) and len(port["treatmentText"]) <= 2048
+                        and isinstance(port.get("treatment"), dict))
+            mapping = port.get("positions")
+            if mapping is not None:
+                check_socket_positions(mapping)
+                if port["key"] == key:
+                    require(free and mapping["count"] == bars["count"]
+                            and mapping["excluded"] == sorted(excluded)
+                            and (not free.get("generator") or free["generator"]["workshop"] == mapping["workshop"]))
+            if port["key"] == key:
+                layouts.append(mapping)
         require(sum(port["key"] == key for port in sockets) == 1)
+    require(len(layouts) < 2 or layouts[0] == layouts[1])
 
 
 def coupler_notes(native):
@@ -214,7 +246,8 @@ def chain_summary(entries, document, chain):
         for field, index in (("notes", notes), ("couplers", joints)):
             for record in native.get(field, []):
                 uid = record.get("id")
-                if not text(uid, 256) or index.setdefault(uid, record) != record:
+                comparable = revit_rfa.normalized(record)
+                if not text(uid, 256) or index.setdefault(uid, comparable) != comparable:
                     return None
     return (*note_counts(notes.values()), len(joints))
 

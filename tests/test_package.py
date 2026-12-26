@@ -35,6 +35,7 @@ class PackageTest(unittest.TestCase):
         self.assertIn("lumora_blender/connector_resume.py", names)
         self.assertIn("lumora_blender/revit_exchange.py", names)
         self.assertIn("lumora_blender/revit_history.py", names)
+        self.assertIn("lumora_blender/revit_rfa.py", names)
         self.assertIn("lumora_blender/cad_live.py", names)
         self.assertIn("lumora_blender/cad_live_geometry.py", names)
         self.assertIn("lumora_blender/cad_stretch.py", names)

@@ -15,6 +15,7 @@ import bpy
 from mathutils import Vector
 
 from . import revit_exchange as exchange, revit_history as history
+from . import revit_rfa
 from . import connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
@@ -54,7 +55,7 @@ def _validate(message, *, single=False):
         if item.get("deleted"):
             _check(single and rev and item.get("faces") == [] and item.get("vertices") == []
                    and item.get("properties") == {} and all(item.get(k) is None for k in
-                       ("relations", "finishes", "faceFinishes", "images", "uvs", "section", "fitting", "native")))
+                       ("relations", "finishes", "faceFinishes", "images", "uvs", "section", "fitting", "native", "rfas")))
             ids.add(item["id"])
             continue
         if item.get("relations") is not None:
@@ -166,8 +167,10 @@ def _local_state(obj):
 
 
 def fingerprint(item):
-    if isinstance(item, dict) and ("site" in item or "images" in item):
-        item = {k: v for k, v in item.items() if k not in ("site", "images")}
+    if isinstance(item, dict):
+        item = {k: v for k, v in item.items() if k not in ("site", "images", "rfas")}
+        if item.get("native"):
+            item["native"] = revit_rfa.comparable(item["native"])
     return sha256(json.dumps(item, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -333,7 +336,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
         ctx.view_layer.update()
         if resources.site:
             exchange.save_site(ctx.scene, document, resources.site)
-        history.save(ctx.scene, document, entries)
+        resources.families.save(ctx.scene, document, entries, lambda: history.save(ctx.scene, document, entries))
     except Exception:
         if ctx.scene.get(site_key) != old_site:
             if old_site is None:
@@ -743,6 +746,11 @@ def _export(message, document="", streaming=False):
                 piece["edited"] = True
             if message.get("type") == history.ACTION:
                 history.attach_native(piece, baseline, document)
+                resources.families.export(piece, ctx.scene, document)
+            elif message.get("type") == "lumora.blender.revitTransfer4":
+                history.attach_native(piece, baseline, document)
+                if "native" in piece:
+                    piece["native"] = {k: v for k, v in piece["native"].items() if k not in ("rfa", "notes", "omitted")}
             piece.update(stamp=value, scope=anchor)
         count += 1
         if streaming:

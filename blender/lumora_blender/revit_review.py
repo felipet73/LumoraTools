@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from mathutils import Vector
 
-from . import revit_exchange as exchange
+from . import revit_exchange as exchange, revit_rfa
 from . import revit_link as link, revit_relations as rel, revit_host, revit_branches, revit_openings, revit_preview
 from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
@@ -70,7 +70,8 @@ def _classify(obj, stamp, item, base=None):
     if local:
         return "BOTH" if remote else "LOCAL"
     if (base and base.get("stamp") and stamp[1] != link.fingerprint(item)
-            and (item.get("relations") or item.get("native") != base.get("native"))):
+            and (item.get("relations") or revit_rfa.comparable(item.get("native")) !=
+                 revit_rfa.comparable(base.get("native")))):
         # A committed move can change the native axis and its connected ports.
         # Allow a fresh relation baseline even if the element revision matches.
         return "CHANGE"

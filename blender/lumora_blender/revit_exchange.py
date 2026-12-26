@@ -10,6 +10,7 @@ import tempfile
 import bpy
 
 from .link import LinkError
+from . import revit_rfa
 
 MAX_IMAGE = 16 * 1024**2
 MAX_TOTAL = 192 * 1024**2
@@ -101,6 +102,7 @@ def extension(raw):
 
 class Resources:
     def __init__(self):
+        self.families = revit_rfa.Pack()
         self.site = None
         self.rows = self.size = 0
         self.images, self.loaded, self.exported = {}, {}, {}
@@ -115,6 +117,7 @@ class Resources:
         return key
 
     def ingest(self, item):
+        self.families.ingest(item)
         if item.get("site") is not None:
             _require(self.rows == 0, "REVIT_SITE")
             self.site = validate_site(item["site"])

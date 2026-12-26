@@ -5,10 +5,11 @@ from hashlib import sha256
 import bpy
 
 from .link import LinkError
+from . import revit_rfa
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer4"
-TRACKED = (ACTION, "lumora.blender.revitTransfer3")
+ACTION = "lumora.blender.revitTransfer5"
+TRACKED = (ACTION, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
 
 
 def _key(document):
@@ -142,12 +143,14 @@ def control(message):
             and isinstance(rows, list) and 0 < len(rows) <= MAX_ITEMS)
     occupied = present(document)
     index = link.SourceIndex(scene.objects, document, link.IDENTITY, link.DOCUMENT)
+    families = revit_rfa.Pack()
     seen = set()
     for row in rows:
         require(isinstance(row, dict))
         key = row.get("id")
         require(text(key, 256) and key not in seen)
         seen.add(key)
+        families.ingest(row, receipt=True)
         previous = entries.get(key, {}).get("revision")
         if row.get("deleted") is True:
             require(row.get("native") is None and key not in occupied and previous and previous == row.get("before"))
@@ -161,5 +164,5 @@ def control(message):
             entries[key] = record(obj, row["revision"], row["stamp"],
                                   native=row.get("native"), document=document, key=key)
     if op == "commit":
-        save(scene, document, entries)
+        families.save(scene, document, entries, lambda: save(scene, document, entries))
     return {"count": len(rows)}

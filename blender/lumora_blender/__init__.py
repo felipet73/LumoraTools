@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 132, 0),
+    "version": (0, 133, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -55,7 +55,7 @@ def start_link() -> LinkServer:
                 "revitRead": revit_link.read, "revitSync": revit_link.batch,
                 "revitReview": revit_link.batch, "revitTransfer": revit_link.transfer,
                 "revitTransfer2": revit_link.transfer, "revitTransfer3": revit_link.transfer,
-                "revitTransfer4": revit_link.transfer, "revitHistory": revit_link.history.control,
+                "revitTransfer4": revit_link.transfer, "revitTransfer5": revit_link.transfer, "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
@@ -344,6 +344,7 @@ class LUMORA_OT_native_record(bpy.types.Operator):
             row = history.read(context.scene, document).get(key, {})
             piece = dict(id=key, revision=row.get("revision"))
             history.attach_native(piece, row, document)
+            revit_link.revit_rfa.Pack().export(piece, context.scene, document)
         except revit_link.LinkError:
             self.report({"ERROR"}, "Registro incompatible. Vuelve a enviar la pieza desde Revit.")
             return {"CANCELLED"}
@@ -353,6 +354,16 @@ class LUMORA_OT_native_record(bpy.types.Operator):
             return {"CANCELLED"}
         lines = [f'{data.get("family", "")} · {data.get("typeName", "")}', f'Nivel · {row["level"]}',
                  f'Parámetros · {len(data["parameters"])}', f'Conectores · {len(data["ports"])}']
+        notes = data.get("notes", [])
+        lines.append("Familia RFA incluida" if data.get("rfa") else "Requiere el tipo cargado en Revit")
+        lines.append(f'Cotas y restricciones · {sum(n.get("kind") != "tag" for n in notes)}')
+        tags = [n for n in notes if n.get("kind") == "tag"]
+        backed = sum(bool(n.get("rfa")) for n in tags)
+        lines.append(f'Etiquetas · {len(tags)} · Con RFA · {backed}')
+        if backed < len(tags):
+            lines.append("Conserva los tipos de etiqueta sin RFA en el proyecto.")
+        if data.get("omitted"):
+            lines.append(f'Advertencia · {data["omitted"]} referencias sin respaldo')
         if data.get("hostId"):
             lines.append(f'Anfitrión · {data["hostId"]}')
         lines.append("Guarda el .blend. En Revit usa Recibir de Blender → Solo nativos y familias.")

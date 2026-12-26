@@ -1,12 +1,22 @@
-# Blender 0.140 y Revit 2027 · sincronización local
+# Blender 0.141 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
 
 
+## Parámetros personalizados y cantidades IFC
+
+1. En Blender usa **Lumora → Propiedad BIM** o agrega una propiedad personalizada escalar al objeto. Al recibir desde Blender, Revit muestra los nombres, los tipos y los valores de cada pieza antes de aplicar. Si solo cambiaron estos campos en un elemento previamente enviado con 0.141, revisa la fila **Solo parámetros**. Para recuperar originales eliminados completa la restauración nativa primero y vuelve a comparar las ediciones pendientes.
+2. En el panel de Lumora para Revit abre **Editor de parámetros → Parámetro personalizado de instancia**. Escribe el nombre, elige texto, entero, decimal o sí/no, selecciona los elementos y previsualiza. El modo inicial conserva los valores ya asignados. Usa el reemplazo solo si lo necesitas.
+3. En ambos flujos se crea un parámetro compartido de instancia para las categorías de los elementos aceptados. Las demás instancias de esas categorías también tendrán el campo, sin recibir el valor del lote. Se reutiliza la identidad de Lumora al repetir. Los campos homónimos ajenos, los de otro tipo y los campos protegidos requieren revisión. No se eliminan definiciones al quitar una propiedad en Blender.
+4. Exporta el IFC desde **Lumora** en Revit. Las instancias con GlobalId inequívoco incluyen la identidad en `Lumora_Revit`, los valores adicionales de instancia en `Lumora_Instancia` y los de tipo en `Lumora_Tipo`. Una propiedad con el mismo nombre en ambos ámbitos conserva sus dos valores. Las medidas con unidad usan la presentación de Revit. Las referencias se exportan como texto. Se transfieren valores, no fórmulas ni vínculos editables de IFC. Revisa los datos personalizados antes de compartir el archivo.
+5. Abre el IFC local o de LumoraCloud en **Modelos BIM → Elementos → Revit**. Filtra por categoría, familia y tipo o escribe un nombre o identificador. Pulsa una rama para seleccionarla, combina con Ctrl, Mayús o Cmd y usa **Aislar** o **Mostrar todo**. En **Cuantificar** elige resultados filtrados o la parte seleccionada de esos resultados. El recuento incluye elementos con geometría aunque estén ocultos. Las medidas se leen de cantidades IFC de instancia, separadas por conjunto y nombre. Se indica la cobertura cuando faltan datos o unidades verificables. **Exportar CSV** desglosa por tipo.
+
+El vínculo de Blender admite hasta 128 campos personalizados por pieza, nombres de hasta 120 caracteres y valores de hasta 512. Los nombres reservados y los campos internos no crean parámetros. Los decimales personalizados son números sin unidad. Actualiza ambos complementos antes de probar sobre copias. La creación de campos, su vinculación por categoría y Deshacer se deben verificar en Revit 2027 para Windows.
+
 ## Restaurar originales nativos en Revit
 
-1. **Antes de eliminar**, actualiza ambos complementos a 0.140. Desde Revit envía las piezas, sus muros y los elementos MEP relacionados a Blender. Acepta la revisión. Con una pieza activa en **N → Lumora → Revisar respaldo nativo de Revit** consulta la familia y el tipo almacenados. Guarda el `.blend`. Los archivos anteriores necesitan un envío nuevo mientras todavía existan los originales.
+1. **Antes de eliminar**, actualiza ambos complementos a 0.141. Desde Revit envía las piezas, sus muros y los elementos MEP relacionados a Blender. Acepta la revisión. Con una pieza activa en **N → Lumora → Revisar respaldo nativo de Revit** consulta la familia y el tipo almacenados. Guarda el `.blend`. Los archivos anteriores necesitan un envío nuevo mientras todavía existan los originales.
 2. Si se eliminó una instancia en el RVT, conserva la copia en Blender. Si primero revisas las bajas en Blender, evita aceptar la eliminación de esa copia. En Revit elige **Lumora → Recibir de Blender → Solo nativos y familias**, con la pieza y sus dependencias visibles o seleccionadas.
 3. Filtra por bajas. Revisa el tipo, el nivel, el anfitrión y los puertos. Usa **Aceptar conjunto** si faltan el muro, los tramos o los accesorios en el RVT. Los vecinos que todavía existen se deben mantener sin cambios en este lote. Comprueba los recuentos de originales, mallas y bajas antes de **Aplicar cambios**. Si también editaste la malla, la vista muestra Blender. La restauración recupera el original y deja esos cambios locales pendientes de otra revisión.
 4. Revit asigna un nuevo ID físico. Lumora conserva el vínculo lógico. Comprueba la edición de instancia, la apertura del muro, la orientación y el sistema MEP. Guarda los dos archivos. Vuelve a enviar las piezas relacionadas desde Revit con revisión para actualizar los ejes y relaciones de edición. Repite la recepción y comprueba que el recuento de instancias permanece estable.
@@ -29,7 +39,7 @@ En Revit elige **Recibir de Blender → Solo nativos y familias**. Si se purgó 
 
 ### Armaduras, elevaciones y materiales
 
-Guarda una revisión con la versión 0.140 mientras las anotaciones aún existan. En **N → Lumora → Revisar respaldo nativo de Revit** comprueba los recuentos con cada pieza activa. **Seleccionar referencias de cotas y etiquetas** incluye los conjuntos de barras relacionados y sus anfitriones visibles en Blender. Si solo envías una selección, incluye todos los originales eliminados. Usa **Solo nativos y familias → Aceptar conjunto** al recibir en Revit.
+Guarda una revisión con la versión 0.141 mientras las anotaciones aún existan. En **N → Lumora → Revisar respaldo nativo de Revit** comprueba los recuentos con cada pieza activa. **Seleccionar referencias de cotas y etiquetas** incluye los conjuntos de barras relacionados y sus anfitriones visibles en Blender. Si solo envías una selección, incluye todos los originales eliminados. Usa **Solo nativos y familias → Aceptar conjunto** al recibir en Revit.
 
 - **Armaduras.** Se conservan las barras planas definidas por forma con líneas y arcos, los ganchos compatibles y la distribución individual, por número fijo, número con separación, separación máxima o separación libre mínima. La anotación compuesta se vuelve a crear una sola vez a partir de su cota y etiqueta. Mantén la forma, los tipos de barra, ganchos, anotación, cota y etiqueta en el RVT. El anfitrión debe existir o poder restaurarse en el conjunto. Si la anotación original sobrevive parcialmente, revisa el conflicto en Revit. Consulta más abajo las condiciones para barras libres y conectadas.
 - **Cotas de elevación.** Se requiere la vista, el estilo y una referencia geométrica identificable. Revisa el punto medido, la directriz, los textos y los valores superior e inferior disponibles. Las cotas de coordenadas y pendientes quedan fuera de este flujo.
@@ -58,7 +68,7 @@ Guarda una revisión con la versión 0.140 mientras las anotaciones aún existan
 
 La restauración requiere referencias identificables. Quedan pendientes los vínculos externos, grupos, familias in situ, basadas en caras o planos de trabajo, perfiles curvos, redes eléctricas y tipos de sistema purgados. No se recuperan los ID físicos originales. Se probó el transporte con Blender y datos sintéticos. La creación de anotaciones y la carga de familias reales requieren validación dentro de Revit 2027 en Windows.
 
-## Resolver cambios y eliminaciones en 0.140
+## Resolver cambios y eliminaciones en 0.141
 
 1. Actualiza ambos complementos. Termina antes las transferencias pendientes de otra versión. Abre una copia de prueba del RVT y su escena de Blender. Activa el vínculo en **Modo Objeto → N → Lumora → Copiar código**. Si el archivo viene de una versión anterior, vuelve a enviar el modelo con revisión para establecer la referencia. Guarda el `.blend` después de sincronizar en cualquier sentido.
 2. En Revit entra en **Lumora → Enviar a Blender** para decidir en Blender o **Recibir de Blender** para decidir en Revit. Elige **Modelo visible en 3D · revisar bajas del vínculo**. Deja desactivado el envío rápido. Las selecciones parciales actualizan piezas concretas. La comparación de bajas del documento requiere el modo de modelo visible con revisión.
@@ -101,7 +111,7 @@ La malla mantiene coordenadas internas en metros, escala de Blender, triángulos
 
 ## Ubicación compartida y texturas PBR
 
-1. Actualiza los dos complementos a la revisión 0.140. Si tienes una transferencia anterior en curso, termínala antes de actualizar. Para añadir los nuevos datos a un vínculo existente, envía desde Revit una revisión nueva con el emplazamiento activo correcto.
+1. Actualiza los dos complementos a la revisión 0.141. Si tienes una transferencia anterior en curso, termínala antes de actualizar. Para añadir los nuevos datos a un vínculo existente, envía desde Revit una revisión nueva con el emplazamiento activo correcto.
 2. En Blender elige las piezas en **N → Lumora → Comparar con Revit**. Si cambia la ubicación, revisa los valores antes de confirmar. **Aplicar ubicación** actualiza el marco de todas las piezas del mismo documento en esa escena, incluso si dejas la geometría intacta. El envío directo actualiza el marco al confirmar la transferencia.
 3. Selecciona una pieza vinculada. **N → Lumora** muestra el emplazamiento, sistema de referencia, ángulo de norte real de Revit, dirección del norte en XY local, latitud y longitud en grados. Consulta **Este, Norte y Cota** del origen del objeto o del cursor 3D en metros. Para revisar un vértice coloca el cursor con el ajuste a vértices.
 4. Activa **Vista previa de material** o **Renderizado** para evaluar las texturas. Guarda el `.blend` para llevarte las imágenes empaquetadas y los marcos de los distintos documentos.
@@ -192,7 +202,7 @@ Se conserva la clave de Lumora de los originales. La edición de tipos compartid
 
 ## Transporte común y recuperación
 
-El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.140 usa `revitTransfer11` en ambos sentidos y `revitHistory` para consultar el registro y confirmar los elementos aplicados. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
+El contrato de Lumora Link sigue usando metros y mallas trianguladas. El cliente 0.141 usa `revitTransfer12` en ambos sentidos y `revitHistory` para consultar el registro y confirmar los elementos aplicados. Los componentes comunes `connector_resume.py` y `ConnectorTransfer.cs` separan el transporte del código de cada programa. Los clientes anteriores mantienen las rutas heredadas y sus límites. Un cliente nuevo frente a un Blender antiguo solicita actualizarlo.
 
 `connector_sync.py` separa el índice de origen y la instantánea de salida de las llamadas a Blender. En el receptor .NET, `ConnectorInbox<T>` recibe un decodificador, la clave y la función de vista previa. Otro conector puede aportar sus datos y reglas sin importar la API de Revit. AutoCAD, Tekla y ETABS conservan sus contratos actuales.
 

@@ -10,12 +10,14 @@ Las cuatro fases conservan la prioridad original. Lumora es el entorno común de
 
 ### Fase 1 · Revit y Blender
 
-**Disponible para probar** en [sincronización local 0.140](sincronizacion-revit.md). Comparación visual, decisiones por pieza o conjunto, actualización de instancias compatibles, anfitriones y redes MEP.
+[Parámetros personalizados y cantidades IFC](sincronizacion-revit.md#parámetros-personalizados-y-cantidades-ifc)
+
+**Disponible para probar** en [sincronización local 0.141](sincronizacion-revit.md). Comparación visual, decisiones por pieza o conjunto, actualización de instancias compatibles, anfitriones y redes MEP.
 
 - [x] Transmitir en ambas direcciones con identidad por documento y pieza, reabrir el vínculo con un código nuevo y continuar por bloques sin publicar geometría parcial.
 - [x] Simular una respuesta perdida al guardar un lote y al confirmar el envío. Comprobar una única aplicación y la descarga de la copia original aun cuando cambien la selección y la escena. Verificar unidades, posición, materiales por cara, texto Unicode y recuentos con 5.001 piezas.
 - [x] Recuperar en pruebas locales el marco compartido por documento, el norte real, el sistema de referencia, seis canales PBR y UV por esquina tras tres cortes. Comprobar en Blender la selección parcial, el guardado del archivo con imágenes y los conflictos por cambios de material.
-- [x] [Comparar cambios y bajas en ambas direcciones](sincronizacion-revit.md#resolver-cambios-y-eliminaciones-en-0140). Registro de piezas aplicadas por escena y documento, conflictos de edición y eliminación, restauración selectiva y decisiones filtradas. Pruebas con el conector C# y Blender en segundo plano.
+- [x] [Comparar cambios y bajas en ambas direcciones](sincronizacion-revit.md#resolver-cambios-y-eliminaciones-en-0141). Registro de piezas aplicadas por escena y documento, conflictos de edición y eliminación, restauración selectiva y decisiones filtradas. Pruebas con el conector C# y Blender en segundo plano.
 - [x] [Respaldar originales nativos](sincronizacion-revit.md#restaurar-originales-nativos-en-revit) por revisión en el archivo de Blender. Se probó el intercambio de datos con Blender y el cliente C#.
 - [x] [Guardar en Blender las familias RFA y las anotaciones compatibles](sincronizacion-revit.md#familias-purgadas-cotas-y-etiquetas). Se verificó el transporte y la persistencia con archivos sintéticos.
 - [x] [Transportar cotas angulares, radios, diámetros, etiquetas múltiples y restricciones sin vista](sincronizacion-revit.md#cotas-etiquetas-múltiples-y-restricciones-sin-vista). Selección de referencias en Blender y propuesta de vista en Revit.

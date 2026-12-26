@@ -25,6 +25,7 @@ IDENTITY = "_lumora_revit_id"
 DOCUMENT = "_lumora_revit_document"
 REMOTE = "_lumora_revit_source"
 LOCAL = "_lumora_revit_local"
+SHAPE = "_lumora_revit_geometry"
 FIELDS = "_lumora_revit_fields"
 REVISION = "_lumora_revit_revision"
 MAX_ELEMENTS = 5000
@@ -35,6 +36,55 @@ MAX_FACES = 500000
 def _check(ok):
     if not ok:
         raise LinkError("REVIT_INVALID")
+
+
+def _parameter_name(name):
+    return (isinstance(name, str) and 0 < len(name) <= 120 and name == name.strip()
+            and not name.lower().startswith(("_", "revit.", "lumora_revit.", "lm.", "lm_", "ifc_guid",
+                                             "globalid", "ifcguid", "ifc_class", "ifc_storey"))
+            and not any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in "{}[]|;<>?~\\:\x60" for c in name))
+
+
+def _custom_values(fields):
+    _check(isinstance(fields, list) and len(fields) <= 128)
+    result, names = {}, set()
+    for field in fields:
+        _check(isinstance(field, dict))
+        key, kind, value = field.get("name"), field.get("kind"), field.get("value")
+        _check(_parameter_name(key) and key.lower() not in names)
+        _check(isinstance(value, str) and len(value.encode("utf-16-le")) <= 1024 and "\0" not in value)
+        names.add(key.lower())
+        try:
+            if kind == "boolean":
+                _check(value in ("true", "false"))
+                value = value == "true"
+            elif kind == "integer":
+                value = int(value)
+                _check(-2**31 <= value < 2**31)
+            elif kind == "number":
+                value = float(value)
+                _check(math.isfinite(value))
+            else:
+                _check(kind == "text")
+        except (ValueError, OverflowError) as exc:
+            raise LinkError("REVIT_INVALID") from exc
+        result[key] = value
+    return result
+
+
+def _parameters(obj):
+    # Explicit BIM edits and user-defined Blender scalar properties. Legacy
+    # Revit metadata, identifiers and generated diagnostics stay read-only.
+    received = set(json.loads(obj.get(FIELDS, "[]")))
+    edits = bim.edits(obj).get("props", {})
+    result = []
+    for key, value in bim.properties(obj).items():
+        if (key in received and key not in edits) or not _parameter_name(key):
+            continue
+        kind = {str: "text", float: "number", int: "integer", bool: "boolean"}[type(value)]
+        result.append(dict(name=key, kind=kind, value=str(value).lower() if kind == "boolean" else str(value)))
+    _custom_values(result)
+    return result
 
 
 def _validate(message, *, single=False):
@@ -55,7 +105,7 @@ def _validate(message, *, single=False):
         if item.get("deleted"):
             _check(single and rev and item.get("faces") == [] and item.get("vertices") == []
                    and item.get("properties") == {} and all(item.get(k) is None for k in
-                       ("relations", "finishes", "faceFinishes", "images", "uvs", "section", "fitting", "native", "rfas")))
+                       ("relations", "finishes", "faceFinishes", "images", "uvs", "section", "fitting", "native", "rfas", "customParameters")))
             ids.add(item["id"])
             continue
         if item.get("relations") is not None:
@@ -99,6 +149,8 @@ def _validate(message, *, single=False):
                        and mat["name"].strip() and len(mat["name"]) <= 256 and "\0" not in mat["name"]
                        and isinstance(mat.get("color"), list) and len(mat["color"]) == 3
                        and all(type(c) is int and 0 <= c <= 255 for c in mat["color"]))
+        _check(type(item.get("parametersOnly", False)) is bool)
+        _custom_values(item.get("customParameters", []))
         props = item.get("properties")
         _check(
             isinstance(props, dict)
@@ -126,7 +178,7 @@ def receive(message):
     return _publish(_validate(message), _document(message))
 
 
-def _local_state(obj):
+def _local_state(obj, shape_only=False):
     """Protect the local mesh, placement, material and BIM edits on a refresh."""
     mesh = obj.data
     authored = not obj.get(REMOTE)
@@ -162,6 +214,8 @@ def _local_state(obj):
     state = (list(obj.location), list(obj.rotation_euler), list(obj.scale), list(obj.delta_location),
              list(obj.delta_rotation_euler), list(obj.delta_scale), list(mat.diffuse_color) if mat else None,
              mat.metallic if mat else None, mat.roughness if mat else None, bim.metadata(obj), bim.properties(obj))
+    if shape_only:
+        state = (*state[:-1], obj.name)
     digest.update(json.dumps(state, sort_keys=True, ensure_ascii=False).encode())
     return digest.hexdigest()
 
@@ -282,6 +336,9 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
                 "ifc_class": it["category"],
                 "ifc_storey": it["level"],
             }
+            if it.get("customParameters"):
+                values = _custom_values(it["customParameters"])
+                attrs[bim._KEY] = json.dumps({"props": values}, ensure_ascii=False)
             changes.append((obj, mesh, origin / scale, attrs, it["name"]))
 
         # A quick send must not move a pipe past a locally edited elbow,
@@ -308,7 +365,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
             if reviewed and bim.edits(obj):
                 old_keys.add(bim._KEY)
             if obj.data != mesh:
-                keys = old_keys | set(attrs) | {LOCAL}
+                keys = old_keys | set(attrs) | {LOCAL, SHAPE}
                 undo.append((obj, obj.data, obj.location.copy(), obj.rotation_euler.copy(), obj.scale.copy(),
                              {k: obj.get(k) for k in keys}, obj.name))
                 obj.data = mesh
@@ -323,6 +380,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
             for k, v in attrs.items():
                 obj[k] = v
             obj[LOCAL] = _local_state(obj) or ""
+            obj[SHAPE] = _local_state(obj, shape_only=True) or ""
             if attrs[REVISION]:
                 entries[attrs[IDENTITY]] = history.record(obj, attrs[REVISION], native=native.get(attrs[IDENTITY]),
                                                            document=document, key=attrs[IDENTITY])
@@ -722,6 +780,12 @@ def _export(message, document="", streaming=False):
             section=None if obj.data.get(revit_preview.ROUTE) else _section(obj, category, vertices),
             fitting=_fitting(obj, category, scale),
         )
+        if message.get("type") == history.ACTION:
+            if fields := _parameters(obj):
+                piece["customParameters"] = fields
+                if (obj.get(REVISION) and obj.get(SHAPE) and obj[SHAPE] == _local_state(obj, shape_only=True)
+                        and not obj.data.get(revit_preview.ROUTE)):
+                    piece["parametersOnly"] = True
         if not count and site:
             piece["site"] = site
         if images:
@@ -744,17 +808,17 @@ def _export(message, document="", streaming=False):
                 piece["edited"] = baseline["stamp"] != value
             elif baseline and obj.name != baseline["name"]:
                 piece["edited"] = True
-            if message.get("type") in (history.ACTION, history.V10, history.V9, history.V8, history.V7, history.V6, history.PREVIOUS, "lumora.blender.revitTransfer4"):
+            if message.get("type") in (history.ACTION, history.V11, history.V10, history.V9, history.V8, history.V7, history.V6, history.PREVIOUS, "lumora.blender.revitTransfer4"):
                 history.attach_native(piece, baseline, document)
-                if message["type"] != history.ACTION:
+                if message["type"] not in (history.ACTION, history.V11):
                     history.require(not history.needs_coupler_client(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V10):
+                if message["type"] not in (history.ACTION, history.V11, history.V10):
                     history.require(not history.coupler_notes(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V10, history.V9):
+                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9):
                     history.require(not history.needs_generator_client(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V10, history.V9, history.V8):
+                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9, history.V8):
                     history.require(not history.advanced_bars(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V10, history.V9, history.V8, history.V7):
+                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9, history.V8, history.V7):
                     history.require(not history.specialized(piece.get("native", {})))
                 if message["type"] == history.PREVIOUS:
                     # A 0.133 receiver cannot safely restore a partial multi-tag or a viewless lock.

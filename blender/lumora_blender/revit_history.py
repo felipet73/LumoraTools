@@ -10,14 +10,15 @@ from .link import LinkError
 from . import revit_rfa
 from .connector_sync import MAX_ITEMS
 
-ACTION = "lumora.blender.revitTransfer11"
+ACTION = "lumora.blender.revitTransfer12"
+V11 = "lumora.blender.revitTransfer11"
 V10 = "lumora.blender.revitTransfer10"
 V9 = "lumora.blender.revitTransfer9"
 V8 = "lumora.blender.revitTransfer8"
 V7 = "lumora.blender.revitTransfer7"
 V6 = "lumora.blender.revitTransfer6"
 PREVIOUS = "lumora.blender.revitTransfer5"
-TRACKED = (ACTION, V10, V9, V8, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
+TRACKED = (ACTION, V11, V10, V9, V8, V7, V6, PREVIOUS, "lumora.blender.revitTransfer4", "lumora.blender.revitTransfer3")
 
 
 def _key(document):

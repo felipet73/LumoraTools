@@ -1,6 +1,8 @@
 # LumoraTools
 
-[Respaldar familias de acopladores y restaurar los extremos por posición desde Blender](docs/sincronizacion-revit.md#barras-variables-empalmes-y-acopladores) · **[Hoja de ruta y pendientes de Revit, AutoCAD, ETABS, Tekla y Civil 3D](docs/lumora-cde.md#hoja-de-ruta-y-pendientes-por-conector)** · [Resolver cambios y eliminaciones](docs/sincronizacion-revit.md#resolver-cambios-y-eliminaciones-en-0140) · [Texturas PBR, coordenadas compartidas y norte real](docs/sincronizacion-revit.md#ubicación-compartida-y-texturas-pbr) · [Reanudar transferencias Revit ↔ Blender con 0.140](docs/sincronizacion-revit.md#reanudar-una-transferencia)
+[Parámetros personalizados y cantidades IFC en Modelos BIM](docs/sincronizacion-revit.md#parámetros-personalizados-y-cantidades-ifc)
+
+[Respaldar familias de acopladores y restaurar los extremos por posición desde Blender](docs/sincronizacion-revit.md#barras-variables-empalmes-y-acopladores) · **[Hoja de ruta y pendientes de Revit, AutoCAD, ETABS, Tekla y Civil 3D](docs/lumora-cde.md#hoja-de-ruta-y-pendientes-por-conector)** · [Resolver cambios y eliminaciones](docs/sincronizacion-revit.md#resolver-cambios-y-eliminaciones-en-0141) · [Texturas PBR, coordenadas compartidas y norte real](docs/sincronizacion-revit.md#ubicación-compartida-y-texturas-pbr) · [Reanudar transferencias Revit ↔ Blender con 0.141](docs/sincronizacion-revit.md#reanudar-una-transferencia)
 
 Herramientas que conectan programas de diseño y planificación con **LumoraNet**. Las paletas y los vínculos usan la interfaz web de Lumora (`/tools/<programa>/` en LumoraFrontEnd), con la misma sesión, contexto, proyecto y Archivos. Los paquetes Dynamo ofrecen nodos C# y se conectan a flujos INBOUND de Lumora mediante perfiles del entorno, sin guardar credenciales en los gráficos.
 
@@ -164,7 +166,7 @@ Los [complementos experimentales de Windows](structures/README.md) permiten comp
 
 En **Acero espacial → Cimentación por coordenadas → Optimizar pilotes y armado**, compara propuestas locales y usa **Ver en 3D** antes de **Usar en estudio**. Para incorporar ensayos sugeridos por IA abre **Fichas y ensayos → Cimentación por coordenadas → Calcular distribución → Optimizar con IA**. El rediseño de los herrajes y pedestales se activa por separado. Revisa los [límites de la búsqueda](docs/acero-espacial.md#optimización-de-cimentaciones-en-blender-098).
 
-Para enviar vistas grandes, actualiza también [Lumora para Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/31). En Blender, en Modo Objeto, copia el código para Revit y elige en Revit **Enviar a Blender → Modelo visible en 3D**. Cada bloque viaja por el vínculo local y solo se adjunta la colección al confirmar toda la transferencia. Mantén la misma escena y escala. Con el complemento 0.140 y el conector actualizado, vuelve a copiar el código y usa el mismo comando en Revit para reanudar cualquiera de los dos sentidos.
+Para enviar vistas grandes, actualiza también [Lumora para Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/31). En Blender, en Modo Objeto, copia el código para Revit y elige en Revit **Enviar a Blender → Modelo visible en 3D**. Cada bloque viaja por el vínculo local y solo se adjunta la colección al confirmar toda la transferencia. Mantén la misma escena y escala. Con el complemento 0.141 y el conector actualizado, vuelve a copiar el código y usa el mismo comando en Revit para reanudar cualquiera de los dos sentidos.
 
 ### Blender 0.97 · Armado por coordenadas
 

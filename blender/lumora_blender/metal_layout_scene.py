@@ -698,6 +698,23 @@ def path_label(box, info):
                 box,
                 f"Ruta D/C {tie['peak']:.3f} · {tie['over']} excesos en {tie['pending']} estados de referencia",
             )
+            if "pendingCycles" in tie:
+                basis = "proyecto" if tie["projectFit"] else "estudio"
+                _line(box, f"Vainas · {tie['minGapMM']:.2f} mm · meta de {basis} {tie['requiredMM']} mm")
+                _line(
+                    box,
+                    f"Holgura pendiente en {tie['pendingFits']} · ciclos pendientes en {tie['pendingCycles']}",
+                )
+                for a in tie["rows"]:
+                    test = a["cyclic"]
+                    state = {
+                        "NO_TEST": "sin ensayo",
+                        "MISMATCH": "incompatible",
+                        "EXCEEDED": "insuficiente",
+                        "COVERED": "bloque cubierto",
+                    }[test["status"]]
+                    _line(box, f"{a['pile']} · Δp {test['rangeMPa']:.2f} MPa · {state}")
+                _line(box, "Ensayos por apoyo en el expediente de cimentación")
             _line(box, "Verificar camisas, tolerancias, ciclos y geotecnia")
         else:
             _line(box, "Tracción descartada · " + tie["reason"])

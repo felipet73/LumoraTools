@@ -92,6 +92,7 @@ def draw(kit, tied, stage):
         )
         register(obj, "TD-PL-" + row["name"], row)
         rods = iter(site["peakKN"])
+        gaps = iter(row.get("gapsMM", []))
         for piece in site["pieces"]:
             kind = piece["kind"]
             mat = gold if kind in ("Tirante", "Tuerca") else sleeve
@@ -108,7 +109,28 @@ def draw(kit, tied, stage):
                 red if row["dc"] > 1 else mat,
             )
             obj["Acero_kg"] = piece["kg"]
+            if kind == "Camisa" and "cyclic" in row:
+                test = row["cyclic"]
+                obj["Estado_cíclico"] = {
+                    "NO_TEST": "Falta ensayo",
+                    "MISMATCH": "Incompatible",
+                    "EXCEEDED": "Insuficiente",
+                    "COVERED": "Bloque cubierto",
+                }[test["status"]]
+                obj["Presión_directa_MPa"] = test["positiveMPa"]
+                obj["Presión_inversa_MPa"] = test["reverseMPa"]
+                obj["Rango_MPa"] = test["rangeMPa"]
+                obj["Ángulo_grados"] = test["angleDeg"]
+                obj["Desde"] = test["fromCase"]
+                obj["Hasta"] = test["toCase"]
+                if row.get("cageGapMM") is not None:
+                    obj["Holgura_jaula_mm"] = row["cageGapMM"]
             if kind == "Tirante":
+                if "gapsMM" in row:
+                    obj["Holgura_vaina_mm"] = next(gaps)
+                    obj["Objetivo_mm"] = row["requiredMM"]
+                    if obj["Holgura_vaina_mm"] < row["requiredMM"]:
+                        obj.data.materials[0] = red
                 obj["Tracción_kN"] = next(rods)
                 obj["Diámetro_mm"] = piece["outer"] * 2
             register(obj, piece["id"], row)

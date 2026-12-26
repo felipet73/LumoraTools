@@ -429,6 +429,8 @@ def check_development(r, existing, added):
 
 
 def validate(g):
+    if "jacketFit" in g and "pileTie" not in g:
+        raise ValueError("La holgura requiere tirantes de camisa.")
     if "pileTie" in g:
         lift.validate(g)
     if "capFrame" in g:

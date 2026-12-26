@@ -7,6 +7,7 @@ from math import pi, sqrt
 import numpy as np
 from . import metal_base as plate, metal_cap_frames as frame
 from .metal_member import GRADES
+from . import metal_jacket_fit as fit
 
 MODES = {"COMPACT": 6, "EVEN": 7, "RESERVE": 9}
 DEFAULTS = {"LIGHT": "COMPACT", "BALANCED": "EVEN", "RESERVE": "RESERVE"}
@@ -15,6 +16,14 @@ DENSITY = 7.85e-6
 
 
 def validate(g):
+    if "jacketFit" in g:
+        goals = g["jacketFit"]
+        if (
+            not isinstance(goals, dict)
+            or goals.keys() != g["supports"].keys()
+            or any(not isinstance(v, str) or v not in fit.GOALS for v in goals.values())
+        ):
+            raise ValueError("Estrategia de holgura incorrecta.")
     plan = g["pileTie"]
     if (
         "capFrame" not in g
@@ -51,10 +60,13 @@ def channels(bars, center, points, h):
     oblique chord onto XY is conservative at either end of the sleeve."""
     free = np.full(len(points), np.inf)
     low, high = points.min(0), points.max(0)
+    # Sorted projected segments sharply reduce the cost of a whole-plate search.
+    order = np.argsort(points[:, 0])
+    x = points[order, 0]
     for bar in bars:
         pts = np.array(bar["points"], float)
         wall = bar["db"] / 2 + bar.get("pad", 0)
-        padding = wall + max(60, 1.5 * bar["db"]) + 50
+        padding = wall + max(60, 1.5 * bar["db"]) + 85
         if (
             pts[:, 2].max() < -h - wall - 50
             or np.any(pts[:, :2].min(0) - center > high + padding)
@@ -62,13 +74,16 @@ def channels(bars, center, points, h):
         ):
             continue
         for a, b in zip(pts[:-1, :2] - center, pts[1:, :2] - center):
-            subset = np.flatnonzero(
-                (free >= 17)
-                & (points[:, 0] >= min(a[0], b[0]) - padding)
-                & (points[:, 0] <= max(a[0], b[0]) + padding)
-                & (points[:, 1] >= min(a[1], b[1]) - padding)
-                & (points[:, 1] <= max(a[1], b[1]) + padding)
-            )
+            subset = order[
+                np.searchsorted(x, min(a[0], b[0]) - padding) : np.searchsorted(
+                    x, max(a[0], b[0]) + padding, side="right"
+                )
+            ]
+            subset = subset[
+                (free[subset] >= 17)
+                & (points[subset, 1] >= min(a[1], b[1]) - padding)
+                & (points[subset, 1] <= max(a[1], b[1]) + padding)
+            ]
             if not len(subset):
                 continue
             v = b - a
@@ -120,7 +135,7 @@ def route(bars, center, host, h, R, section):
     return w, size[keep].astype(float), float(np.min(clear[keep] - size[keep] / 2 - 3))
 
 
-def prepare(r, bars, xyz, bottom, cage):
+def prepare(r, bars, xyz, bottom, cage, actions=None):
     g = r["layout"]
     h = g["cap"][4]
     R = r["pileD"] / 2
@@ -144,12 +159,39 @@ def prepare(r, bars, xyz, bottom, cage):
             rad = np.linalg.norm(pts[:, :2] - center, axis=1)
             if np.min(rad) < R + 20 and np.max(rad) + b["db"] / 2 + b.get("pad", 0) > R - 45 - 27 + 1e-6:
                 raise ValueError(name + " · interferencia de nervios con la jaula del fuste.")
-        w, d, free = route(bars, center, s, h, R, r["ref"][name]["section"])
+        routing = {}
+        args = (bars, center, s, h, R, r["ref"][name]["section"])
+        if actions is None:
+            w, d, free = route(*args)
+        else:
+            strategy = g["jacketFit"][name]
+            required = r.get("_jacketStudy", {}).get("gapMM", 5)
+            forces = actions[name]
+
+            def evaluate(w, d):
+                sample = dict(name=name, seat=seat, flange=165, count=count, w=w, db=d)
+                return transfer(r, sample, None, forces, None, None, None, None)
+
+            (w, d, gaps), attempts = fit.choose(fit.field(*args), strategy, required, evaluate)
+            free = float(gaps.min())
+            routing = dict(
+                strategy=strategy,
+                requiredMM=required,
+                shortfallMM=max(0.0, required - free),
+                attempts=attempts,
+                spacingMM=float(min(np.linalg.norm(w[i] - w[j]) for i in range(len(w)) for j in range(i))),
+                nutGapMM=float(
+                    min(np.linalg.norm(w[i] - w[j]) - d[i] - d[j] for i in range(len(w)) for j in range(i))
+                ),
+            )
+            routing["gapsMM"] = gaps.tolist()
         cap = g["cap"]
         t = g["thickness"]
         top = g["depth"] + r["grout"] + t
         flange = 165
         outer = float(np.max(np.linalg.norm(w, axis=1) + d) + 35)
+        if routing:
+            routing["cageGapMM"] = fit.sleeve_space(bars, center, h, reach, R, outer)
         if np.any(abs(center - cap[:2]) + outer > np.array(cap[2:4]) / 2):
             raise ValueError(name + " · corona fuera de la planta del encepado.")
         for other in bottom:
@@ -200,6 +242,7 @@ def prepare(r, bars, xyz, bottom, cage):
             w=w,
             count=count,
             free=free,
+            routing=routing,
             pieces=pieces,
             holes=holes,
             flange=flange,
@@ -254,15 +297,6 @@ def transfer(r, data, ctr, F, a, C, cases, gamma):
         openings=[(*pt, db + 6, db + 6) for pt, db in zip(w, d)],
         return_cells=True,
     )
-    weights = ((1 + 2 * xy[:, None, :] * plate.SIGNS / width) / 2).prod(2)
-    a[:, C, 2] = -N @ weights / 1000
-    # Preserve the application point of every tie and dead load. Transfer
-    # into the shaft, not the pedestal, then recover cap-to-pile residuals.
-    pts = np.vstack((w + ctr[:2], [v["xyz"][:2] for v in data["pieces"]]))
-    forces = np.zeros((len(cases), len(pts), 3))
-    forces[:, : len(w), 2] = T / 1000
-    forces[:, len(w) :, 2] = -gamma[:, None] * np.array([v["kg"] for v in data["pieces"]]) * 0.00981
-    data.update(points=np.column_stack((pts, np.full(len(pts), -h))), forces=forces)
     # Threaded rods. Explicit provisional Fu=517 MPa and net area 0.75 Ag.
     rod = (T / (0.75 * 0.75 * 517 * area)).max(1)
     nut = (T / (0.9 * fy * pi * (d**2 - (d / 2 + 3) ** 2))).max(1)
@@ -294,7 +328,19 @@ def transfer(r, data, ctr, F, a, C, cases, gamma):
     connection = np.maximum.reduce([rod, nut, bending, q / (0.65 * 0.85 * fc)])
     sleeve = np.maximum.reduce([flange, jacket / (0.9 * fy), bearing, rib, cjp])
     combined = np.maximum(connection, sleeve)
+    if cases is None:
+        return float(combined.max())
+    weights = ((1 + 2 * xy[:, None, :] * plate.SIGNS / width) / 2).prod(2)
+    a[:, C, 2] = -N @ weights / 1000
+    # Preserve the application point of every tie and dead load. Transfer
+    # into the shaft, not the pedestal, then recover cap-to-pile residuals.
+    pts = np.vstack((w + ctr[:2], [v["xyz"][:2] for v in data["pieces"]]))
+    forces = np.zeros((len(cases), len(pts), 3))
+    forces[:, : len(w), 2] = T / 1000
+    forces[:, len(w) :, 2] = -gamma[:, None] * np.array([v["kg"] for v in data["pieces"]]) * 0.00981
+    data.update(points=np.column_stack((pts, np.full(len(pts), -h))), forces=forces)
     data["summary"] = dict(
+        **data.get("routing", {}),
         name=name,
         pile=data["seat"]["name"],
         mode=g["pileTie"][name],
@@ -314,6 +360,7 @@ def transfer(r, data, ctr, F, a, C, cases, gamma):
         case=cases[int(combined.argmax())],
     )
     data["counts"] = dict(
+        deadFactors=gamma.tolist(),
         xy=w.tolist(),
         db=d.tolist(),
         peakKN=(T.max(0) / 1000).tolist(),
@@ -348,7 +395,26 @@ def design(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles,
     options = []
     errors = []
     try:
-        ties = prepare(r, bars, xyz, bottom, cage)
+        actions = None
+        if "jacketFit" in g:
+            from .metal_reinforced_path import at
+
+            actions = {}
+            for name, (A, K, C, _) in zip(g["supports"], blocks, strict=True):
+                ctr = np.array([*r["ref"][name]["xy"], g["depth"] + r["grout"] + g["thickness"] / 2])
+                ids = A + K + C
+                actions[name] = at(xyz[ids], p[:, ids], ctr)
+            # Include the preliminary frame load, then recompute each actual profile below.
+            gamma = -p[:, gravity, 2] / (24e-9 * np.prod(g["cap"][2:]))
+            limit = min(min(s["plate"]) for s in g["supports"].values()) / 2 - 70
+            loads = {
+                n: (np.array([*r["ref"][n]["xy"], g["depth"] + r["grout"] + g["thickness"] / 2]), f)
+                for n, f in actions.items()
+            }
+            _, _, _, dead = frame.geometry(r, loads, gamma, limit, round(g["cap"][4] * 0.24), 720, 26)
+            for n in actions:
+                actions[n][:, 2:5] += gamma[:, None] * dead[n]
+        ties = prepare(r, bars, xyz, bottom, cage, actions)
     except ValueError as exc:
         return dict(summary=dict(available=False, approved=False, reason=str(exc)))
     limit = min(min(s["plate"]) for s in g["supports"].values()) / 2 - 70
@@ -381,4 +447,8 @@ def design(r, physical, xyz, blocks, bottom, gravity, p, cases, junction, piles,
     info["beforeKg"] = baseline["summary"].get("kg")
     for ref, values in zip(trace, best.pop("trace"), strict=True):
         ref.update(values)
+    if "jacketFit" in g:
+        from .metal_jacket_cycles import review
+
+        review(best, cases, r, cage)
     return best

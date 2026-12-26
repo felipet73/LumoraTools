@@ -36,6 +36,14 @@ def inputs(scene, new=False):
     if proof.KEY in scene:
         o["layoutProof"] = proof.read(scene[proof.KEY])
         o["layoutPid"] = saved.get("projectId")
+        # Bind the test to the saved project before exploring alternatives.
+        # Alternative geometry is checked again against the tested jacket.
+        if saved and "jackets" in o["layoutProof"]:
+            try:
+                doc = proof.validate(o["layoutProof"], layout, solver.reference(bars), o, o["layoutPid"])
+                o["jacketStudy"] = doc["jackets"]
+            except (ValueError, KeyError, TypeError, IndexError):
+                pass  # proof.run marks a stale dossier. Never transfer test credit.
     revision = identity("layout/5", encode(bars), encode(o), encode(saved), encode(layout))
     return names, bars, o, layout, revision, saved
 
@@ -95,6 +103,7 @@ def review(scene, msg, project, pid):
             canEmbedded=True,
             canCapFrame=True,
             canPileTie=True,
+            canJacketFit=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),

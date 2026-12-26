@@ -994,3 +994,36 @@ En **Fichas y ensayos → Cimentación por coordenadas → Diseñar trayectoria 
 - En el caso Y se revisan 463 estados por alternativa, incluidos los 12 controles de referencia. Un índice D/C de la trayectoria menor o igual a 1 indica que el mecanismo alternativo pasa el filtro numérico. Las referencias de rotura con cabeza permanecen trazables y pendientes. La holgura mínima de vaina de unos 2 mm solo acredita separación geométrica en el modelo. Se requieren tolerancias de obra, separación reglamentaria y validación del hormigonado.
 
 **Alcance de la revisión.** El cálculo debe contrastarse con las ediciones aplicables de NEC-SE-CG, DS, AC, HM y GC, AISC 360 y 341 y ACI 318. Quedan por justificar la interacción y estabilidad de la sección soldada, penetración y fatiga de soldaduras, punzonamiento, confinamiento y hendimiento por los nervios, transferencia al núcleo y desarrollo del fuste, deformaciones y holguras, incremento sísmico por cambio de masa, tracción individual y de grupo en el suelo y carga cíclica. Se exigen datos del proyecto y revisión del especialista para autorizar el uso. Esta función conserva la condición de ensayo.
+
+### 0.120 · Holgura de vainas e inversión de contacto en las camisas
+
+En la cimentación por coordenadas, ejecuta el diseño de trayectoria y abre **Tracción directa a pilotes**. La IA puede proponer por apoyo FIT, BALANCE o WIDE. Blender explora la placa completa con metas de estudio de 5, 6 u 8 mm y conserva la exigencia del proyecto si es mayor. Sin datos de proyecto, 5 mm es una hipótesis de comparación. La holgura se mide desde el exterior de una reserva radial de 3 mm hasta la envolvente del armado. Se mantienen las reservas de las barras paralelas. Se verifican por separado bordes, columna, paso de al menos tres diámetros, 30 mm entre envolventes de tuercas, camisa, corona, jaula y marco. Se puede consultar cada tirante en la escena de comparación.
+
+Se exploran pasos mínimos de 126 y 88 mm en orden de holgura decreciente. La búsqueda discreta considera hasta 48 posiciones, primero los mayores diámetros disponibles. Cada distribución se revisa con la rigidez real de sus barras y un marco de referencia. Después se recalculan los perfiles cajón con peso propio, reacciones y cortes. Si sólo es viable una holgura menor, se muestra el déficit. La búsqueda es heurística. Revisar además tolerancias acumuladas, tamaño de árido, recubrimiento, soldadura, acceso y secuencia de hormigonado.
+
+**Expediente por proyecto.** Exporta la plantilla de cimentación, completa el objeto opcional `jackets` y vuelve a importarla en Blender antes de comparar. El campo `gapMM` admite de 2 a 50 mm. En `tests` cada clave es el nombre exacto de un apoyo. Si falta evidencia, deja `tests` vacío o elimina el registro correspondiente. El siguiente esquema muestra los campos a completar. Los valores nulos de una ficha sin completar se rechazan.
+
+```json
+{
+  "jackets": {
+    "gapMM": 5,
+    "tests": {
+      "Perfil I.008": {
+        "detailReference": "", "report": "", "demandSource": "",
+        "requiredProtocol": "", "protocol": "",
+        "pileDMM": null, "fcMPa": null, "ribs": null,
+        "wallMM": 20, "ribMM": 45, "thicknessMM": 24, "pitchMM": 160, "firstMM": 200,
+        "requiredCycles": null, "testedCycles": null,
+        "positiveMPa": null, "reverseMPa": null, "rangeMPa": null,
+        "residualMPa": null, "slipMM": null, "slipLimitMM": null
+      }
+    }
+  }
+}
+```
+
+El expediente se vincula a la geometría de partida y al proyecto guardado. Se exige coincidencia de protocolo, diámetro, hormigón del pilote, número y geometría de nervios. El responsable debe comprobar la equivalencia del detalle, confinamiento, materiales, lote, escala y condiciones del ensayo. Aporta magnitudes positivas en MPa del mismo bloque alternante calificado, resistencia residual de diseño de la cara más débil y deslizamiento máximo observado y admisible en mm. El cociente máximo compara ambas caras, rango, ciclos requeridos/ensayados, presión máxima/resistencia residual y deslizamiento. Se excluyen historias variables, extrapolación de vida útil y asignación de ensayos de pernos a camisas.
+
+El anillo se idealiza elástico con reparto por número de nervios e incremento de 25 % por desigualdad. Para cada estado se conservan simultáneamente fuerza vertical y momentos de tirantes y peso propio. A un ángulo dado se evalúa la presión firmada `a + b cos θ + c sen θ` mediante el área e inercia de la corona. La presión negativa moviliza la cara opuesta. El rango exacto se obtiene maximizando `Δa + √(Δb² + Δc²)` entre estados, incluida la descarga. Los casos NEC globales y las pruebas locales independientes generan una envolvente conservadora. El número de casos jamás se usa como historial de ciclos.
+
+**Alcance normativo.** Conservar las combinaciones y acciones sísmicas de proyecto de NEC-SE-CG y NEC-SE-DS. La revisión profesional debe justificar el detalle conforme a NEC-SE-AC, NEC-SE-HM y NEC-SE-GC, AISC 360/341 y ACI 318 en sus ediciones aplicables. El contacto de los nervios es una hipótesis de cálculo que requiere justificación experimental. Siguen pendientes la fatiga y las soldaduras, la degradación por ciclos, fisuración, hendimiento y confinamiento, adherencia y transferencia al terreno. Se mantiene la condición de alternativa de estudio, incluso si el ensayo cubre toda la envolvente. Los controles originales conservan su estado.

@@ -33,6 +33,8 @@ def edits(obj):
         result["class"] = data["class"]
     if isinstance(data.get("level"), str) and data["level"].strip():
         result["level"] = data["level"].strip()[:255]
+    if isinstance(data.get("definitions"), dict) and data["definitions"]:
+        result["definitions"] = data["definitions"]
     if isinstance(data.get("props"), dict):
         result["props"] = {k: v for k, v in data["props"].items() if k and _scalar(v)}
     return result
@@ -223,11 +225,17 @@ class LUMORA_OT_property(_Edit, bpy.types.Operator):
         if not key or key.startswith(("_", "lumora_")) or key in {"id", "ifc_class", "ifc_storey", "lumoraClass", "lumoraLevel"}:
             raise ValueError("Usa un nombre de propiedad válido y no reservado.")
         values = data.setdefault("props", {})
+        if data.get("definitions", {}).get(key, {}).get("scope") == "type":
+            raise ValueError("Edita el tipo completo desde Modelos BIM.")
         if self.remove:
             values.pop(key, None)
+            data.get("definitions", {}).pop(key, None)
             if not values:
                 data.pop("props")
         else:
+            spec = data.get("definitions", {}).get(key)
+            if spec and spec["kind"] != {"TEXT":"text","INT":"integer","REAL":"number","BOOL":"boolean"}[self.kind]:
+                raise ValueError("Conserva el tipo de dato del parámetro.")
             values[key] = {"TEXT": self.text, "INT": self.integer, "REAL": self.number, "BOOL": self.flag}[self.kind]
 
 
@@ -342,7 +350,13 @@ class LUMORA_PT_bim(bpy.types.Panel):
             if key.startswith("lumora_") or key == "id":
                 continue
             row = layout.row(align=True)
-            row.operator("lumora.bim_property", text=f"{key} · {value}", icon="GREASEPENCIL").key = key
+            spec = edits(obj).get("definitions", {}).get(key, {})
+            unit = spec.get("unit","")
+            prefix = "Tipo · " if spec.get("scope")=="type" else ""
+            if prefix:
+                row.label(text=f"{prefix}{key} · {value} {unit}", icon="LINKED")
+                continue
+            row.operator("lumora.bim_property", text=f"{prefix}{key} · {value} {unit}", icon="GREASEPENCIL").key = key
             if key in custom:
                 remove = row.operator("lumora.bim_property", text="", icon="X")
                 remove.key, remove.remove = key, True

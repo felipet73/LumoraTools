@@ -48,12 +48,16 @@ def _parameter_name(name):
 def _custom_values(fields):
     _check(isinstance(fields, list) and len(fields) <= 128)
     result, names = {}, set()
+    from .bim_parameters import UNITS, normalized
     for field in fields:
         _check(isinstance(field, dict))
+        unit = field.get("unit", "")
+        _check(field.get("scope", "instance") in ("type","instance") and isinstance(unit,str)
+               and unit in UNITS and (unit=="" or field.get("kind")=="number"))
         key, kind, value = field.get("name"), field.get("kind"), field.get("value")
-        _check(_parameter_name(key) and key.lower() not in names)
+        _check(_parameter_name(key) and normalized(key) not in names)
         _check(isinstance(value, str) and len(value.encode("utf-16-le")) <= 1024 and "\0" not in value)
-        names.add(key.lower())
+        names.add(normalized(key))
         try:
             if kind == "boolean":
                 _check(value in ("true", "false"))
@@ -76,13 +80,19 @@ def _parameters(obj):
     # Explicit BIM edits and user-defined Blender scalar properties. Legacy
     # Revit metadata, identifiers and generated diagnostics stay read-only.
     received = set(json.loads(obj.get(FIELDS, "[]")))
-    edits = bim.edits(obj).get("props", {})
+    data = bim.edits(obj)
+    edits = data.get("props", {})
     result = []
     for key, value in bim.properties(obj).items():
         if (key in received and key not in edits) or not _parameter_name(key):
             continue
         kind = {str: "text", float: "number", int: "integer", bool: "boolean"}[type(value)]
-        result.append(dict(name=key, kind=kind, value=str(value).lower() if kind == "boolean" else str(value)))
+        field = dict(name=key, kind=kind, value=str(value).lower() if kind == "boolean" else str(value))
+        spec = data.get("definitions", {}).get(key)
+        if spec:
+            _check(spec["kind"] == kind)
+            field.update(unit=spec["unit"], scope=spec["scope"])
+        result.append(field)
     _custom_values(result)
     return result
 
@@ -216,6 +226,8 @@ def _local_state(obj, shape_only=False):
              mat.metallic if mat else None, mat.roughness if mat else None, bim.metadata(obj), bim.properties(obj))
     if shape_only:
         state = (*state[:-1], obj.name)
+    if not shape_only and (defs := bim.edits(obj).get("definitions")):
+        state = (*state, defs)
     digest.update(json.dumps(state, sort_keys=True, ensure_ascii=False).encode())
     return digest.hexdigest()
 
@@ -338,7 +350,9 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
             }
             if it.get("customParameters"):
                 values = _custom_values(it["customParameters"])
-                attrs[bim._KEY] = json.dumps({"props": values}, ensure_ascii=False)
+                from .bim_parameters import descriptor
+                defs = {f["name"]:descriptor(f,attrs.get("Revit.TypeId")) for f in it["customParameters"]}
+                attrs[bim._KEY] = json.dumps({"props": values, "definitions": defs}, ensure_ascii=False)
             changes.append((obj, mesh, origin / scale, attrs, it["name"]))
 
         # A quick send must not move a pipe past a locally edited elbow,
@@ -780,8 +794,10 @@ def _export(message, document="", streaming=False):
             section=None if obj.data.get(revit_preview.ROUTE) else _section(obj, category, vertices),
             fitting=_fitting(obj, category, scale),
         )
-        if message.get("type") == history.ACTION:
+        if message.get("type") in (history.ACTION,history.V12):
             if fields := _parameters(obj):
+                if message.get("type")==history.V12 and any(f.get("unit") or f.get("scope")=="type" for f in fields):
+                    raise LinkError("REVIT_INVALID")
                 piece["customParameters"] = fields
                 if (obj.get(REVISION) and obj.get(SHAPE) and obj[SHAPE] == _local_state(obj, shape_only=True)
                         and not obj.data.get(revit_preview.ROUTE)):
@@ -808,17 +824,17 @@ def _export(message, document="", streaming=False):
                 piece["edited"] = baseline["stamp"] != value
             elif baseline and obj.name != baseline["name"]:
                 piece["edited"] = True
-            if message.get("type") in (history.ACTION, history.V11, history.V10, history.V9, history.V8, history.V7, history.V6, history.PREVIOUS, "lumora.blender.revitTransfer4"):
+            if message.get("type") in (history.ACTION, history.V12, history.V11, history.V10, history.V9, history.V8, history.V7, history.V6, history.PREVIOUS, "lumora.blender.revitTransfer4"):
                 history.attach_native(piece, baseline, document)
-                if message["type"] not in (history.ACTION, history.V11):
+                if message["type"] not in (history.ACTION, history.V12, history.V11):
                     history.require(not history.needs_coupler_client(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V11, history.V10):
+                if message["type"] not in (history.ACTION, history.V12, history.V11, history.V10):
                     history.require(not history.coupler_notes(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9):
+                if message["type"] not in (history.ACTION, history.V12, history.V11, history.V10, history.V9):
                     history.require(not history.needs_generator_client(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9, history.V8):
+                if message["type"] not in (history.ACTION, history.V12, history.V11, history.V10, history.V9, history.V8):
                     history.require(not history.advanced_bars(piece.get("native", {})))
-                if message["type"] not in (history.ACTION, history.V11, history.V10, history.V9, history.V8, history.V7):
+                if message["type"] not in (history.ACTION, history.V12, history.V11, history.V10, history.V9, history.V8, history.V7):
                     history.require(not history.specialized(piece.get("native", {})))
                 if message["type"] == history.PREVIOUS:
                     # A 0.133 receiver cannot safely restore a partial multi-tag or a viewless lock.

@@ -271,6 +271,11 @@ def merge_bonsai(source, objects, changes=None):
         if change.get("technical"):
             from . import ifc_technical
             ifc_technical.write(f, product, change["technical"])
+        if change.get("sync"):
+            sync = api.pset.add_pset(f, product=product, name="Lumora_Sync")
+            if len(elements.get_elements_by_pset(sync)) > 1:
+                sync = api.pset.unshare_pset(f, products=[product], pset=sync)[0]
+            api.pset.edit_pset(f, pset=sync, properties={k:f.createIfcText(v) for k,v in change["sync"].items()})
         if change.get("props"):
             name = "Lumora_Propiedades"
             existing = elements.get_pset(product, name, should_inherit=False)
@@ -380,6 +385,9 @@ def append_meshes(f, items, body, storeys):
             from . import ifc_technical
             ifc_technical.write(f, element, o["technical"])
         extra = {k[:255]: v for k, v in (o.get("properties") or {}).items() if _simple(v)}
+        if o.get("sync"):
+            sync = api.pset.add_pset(f, product=element, name="Lumora_Sync")
+            api.pset.edit_pset(f, pset=sync, properties={k:f.createIfcText(v) for k,v in o["sync"].items()})
         if revit := ifc_identity.revit_fields(extra):
             source = api.pset.add_pset(f, product=element, name="Lumora_Revit")
             api.pset.edit_pset(f, pset=source, properties=revit)

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 141, 0),
+    "version": (0, 142, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -18,6 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
 from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import bim_parameters  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -59,7 +60,8 @@ def start_link() -> LinkServer:
                 "revitTransfer6": revit_link.transfer, "revitTransfer7": revit_link.transfer,
                 "revitTransfer8": revit_link.transfer, "revitTransfer9": revit_link.transfer,
                 "revitTransfer10": revit_link.transfer, "revitTransfer11": revit_link.transfer,
-                "revitTransfer12": revit_link.transfer,
+                "revitTransfer12": revit_link.transfer, "revitTransfer13": revit_link.transfer,
+                "bimParameters": bim_parameters.sync,
                 "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,

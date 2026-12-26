@@ -189,6 +189,7 @@ def export(scene, analysis=None):
             step.pset(element, "Lumora_Origen", {
                 "Programa": "Blender", "NombreOriginal": item["name"], "Coleccion": name, "Cerrado": item["closed"],
             })
+            step.pset(element, "Lumora_Sync", item.get("sync") or {})
             step.pset(element, "Lumora_Revit", ifc_identity.revit_fields(item.get("properties") or {}))
             step.pset(element, "Lumora_Propiedades", {
                 key: value for key, value in item.get("properties", {}).items() if _simple(value)

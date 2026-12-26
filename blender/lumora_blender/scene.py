@@ -51,7 +51,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
     depsgraph = context.evaluated_depsgraph_get()
     tool, source = _bonsai_file()
     project_id, product_ids = ifc_identity.blender_ids(scene, source if skip_represented else None) if for_ifc else (None, {})
-    from . import technical, structural_panel
+    from . import technical, structural_panel, bim_parameters
     objects: List[Dict[str, Any]] = []
     surfaces = {}
     images = {}
@@ -75,6 +75,8 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             tint = appearance.unstyled_body(obj, entity, surfaces)
             if tint:
                 override["surface"] = tint
+            if sync := bim_parameters.metadata(obj):
+                override["sync"] = sync
             if override:
                 override["elevation"] = min((obj.matrix_world @ mathutils.Vector(v)).z
                                             for v in obj.bound_box) * scale
@@ -116,6 +118,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
                 "material": material,
                 "ifc_class": explicit if isinstance(explicit, str) else None,
                 "properties": props,
+                **({"sync": bim_parameters.metadata(obj)} if for_ifc else {}),
                 "technical": technical.stored(obj),
             }
         )

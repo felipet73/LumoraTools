@@ -469,6 +469,7 @@ class ReinforcedTransfer(unittest.TestCase):
         g["joint"] = dict.fromkeys(names, "SHEAR")
         g["surface"] = dict.fromkeys(names, "Y_FIRST")
         g["embedded"] = dict.fromkeys(names, "DUAL")
+        g["capFrame"] = dict.fromkeys(names, "EVEN")
         frozen = deepcopy(g)
         r = solver.calculate(self.bars, self.o, g, reinforce=True)
         self.assertEqual(g, frozen)
@@ -587,6 +588,16 @@ class ReinforcedTransfer(unittest.TestCase):
                     self.assertAlmostEqual(control["jointBefore"], control["jointDC"])
         from analytical_addon import metal_surface_transfer as surface
 
+        frame = path["capFrame"]
+        self.assertFalse(frame["summary"]["approved"])
+        self.assertEqual(frame["summary"], info["capFrame"])
+        if frame["summary"]["available"]:
+            self.assertLess(frame["summary"]["residual"], 1e-6)
+            self.assertEqual(frame["summary"]["pairs"], 0)
+            self.assertTrue(all("frameCapDC" in x and not x["resolved"] for x in info["checks"]))
+        else:
+            self.assertTrue(frame["summary"]["reason"])
+            self.assertFalse(frame["pieces"])
         embedded = path["embedded"]
         self.assertEqual(embedded["summary"], info["embedded"])
         self.assertFalse(embedded["summary"]["approved"])
@@ -707,6 +718,23 @@ class ReinforcedTransfer(unittest.TestCase):
                 joint=["SHEAR"] * len(names),
                 surface=bad,
             )
+            with self.assertRaises(ValueError):
+                search.optimize(
+                    self.bars,
+                    self.o,
+                    self.layout,
+                    self.result,
+                    steps=[
+                        dict(
+                            trial,
+                            surface=["X_FIRST"] * len(names),
+                            embedded=["DUAL"] * len(names),
+                            capFrame=bad,
+                        )
+                    ],
+                    pathway=True,
+                    **flags,
+                )
             with self.assertRaises(ValueError):
                 search.optimize(
                     self.bars,

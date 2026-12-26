@@ -93,6 +93,7 @@ def review(scene, msg, project, pid):
             canJoint=True,
             canSurface=True,
             canEmbedded=True,
+            canCapFrame=True,
             transferLimit=(
                 min(12, int(o["maxAnchors"]) // 2 * 2) if o["anchorMode"] in ("AUTO", "KEY") else 0
             ),
@@ -224,7 +225,9 @@ def preview(ctx, r, reinforced=False):
         g = r["layout"]
         cx, cy, w, l, h = g["cap"]
         kit.collection("Encepado · " + r["graph"]["case"])
-        box("Encepado", cx, cy, -h / 2, w, l, h, kit.concrete, "IfcFooting")["lumora_cover"] = True
+        cap_obj = box("Encepado", cx, cy, -h / 2, w, l, h, kit.concrete, "IfcFooting")
+        cap_obj["lumora_cover"] = True
+        cap_obj["layout_id"] = "MF-CAP"
         if direct := r.get("direct"):
             metal_layout_scene.direct_field(kit, direct.get("collectors", direct), red, blue)
             s["Caso_de_transferencia"] = direct["summary"]["case"]
@@ -274,6 +277,7 @@ def preview(ctx, r, reinforced=False):
                 32,
                 "IfcPile",
             )
+            obj["layout_id"] = f"MF-PILE-{i + 1}"
             if shaft:
                 obj["Longitud_definida_modelo"] = shaft["rows"][i]["known"]
                 obj["Alcance"] = (
@@ -320,13 +324,15 @@ def preview(ctx, r, reinforced=False):
             ob = box("Pedestal · " + name, x + dx, y + dy, H / 2, *row["size"], H, kit.concrete, "IfcColumn")
             ob["lumora_cover"] = True
             ob["Apoyo"] = name
+            ob["layout_id"] = "MF-PED-" + name
             ob["Tracción_MPa"] = loc["tensionMPa"]["value"]
             transfer = loc["transfer"]
             ob["Caso_interacción"] = transfer["case"]
             ob["DC_tracción"] = transfer["tensionRatio"]
             ob["DC_cortante"] = transfer["edgeRatio"]
             ob["DC_mínimo_borde_sin_refuerzo"] = transfer["edgeFloor"]["ratio"]
-            box("Placa · " + name, x, y, H + grout + t / 2, *row["plate"], t, kit.dark)
+            plate = box("Placa · " + name, x, y, H + grout + t / 2, *row["plate"], t, kit.dark)
+            plate["layout_id"] = "PL-" + name
             for i, (u, v, a, b, k) in enumerate(row["keys"]):
                 if insert := inserts.get((name, i + 1)):
                     metal_layout_scene.insert_detail(kit, insert)

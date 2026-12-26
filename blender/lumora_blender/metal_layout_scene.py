@@ -313,7 +313,9 @@ def draw(box, scene):
             op.stage = idx
         row.operator("lumora.layout_pair", text="Todo").action = "ALL"
         for idx, v in enumerate(stages):
-            if v["name"].startswith(("Inserto · ", "Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")):
+            if v["name"].startswith(
+                ("Marco · ", "Inserto · ", "Junta · ", "Conos · ", "Borde X · ", "Borde Y · ")
+            ):
                 op = box.operator("lumora.layout_pair", text=v["name"] + " · aislar")
                 op.action = "STAGE"
                 op.stage = idx
@@ -686,6 +688,24 @@ def path_label(box, info):
             if v["edgeFloor"] > 1:
                 _line(box, f"Borde sin refuerzo · límite inferior D/C {v['edgeFloor']:.2f} > 1", "ERROR")
         _line(box, "Pasadores en turquesa · verificar adherencia, confinamiento y ciclos.")
+    if frame := info.get("capFrame"):
+        if frame["available"]:
+            _line(
+                box,
+                f"Marco directo · {len(frame['rails'])} líneas · {frame['kg'] / 1000:.1f} t · {frame['pairs']} cruces",
+            )
+            _line(
+                box,
+                f"Marco D/C {frame['steelDC']:.3f} · cortes {frame['cutDC']:.3f} · pilotes {frame['pileDC']:.3f}",
+            )
+            _line(
+                box,
+                f"Pendientes {frame['pending']} · cono sin refuerzo {max(v['capConeDC'] for v in frame['rows']):.3f}",
+            )
+            _line(box, f"Reservar {frame['outMM']:.0f} mm laterales y {frame['belowMM']:.1f} mm inferiores")
+            _line(box, "Ensayo sin llaves · revisar ciclos, contacto y montaje")
+        else:
+            _line(box, "Marco descartado · " + frame["reason"])
     if em := info.get("embedded"):
         _line(box, f"Llaves distribuidas · {em['levels']} bandas · {em['trials']} pruebas")
         _line(
@@ -913,6 +933,46 @@ def reinforced_path(kit, path):
                 obj["DC_desarrollo_junta"] = bar["developmentDC"]
     if study := path.get("surface"):
         surface_detail(kit, study, stage)
+    if (frame := path.get("capFrame")) and frame["pieces"]:
+        info = frame["summary"]
+        kit.collection("Marcos directos · alternativa sin llaves")
+        steel = material("Montantes de marco", (0.09, 0.38, 0.68))
+        shoe = material("Apoyos de contacto", (0.98, 0.55, 0.08))
+        high = material("Marco excedido", (0.95, 0.06, 0.02))
+        rails = {v["name"]: v for v in info["rails"]}
+        ids = []
+        for piece in frame["pieces"]:
+            row = rails[piece["rail"]]
+            mat = shoe if piece["kind"] == "Apoyo" else steel
+            ob = kit.box(
+                piece["id"] + " · " + piece["kind"],
+                Vector(piece["xyz"]) * 0.001,
+                Vector(piece["size"]) * 0.001,
+                high if row["dc"] > 1 else mat,
+                "IfcVirtualElement",
+                bevel=0.0,
+            )
+            ob["Marco_virtual"] = piece["rail"]
+            ob["layout_id"] = piece["id"]
+            ob["DC_marco"] = row["dc"]
+            ob["DC_contacto"] = row["bearingDC"]
+            ob["DC_CJP"] = row["weldDC"]
+            ob["Caso_marco"] = row["case"]
+            ob["Acero_kg"] = piece["kg"]
+            ob["Estado"] = "Alternativa sin llaves · pendiente de verificación"
+            ob.hide_viewport = True
+            ob.hide_render = True
+            ids.append(piece["id"])
+        plates = ["PL-" + v["name"] for v in info["rows"]]
+        plates += (
+            ["MF-CAP"]
+            + ["MF-PED-" + v["name"] for v in info["rows"]]
+            + [f"MF-PILE-{i + 1}" for i in range(len(info["piles"]))]
+        )
+        stage(dict(name="Marco · conjunto", dc=info["peak"], case=info["case"]), ids + plates)
+        for axis in ("X", "Y"):
+            row = max((v for k, v in rails.items() if k.startswith(axis)), key=lambda v: v["dc"])
+            stage(dict(row, name="Marco · " + axis), [v for v in ids if v.startswith("MF-" + axis)] + plates)
     if em := path.get("embedded"):
         for row in em["rows"]:
             ids = [v["id"] for q in em["inserts"] if q["owner"] == row["name"] for v in q["pieces"]]

@@ -97,6 +97,7 @@ def validate(layout, ref, o):
         "joint",
         "surface",
         "embedded",
+        "capFrame",
         "breakout",
     } != {
         "supports",
@@ -205,6 +206,7 @@ def validate(layout, ref, o):
         or "shaft" in layout
         or "angleGoal" in layout
         or "joint" in layout
+        or "capFrame" in layout
         or "embedded" in layout
         or "surface" in layout
     ):

@@ -11,6 +11,7 @@ import numpy as np
 from . import metal_layout_steel as steel, metal_layout_clash as clash
 from . import metal_collector_fit as fit, metal_deviated_ties as clearance
 
+from . import metal_cap_frames as frames
 from . import metal_embedded_keys as embedded
 from . import metal_shaft_cage as shaft, metal_joint_transfer as joint, metal_surface_transfer as surface
 
@@ -427,6 +428,8 @@ def check_development(r, existing, added):
 
 
 def validate(g):
+    if "capFrame" in g:
+        frames.validate(g)
     if "embedded" in g:
         embedded.validate(g)
     if "surface" in g:
@@ -646,6 +649,7 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
     junction = joint.design(r, all_bars, supports, nodes, blocks, p, cases)
     all_bars.extend(junction["bars"])
     cracks = surface.design(r, all_bars, nodes, blocks, bottom, p, cases, junction, field, piles, cage)
+    frame_bars = list(all_bars)
     all_bars.extend(cracks["bars"])
     inserts = embedded.design(r, nodes, blocks, p, cases, cracks) if "embedded" in g else None
     if len(set(b["id"] for b in all_bars)) != len(all_bars):
@@ -675,6 +679,11 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
     surface.trace(cracks, trace)
     if inserts:
         embedded.trace(inserts, trace)
+    frame = (
+        frames.design(r, frame_bars, xyz, blocks, bottom, gravity, p, cases, junction, piles, cage, trace)
+        if "capFrame" in g
+        else None
+    )
     by_owner = {v["name"]: v for v in junction["rows"]}
     for item in trace:
         if "state" in item:
@@ -719,6 +728,7 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         shaft=cage["summary"],
         junction=junction["summary"],
         surface=cracks["summary"],
+        **({"capFrame": frame["summary"]} if frame else {}),
         **({"embedded": inserts["summary"]} if inserts else {}),
         approved=False,
     )
@@ -732,6 +742,7 @@ def design(r, nodes, blocks, bottom, gravity, P, cases, trial):
         shaft=cage,
         junction=junction,
         surface=cracks,
+        **({"capFrame": frame} if frame else {}),
         **({"embedded": inserts} if inserts else {}),
     )
 

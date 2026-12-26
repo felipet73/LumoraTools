@@ -614,6 +614,17 @@ def compare_nodes(
                         expected | {"shaft", "angleGoal", "joint"},
                         expected | {"shaft", "angleGoal", "joint", "surface"},
                         expected | {"shaft", "angleGoal", "joint", "surface", "embedded"},
+                        expected | {"shaft", "angleGoal", "joint", "surface", "embedded", "capFrame"},
+                    )
+                )
+            )
+            or (
+                "capFrame" in step
+                and (
+                    not isinstance(step["capFrame"], list)
+                    or len(step["capFrame"]) != len(names)
+                    or any(
+                        not isinstance(v, str) or v not in reinforced.frames.SHARES for v in step["capFrame"]
                     )
                 )
             )
@@ -726,6 +737,7 @@ def compare_nodes(
                     tuple(step.get("joint", [])),
                     tuple(step.get("surface", [])),
                     tuple(step.get("embedded", [])),
+                    tuple(step.get("capFrame", [])),
                 )
                 if tuning
                 else (step["fan"], tuple(step["collectors"]))
@@ -775,6 +787,7 @@ def compare_nodes(
                             else (),
                             (),
                             "COMBINED",
+                            (),
                             (),
                             (),
                             (),
@@ -879,6 +892,15 @@ def compare_nodes(
                                     n: labels[min(limit, hardware.LEVELS[hardware.DEFAULTS[mode]])]
                                     for n, limit, mode in zip(names, limits, fan[2], strict=True)
                                 }
+                        trial.pop("capFrame", None)
+                        if "embedded" in trial:
+                            trial["capFrame"] = dict(
+                                zip(
+                                    names,
+                                    fan[9] or [reinforced.frames.DEFAULTS[v] for v in fan[2]],
+                                    strict=True,
+                                )
+                            )
                         if fan[4]:
                             trial["shaft"] = list(fan[4])
                         else:

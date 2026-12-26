@@ -165,3 +165,15 @@ class RibTests(unittest.TestCase):
         ribs.review(s, report, row, site, F, xy, ["A", "B"], "DENSE", 28, 10.71)
         self.assertTrue(report["study"]["edgeWarning"])
         self.assertAlmostEqual(report["study"]["edgeMPa"], 5.61)
+
+    def test_flexible_ribs_with_free_play_and_eccentric_load(self):
+        model = contact.Sleeve(525, 6, 36, dict(cycles.DETAIL, schedule=self.plan))
+        target = np.array([[2.7e6, 1e6, -1.7e5], [4.4e5, 1.4e5, 2e4], [-9e5, 2e5, 0]])
+        for gap in (0.01, 0.05, 0.1):
+            (q, _), slip, stress, _, err = model.solve(target, dict(self.p, gapMM=gap))
+            self.assertLess(err, 0.03)
+            np.testing.assert_allclose(((stress * model.area) @ model.B).sum(1), target, atol=0.05)
+            np.testing.assert_allclose(
+                q.reshape(3, 6, 3) @ model.B.T, slip + model.compliance * stress, atol=1e-11
+            )
+            self.assertTrue(np.all(stress[np.abs(slip) < gap] == 0))

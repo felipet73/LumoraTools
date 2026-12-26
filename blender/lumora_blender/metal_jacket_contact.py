@@ -121,7 +121,9 @@ def interface(total, old, p, compliance):
         factor = 1 + compliance * tangent
         if not np.isfinite(factor).all() or np.any(factor <= 0):
             raise ValueError("Rama inestable en serie con el nervio.")
-        if np.max(np.abs(residual)) <= 1e-12:
+        # A trial crossing free play can be very large before line search.
+        # Include floating point resolution locally, never relax equilibrium.
+        if np.all(np.abs(residual) <= 1e-12 + 16 * np.finfo(float).eps * np.abs(total)):
             return slip, pressure, tangent / factor, state, loss
         slip = slip - residual / factor
     raise ValueError("No convergió la compatibilidad entre nervio y hormigón.")

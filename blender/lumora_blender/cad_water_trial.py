@@ -13,13 +13,14 @@ def replay(batch):
     sites = batch["sites"]
     readings = batch["readings"]
     fingerprint = batch["fingerprint"]
-    if (batch["format"] != "lumora-water-trial/1" or not UUID(batch["projectId"]).int
+    temporal = batch["format"] == "lumora-water-trial/2"
+    if (batch["format"] not in ("lumora-water-trial/1", "lumora-water-trial/2") or not UUID(batch["projectId"]).int
             or not re.fullmatch("[a-f0-9]{64}", fingerprint)
             or not s.get("propagation", {}).get("filling") or not s.get("lines")
             or not s.get("protect") or not s.get("separation")
             or not isinstance(sites, list) or len(sites) not in (1, 2)
             or len(s["catalog"]) != len(sites) or bool(s.get("pairsOnly")) != (len(sites) == 2)
-            or not isinstance(readings, list) or len(readings) != 4):
+            or not isinstance(readings, list) or len(readings) != (0 if temporal else 4)):
         raise ValueError("trial")
     relief = s["catalog"][0]
     if relief["kind"] != "RELIEF" or not relief.get("curve") or not relief.get("travel"):
@@ -30,17 +31,18 @@ def replay(batch):
         _number(site["station"], 0, 1)
         if part["kind"] != "AIR" and part["minBar"] != part["maxBar"]:
             raise ValueError("setting")
-    keys = ["high", "low", "peakBar", "peakLps"]
+    keys = [] if temporal else ["high", "low", "peakBar", "peakLps"]
     if [r["metric"] for r in readings] != keys:
         raise ValueError("metric")
     for r in readings:
         _number(r["measured"], -1.5 if r["metric"] == "low" else 0, 1e6)
         _number(r["tolerance"], 1e-8, 1e6)
-    if readings[0]["measured"] < readings[1]["measured"] or readings[3]["measured"] <= 0:
+    if readings and (readings[0]["measured"] < readings[1]["measured"] or readings[3]["measured"] <= 0):
         raise ValueError("measurement")
 
     # Measurements never enter the hydraulic solve or the mesh stopping test.
-    wave = cad_balance.check(dict(batch=dict(format="lumora-water/9", network=network)))["surge"]
+    history = [] if temporal else None
+    wave = cad_balance.check(dict(batch=dict(format="lumora-water/9", network=network)), history)["surge"]
     grid = (wave.get("convergence") or {}).get("status") or "MISSING"
     result = dict(fingerprint=fingerprint, grid=grid, status="PENDING", values=[])
     d = wave.get("protection") or {}
@@ -58,6 +60,14 @@ def replay(batch):
         return dict(result, reason="WINDOW", values=values)
     if grid != "PASS":
         return dict(result, reason="GRID", values=values)
+    if temporal:
+        # The two panels compare against the original sensor clock. Do not
+        # return a successful comparison based on an empty set of peak readings.
+        count = wave["steps"] * wave["convergence"]["samples"][-1]["scale"]
+        if len(history) != count+1:
+            return dict(result, reason="TRACE")
+        return dict(result, status="TRACE", values=values, reason=None,
+                    trace=dict(step=s["duration"]/count, samples=history))
     match = all(abs(v-r["measured"]) <= r["tolerance"] for v, r in zip(values, readings))
     return dict(result, status="MATCH" if match else "DEVIATION", values=values, reason=None)
 

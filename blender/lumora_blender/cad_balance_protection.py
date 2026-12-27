@@ -28,6 +28,7 @@ class Tap:
             self.reach = cad_relief_wave.OutletReach(self.line,spec["dn"],wave,dt)
         self.stroke = cad_relief_wave.Stroke(spec,dt) if spec.get("travel") else None
         self.ticks = 0
+        self.history = None
         self.issue = None
         self.capacity = spec["liters"]*.001
         self.setting = spec["setting"]*1e5
@@ -101,6 +102,10 @@ class Tap:
             h = x+self.factor*back*BAR
             if commit:
                 self.ticks += 1
+                if self.history is not None:
+                    # The valve flow is driven by effective pressure. The inlet
+                    # sensor sees upstream gauge pressure, including outlet load.
+                    self.history.append([floor/BAR if cavity else h/BAR, q*1000, back])
                 if self.reach:
                     self.reach.commit(q*1000)
                     self.back_low = min(self.back_low,back)

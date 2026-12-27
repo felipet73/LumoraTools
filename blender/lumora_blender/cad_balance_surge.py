@@ -219,7 +219,7 @@ def _junction(arms, load, z, floor, prev, stored, tap):
     return (lo+hi)/2, 0.
 
 
-def simulate(data, edges, z, heads, flows, ends, motions):
+def simulate(data, edges, z, heads, flows, ends, motions, history=None):
     config = data["surge"]
     wave = num(config["wave"], 10, 3000)
     duration = config["duration"]
@@ -292,6 +292,8 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                 if config.get("maxRefinements") and spec.get("line"):
                     spec = dict(spec,grid_cells=scale*cad_relief_wave.cell_count(spec["line"],spec["propagation"],duration/base_steps))
                 taps[index] = tap = Tap(spec, (p.h[j]-levels[j])/BAR, air, dt, vapor)
+                if history is not None and index == 0 and scale > 1 and tap.filling:
+                    tap.history = [[(p.h[j]-levels[j])/BAR, 0., tap.back_low]]
                 if 0 < j < p.n:
                     p.taps[j] = levels[j], tap
                 else:
@@ -395,6 +397,8 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                 if config.get("maxRefinements") and audit["status"]=="PASS":
                     design = result["protection"]
                     _,refined,devices = selected
+                    if history is not None and devices[0].history is not None:
+                        history.extend(devices[0].history)
                     design.update(high=max(p["high"] for p in refined["rows"]),low=min(p["low"] for p in refined["rows"]),
                                   peakLps=devices[0].peak,dischargeL=devices[0].drain)
                     for item,tap in zip(design.get("devices") or [],devices):

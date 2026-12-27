@@ -263,6 +263,14 @@ En la versión 0.167 el cálculo estacionario al pico complementaba el transitor
 
 Los datos de [ejemplo CSV](catalogo-protecciones-ejemplo.csv) y [ejemplo JSON](catalogo-protecciones-ejemplo.json) son ficticios y representan la misma lista. Carga solo uno para probar.
 
+### Curvas temporales de alivio · 0.173
+
+En **Ensayos de alivio** abre la misma red de Equilibrio de red con refinamiento automático en ambos paneles. Selecciona ficha, banco si corresponde y condiciones reales del proyecto. En el paso 4 elige **Curvas temporales**, descarga la plantilla, completa la identificación, los límites del protocolo y las lecturas y súbela como CSV a Archivos del proyecto. Selecciona ese archivo en LumoraCloud. El modo anterior de cuatro picos permanece disponible.
+
+El ensayo debe usar la misma referencia temporal que la maniobra, presión manométrica en la toma, caudal positivo a través de la válvula hacia la descarga y contrapresión manométrica a su salida. Una medición al final de la tubería de descarga representa otro punto. El motor envía el estado inicial y cada paso comprometido de la malla aceptada con `lumora-water-trial/2`. Las mediciones permanecen en el panel y quedan fuera del solucionador.
+
+La comparación usa interpolación lineal sobre la unión de los dos relojes sin ajuste de fase. Se evalúan todos los intervalos. El expediente conserva la referencia y huella del CSV para releerlo al abrirlo en el otro programa. Si faltan extremos, hay huecos mayores que el intervalo máximo declarado o no converge el cálculo, queda pendiente. Definir el muestreo y las tolerancias con el responsable del ensayo. Revisar con un especialista la respuesta de los instrumentos y la sensibilidad a la malla antes de usar el resultado en obra.
+
 ### Contraste de transitorios con LumoraCloud · 0.172
 
 En el proyecto activo abre **Ensayos de alivio** en el panel de Revit (Presupuestos o Modelos) o en Blender (AutoCAD → Equilibrio de red). Usa el mismo escenario JSON de Revit `lumora-water/9`, con revisión, descarga trazada y válvula comercial dimensionada. Los cambios se ensayan sobre una copia en memoria.

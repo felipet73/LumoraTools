@@ -89,6 +89,22 @@ class SharedSurgeTest(unittest.TestCase):
                      fingerprint="a"*64, network=data, sites=[dict(pipe=0, station=1)], readings=readings)
         result = trial.check(dict(batch=batch))
         self.assertEqual(result["status"], "MATCH", result)
+        series = dict(batch, format="lumora-water-trial/2", readings=[])
+        history = trial.check(dict(batch=series))
+        self.assertEqual(history["status"], "TRACE")
+        trace = history["trace"]
+        samples = trace["samples"]
+        self.assertEqual(len(samples), 6081)
+        self.assertAlmostEqual(trace["step"]*(len(samples)-1), .38)
+        self.assertAlmostEqual(samples[0][0], 2.96782859777, places=2)
+        self.assertEqual(samples[0][1], 0)
+        self.assertAlmostEqual(max(q for p,q,b in samples), result["values"][3])
+        self.assertAlmostEqual(max(b for p,q,b in samples), result["values"][2])
+        self.assertLess(min(b for p,q,b in samples), 0)
+        self.assertTrue(all(len(sample) == 3 for sample in samples))
+        self.assertNotIn("trace", result)
+        with self.assertRaises(trial.LinkError):
+            trial.check(dict(batch=dict(series, readings=readings)))
         readings[0]["measured"] = 5
         changed = trial.replay(batch)
         self.assertEqual(changed["status"], "DEVIATION")
@@ -98,6 +114,7 @@ class SharedSurgeTest(unittest.TestCase):
         batch["sites"][0]["station"] = 1
         data["surge"]["maxRefinements"] = 2
         self.assertEqual(trial.replay(batch)["status"], "PENDING")
+        self.assertNotIn("trace", trial.replay(series))
         readings[0]["tolerance"] = float("nan")
         with self.assertRaises(trial.LinkError):
             trial.check(dict(batch=batch))

@@ -67,7 +67,7 @@ def _drain(row, pipe, q):
     return dict(capacity=capacity * 1000, velocity=peak, loss=loss)
 
 
-def calculate(data):
+def calculate(data, history=None):
     nodes = _list(data["nodes"], 2001)
     pipes = _list(data["pipes"], 2000)
     if data["mode"] not in ("PRESSURE", "GRAVITY"):
@@ -123,7 +123,7 @@ def calculate(data):
         raise ValueError("convergence")
     surge = None
     if data.get("surge") is not None:
-        surge = transient.simulate(data, edges, z, heads, flows, ends, motions)
+        surge = transient.simulate(data, edges, z, heads, flows, ends, motions, history)
     return dict(bars=bars, pipes=rows, cost=None if None in costs else sum(costs), surge=surge,
                 minBar=None if gravity else min(row["minBar"] for row in rows), residual=residual)
 
@@ -146,7 +146,7 @@ def _refined(data):
 _recent = {}
 
 
-def check(message):
+def check(message, history=None):
     from .link import LinkError
     try:
         batch = message["batch"]
@@ -161,6 +161,8 @@ def check(message):
         if batch["format"] not in versions:
             raise ValueError("input")
         if batch["format"]=="lumora-water/9":
+            if history is not None:
+                return calculate(batch["network"], history)
             return _refined(batch["network"])
         return calculate(batch["network"])
     except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, AttributeError) as exc:

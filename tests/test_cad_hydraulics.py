@@ -71,6 +71,54 @@ class SharedSurgeTest(unittest.TestCase):
                     pipes=[dict(_edge(0,1), lengths=[100])],
                     surge=dict(wave=1000,duration=.35,limit=6,atmosphere=101.325,vapor=2.339))
 
+    def test_valve_curve_and_discharge_are_solved_together(self):
+        import json
+        relief = import_module("water_addon.cad_relief")
+        products = json.loads((Path(__file__).parents[1]/"docs/catalogo-curvas-agua-ejemplo.json").read_text(encoding="utf8"))
+        data = self.scenario()
+        data["nodes"][1]["motion"] = dict(delay=.02, ramp=0)
+        s = data["surge"]
+        s.update(separation=True, protect=True, combine=True, pairsOnly=True, duration=.8,catalog=products)
+        bundle = dict(batch=dict(network=data,format="lumora-water/6"))
+        def solve():
+            return balance.check(bundle)["surge"]["protection"]
+        free = solve()
+        self.assertEqual(free["devices"][0]["product"],0)
+        line = dict(dn=40,boreMm=40.89,length=3.1,elbows=2,staticBar=0.,maxBar=.6,
+                    roughnessMm=.045,elbowK=.9,designLps=1)
+        s["lines"] = {relief.key(free["devices"]):line}
+        d = solve()
+        self.assertAlmostEqual(d["feedback"]["freeHigh"],free["high"])
+        self.assertAlmostEqual(d["feedback"]["peakBar"],.0061631437)
+        self.assertAlmostEqual(d["high"],4.68300721)
+        self.assertAlmostEqual(d["peakLps"],.65651224)
+        self.assertLess(d["peakLps"],free["peakLps"])
+        line["length"] = 40
+        self.assertGreater(solve()["high"],d["high"])
+        line["maxBar"] = .001
+        self.assertEqual(solve()["kind"],"TANK")
+
+    def test_curve_domain_and_implicit_boundary(self):
+        relief = import_module("water_addon.cad_relief")
+        protection = import_module("water_addon.cad_balance_protection")
+        curve = dict(points=[[0,0],[.5,1],[1,3]],backFactor=.8,sheet="test")
+        self.assertEqual(relief.rate(curve["points"],.75),2.)
+        line = dict(dn=20,boreMm=20.93,length=2,elbows=2,staticBar=.1,maxBar=2,
+                    roughnessMm=.045,elbowK=.9,designLps=3)
+        spec = dict(kind="RELIEF",dn=15,liters=0,setting=4,curve=curve,line=line)
+        tap = protection.Tap(spec,3,101,.01)
+        target = 4.5+.8*relief.back(line,15,1)
+        h,_ = tap.solve(target*hydro.BAR+1,1000,-1,lambda x:0.)
+        self.assertAlmostEqual(h/hydro.BAR,target)
+        self.assertAlmostEqual(tap.peak,1.)
+        self.assertAlmostEqual(tap.drain,.01)
+        self.assertIsNone(tap.issue)
+        tap.solve(10*hydro.BAR,1000,-1,lambda x:0.)
+        self.assertEqual(tap.issue,"CURVE")
+        for pts in ([[0,0],[1,1],[1,2]], [[0,0],[1,1],[2,.8]], [[0,0],[1,float("nan")]]):
+            with self.assertRaises(ValueError):
+                relief.check_curve(dict(curve=dict(curve,points=pts),kind="RELIEF",maxLps=3))
+
     def test_combined_devices_share_one_transient(self):
         data = self.scenario()
         data["nodes"][1]["motion"] = dict(delay=.02, ramp=0)

@@ -5,7 +5,7 @@ import math
 import re
 
 import bpy
-from . import cad_balance, cad_protection, cad_guard_connections, cad_outlet
+from . import cad_balance, cad_protection, cad_guard_connections, cad_outlet, cad_relief
 from mathutils import Vector
 from .link import LinkError
 from .cad_hydraulics import _number
@@ -142,11 +142,34 @@ def place(message,preview_only=False):
         raise LinkError("WATER_EXISTS")
     if relief is not None:
         base,z,_ = envelopes[relief]
-        result = cad_outlet.solve(layout.get("outlet"),[base.x,base.y,z],items[relief],
+        item = items[relief]
+        basis = (design.get("feedback") or {}).get("designLps",0)
+        result = cad_outlet.solve(layout.get("outlet"),[base.x,base.y,z],
+                                  dict(item,peakLps=max(basis,item["peakLps"])),
                                   obstacles(ctx,axes,batch["network"],envelopes,relief))
         product = items[relief].get("product")
         if product is not None and result.get("flowLps",0)>batch["network"]["surge"]["catalog"][product]["maxLps"]:
             result["status"] = "RATING"
+        if result["status"] in ("SIZED","UNCONFIRMED"):
+            # Recheck the selected set using the actual Blender detour. Never
+            # place a different SKU or a newly failing combination silently.
+            graph = batch["network"]
+            line = cad_relief.from_plan(result,layout["outlet"])
+            lines = {cad_relief.key(items):line}
+            local = cad_balance.check(dict(batch=dict(format="lumora-water/6",network=dict(
+                graph,surge=dict(graph["surge"],lines=lines)))))["surge"]["protection"]
+            feedback = local.get("feedback")
+            if local["status"]!="SIZED" or not feedback:
+                result["status"] = "CURVE" if local.get("warning")=="CURVE" else "TRANSIENT"
+            else:
+                selected = local.get("devices") or [local]
+                if cad_relief.key(selected)!=cad_relief.key(items):
+                    result["status"] = "TRANSIENT"
+                else:
+                    result["feedback"] = dict(**feedback,high=local["high"],low=local["low"],
+                                               peakLps=local["peakLps"],dischargeL=local["dischargeL"])
+                    for (_,_,params),evaluated in zip(plans,selected):
+                        params["performance"] = evaluated
         proof = hashlib.sha256(json.dumps([layout,batch["network"],result],
                                           sort_keys=True,allow_nan=False).encode()).hexdigest()
         if preview_only:

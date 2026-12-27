@@ -3,6 +3,7 @@ import math
 
 from . import cad_hydraulics as water
 from .cad_network_surge import Reach, _flow
+from . import cad_relief
 from .cad_balance_protection import Tap, candidates, check_catalog
 
 BAR = water.BAR
@@ -401,15 +402,32 @@ def simulate(data, edges, z, heads, flows, ends, motions):
         family = "+".join(v["kind"] for v in specs)
         if family in solved:
             continue
-        spent += work+steps*sum(250 if item["kind"] == "TANK" else 20 for item in specs)
+        coupled = config.get("lines") is not None and specs[0]["kind"]=="RELIEF"
+        link = config["lines"].get(cad_relief.key(specs)) if coupled else None
+        cost = work+steps*sum(250 if item["kind"] == "TANK" else 20 for item in specs)
+        spent += cost+(cost+steps*60 if coupled else 0)
         if spent > 8000000:
             if offers:
                 design["partial"] = True
             else:
                 design["status"] = "BUDGET"
             break
-        trial, _, taps = run(specs)
         design["trials"] += 1
+        if coupled and (link is None or link["dn"]<specs[0]["dn"]):
+            design.setdefault("warning","ROUTE")
+            continue
+        trial, _, taps = run(specs)
+        feedback = None
+        if link:
+            free_high = max(p["high"] for p in trial["rows"])
+            free_peak = taps[0].peak
+            trial,_,taps = run([dict(specs[0],line=link),*specs[1:]])
+            feedback = dict(peakBar=taps[0].back_peak,peakAt=taps[0].back_at,
+                            freeHigh=free_high,freePeakLps=free_peak,designLps=link["designLps"],
+                            dn=link["dn"],length=link["length"],curve=bool(taps[0].curve))
+        if taps[0].issue:
+            design["warning"] = taps[0].issue
+            continue
         if any(tap.empty or tap.volume > 1e-8 for tap in taps) or trial["cavitation"]:
             continue
         if catalog and any(t.peak>catalog[v["product"]]["maxLps"] for t,v in zip(taps,specs)):
@@ -424,6 +442,8 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             devices = [dict(**item,peakLps=tap.peak,dischargeL=tap.drain) for item,tap in zip(specs,taps)]
             for item in devices:
                 item.pop("cd",None)
+                item.pop("curve",None)
+            design["feedback"] = feedback
             design.update(**devices[0], high=max(p["high"] for p in trial["rows"]),
                           low=min(p["low"] for p in trial["rows"]))
             if config.get("combine") or catalog:
@@ -433,4 +453,6 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                 if not catalog:
                     break
                 design.update(costCents=price(specs),offers=offers)
+    if design["status"]=="SIZED":
+        design.pop("warning",None)
     return result

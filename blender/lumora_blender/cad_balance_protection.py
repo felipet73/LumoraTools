@@ -1,6 +1,7 @@
 """Shared preliminary sizing. One shunt per hydraulic station, connected at a junction or profile station."""
 from math import pi, sqrt
 from .cad_hydraulics import BAR, RHO
+from . import cad_relief
 from .cad_surge_devices import DN, RT, air_flux
 
 
@@ -11,6 +12,12 @@ class Tap:
         self.ambient = atm*1000
         self.gas = self.mass = self.volume = self.peak = self.drain = 0.
         self.empty = False
+        self.curve = spec.get("curve")
+        self.line = spec.get("line")
+        self.factor = self.curve["backFactor"] if self.curve else 1.
+        self.back_peak = self.back_at = 0.
+        self.ticks = 0
+        self.issue = None
         self.capacity = spec["liters"]*.001
         self.setting = spec["setting"]*1e5
         if self.capacity:
@@ -21,8 +28,14 @@ class Tap:
         p = 1e5*head/BAR
         kind = self.spec["kind"]
         if kind == "RELIEF":
-            opening = max(0., min(1., (p-self.setting)/(.1*self.setting)))
-            q = self.area*opening*sqrt(2*max(0., p)/RHO)
+            if self.curve:
+                over = (p-self.setting)*1e-5
+                q = .001*cad_relief.rate(self.curve["points"],over)
+                if commit and over>self.curve["points"][-1][0]+1e-8:
+                    self.issue = "CURVE"
+            else:
+                opening = max(0., min(1., (p-self.setting)/(.1*self.setting)))
+                q = self.area*opening*sqrt(2*max(0., p)/RHO)
             if commit:
                 self.drain += q*self.dt*1000
         elif kind == "AIR":
@@ -60,27 +73,46 @@ class Tap:
     def solve(self, free, resistance, floor, net):
         # net is the other signed flow leaving the point. Only the converged
         # state is committed. All lengths are heads above the tap elevation.
+        # Parameterize the coupled boundary by effective valve head.
+        # Evaluate network characteristics at upstream head, at every trial.
+        offset = self.line["staticBar"]*BAR*self.factor if self.line else 0.
         hi = max(free, 1.)
-        def residual(h):
-            return (h-free)/resistance+net(h)+self.flow(h)
+        def state(x,commit=False):
+            q = self.flow(x,commit)
+            if not self.line:
+                return x,q
+            back = cad_relief.back(self.line,self.spec["dn"],q*1000)
+            h = x+self.factor*back*BAR
+            if commit:
+                self.ticks += 1
+                if q>0 and back>self.back_peak:
+                    self.back_peak,self.back_at = back,self.ticks*self.dt
+                if q>0 and (h<=back*BAR or back>self.line["maxBar"]+1e-8 or
+                            q*1000>self.line["designLps"]+1e-6):
+                    self.issue = self.issue or "LINE"
+            return h,q
+        def residual(x):
+            h,q = state(x)
+            return (h-free)/resistance+net(h)+q
         while residual(hi) < 0:
             hi *= 2
             if hi > 1e9:
                 raise ValueError("unstable")
-        lo = floor
+        lo = floor-offset
         for _ in range(46):
             h = (lo+hi)/2
             if residual(h) > 0:
                 hi = h
             else:
                 lo = h
-        h = (lo+hi)/2 if lo > floor else floor
-        q = self.flow(h, True)
-        return h, max(0., (h-free)/resistance+net(h)+q) if h == floor else 0.
+        cavity = lo==floor-offset
+        h,q = state(lo if cavity else (lo+hi)/2,True)
+        return (floor, max(0., (floor-free)/resistance+net(floor)+q)) if cavity else (h,0.)
 
 
 def check_catalog(config):
     from .cad_hydraulics import _number
+    cad_relief.check_lines(config)
     catalog = config.get("catalog")
     only_pairs = config.get("pairsOnly", False)
     if type(only_pairs) is not bool or only_pairs and not (catalog and config.get("combine")):
@@ -110,6 +142,7 @@ def check_catalog(config):
         _number(part["maxBar"],low,pn)
         _number(part["cd"],.01,1)
         _number(part["maxLps"],.001,1e6)
+        cad_relief.check_curve(part)
 
 
 def candidates(sites, config):
@@ -121,7 +154,7 @@ def candidates(sites, config):
         if start <= 0 or start >= limit:
             continue
         for kind in ("RELIEF", "AIR", "TANK"):
-            if kind == "RELIEF" and (not high or start >= limit/1.1):
+            if kind == "RELIEF" and (not high or (not config.get("catalog") and start >= limit/1.1)):
                 continue
             if kind == "AIR" and (not low or config.get("minimum", 0) >= 0):
                 continue
@@ -135,10 +168,11 @@ def candidates(sites, config):
                         setting = max(part["minBar"], min(wanted, part["maxBar"]))
                         if kind=="TANK" and not 0 < setting < start:
                             continue
-                        if kind=="RELIEF" and not start < setting <= limit/1.1:
+                        ceiling = limit if part.get("curve") else limit/1.1
+                        if kind=="RELIEF" and not (start < setting <= ceiling and setting<limit):
                             continue
                     yield dict(kind=kind, pipe=pipe, station=station, dn=part["dn"],
-                               liters=part["liters"], setting=setting, product=index, cd=part["cd"])
+                               liters=part["liters"], setting=setting, product=index, cd=part["cd"],curve=part.get("curve"))
                 continue
             sizes = ((15, 8), (25, 24), (50, 80), (80, 300), (125, 1000), (200, 5000), (300, 10000))
             last = None

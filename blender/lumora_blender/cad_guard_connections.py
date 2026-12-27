@@ -147,6 +147,8 @@ def connect(ctx, data, plans, network, created, snapshots, allow_reference):
             obj["ifc_storey"] = bim.metadata(main)[1]
             if item.get("product") is not None and obj==body:
                 product = data["surge"]["catalog"][item["product"]]
+                if product.get("curve"):
+                    obj["LM.Guard.Curve"] = json.dumps(product["curve"])
                 for key in ("maker","sku","source","priceCents","installCents","pn"):
                     obj["LM.Guard."+key] = product[key]
     ctx.view_layer.update()

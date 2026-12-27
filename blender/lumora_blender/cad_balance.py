@@ -135,7 +135,9 @@ def check(message):
         advanced = (batch["network"].get("surge") or {}).get("separation", False)
         combined = (batch["network"].get("surge") or {}).get("combine", False)
         market = (batch["network"].get("surge") or {}).get("catalog") is not None
-        versions = (("lumora-water/5",) if market else ("lumora-water/4",) if combined else
+        config = batch["network"].get("surge") or {}
+        coupled = config.get("lines") is not None or any(p.get("curve") is not None for p in config.get("catalog") or [])
+        versions = (("lumora-water/6",) if coupled else ("lumora-water/5",) if market else ("lumora-water/4",) if combined else
                     ("lumora-water/3",) if advanced else ("lumora-water/1", "lumora-water/2"))
         if batch["format"] not in versions:
             raise ValueError("input")

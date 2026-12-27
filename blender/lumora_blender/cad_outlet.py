@@ -50,8 +50,7 @@ def overlaps(a,b):
     return all(a[0][i]<=b[1][i] and b[0][i]<=a[1][i] for i in range(3))
 
 
-def pressure(c, size, port, flow, length, bends, crest):
-    dn, bore, outer = size
+def losses(c,dn,bore,port,flow,length,bends,neck_mm=None):
     def run(mm, metres):
         d = mm*.001
         v = .004*flow/(pi*d*d)
@@ -61,12 +60,19 @@ def pressure(c, size, port, flow, length, bends, crest):
         return v, f*metres/d*v*v
     adapter = dn!=port
     speed, loss = run(bore,length-(.2 if adapter else 0))
-    neck, extra = run(port,.2) if adapter else (speed,0)
+    neck, extra = run(neck_mm or port,.2) if adapter else (speed,0)
     # Count the full centreline, elbow losses, expansion and exit head.
     # No siphon credit. Charge full losses even at the summit during filling.
     scale = 998.2/200000
     friction = scale*(loss+extra)
     minor = scale*((1+c["elbowK"]*bends)*speed**2+(neck-speed)**2)
+    return speed,friction,minor
+
+
+def pressure(c, size, port, flow, length, bends, crest):
+    dn, bore, outer = size
+    speed,friction,minor = losses(c,dn,bore,port,flow,length,bends)
+    scale = 998.2/200000
     lift = 2*scale*9.80665*max(0,c["target"][2]-crest[0])
     return dict(dn=dn,boreMm=bore,outerMm=outer,flowLps=flow,speed=speed,length=length,
                 elbows=bends,frictionBar=friction,minorBar=minor,staticBar=lift,

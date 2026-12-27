@@ -51,6 +51,8 @@ assert preview()["status"]=="UNCONFIRMED"
 rejected("WATER_OUTLET")
 layout["outlet"]["approved"] = True
 proposal = preview()
+assert proposal["feedback"]["high"]>proposal["feedback"]["freeHigh"]
+assert proposal["feedback"]["peakLps"]<proposal["feedback"]["freePeakLps"]
 print(proposal)
 assert proposal["status"]=="SIZED"
 bpy.ops.mesh.primitive_cube_add(size=1,location=(1000,20,3))
@@ -106,5 +108,19 @@ assert placement.place(dict(batch=batch))["connections"]==12
 assert len(json.loads(main["_lumora_guard_ports"]))==2
 assert exchange.ifc_bytes().count(b"IFCRELCONNECTSPORTS(")==12
 assert {o.get("LM.Guard.sku") for o in scene.objects if o.get("LM.Guard.Part")=="BODY"}=={"R-15-B","V-008"}
+# A real manufacturer curve uses the same hydraulic path and survives placement.
+for obj in list(scene.objects):
+    if obj!=main:
+        bpy.data.objects.remove(obj,do_unlink=True)
+del main["_lumora_guard_ports"]
+data["surge"]["catalog"] = json.loads((Path(__file__).parents[1]/"docs/catalogo-curvas-agua-ejemplo.json").read_text(encoding="utf8"))
+batch["format"]="lumora-water/6"
+proposal=preview()
+assert proposal["status"]=="SIZED" and proposal["feedback"]["curve"]
+assert proposal["feedback"]["high"]>proposal["feedback"]["freeHigh"]
+assert placement.place(dict(batch=batch))["created"]
+valve=next(o for o in scene.objects if o.get("LM.Guard.Curve"))
+assert valve["LM.Guard.sku"]=="RVDT150T-PV"
+assert json.loads(valve["LM.Guard.Discharge"])["feedback"]==proposal["feedback"]
 addon.unregister()
 print("Blender combined placement OK")

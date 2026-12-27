@@ -68,7 +68,7 @@ class FramePart(bpy.types.PropertyGroup):
     shear_wall: BoolProperty(
         update=changed,
         name="Muro de corte",
-        description="El pórtico usa la referencia bruta. En Acero → Elementos finitos se consideran vanos pasantes",
+        description="El pórtico usa la referencia bruta. En Hormigón armado → Elementos finitos se consideran vanos pasantes",
     )
     wx: FloatProperty(update=changed, name="W X en cabeza · kN")
     wy: FloatProperty(update=changed, name="W Y en cabeza · kN")
@@ -87,21 +87,23 @@ class FramePart(bpy.types.PropertyGroup):
 
 
 def _points(obj, graph, scale, *, wall=False):
-    from .structural_panel import _rectangular
+    from .structural_panel import prism_dimensions
 
     evaluated = obj.evaluated_get(graph)
     matrix = np.array(evaluated.matrix_world)
-    sizes = np.linalg.norm(matrix[:3, :3], axis=0)
-    if min(sizes) <= 0 or abs(matrix[2, 2]) < 0.999999 * sizes[2]:
-        raise ValueError("Z local debe ser vertical")
-    axes = matrix[:3, :3] / sizes
-    if np.max(abs(axes.T @ axes - np.eye(3))) > 1e-5:
-        raise ValueError("Transformación con sesgo")
     mesh = evaluated.data
     if not wall:
-        _rectangular(mesh, scale * sizes)
-    elif len(mesh.vertices) < 8:
-        raise ValueError("Muro incompleto")
+        prism_dimensions(evaluated, scale)
+    else:
+        # The wall opening detector still expects vertical local Z.
+        sizes = np.linalg.norm(matrix[:3, :3], axis=0)
+        if min(sizes) <= 0 or abs(matrix[2, 2]) < 0.999999 * sizes[2]:
+            raise ValueError("Para analizar vanos, alinea el eje Z del muro con la vertical del modelo")
+        axes = matrix[:3, :3] / sizes
+        if np.max(abs(axes.T @ axes - np.eye(3))) > 1e-5:
+            raise ValueError("Transformación con sesgo")
+        if len(mesh.vertices) < 8:
+            raise ValueError("Muro incompleto")
     raw = np.empty(3 * len(mesh.vertices), dtype=np.float32)
     mesh.vertices.foreach_get("co", raw)
     return (raw.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]) * scale
@@ -390,6 +392,8 @@ def draw_overlay():
 
     from . import fem_panel
 
+    from . import rebar_preview
+    rebar_preview.draw_overlay(ctx)
     resize_panel.draw_overlay(ctx)
     fem_panel.draw_overlay(ctx)
     if not opts.overlay or ctx.mode != "OBJECT":
@@ -452,7 +456,7 @@ def draw(ui, ctx):
                 if obj.lumora_frame.shear_wall:
                     _line(
                         box,
-                        "Barras de referencia en sección bruta. Para incluir aberturas rectangulares calcula también en Acero → Elementos finitos.",
+                        "Barras de referencia en sección bruta. Para incluir aberturas rectangulares calcula también en Hormigón armado → Elementos finitos.",
                     )
             if kind in (*geo.VERTICAL, geo.FOOTING):
                 box.prop(obj.lumora_frame, "support")

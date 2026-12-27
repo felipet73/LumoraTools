@@ -40,6 +40,17 @@ def edits(obj):
     return result
 
 
+def assign_host_class(obj, category):
+    """Persist a confirmed geometric suggestion only in Lumora's BIM override."""
+    if category not in {"IfcColumn", "IfcBeam", "IfcSlab"} or current(obj)[0] != "IfcBuildingElementProxy":
+        raise ValueError("Revisa la clase actual del anfitrión")
+    data = json.loads(obj.get(_KEY, "{}"))
+    if not isinstance(data, dict):
+        raise ValueError("Revisa los datos BIM del anfitrión")
+    data["class"] = category
+    obj[_KEY] = json.dumps(data, ensure_ascii=False, allow_nan=False)
+
+
 def metadata(obj, entity=None):
     def text(*keys):
         for key in keys:

@@ -30,7 +30,7 @@ def audit(model, design, cages):
                 r.pending(
                     "Sin armado",
                     "Muro equivalente",
-                    "En Acero → Muros de corte, dimensionar bordes, conexiones y zapata.",
+                    "En Hormigón armado → Muros de corte, dimensionar bordes, conexiones y zapata.",
                 )
             elif not model.get("result"):
                 r.pending("Muro equivalente", "Análisis", "Calcula el edificio para comprobar el muro.")

@@ -187,8 +187,8 @@ def latest_site(scene):
     return None
 
 
-def _rectangular(mesh, scales):
-    """Closed rectangular prism, including triangulated CAD imports rotated about Z.
+def _rectangular(mesh, transform):
+    """Verify a closed prism against gravity, including permuted CAD axes.
     Project on a side face normal. Reject openings, tapers and missing faces
     instead of using a bounding box that would overstate the section.
     """
@@ -198,8 +198,12 @@ def _rectangular(mesh, scales):
         raise ValueError("Usa un prisma rectangular simple por elemento")
     xyz = np.empty(3 * len(mesh.vertices), dtype=np.float32)
     mesh.vertices.foreach_get("co", xyz)
-    points = xyz.reshape(-1, 3) * np.asarray(scales)
-    points -= points[0].copy()
+    # Work relative to a vertex and omit translation, even far from the origin.
+    # A Revit family may use local X or Y for its height.
+    raw = xyz.reshape(-1, 3).astype(float)
+    points = (raw - raw[0]) @ transform.T
+    if not np.isfinite(points).all():
+        raise ValueError("Coordenadas no válidas en la pieza")
     ids = np.empty(3 * len(mesh.loop_triangles), dtype=np.int32)
     mesh.loop_triangles.foreach_get("vertices", ids)
     idx = ids.reshape(-1, 3)
@@ -207,6 +211,10 @@ def _rectangular(mesh, scales):
     normals = np.cross(b - a, c - a)
     if not len(normals):
         raise ValueError("Malla sin caras")
+    magnitudes = np.linalg.norm(normals, axis=1)
+    flat = (magnitudes > 1e-10) & (np.linalg.norm(normals[:, :2], axis=1) < magnitudes * 1e-5)
+    if not flat.any():
+        raise ValueError("Pieza inclinada o sin bases horizontales. Revisa la geometría respecto a la vertical del modelo.")
     nx, ny = normals[np.argmax(np.linalg.norm(normals[:, :2], axis=1)), :2]
     mag = float(np.hypot(nx, ny))
     if mag < 1e-10:
@@ -231,18 +239,26 @@ def _rectangular(mesh, scales):
     return [round(float(v), 6) for v in dims]
 
 
+def prism_dimensions(evaluated, scale, *, keep_local_xy=False):
+    import numpy as np
+
+    matrix = np.array(evaluated.matrix_world)[:3, :3]
+    sizes = np.linalg.norm(matrix, axis=0)
+    if not np.isfinite(sizes).all() or min(sizes) <= 1e-12:
+        raise ValueError("Revisa la escala del anfitrión")
+    axes = matrix / sizes
+    if np.max(abs(axes.T @ axes - np.eye(3))) > 1e-5:
+        raise ValueError("Transformación con sesgo. Comprueba los ejes del anfitrión y su padre.")
+    # Maintain the member calculator's historical X/Y convention on upright
+    # objects. All other orientations are measured from the evaluated faces.
+    if keep_local_xy and np.linalg.norm(axes[:2, 2]) < 1e-7:
+        matrix = np.diag(sizes)
+    return _rectangular(evaluated.data, matrix * scale)
+
+
 def dimensions(obj, kind, scene):
-    # Local section axes, metres. Do not silently treat a tilted column as vertical.
     evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    matrix = evaluated.matrix_world.to_3x3()
-    axes = [v.normalized() for v in matrix.col]
-    if (
-        abs(axes[2].z) < 0.999999
-        or max(abs(axes[i].dot(axes[j])) for i, j in ((0, 1), (0, 2), (1, 2))) > 1e-5
-    ):
-        raise ValueError("Se requiere Z local vertical y ejes ortogonales")
-    scale = scene.unit_settings.scale_length
-    x, y, z = _rectangular(evaluated.data, [col.length * scale for col in matrix.col])
+    x, y, z = prism_dimensions(evaluated, scene.unit_settings.scale_length, keep_local_xy=True)
     if obj.lumora_member.swap:
         x, y = y, x
     if kind == "IfcColumn":
@@ -731,9 +747,20 @@ class LUMORA_PT_structures(bpy.types.Panel):
         layout = self.layout
         layout.label(text="NEC 2015 · ACI 318S-14 · AISC 360-10/16")
         _line(layout, "Estudio preliminar. Requiere revisión profesional.", "INFO")
-        layout.prop(ctx.scene, "lumora_struct_view", expand=True)
-        if ctx.scene.lumora_struct_view == "STEEL":
+        nav = layout.column(align=True)
+        row = nav.row(align=True)
+        for section in ("ELEMENT", "BUILDING", "FRAME"):
+            row.prop_enum(ctx.scene, "lumora_struct_view", section)
+        nav.prop_enum(ctx.scene, "lumora_struct_view", "REBAR", icon="MOD_WIREFRAME")
+        nav.prop_enum(ctx.scene, "lumora_struct_view", "STEEL", icon="MOD_BUILD")
+        launch = layout.row()
+        launch.scale_y = 1.25
+        launch.operator("lumora.rebar_start", icon="OUTLINER_OB_CURVE")
+        if ctx.scene.lumora_struct_view == "REBAR":
             rebar_panel.draw(layout, ctx)
+            return
+        if ctx.scene.lumora_struct_view == "STEEL":
+            rebar_panel.draw_metal(layout, ctx)
             return
         if ctx.scene.lumora_struct_view == "FRAME":
             frame_panel.draw(layout, ctx)
@@ -771,10 +798,11 @@ def install(enabled):
         bpy.types.Scene.lumora_site = PointerProperty(type=LumoraSite)
         bpy.types.Scene.lumora_struct_view = EnumProperty(
             items=[
-                ("ELEMENT", "Pieza", ""),
-                ("BUILDING", "Edificio", ""),
-                ("FRAME", "Pórtico", ""),
-                ("STEEL", "Acero", ""),
+                ("ELEMENT", "Pieza", "Revisar geometría, materiales y cargas de un elemento"),
+                ("BUILDING", "Edificio", "Configurar el análisis del edificio y sus niveles"),
+                ("FRAME", "Pórtico", "Reconocer conexiones, apoyos y cargas del pórtico"),
+                ("STEEL", "Estructuras metálicas", "Perfiles, uniones y pórticos de acero"),
+                ("REBAR", "Hormigón armado", "Barras, estribos, mallas y verificación del armado"),
             ]
         )
         bpy.types.Object.lumora_member = PointerProperty(type=LumoraMember)

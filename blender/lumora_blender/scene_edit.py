@@ -1,6 +1,7 @@
 """Apply validated edits and assemblies in the active Blender scene."""
 
 import logging
+import json
 from math import cos, degrees, isfinite, radians, sin, tau
 import re
 from uuid import uuid4
@@ -92,13 +93,46 @@ def _placement(context):
     return _uid(collection), tuple(context.scene.cursor.location)
 
 
+def _tools():
+    """Expose only static operator help. Never accept an operator to execute."""
+    from . import classes
+
+    sections = {
+        "structural_panel": "Estructuras",
+        "frame_panel": "Estructuras → Pórtico",
+        "municipal_panel": "Expediente municipal",
+        "revit_review": "Comparar con Revit",
+        "revit_host": "Comparar con Revit",
+        "bim": "Datos BIM · IFC y GLB",
+        "bim_ai": "Datos BIM · IFC y GLB",
+        "member_ui": "Tekla y ETABS",
+    }
+    tools = []
+    for cls in classes:
+        if not issubclass(cls, bpy.types.Operator) or not cls.is_registered:
+            continue
+        if "INTERNAL" in getattr(cls, "bl_options", ()) or cls.bl_idname == "lumora.apply_ai_edits":
+            continue
+        module = cls.__module__.split(".")[-1]
+        section = sections.get(module, "Lumora")
+        if module in ("rebar_panel", "fem_panel", "resize_panel", "wall_panel"):
+            section = "Estructuras → Hormigón armado"
+        elif module.startswith("metal_"):
+            section = "Estructuras → Estructuras metálicas"
+        elif module.startswith("cad_"):
+            section = "AutoCAD · MEP"
+        tools.append(dict(section=section, label=cls.bl_label, tip=cls.__dict__.get("bl_description", "")))
+    return tools
+
+
 def capture(message):
     global _capture
     context = bpy.context
     objects = _selection(context, allow_empty=message.get("allowEmpty") is True)
     context.view_layer.update()
     token = uuid4().hex
-    _capture = (token, _state(context, objects), _placement(context))
+    option = _rebar_option(context, objects)
+    _capture = (token, _state(context, objects), _placement(context), option)
     return {
         "snapshot": token,
         "objects": [_describe(obj, _unit(context)) for obj in objects],
@@ -108,6 +142,8 @@ def capture(message):
         "supportsMotion": True,
         "motionPresets": list(MOTIONS),
         "supportsPortrait": True,
+        "rebar": option,
+        "tools": _tools(),
     }
 
 
@@ -548,4 +584,65 @@ def apply(message):
         _pending = None
 
 
-HANDLERS = {"captureEdits": capture, "applyEdits": apply}
+def _rebar_option(ctx, objects):
+    from . import rebar_panel as ui
+
+    if len(objects) != 1 or objects[0] != ctx.active_object or objects[0].type != "MESH":
+        return None
+    obj = objects[0]
+    try:
+        part, _ = ui.recognize(obj, ctx)
+        kind = part["kind"]
+        if kind not in ("IfcBeam", "IfcColumn"):
+            return None
+        names = ["cover", "tie", "offset", "start_n", "start_pitch", "pitch", "end_n", "end_pitch"]
+        names += ["faces", "side", "vertical_d"] if kind == "IfcColumn" else ["top", "top_d", "bottom", "bottom_d"]
+        spec = ui.proposal(ctx.scene.lumora_steel)
+        if ui.KEY in obj:
+            spec.update(json.loads(obj[ui.KEY]))
+        return {"kind": kind, "inferred": bool(part.get("inferred")),
+                "size": [round(1000 * (b - a), 2) for a, b in zip(part["lo"], part["hi"])],
+                "values": {k: spec[k] for k in names},
+                "fields": {k: [*ui.FIELDS[k], ui.TIPS[k]] for k in names}}
+    except (ValueError, KeyError, TypeError, RuntimeError):
+        return None
+
+
+def preview_rebar(message):
+    """Only prepare the draft. Applying steel always needs a native confirmation."""
+    global _capture
+    from . import rebar_panel as ui, rebar_preview
+
+    ctx = bpy.context
+    if _capture is None or message.get("snapshot") != _capture[0] or not _capture[3]:
+        raise LinkError("AI_SELECTION_CHANGED")
+    objects = _selection(ctx)
+    ctx.view_layer.update()
+    if _state(ctx, objects) != _capture[1] or _rebar_option(ctx, objects) != _capture[3]:
+        raise LinkError("AI_SELECTION_CHANGED")
+    values = message.get("values")
+    if not isinstance(values, dict) or values.keys() != _capture[3]["values"].keys() or any(
+        type(v) is not int or not ui.FIELDS[k][1] <= v <= ui.FIELDS[k][2] for k, v in values.items()
+    ):
+        raise LinkError("AI_INVALID_EDITS")
+    obj = objects[0]
+    opts = ctx.scene.lumora_steel
+    spec = ui.proposal(opts)
+    if ui.KEY in obj:
+        spec.update(json.loads(obj[ui.KEY]))
+    spec.update(values)
+    try:
+        part, _ = ui.recognize(obj, ctx)
+        draft = ui.steel.layout(part, spec)
+        if ui.count(draft) > 30000:
+            raise ValueError("Divide el lote en menos de 30 000 barras")
+    except ValueError as exc:
+        return {"issue": str(exc)}
+    ui.set_options(opts, spec)
+    ctx.scene.lumora_struct_view = "REBAR"
+    rebar_preview.start(ctx, obj)
+    _capture = (*_capture[:3], _rebar_option(ctx, objects))
+    return {"bars": ui.count(draft), "ties": len(draft["stations"])}
+
+
+HANDLERS = {"captureEdits": capture, "applyEdits": apply, "previewRebar": preview_rebar}

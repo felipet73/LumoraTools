@@ -109,7 +109,7 @@ def exchange(message, send=False, layout=False):
             choices = ideas.validate(message.get("proposals"), brief)
         clear()
         SESSION.update(data, choices=choices, origin="IA")
-        ctx.scene.lumora_struct_view = "STEEL"
+        ctx.scene.lumora_struct_view = "REBAR"
         ctx.scene.lumora_steel.expand_resize = True
         ui.redraw(ctx)
         return dict(count=len(choices))
@@ -150,7 +150,7 @@ def optimization_start(message):
         quantities=run["initial"],
         choices=[],
     )
-    ctx.scene.lumora_struct_view = "STEEL"
+    ctx.scene.lumora_struct_view = "REBAR"
     ctx.scene.lumora_steel.expand_resize = True
     ui.redraw(ctx)
     return progress(SESSION)

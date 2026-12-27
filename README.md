@@ -1,5 +1,14 @@
 # LumoraTools
 
+### Blender 0.153 · Armar una pieza y pedir ayuda
+
+1. En modo Objeto selecciona una columna, viga, losa o zapata rectangular. Abre **N → Lumora → Estructuras → Armar elemento seleccionado**. Las herramientas de perfiles y uniones están en **Estructuras metálicas**.
+2. En **Hormigón armado**, confirma clase y dimensiones. El eje Z local pertenece al objeto. Se evalúan las caras respecto de la vertical de la escena incluso con ejes locales permutados. Los prismas inclinados, con huecos o recortes requieren otra geometría de análisis. Corrige una clasificación ambigua en **Datos BIM · IFC y GLB**.
+3. Activa **Guía paso a paso** y deja el ratón sobre un campo para leer la ayuda. Revisa el recubrimiento, las barras, los estribos y las separaciones según tus planos. Gira y acerca la vista. Azul identifica barras, naranja estribos y verde amarres y arranques. Cancelar retira el dibujo temporal. Aplicar reemplaza el armado de Lumora de la pieza y confirma la clase sugerida si la hubo.
+4. Desde **Crear y modificar con IA**, lee la selección. En una columna o viga puedes editar el formulario de armado y enviar una vista previa a Blender. La confirmación se realiza en **Hormigón armado**. La ayuda web utiliza la lista de herramientas instaladas. Para otras propuestas la IA puede pedir medidas editables antes de dibujar.
+
+Los valores iniciales sirven para modelar. Comprueba materiales, cargas, separaciones, anclajes y normativa del proyecto con el profesional responsable. La vista previa no certifica el diseño.
+
 [Editar parámetros por lote y medir acero en kg](docs/sincronizacion-revit.md#parámetros-de-instancia-y-tipo-desde-modelos-bim)
 
 [Parámetros personalizados y cantidades IFC en Modelos BIM](docs/sincronizacion-revit.md#parámetros-personalizados-y-cantidades-ifc)
@@ -198,7 +207,7 @@ Con **Todos los apoyos** y la optimización del encepado, activa **Rediseñar nu
 
 ### Blender 0.92 · Trazado 3D y comparación de diámetros
 
-En **Acero → Pórtico 3D → Pilotes · estudio de suelo** puedes registrar hasta tres diámetros mayores por proyecto. Con **Todos los apoyos** y la optimización del encepado activada, **Rediseñar y recalcular con IA** compara las opciones y busca recorridos de las barras con menos interferencias. Sin fichas adicionales se conservan los pilotes originales y se muestran simulaciones de sensibilidad. Consulta la [guía de trazado 3D](docs/acero-espacial.md#trazado-3d-y-comparación-de-diámetros) para revisar las restricciones, los filtros y el informe.
+En **Estructuras metálicas → Pórtico 3D → Pilotes · estudio de suelo** puedes registrar hasta tres diámetros mayores por proyecto. Con **Todos los apoyos** y la optimización del encepado activada, **Rediseñar y recalcular con IA** compara las opciones y busca recorridos de las barras con menos interferencias. Sin fichas adicionales se conservan los pilotes originales y se muestran simulaciones de sensibilidad. Consulta la [guía de trazado 3D](docs/acero-espacial.md#trazado-3d-y-comparación-de-diámetros) para revisar las restricciones, los filtros y el informe.
 
 ### Blender 0.91 · Encepado y armado inclinado
 
@@ -214,15 +223,15 @@ En **Fichas y ensayos · Rediseñar con IA** lee los apoyos y recupera las ficha
 
 ### Blender 0.88 · Rediseñar conexiones a partir de fichas y ensayos
 
-En **Acero → Pórtico 3D → Transferencia y anclaje cíclico** activa el redimensionamiento de anclajes y la optimización de cierres. Calcula el modelo y abre **Fichas y ensayos · Rediseñar con IA**. Prepara ofertas de ambos componentes por apoyo. **Rediseñar y recalcular con IA** contrasta sus combinaciones en el pórtico, con revisión de resultados y vista 3D antes de guardar el estudio. La [guía de rediseño](docs/acero-espacial.md#rediseño-de-conexiones-comerciales) explica las restricciones de catálogo, los documentos necesarios y los controles pendientes. Los cuatro apoyos del ejemplo siguen requiriendo justificación de la transferencia y revisión profesional.
+En **Estructuras metálicas → Pórtico 3D → Transferencia y anclaje cíclico** activa el redimensionamiento de anclajes y la optimización de cierres. Calcula el modelo y abre **Fichas y ensayos · Rediseñar con IA**. Prepara ofertas de ambos componentes por apoyo. **Rediseñar y recalcular con IA** contrasta sus combinaciones en el pórtico, con revisión de resultados y vista 3D antes de guardar el estudio. La [guía de rediseño](docs/acero-espacial.md#rediseño-de-conexiones-comerciales) explica las restricciones de catálogo, los documentos necesarios y los controles pendientes. Los cuatro apoyos del ejemplo siguen requiriendo justificación de la transferencia y revisión profesional.
 
 ### Blender 0.87 · Comparar fabricantes de pernos y manguitos
 
-En **Acero → Pórtico 3D → Transferencia y anclaje cíclico** pulsa **Fichas y ensayos · Comparar fabricantes con IA**. Lee los apoyos y prepara una primera oferta con sus documentos del proyecto. **Añadir otro fabricante** conserva los apoyos y la demanda de la obra. Tras revisar las demás fichas y ensayos, pulsa **Comparar fabricantes con IA**. Puedes elegir un producto distinto por apoyo y descargar la comparación antes de recalcular. Consulta el [alcance de las propuestas y los controles](docs/acero-espacial.md#comparación-de-fabricantes).
+En **Estructuras metálicas → Pórtico 3D → Transferencia y anclaje cíclico** pulsa **Fichas y ensayos · Comparar fabricantes con IA**. Lee los apoyos y prepara una primera oferta con sus documentos del proyecto. **Añadir otro fabricante** conserva los apoyos y la demanda de la obra. Tras revisar las demás fichas y ensayos, pulsa **Comparar fabricantes con IA**. Puedes elegir un producto distinto por apoyo y descargar la comparación antes de recalcular. Consulta el [alcance de las propuestas y los controles](docs/acero-espacial.md#comparación-de-fabricantes).
 
 ### Blender 0.86 · Fichas y ensayos de LumoraCloud con IA
 
-En **Acero → Pórtico 3D → Transferencia y anclaje cíclico** configura el código de proyecto, calcula el modelo y abre **Fichas y ensayos · LumoraCloud + IA**. Selecciona la obra en Lumora y lee los apoyos. Puedes preparar un perno o manguito para varios apoyos, contrastar las citas del laboratorio con los requisitos de la obra y corregir el lote antes de recalcular. Consulta [cómo documentar la verificación](docs/acero-espacial.md#ensayos-desde-lumoracloud). Cada proyecto aporta sus documentos e historial de demanda. El especialista conserva la decisión de aprobación.
+En **Estructuras metálicas → Pórtico 3D → Transferencia y anclaje cíclico** configura el código de proyecto, calcula el modelo y abre **Fichas y ensayos · LumoraCloud + IA**. Selecciona la obra en Lumora y lee los apoyos. Puedes preparar un perno o manguito para varios apoyos, contrastar las citas del laboratorio con los requisitos de la obra y corregir el lote antes de recalcular. Consulta [cómo documentar la verificación](docs/acero-espacial.md#ensayos-desde-lumoracloud). Cada proyecto aporta sus documentos e historial de demanda. El especialista conserva la decisión de aprobación.
 
 ### Blender 0.85 · Esfuerzos y expediente de ensayos
 
@@ -246,7 +255,7 @@ Para estudiar levantamiento activa **Cimentación → Comparar todas** en el red
 
 Activa **Redimensionar pedestal y zapata** con anclajes optimizados. Ingresa las presiones y fricción del estudio geotécnico y los límites geométricos. En la [guía de cimentaciones](docs/acero-espacial.md#redimensionar-pedestal-y-zapata) se explica cómo comparar alternativas, inspeccionar horquillas, parrillas y fuerzas en las bielas y tirantes. El estudio identifica pérdida de contacto y verificaciones pendientes. Requiere revisión estructural y geotécnica.
 
-En **N → Lumora → Estructuras → Acero → Pórtico 3D · Uniones y cruces** selecciona perfiles I ortogonales de Lumora o inserta el ejemplo. Revisa las cargas, los arriostramientos y el pedestal. **Analizar y dimensionar** calcula las acciones simultáneas de cada apoyo y propone detalles para los extremos de las vigas compatibles. **Ver detalles y deformada** abre una escena de revisión independiente. La memoria PDF también se puede descargar desde el vínculo de Lumora.
+En **N → Lumora → Estructuras → Estructuras metálicas → Pórtico 3D · Uniones y cruces** selecciona perfiles I ortogonales de Lumora o inserta el ejemplo. Revisa las cargas, los arriostramientos y el pedestal. **Analizar y dimensionar** calcula las acciones simultáneas de cada apoyo y propone detalles para los extremos de las vigas compatibles. **Ver detalles y deformada** abre una escena de revisión independiente. La memoria PDF también se puede descargar desde el vínculo de Lumora.
 
 En **Placa base y pedestal** elige si deseas comparar grupos con y sin llave, exigir un mecanismo o mantener cuatro barras en modo básico. Ajusta el máximo de anclajes, grout, recubrimiento y fy. Tras calcular, abre **Comparar grupos por apoyo**. El ejemplo simple usa llave y el arriostrado compara ambos mecanismos. Las cámaras 09 y 10 permiten inspeccionar la jaula, los anclajes y la llave si existe. Se muestran candidatos de prediseño. Quedan pendientes el desarrollo en zapata, el confinamiento y la transferencia local del cortante.
 
@@ -258,47 +267,47 @@ Consulta la [guía de análisis 3D y condiciones de precalificación](docs/acero
 
 ### Blender 0.72 · Prediseño de pórticos de acero y conexiones
 
-En **N → Lumora → Estructuras → Acero → Cálculo de acero · NEC / AISC** usa **Insertar pórtico de ejemplo** o selecciona vigas y columnas I rectas de Lumora. Activa el perfil del empalme, revisa cargas y estabilidad y pulsa **Dimensionar**. Compara las secciones, abre **Ver unión en otra escena** y vuelve a la escena original para **Aplicar y recalcular**. Puedes guardar la memoria PDF desde Blender o descargarla mediante el vínculo de Lumora.
+En **N → Lumora → Estructuras → Estructuras metálicas → Cálculo de acero · NEC / AISC** usa **Insertar pórtico de ejemplo** o selecciona vigas y columnas I rectas de Lumora. Activa el perfil del empalme, revisa cargas y estabilidad y pulsa **Dimensionar**. Compara las secciones, abre **Ver unión en otra escena** y vuelve a la escena original para **Aplicar y recalcular**. Puedes guardar la memoria PDF desde Blender o descargarla mediante el vínculo de Lumora.
 
 Consulta los [controles, hipótesis y límites](docs/acero-estructural.md). Es un prediseño plano y parcial. Requiere revisión del ingeniero estructural antes de preparar planos de taller o de construcción.
 
 ### Blender 0.71 · Puente de acero y armado de muros con esfuerzos MEF
 
-En **N → Lumora → Estructuras → Acero → Acero estructural · Perfiles y uniones** elige **Puente · Montaje animado** para crear una escena independiente con tres cámaras. También puedes colocar una viga, una columna, una unión con pernos o una péndola en el cursor 3D. Son detalles de presentación.
+En **N → Lumora → Estructuras → Estructuras metálicas → Acero estructural · Perfiles y uniones** elige **Puente · Montaje animado** para crear una escena independiente con tres cámaras. También puedes colocar una viga, una columna, una unión con pernos o una péndola en el cursor 3D. Son detalles de presentación.
 
 Después de calcular las membranas usa **Dimensionar y previsualizar armado**. Revisa los cambios de espesor y el acero por machón, jamba y viga de acople antes de aplicarlos. Consulta el [procedimiento y sus límites](docs/expediente-estructural.md#armado-con-esfuerzos-mef).
 
 ### Blender 0.70 · Muros con vanos por elementos finitos
 
-Tras calcular el pórtico con sismo, abre **N → Lumora → Estructuras → Acero → Elementos finitos · Muros de corte**. Usa las aberturas rectangulares de los muros o ensaya otras sin cambiar la geometría. Revisa la malla, deformadas, cortantes, compresión, acoples, uniones de piso y reacciones. Activa **Comparar con paso mitad** y guarda el archivo. El [estudio de membranas](docs/expediente-estructural.md#muros-por-elementos-finitos) acompaña la referencia bruta del pórtico y requiere revisión profesional.
+Tras calcular el pórtico con sismo, abre **N → Lumora → Estructuras → Hormigón armado → Elementos finitos · Muros de corte**. Usa las aberturas rectangulares de los muros o ensaya otras sin cambiar la geometría. Revisa la malla, deformadas, cortantes, compresión, acoples, uniones de piso y reacciones. Activa **Comparar con paso mitad** y guarda el archivo. El [estudio de membranas](docs/expediente-estructural.md#muros-por-elementos-finitos) acompaña la referencia bruta del pórtico y requiere revisión profesional.
 
 ### Blender 0.69 · Muros de corte y cimentaciones
 
-En **Estructuras → Acero → Muros de corte** calcula el espesor, las dos mallas, los bordes confinados y el anclaje de muros rectangulares continuos. Para generar zapatas aisladas ingresa la presión admisible bruta del estudio geotécnico. Revisa la propuesta en el visor y los controles parciales antes de usar **Aplicar y recalcular**. Consulta el [alcance del prediseño](docs/expediente-estructural.md#dimensionar-muros-de-corte).
+En **Estructuras → Hormigón armado → Muros de corte** calcula el espesor, las dos mallas, los bordes confinados y el anclaje de muros rectangulares continuos. Para generar zapatas aisladas ingresa la presión admisible bruta del estudio geotécnico. Revisa la propuesta en el visor y los controles parciales antes de usar **Aplicar y recalcular**. Consulta el [alcance del prediseño](docs/expediente-estructural.md#dimensionar-muros-de-corte).
 
 ### Blender 0.68 · Ensayar muros de corte, columnas o vigas
 
-Cuando queden excesos tras el redimensionamiento, abre **N → Lumora → Estructuras → Acero → Redimensionar → Proponer alternativas con IA**. En Lumora pulsa **Leer pendientes de Blender → Proponer elementos con IA**. También puedes elegir **Ensayar muros, vigas o columnas** en Blender sin consultar al proveedor.
+Cuando queden excesos tras el redimensionamiento, abre **N → Lumora → Estructuras → Hormigón armado → Redimensionar → Proponer alternativas con IA**. En Lumora pulsa **Leer pendientes de Blender → Proponer elementos con IA**. También puedes elegir **Ensayar muros, vigas o columnas** en Blender sin consultar al proveedor.
 
 Usa **Calcular y comparar** para ver cada opción en turquesa y contrastar deriva, demanda biaxial, apoyos, carga permanente y cantidades. Antes de incorporar elementos lee las [hipótesis y límites del prediseño](docs/expediente-estructural.md#agregar-elementos-al-pórtico). Se necesita revisión profesional del sistema sísmico, las cimentaciones y los detalles del armado.
 
 ### Blender 0.67 · Optimizar por pieza con IA
 
-En **N → Lumora → Estructuras → Acero → Redimensionar**, pulsa **Proponer alternativas con IA** y luego **Leer pendientes de Blender**. Elige la prioridad de consumo y el máximo de consultas. **Combinar y optimizar con IA** recalcula el pórtico completo en cada ensayo y devuelve los resultados a la ronda siguiente. Puedes detener la búsqueda. Revisa los cambios de cada pieza y pulsa **Recalcular modelo completo** antes de aplicar. Consulta la [guía de optimización](docs/expediente-estructural.md#optimizar-por-pieza-con-ia) para entender qué se comprueba y qué requiere revisión profesional.
+En **N → Lumora → Estructuras → Hormigón armado → Redimensionar**, pulsa **Proponer alternativas con IA** y luego **Leer pendientes de Blender**. Elige la prioridad de consumo y el máximo de consultas. **Combinar y optimizar con IA** recalcula el pórtico completo en cada ensayo y devuelve los resultados a la ronda siguiente. Puedes detener la búsqueda. Revisa los cambios de cada pieza y pulsa **Recalcular modelo completo** antes de aplicar. Consulta la [guía de optimización](docs/expediente-estructural.md#optimizar-por-pieza-con-ia) para entender qué se comprueba y qué requiere revisión profesional.
 
 ### Comparar alternativas para piezas pendientes
 
-En **N → Lumora → Estructuras → Acero → Redimensionar**, elige **Proponer alternativas con IA** o **Comparar opciones locales**. Puedes partir del pórtico calculado o de una propuesta sin aplicar. En Lumora lee los pendientes, indica tus preferencias y solicita las alternativas. En Blender pulsa **Calcular y comparar** para contrastar hasta tres ensayos. Selecciona uno, revisa las piezas resaltadas y pulsa **Recalcular modelo completo**. Aplicar es una acción aparte.
+En **N → Lumora → Estructuras → Hormigón armado → Redimensionar**, elige **Proponer alternativas con IA** o **Comparar opciones locales**. Puedes partir del pórtico calculado o de una propuesta sin aplicar. En Lumora lee los pendientes, indica tus preferencias y solicita las alternativas. En Blender pulsa **Calcular y comparar** para contrastar hasta tres ensayos. Selecciona uno, revisa las piezas resaltadas y pulsa **Recalcular modelo completo**. Aplicar es una acción aparte.
 
 La [guía de alternativas](docs/expediente-estructural.md#comparar-alternativas-para-piezas-pendientes) explica los datos que recibe el proveedor, el alcance del recálculo y los bloqueos. El expediente registra la comparación después de aplicar.
 
 ### Redimensionamiento iterativo y piezas pendientes
 
-En **Acero → Redimensionar**, indica el paso, el aumento máximo acumulado y el límite de iteraciones. **Calcular propuesta** ensaya armados y secciones, recalcula el pórtico y muestra las mejoras antes de aplicarlas. Puedes interrumpir la búsqueda con **Esc**. Si quedan controles fuera de límite, las piezas pendientes aparecen en rojo y la pieza en revisión en ámbar. **Seleccionar y enfocar** muestra el anfitrión en la vista 3D.
+En **Hormigón armado → Redimensionar**, indica el paso, el aumento máximo acumulado y el límite de iteraciones. **Calcular propuesta** ensaya armados y secciones, recalcula el pórtico y muestra las mejoras antes de aplicarlas. Puedes interrumpir la búsqueda con **Esc**. Si quedan controles fuera de límite, las piezas pendientes aparecen en rojo y la pieza en revisión en ámbar. **Seleccionar y enfocar** muestra el anfitrión en la vista 3D.
 
 Consulta la [guía de revisión](docs/expediente-estructural.md#redimensionar-con-revisión-previa). El resultado es preliminar. Los controles pendientes de criterio profesional siguen identificados incluso cuando todos los límites evaluados se satisfacen.
 
 
 [Guía de acero, láminas y memorias](docs/expediente-estructural.md). Desde Estructuras se modelan armaduras por anfitrión y se generan expedientes preliminares en PDF o PDF con IFC4. Los perfiles JSON comparten requisitos con LumoraNet.
 
-En **Acero → Verificar armado · NEC y ACI** se revisan las armaduras generadas, incluidos ganchos, anclajes, empalmes físicos, arranques de columnas y amarres suplementarios. Tras calcular el pórtico con sismo, activa **Solo capacidad** para revisar momentos, cortantes, jerarquía columna fuerte y viga débil y cortante de nudos por eje y sentido. Las losas y zapatas admiten mallas ortogonales automáticas. Ambas entregas incluyen un informe por marca en PDF y JSON. La revisión es parcial y exige validación profesional.
+En **Hormigón armado → Verificar armado · NEC y ACI** se revisan las armaduras generadas, incluidos ganchos, anclajes, empalmes físicos, arranques de columnas y amarres suplementarios. Tras calcular el pórtico con sismo, activa **Solo capacidad** para revisar momentos, cortantes, jerarquía columna fuerte y viga débil y cortante de nudos por eje y sentido. Las losas y zapatas admiten mallas ortogonales automáticas. Ambas entregas incluyen un informe por marca en PDF y JSON. La revisión es parcial y exige validación profesional.

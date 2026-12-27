@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 152, 0),
+    "version": (0, 153, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -522,6 +522,14 @@ class LUMORA_PT_panel(bpy.types.Panel):
                 col.operator(LUMORA_OT_annotation_targets.bl_idname, icon="RESTRICT_SELECT_OFF")
         bim_sheets.draw(col, context.scene)
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
+        if context.active_object and context.mode == "OBJECT":
+            from . import rebar_panel, rebar_preview
+            target = rebar_panel.host(context.active_object)
+            if target and rebar_preview.active(context, target):
+                box = col.box()
+                box.label(text="Vista previa de armado", icon="HIDE_OFF")
+                structural_panel._line(box, "Abre Estructuras → Hormigón armado para ajustar y aplicar.")
+                box.operator("lumora.rebar_stop", icon="X")
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
         col.operator(LUMORA_OT_open.bl_idname, text="LumoraScene", icon="SCENE_DATA").scenes = True
         active = context.active_object

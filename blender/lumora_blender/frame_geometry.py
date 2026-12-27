@@ -343,7 +343,7 @@ def generate(parts, tol=0.01, assume=False):
     warnings = []
     if any(p.get("openings") for p in parts):
         warnings.append(
-            "Vanos físicos · barras, masas, planos y armado de referencia bruta. Analiza el muro neto en Acero → Elementos finitos."
+            "Vanos físicos · barras, masas, planos y armado de referencia bruta. Analiza el muro neto en Hormigón armado → Elementos finitos."
         )
     for p in parts:
         if p["kind"] not in (BEAM, *VERTICAL, SLAB, FOOTING):

@@ -263,6 +263,23 @@ En la versión 0.167 el cálculo estacionario al pico complementaba el transitor
 
 Los datos de [ejemplo CSV](catalogo-protecciones-ejemplo.csv) y [ejemplo JSON](catalogo-protecciones-ejemplo.json) son ficticios y representan la misma lista. Carga solo uno para probar.
 
+### Refinamiento automático de descargas · 0.171
+
+En **Equilibrio de red → Descarga**, activa **Simular llenado y ondas**. Deja la tolerancia en 2 % y el máximo en 7 refinamientos para reproducir los ejemplos. La tolerancia es configurable de 0,1 a 25 % y el máximo entre 2 y 9. Revit exporta `lumora-water/9` con `surge.maxRefinements`. Blender recalcula la red y vuelve a comprobar la ruta real antes de insertar. Para conservar la reproducibilidad, los informes v8 mantienen sus tres mallas al abrirlos. Exporta de nuevo con el refinamiento activo para actualizar el escenario.
+
+1. El cálculo inicial selecciona el conjunto y su ruta. Se mantienen válvulas, demás equipos, posiciones, características hidráulicas, cargas y duración. Cada intento comienza desde el mismo estado inicial.
+2. Se multiplican simultáneamente pasos y celdas de cada tramo y de la descarga por 1, 2, 4, 8, 12, 16, 24, 32, 48 o 64 respecto de la base. La longitud de celda y el paso temporal disminuyen en la misma proporción y se conserva el número de Courant. Se detiene en cuanto ambos cambios sucesivos de las **tres últimas mallas** cumplen la tolerancia y se conservan los eventos. La ventana cubre como mínimo una duplicación de resolución. Se guarda cada variación, incluidos los intentos que no pasaron.
+3. Una cavidad que abarca varias celdas puede producir múltiples colapsos locales. Se conserva ese total como diagnóstico y se comparan episodios del ramal. Un intervalo sin vapor de al menos un tiempo de viaje de la onda separa dos episodios. Se comprueban también el máximo y remanente de vapor, la integral volumen-tiempo (piso de normalización de 0,001 L·ms), aire, entrega, llegada, caudales, presiones, maniobras y los controles de red anteriores. La agrupación de episodios es un criterio numérico que debe contrastarse con la instalación.
+4. Al converger se adopta la última malla en la protección, las prestaciones de cada equipo y los valores de la oferta seleccionada. Las filas sin protección, la referencia ideal y las demás ofertas conservan su cálculo base. Las comprobaciones en una ruta local diferente pertenecen a esa ruta.
+5. Si se agotan los intentos (`REFINE`), se supera el presupuesto (`LIMIT`), se incumplen límites al refinar (`UNSAFE`) o hay inestabilidad (`UNSTABLE`), se mantiene la propuesta base con aviso. La auditoría admite hasta 2048 celdas de descarga refinada, 50 000 pasos, 100 millones de unidades de trabajo por malla y 180 millones acumuladas en refinamientos. Se mantiene el límite de 256 celdas para el dimensionamiento inicial. Si aparece un aviso, revisa paso, celeridad, duración, datos de válvula y recorrido antes de aceptar el prediseño.
+
+| Ejemplo simulado | Mallas | Paso adoptado | Celdas de descarga | Contrapresión pico | Variación final |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 99 % lleno, 15 mL de aire | 6 | 0,0625 ms | 192 | 0,61122 bar | 0,4235 % |
+| Lleno, sin bolsa, 340 m/s | 8 | 0,03125 ms | 288 | 1,63097 bar | 1,3836 % |
+
+El segundo caso identifica tres episodios en las tres mallas finales. El recuento de colapsos de celda sigue cambiando. Los resultados indican estabilidad de las magnitudes comparadas en la ventana ensayada. No garantizan convergencia asintótica ni seguridad de la obra. Se mantienen las hipótesis de frente ventilado, bolsa localizada y reflujo estimado sobre malla llena de 0.170.
+
 ### Llenado, aire y convergencia · 0.170
 
 En **Equilibrio de red** activa transitorios y define la tolerancia (0,1–25 %, sugerida 2 %). Para calcular la descarga configura una salida atmosférica verificada, activa **Simular llenado y ondas** e indica la celeridad de la tubería llena, el paso máximo, la longitud inicialmente mojada en porcentaje, el volumen inicial de la bolsa de aire en litros y su exponente politrópico (1 a 1,4). Exporta el escenario y ábrelo en el panel de Blender para repetir el cálculo y revisar los resultados antes de insertar. Los escenarios nuevos usan `lumora-water/8` con `surge.convergencePct` y, para el ramal, `surge.propagation.filling` (`initialPct`, `airL`, `exponent`). Los anteriores mantienen sus hipótesis al abrirlos.

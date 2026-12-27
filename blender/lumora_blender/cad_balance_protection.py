@@ -22,7 +22,7 @@ class Tap:
         self.filling = self.line is not None and wave and wave.get("filling")
         if self.filling:
             from .cad_outlet_filling import FillingReach
-            self.reach = FillingReach(self.line,spec["dn"],wave,dt,atm/100,(vapor-atm)/100)
+            self.reach = FillingReach(self.line,spec["dn"],wave,dt,atm/100,(vapor-atm)/100,spec.get("grid_cells"))
             self.back_low = self.reach.base
         elif self.line and wave:
             self.reach = cad_relief_wave.OutletReach(self.line,spec["dn"],wave,dt)

@@ -225,6 +225,49 @@ class SharedSurgeTest(unittest.TestCase):
         link=import_module("water_addon.link")
         with self.assertRaises(link.LinkError):
             solve("lumora-water/7")
+        # v8 remains reproducible. v9 promotes the last safe grid and
+        # measures vapor episodes independently from mesh node counts.
+        def refine():
+            result=balance.check(dict(batch=dict(network=data,format="lumora-water/9")))["surge"]
+            design=result["protection"]
+            audit=result["convergence"]
+            self.assertEqual(design["feedback"]["convergence"],audit)
+            self.assertEqual(design["offers"][0]["high"],design["high"])
+            return audit,design
+        # Use the exact 0.45 m outlet rise from the shared Revit fixture.
+        line["summitBar"]=.45*hydro.RHO*hydro.G/1e5
+        s["maxRefinements"]=7
+        grid,d=refine()
+        self.assertEqual(grid["status"],"PASS")
+        self.assertLessEqual(grid["errorPct"],2.)
+        self.assertGreater(grid["samples"][1]["deltaPct"],2.)
+        self.assertEqual([m["episodes"] for m in grid["samples"][-3:]],[3,3,3])
+        self.assertEqual(grid["samples"][-1]["scale"],32)
+        self.assertEqual(d["feedback"]["response"]["cells"],288)
+        self.assertAlmostEqual(d["high"],grid["samples"][-1]["high"])
+        self.assertAlmostEqual(d["feedback"]["peakBar"],1.630972,places=5)
+        d["feedback"]["peakBar"]=-5
+        self.assertGreater(refine()[1]["feedback"]["peakBar"],1.)
+        fill.update(initialPct=99,airL=.015)
+        s["propagation"]["speed"]=250
+        s["maxRefinements"]=2
+        grid,d=refine()
+        self.assertEqual(grid["status"],"REFINE")
+        self.assertEqual(d["feedback"]["response"]["cells"],12)
+        line["maxBar"]=.59
+        self.assertEqual(refine()[0]["status"],"UNSAFE")
+        line["maxBar"]=3
+        s["maxRefinements"]=7
+        grid,d=refine()
+        self.assertEqual(grid["status"],"PASS")
+        self.assertEqual(d["feedback"]["response"]["cells"],192)
+        self.assertAlmostEqual(d["feedback"]["peakBar"],.611217,places=5)
+        self.assertEqual(d["devices"][0]["peakLps"],d["peakLps"])
+        self.assertEqual(d["peakLps"],grid["samples"][-1]["peakLps"])
+        s["maxRefinements"]=10
+        with self.assertRaises(link.LinkError):
+            refine()
+        del s["maxRefinements"]
         fill["airL"]=-1
         with self.assertRaises(link.LinkError):
             solve()

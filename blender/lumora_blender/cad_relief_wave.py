@@ -86,9 +86,9 @@ class OutletReach:
     Losses, including distributed local resistance, use previous signed flows.
     Pressure is the head perturbation about the initially quiescent line.
     """
-    def __init__(self, line, port, wave, dt):
+    def __init__(self, line, port, wave, dt, cells=None):
         self.line, self.port = line, port
-        self.n = cell_count(line,wave,dt)
+        self.n = cells or cell_count(line,wave,dt)
         self.ms = 1000*line["length"]/wave["speed"]
         self.z = RHO*wave["speed"]*1e-8/(pi*(line["boreMm"]*.0005)**2)
         self.c = min(1.,self.n*wave["speed"]*dt/line["length"])

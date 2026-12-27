@@ -128,6 +128,24 @@ def calculate(data):
                 minBar=None if gravity else min(row["minBar"] for row in rows), residual=residual)
 
 
+# Reuse only the hydraulic solution, never scene obstacles or placement
+# approvals. The complete wire input includes settings, line and catalog.
+def _refined(data):
+    import copy
+    import hashlib
+    import json
+    key = hashlib.sha256(json.dumps(data,sort_keys=True,allow_nan=False).encode()).digest()
+    if key not in _recent:
+        result = calculate(data)
+        if len(_recent)>=3:
+            del _recent[next(iter(_recent))]
+        _recent[key] = result
+    return copy.deepcopy(_recent[key])
+
+
+_recent = {}
+
+
 def check(message):
     from .link import LinkError
     try:
@@ -138,10 +156,12 @@ def check(message):
         config = batch["network"].get("surge") or {}
         coupled = config.get("lines") is not None or any(p.get("curve") is not None for p in config.get("catalog") or [])
         from .cad_relief_wave import dynamic
-        versions = (("lumora-water/8",) if config.get("convergencePct") is not None else ("lumora-water/7",) if dynamic(config) else ("lumora-water/6",) if coupled else ("lumora-water/5",) if market else ("lumora-water/4",) if combined else
+        versions = (("lumora-water/9",) if config.get("maxRefinements") is not None else ("lumora-water/8",) if config.get("convergencePct") is not None else ("lumora-water/7",) if dynamic(config) else ("lumora-water/6",) if coupled else ("lumora-water/5",) if market else ("lumora-water/4",) if combined else
                     ("lumora-water/3",) if advanced else ("lumora-water/1", "lumora-water/2"))
         if batch["format"] not in versions:
             raise ValueError("input")
+        if batch["format"]=="lumora-water/9":
+            return _refined(batch["network"])
         return calculate(batch["network"])
     except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, AttributeError) as exc:
         raise LinkError("WATER_INVALID") from exc

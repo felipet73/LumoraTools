@@ -90,6 +90,10 @@ def controls(data):
     devices = [d for pair in ends for d in pair if d]
     if config is not None:
         check_catalog(config)
+        refinements = config.get("maxRefinements")
+        if refinements is not None and (type(refinements) is not int or not 2<=refinements<=9 or
+                not (config.get("propagation") or {}).get("filling") or config.get("convergencePct") is None):
+            raise ValueError("refinement")
         if config.get("convergencePct") is not None:
             num(config["convergencePct"],.1,25)
         for key in ("separation", "protect", "combine"):
@@ -251,6 +255,12 @@ def simulate(data, edges, z, heads, flows, ends, motions):
     def run(specs=(), scale=1):
         steps = base_steps*scale
         dt = duration/steps
+        fast = None
+        if config.get("maxRefinements") and scale>1 and specs and specs[0].get("line"):
+            try:
+                from . import cad_refined_grid as fast
+            except ImportError:
+                pass
         adj = [[] for _ in z]
         reaches, elevations, initial, peaks, ports = [], [], [], [], []
         taps = [None]*len(specs)
@@ -279,11 +289,17 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                 if spec["pipe"] != i:
                     continue
                 j = round(spec["station"]*p.n)
+                if config.get("maxRefinements") and spec.get("line"):
+                    spec = dict(spec,grid_cells=scale*cad_relief_wave.cell_count(spec["line"],spec["propagation"],duration/base_steps))
                 taps[index] = tap = Tap(spec, (p.h[j]-levels[j])/BAR, air, dt, vapor)
                 if 0 < j < p.n:
                     p.taps[j] = levels[j], tap
                 else:
                     node_taps[a if j == 0 else b] = tap
+            if fast and p.n>=64:
+                fast.prepare(p,elevations[i],initial[i])
+        if fast and taps[0].reach.n>=64:
+            taps[0].reach.vector = fast.outlet
         current = [heads[i] for i in range(len(z))]
         pockets = [0.]*len(z)
         high, low = -math.inf, math.inf
@@ -308,11 +324,14 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             for i, p in enumerate(reaches):
                 row = peaks[i]
                 if separate:
-                    volume = max(max(p.volume), *(a.volume for a in ports[i]), pockets[p.a], pockets[p.b])
+                    volume = max(float(p.volume.max()) if hasattr(p,"levels") else max(p.volume), *(a.volume for a in ports[i]), pockets[p.a], pockets[p.b])
                     row["vaporEndL"] = volume*1000
                     row["vaporPeakL"] = max(row["vaporPeakL"], volume*1000)
                     row["voidFraction"] = max(row["voidFraction"], volume/p.cell_volume)
                     row["collapses"] += p.collapses
+                if hasattr(p,"levels"):
+                    fast.record(p,row,time,elevations[i],initial[i],current)
+                    continue
                 for j, (h, elevation) in enumerate(zip((*p.h,current[p.a],current[p.b]), elevations[i])):
                     pressure = (h-elevation)/BAR
                     if not math.isfinite(pressure) or abs(pressure)>1e8:
@@ -373,6 +392,17 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             feedback = (result.get("protection") or {}).get("feedback")
             if feedback:
                 feedback["convergence"] = audit
+                if config.get("maxRefinements") and audit["status"]=="PASS":
+                    design = result["protection"]
+                    _,refined,devices = selected
+                    design.update(high=max(p["high"] for p in refined["rows"]),low=min(p["low"] for p in refined["rows"]),
+                                  peakLps=devices[0].peak,dischargeL=devices[0].drain)
+                    for item,tap in zip(design.get("devices") or [],devices):
+                        item.update(peakLps=tap.peak,dischargeL=tap.drain)
+                    if design.get("offers"):
+                        design["offers"][0].update(high=design["high"],low=design["low"])
+                    feedback.update(peakBar=devices[0].back_peak,peakAt=devices[0].back_at,
+                                    response=cad_relief_wave.summary(devices[0]))
         return result
     if not config.get("protect"):
         return finish()

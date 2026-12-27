@@ -7,8 +7,13 @@ from .cad_relief_wave import OutletReach
 
 class FillingReach(OutletReach):
     """Vented wet front, blind gas pocket at inlet and discrete vapour cavities."""
-    def __init__(self, line, port, wave, dt, atm, vapor):
-        super().__init__(line,port,wave,dt)
+    def __init__(self, line, port, wave, dt, atm, vapor, cells=None):
+        super().__init__(line,port,wave,dt,cells)
+        self.adaptive = cells is not None
+        self.vector = None
+        self.episodes = 0
+        self.last_vapor = -float("inf")
+        self.void_ms_l = 0.
         f = wave["filling"]
         self.dt, self.atm, self.floor = dt, atm, vapor
         self.alpha = 1/f["exponent"]
@@ -62,6 +67,8 @@ class FillingReach(OutletReach):
             self.incident = self.lift(frac)-self.static-inertia*q[0]
             return
         self.b = b
+        if self.vector:
+            return self.vector(self)
         down = [self.term(v) for v in q]
         up = [down[i] if v==q[i] else self.term(v) for i,v in enumerate(self.up)]
         self.incident = (1-c)*(p[0]-down[0])+c*(p[1]-up[1])
@@ -97,7 +104,7 @@ class FillingReach(OutletReach):
         k = self.b/self.dt
         # p = raw + k (Vgas_new + Vvap_new - Vgas_old - Vvap_old).
         # A trial does not consume any gas or advance the front.
-        free = raw-k*(self.air+self.void[0])
+        free = raw-k*(self.air+float(self.void[0]))
         p = max(self.floor,free)
         if self.air0:
             if free+k*self.gas(self.floor)>self.floor:
@@ -118,14 +125,14 @@ class FillingReach(OutletReach):
     def commit(self,lps):
         p = self.pressure(lps)
         v = self.gas(p)
-        v0 = self.air+self.void[0]
+        v0 = self.air+float(self.void[0])
         void = 0.
         if p==self.floor:
             void = v0-v+self.dt*((p-self.static-self.incident)/self.b-lps)
         self.cavity(0,void)
         self.air = v
         self.air_min = min(self.air_min,v)
-        flow = lps+(v+self.void[0]-v0)/self.dt
+        flow = lps+(v+float(self.void[0])-v0)/self.dt
         self.q[0] = self.up[0] = flow
         self.p[0] = p-self.static
         if self.full is None:
@@ -141,10 +148,18 @@ class FillingReach(OutletReach):
                 for j in range(1,self.n+1):
                     self.p[j] = self.p[0]*(1-j/self.n)
                     self.q[j] = self.up[j] = flow
-        self.void_peak = max(self.void_peak,sum(self.void))
+        total = float(self.void.sum()) if self.vector and self.full is not None and hasattr(self.void,"sum") else sum(self.void)
+        self.void_peak = max(self.void_peak,total)
+        # Group voids carried by the same wave. A new episode requires a
+        # vapor-free interval at least as long as one outlet transit.
+        if total>0:
+            if self.time-self.dt-self.last_vapor >= self.ms*.001-1e-12:
+                self.episodes += 1
+            self.last_vapor = self.time
+            self.void_ms_l += total*self.dt*1000
 
     def report(self):
         return dict(capacityL=self.capacity,finalPct=100*max(0.,self.wet-self.gap)/self.capacity,
                     fullAt=self.full,airMinL=self.air_min,airEndL=self.air,peakVoidL=self.void_peak,
-                    endVoidL=sum(self.void),collapses=self.collapses,maxVoidFraction=self.fraction,
+                    endVoidL=float(sum(self.void)),collapses=self.collapses,maxVoidFraction=self.fraction,
                     ingressL=self.gap,deliveredL=self.water)

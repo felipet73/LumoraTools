@@ -1,5 +1,7 @@
 # Lumora para Blender
 
+[Reanudar un envío o una recepción de Revit](../docs/sincronizacion-revit.md#reanudar-una-transferencia) · [Hoja de ruta de los conectores](../docs/lumora-cde.md#hoja-de-ruta-y-pendientes-por-conector)
+
 Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y **GLB**.
 
 ## Instalación

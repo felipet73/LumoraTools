@@ -994,3 +994,101 @@ En **Fichas y ensayos → Cimentación por coordenadas → Diseñar trayectoria 
 - En el caso Y se revisan 463 estados por alternativa, incluidos los 12 controles de referencia. Un índice D/C de la trayectoria menor o igual a 1 indica que el mecanismo alternativo pasa el filtro numérico. Las referencias de rotura con cabeza permanecen trazables y pendientes. La holgura mínima de vaina de unos 2 mm solo acredita separación geométrica en el modelo. Se requieren tolerancias de obra, separación reglamentaria y validación del hormigonado.
 
 **Alcance de la revisión.** El cálculo debe contrastarse con las ediciones aplicables de NEC-SE-CG, DS, AC, HM y GC, AISC 360 y 341 y ACI 318. Quedan por justificar la interacción y estabilidad de la sección soldada, penetración y fatiga de soldaduras, punzonamiento, confinamiento y hendimiento por los nervios, transferencia al núcleo y desarrollo del fuste, deformaciones y holguras, incremento sísmico por cambio de masa, tracción individual y de grupo en el suelo y carga cíclica. Se exigen datos del proyecto y revisión del especialista para autorizar el uso. Esta función conserva la condición de ensayo.
+
+### 0.120 · Holgura de vainas e inversión de contacto en las camisas
+
+En la cimentación por coordenadas, ejecuta el diseño de trayectoria y abre **Tracción directa a pilotes**. La IA puede proponer por apoyo FIT, BALANCE o WIDE. Blender explora la placa completa con metas de estudio de 5, 6 u 8 mm y conserva la exigencia del proyecto si es mayor. Sin datos de proyecto, 5 mm es una hipótesis de comparación. La holgura se mide desde el exterior de una reserva radial de 3 mm hasta la envolvente del armado. Se mantienen las reservas de las barras paralelas. Se verifican por separado bordes, columna, paso de al menos tres diámetros, 30 mm entre envolventes de tuercas, camisa, corona, jaula y marco. Se puede consultar cada tirante en la escena de comparación.
+
+Se exploran pasos mínimos de 126 y 88 mm en orden de holgura decreciente. La búsqueda discreta considera hasta 48 posiciones, primero los mayores diámetros disponibles. Cada distribución se revisa con la rigidez real de sus barras y un marco de referencia. Después se recalculan los perfiles cajón con peso propio, reacciones y cortes. Si sólo es viable una holgura menor, se muestra el déficit. La búsqueda es heurística. Revisar además tolerancias acumuladas, tamaño de árido, recubrimiento, soldadura, acceso y secuencia de hormigonado.
+
+**Expediente por proyecto.** Exporta la plantilla de cimentación, completa el objeto opcional `jackets` y vuelve a importarla en Blender antes de comparar. El campo `gapMM` admite de 2 a 50 mm. En `tests` cada clave es el nombre exacto de un apoyo. Si falta evidencia, deja `tests` vacío o elimina el registro correspondiente. El siguiente esquema muestra los campos a completar. Los valores nulos de una ficha sin completar se rechazan.
+
+```json
+{
+  "jackets": {
+    "gapMM": 5,
+    "tests": {
+      "Perfil I.008": {
+        "detailReference": "", "report": "", "demandSource": "",
+        "requiredProtocol": "", "protocol": "",
+        "pileDMM": null, "fcMPa": null, "ribs": null,
+        "wallMM": 20, "ribMM": 45, "thicknessMM": 24, "pitchMM": 160, "firstMM": 200,
+        "requiredCycles": null, "testedCycles": null,
+        "positiveMPa": null, "reverseMPa": null, "rangeMPa": null,
+        "residualMPa": null, "slipMM": null, "slipLimitMM": null
+      }
+    }
+  }
+}
+```
+
+El expediente se vincula a la geometría de partida y al proyecto guardado. Se exige coincidencia de protocolo, diámetro, hormigón del pilote, número y geometría de nervios. El responsable debe comprobar la equivalencia del detalle, confinamiento, materiales, lote, escala y condiciones del ensayo. Aporta magnitudes positivas en MPa del mismo bloque alternante calificado, resistencia residual de diseño de la cara más débil y deslizamiento máximo observado y admisible en mm. El cociente máximo compara ambas caras, rango, ciclos requeridos/ensayados, presión máxima/resistencia residual y deslizamiento. Se excluyen historias variables, extrapolación de vida útil y asignación de ensayos de pernos a camisas.
+
+El anillo se idealiza elástico con reparto por número de nervios e incremento de 25 % por desigualdad. Para cada estado se conservan simultáneamente fuerza vertical y momentos de tirantes y peso propio. A un ángulo dado se evalúa la presión firmada `a + b cos θ + c sen θ` mediante el área e inercia de la corona. La presión negativa moviliza la cara opuesta. El rango exacto se obtiene maximizando `Δa + √(Δb² + Δc²)` entre estados, incluida la descarga. Los casos NEC globales y las pruebas locales independientes generan una envolvente conservadora. El número de casos jamás se usa como historial de ciclos.
+
+**Alcance normativo.** Conservar las combinaciones y acciones sísmicas de proyecto de NEC-SE-CG y NEC-SE-DS. La revisión profesional debe justificar el detalle conforme a NEC-SE-AC, NEC-SE-HM y NEC-SE-GC, AISC 360/341 y ACI 318 en sus ediciones aplicables. El contacto de los nervios es una hipótesis de cálculo que requiere justificación experimental. Siguen pendientes la fatiga y las soldaduras, la degradación por ciclos, fisuración, hendimiento y confinamiento, adherencia y transferencia al terreno. Se mantiene la condición de alternativa de estudio, incluso si el ensayo cubre toda la envolvente. Los controles originales conservan su estado.
+
+### 0.121 · Contacto no lineal entre camisa y hormigón
+
+Al comparar las trayectorias de tracción, abre **Contacto no lineal** en el detalle de cada apoyo. En Blender, **Contacto · nombre del apoyo · aislar** muestra únicamente sus nervios. Azul y verde indican presión por debajo o por encima del 35 % de la referencia estática. El ámbar indica huella inelástica y posible fisuración. El rojo indica que se superó la referencia estática. Consulta en las propiedades de cada nervio la presión en cada sector, el deslizamiento máximo, la huella irreversible y la pérdida de rigidez. Los mapas representan envolventes. Sus máximos pueden pertenecer a instantes distintos.
+
+La IA elige por apoyo STANDARD, REFINED o DENSE, con 24, 36 o 48 sectores y dos puntos de Gauss radiales. Las propiedades físicas, ensayos y ciclos quedan en el expediente del proyecto. El cálculo se ejecuta en Blender. No se modifican los tirantes, las camisas o las distancias libres para obtener un resultado favorable.
+
+#### Datos de proyecto
+
+Mantén las fichas de `jackets.tests` de la sección anterior. Dentro de `jackets` añade el diccionario opcional `contact` con los mismos nombres de apoyo. Por ejemplo, esta es la estructura de una entrada. Sustituye todos los campos vacíos con valores justificados antes de importarla. Puedes omitir los apoyos sin información.
+
+```json
+{
+  "contact": {
+    "Perfil I.008": {
+      "calibration": "", "report": "", "demandSource": "",
+      "stiffnessMPaMM": null, "crackMPa": null, "hardening": null,
+      "gapMM": null, "damagePerMM": null, "unloadingRate": null, "retained": null,
+      "setLimitMM": null, "lossLimit": null,
+      "history": [{ "low": "", "high": "", "cycles": null }]
+    }
+  }
+}
+```
+
+- `calibration` identifica el ajuste experimental. `report` y `demandSource` deben coincidir con el ensayo de esa camisa. Comprueba la representatividad del espécimen, del confinamiento, de los materiales y de la historia con el especialista.
+- `stiffnessMPaMM` es la pendiente inicial en MPa/mm. `crackMPa` marca el inicio de fisuración equivalente bajo presión local y `hardening` es la fracción de pendiente posterior antes del daño. `contact[apoyo].gapMM` es el juego axial por cara, independiente de la holgura de montaje de vainas en `jackets.gapMM`.
+- `damagePerMM` tiene unidades de 1/mm. `unloadingRate` mide degradación por descarga normalizada. `retained` es la fracción mínima de rigidez residual. `setLimitMM` limita la huella y `lossLimit` la pérdida como fracción de la rigidez inicial.
+- Cada bloque se recorre de `low` a `high` y de regreso. Usa las etiquetas exactas de los estados de carga o `Descarga` para fuerza nula. La suma debe coincidir con `requiredCycles`. Se calculan hasta 250 ciclos, sin extrapolar. Una historia con varios bloques se procesa en orden y queda pendiente de una calificación multibloque.
+- Sin calibración compatible se publica únicamente una sensibilidad de tres ciclos ilustrativos entre los extremos elásticos de la misma fibra. Se supone rigidez 4700 √f'c / 360 MPa/mm con f'c en MPa, umbral 0,20 f'c, endurecimiento 0,25, juego nulo, coeficientes 1,5/mm y 0,04 y fracción retenida 0,35. Son hipótesis exploratorias. No son valores normativos ni evidencia del proyecto.
+
+#### Método y límites
+
+Un anillo tiene tres grados de libertad de desplazamiento axial y giro de la sección. Cada tramo de camisa entre nervios aporta EA/L y EI/L con E de 200 000 MPa. En la corona se imponen las resultantes simultáneas de barras y peso propio, conservando los momentos. El reparto entre nervios se obtiene por equilibrio y compatibilidad. El factor empírico de desigualdad 1,25 permanece en la comprobación elástica independiente. Aplicarlo de nuevo en las resultantes desequilibraría la carga.
+
+En cada cara se resta el juego al desplazamiento relativo con el signo correspondiente. La huella permanente es el máximo histórico de la fracción (1 − endurecimiento) del exceso sobre el desplazamiento de fisuración. Sólo hay presión si la indentación supera esa huella. El daño reduce la rigidez con una ley exponencial que depende de la huella y de la suma de descargas elásticas normalizadas, ponderadas por la huella previa. Las dos caras conservan memorias separadas. El cálculo incremental utiliza cuatro pasos por rama y un procedimiento de Newton amortiguado. Sólo se actualiza la historia después de equilibrar el incremento. La rigidez auxiliar de búsqueda en zonas abiertas no aporta resistencia. El residuo se expresa en N, con momentos divididos por el radio.
+
+Se verifica cada caso de partida por separado desde el estado virgen y después se recorre el historial desde cero. La cobertura requiere los límites del ensayo anterior, presiones directa e inversa, rango en el mismo sector, resistencia residual, deslizamiento, pérdida y huella. Una rama inestable, una ficha incompatible o una falta de convergencia impiden cerrar el control. Se conserva siempre el carácter de estudio.
+
+Es un modelo local de transmisión axial mediante apoyo en nervios. La huella es un indicador de fisuración, no una abertura física de grieta. El modelo no resuelve fisuración tridimensional, fricción circunferencial, adherencia, pandeo local, confinamiento no uniforme ni realimentación de rigidez en el edificio. Se requiere una revisión de malla, calibración y validación experimental, además de las comprobaciones de NEC, AISC y ACI indicadas en la sección anterior.
+
+### 0.122 · Optimización de nervios de las camisas en pilotes
+
+**Uso.** Actualiza el complemento, reinicia Blender y vuelve a comparar desde la escena de origen. En la cimentación del pórtico usa **Trayectoria reforzada hasta pilotes** para calcular localmente. Desde Lumora, **Diseñar trayectoria con IA** ofrece las prioridades por apoyo. Abre **Tracción directa a pilotes → apoyo → Contacto no lineal → Nervios**. En la comparación 3D aísla **Contacto · apoyo**, selecciona el nervio y consulta sus propiedades. La profundidad es positiva hacia abajo desde el intradós. El paso mide entre centros, el primero figura como cero. El archivo anterior sigue siendo legible. Recalcula las propuestas antiguas para incluir la flexibilidad del nervio.
+
+**Condiciones de uso.** Se requiere la alternativa de tracción mediante camisa y un pilote coaxial por apoyo, con suficiente longitud, espacio para la jaula y pasos para tirantes. La búsqueda local utiliza ECONOMY, BALANCE o DAMAGE según la variante. La IA propone únicamente prioridades en `ribPlan` si la integración anuncia esa capacidad. UNIFORM permite contrastar la sección de referencia sin optimizar. Los datos de material e historia pertenecen al proyecto. Las cantidades y los ensayos se calculan o contrastan localmente. Una propuesta queda siempre en vista previa.
+
+**Procedimiento reproducible**
+
+1. Partir del mismo número de nervios, alcance de la camisa, vuelo de 45 mm, primera cota de 200 mm y acero del proyecto. El patrón uniforme tiene 24 mm de espesor y 160 mm de paso. Se estudian espesores de 12 a 24 mm cada 2 mm y pasos discretos hasta 160 mm. Se incluyen pasos iguales a la semisuma de los dos espesores más 60 mm libres. Son supuestos de esta búsqueda sujetos a fabricación, tolerancias, soldadura y hormigonado. La comprobación de la jaula reserva la longitud completa incluso cuando se acorta el tramo activo.
+2. Cada nervio se aproxima como una tira en voladizo sometida a presión uniforme. La flexibilidad media es `c = 0,6 b⁴ / (E t³)`, con E de 200 000 MPa. La rigidez inicial por área es `1/(1/k + c)`. El espesor gobierna la rigidez. El cálculo local resuelve `u_acero = u_contacto + c p` con tangente condensada `k_t/(1+c k_t)`. La historia solo cambia al converger. La separación de cada par modifica EA/L y EI/L de la camisa. El deslizamiento informado corresponde al contacto con el hormigón.
+3. Dos puntos de partida y hasta cinco barridos por coordenadas minimizan primero el exceso estático y después combinan pico, dispersión, excedencia cuadrática del umbral y masa relativa de los anillos. El cálculo elástico separa fuerza axial y flexión biaxial conservando su simultaneidad. Se comprueban el aplastamiento, la flexión de la tira y la tensión nominal en la raíz soldada con el mayor entre el reparto elástico local y el reparto uniforme incrementado en 25 %. La búsqueda es discreta y local.
+4. Se contrastan los finalistas con el patrón uniforme flexible, tres ciclos ilustrativos y los mismos casos, actualizando el peso propio. Se rechaza un aumento del pico, rango, huella, deslizamiento, pérdida de rigidez o número de nervios con indicios. Si se extiende la zona afectada se ensayan pasos de transición de 128 y 160 mm. Sin mejora se conserva el uniforme. Se recalculan el marco, cortes y pilotes con las piezas nuevas. Una regresión con las cargas finales se señala y bloquea la cobertura.
+5. Los dos puntos de Gauss por sector son interiores. Se calcula también el inicio de fisuración elástico en la fibra exterior continua bajo los esfuerzos simultáneos. Si la malla indica daño cero y la fibra llega al umbral, aparece **Revisar borde** y el ensayo no puede dar cobertura completa. Este control no resuelve la propagación de una fisura.
+
+**Expediente.** En `jackets.tests[nombre]` conserva los campos de referencia, incluidos `thicknessMM=24` y `pitchMM=160`. Para la variante flexible añade `schedule` con las listas `depthMM` y `thicknessMM` ordenadas desde la corona. Copia la geometría exacta de `cyclic.detail` de la propuesta ensayada. Un cambio de distribución o la ausencia de las listas invalida la correspondencia de ensayo y calibración. La comparación antes/después usa siempre las hipótesis de sensibilidad. El resultado separado del contacto utiliza la calibración de proyecto solo si es compatible. Los ensayos y procedimientos de la versión 0.121 siguen siendo exigibles.
+
+**Seguimiento de los cuatro apoyos del ejemplo.** En los 463 estados por apoyo y los tres ciclos de sensibilidad, la alternativa equilibrada pasa de 6,61 a 5,69 MPa y de 12,29 % a 1,02 % de pérdida máxima. Mantiene tres nervios con indicios por apoyo. El acero de los siete nervios pasa de 187,37 a 158,37 kg por camisa. En la alternativa de nueve, el borde elástico alcanza 5,63 MPa frente al umbral ilustrativo de 5,60 MPa. Se mantienen los 12 controles históricos y los cuatro apoyos pendientes. El cambio de mecanismo no cancela un exceso anterior.
+
+**Pendientes para el proyecto y la revisión profesional**
+
+- Ingeniería estructural debe confirmar las ediciones aplicables y actualizar combinaciones, masas, interacción y demanda sísmica global conforme a NEC-SE-CG y NEC-SE-DS. El ejemplo reutiliza las acciones de partida.
+- Acero y fabricación deben justificar la placa anular real, la unión a la camisa, acceso y secuencia de soldadura, fatiga, inspección, tolerancias y ductilidad conforme a NEC-SE-AC y AISC 360/341. No se ha precalificado esta conexión.
+- Hormigón y laboratorio deben verificar confinamiento, hendimiento, anclaje, transferencia, interacción de zonas próximas, fisuración de borde y colocación del hormigón según NEC-SE-HM y ACI 318. Refinar el modelo anular y validar el ciclo representativo con ensayos del detalle exacto. El umbral y los parámetros de sensibilidad no son prescripciones normativas.
+- Geotecnia debe comprobar la tracción cíclica, efecto de grupo y terreno real según NEC-SE-GC. Coordinar las jaulas completas y tolerancias con el modelo de fabricación. Cerrar cada pendiente con la evidencia y revisión del responsable antes de usar el detalle en obra.

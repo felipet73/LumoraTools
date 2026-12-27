@@ -284,5 +284,59 @@ class BuildIfcTest(unittest.TestCase):
             ib.build_ifc({"objects": []})
 
 
+class RevisionIdentityTest(unittest.TestCase):
+    def test_stable_ids_across_backends_and_geometry_edits(self):
+        import ifcopenshell
+        import ifcopenshell.util.element as eu
+        data = scene()
+        data["objects"][0]["properties"] = {
+            "Revit.IfcGUID": "1mnD2VT3z2S9D7o0sWZ__9", "Revit.Category": "Muros",
+            "Revit.Family": "Fachada O'Brien", "Revit.Type": "Exterior 200 mm",
+            "Revit.Manufacturer": "Taller Sur", "Revit.Copyright": "© Pérez",
+            "Revit.LicenseType": "Uso en proyecto",
+        }
+        def ids(model):
+            return {o.is_a(): o.GlobalId for k in ("IfcElement", "IfcProject", "IfcSpatialStructureElement")
+                    for o in model.by_type(k)}
+        first = ib.build_ifc(data)
+        data["objects"][0]["name"] = "Muro renombrado"
+        data["objects"][0]["vertices"] = [(x+2,y,z) for x,y,z in data["objects"][0]["vertices"]]
+        data["objects"].reverse()
+        for model in (first,ib.build_ifc(data),ifcopenshell.file.from_string(step.export(data).decode("ascii"))):
+            self.assertEqual(ids(first), ids(model))
+            wall = model.by_type("IfcWall")[0]
+            self.assertEqual(wall.GlobalId, "1mnD2VT3z2S9D7o0sWZ__9")
+            props = eu.get_pset(wall, "Lumora_Revit")
+            self.assertEqual([props[k] for k in ("Categoria","Familia","Tipo","Fabricante",
+                                                 "Derecho de Autor","Tipo de Licencia")],
+                             ["Muros","Fachada O'Brien","Exterior 200 mm","Taller Sur","© Pérez","Uso en proyecto"])
+            self.assertFalse(eu.get_pset(model.by_type("IfcColumn")[0],"Lumora_Revit"))
+
+    def test_revit_bar_and_coupler_identity_and_classes(self):
+        import ifcopenshell
+        import ifcopenshell.util.element as eu
+        data = scene()
+        expected = {"IfcReinforcingBar": ("Armaduras", "Barra", "T16"),
+                    "IfcMechanicalFastener": ("Acopladores", "Manguito", "M16")}
+        for obj, (kind, values) in zip(data["objects"], expected.items()):
+            obj.update(ifc_class=kind, properties=dict(zip(("Revit.Category","Revit.Family","Revit.Type"),values)))
+        for model in (ib.build_ifc(data), ifcopenshell.file.from_string(step.export(data).decode("ascii"))):
+            for kind, values in expected.items():
+                element, = model.by_type(kind)
+                self.assertEqual(len(element), 11 if kind == "IfcMechanicalFastener" else 14)
+                fields = eu.get_pset(element,"Lumora_Revit")
+                self.assertEqual(tuple(fields[k] for k in ("Categoria","Familia","Tipo")), values)
+
+    def test_duplicate_references_are_distinct_and_repeatable(self):
+        from copy import deepcopy
+        data = scene()
+        first = ib.build_ifc(data).by_type("IfcWall")[0].GlobalId
+        data["objects"].append(deepcopy(data["objects"][0]))
+        walls = [e.GlobalId for e in ib.build_ifc(data).by_type("IfcWall")]
+        self.assertIn(first,walls)
+        self.assertEqual(len(set(walls)),2)
+        self.assertEqual(walls, [e.GlobalId for e in ib.build_ifc(data).by_type("IfcWall")])
+
+
 if __name__ == "__main__":
     unittest.main()

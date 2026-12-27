@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import bpy
 import mathutils
 
-from . import cad_live, cad_ports, ifc_texture, appearance, bim, ifc_builder, ifc_step, model_files, lumora_scene
+from . import cad_live, cad_ports, ifc_texture, appearance, bim, ifc_builder, ifc_identity, ifc_step, model_files, lumora_scene
 from .link import LinkError
 
 
@@ -42,15 +42,16 @@ def _document() -> str:
     return os.path.basename(bpy.data.filepath) or "Sin guardar.blend"
 
 
-def collect(context=None, *, skip_represented=False, changes=None, ifc_only=False, textures=False) -> Dict[str, Any]:
+def collect(context=None, *, skip_represented=False, changes=None, ifc_only=False, textures=False, for_ifc=False) -> Dict[str, Any]:
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
     cad_live.sync(scene)
     scale = scene.unit_settings.scale_length or 1.0
     depsgraph = context.evaluated_depsgraph_get()
-    tool, _ = _bonsai_file()
-    from . import technical, structural_panel
+    tool, source = _bonsai_file()
+    project_id, product_ids = ifc_identity.blender_ids(scene, source if skip_represented else None) if for_ifc else (None, {})
+    from . import technical, structural_panel, bim_parameters
     objects: List[Dict[str, Any]] = []
     surfaces = {}
     images = {}
@@ -74,6 +75,8 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             tint = appearance.unstyled_body(obj, entity, surfaces)
             if tint:
                 override["surface"] = tint
+            if sync := bim_parameters.metadata(obj):
+                override["sync"] = sync
             if override:
                 override["elevation"] = min((obj.matrix_world @ mathutils.Vector(v)).z
                                             for v in obj.bound_box) * scale
@@ -104,6 +107,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
         objects.append(
             {
                 "name": obj.name,
+                **({"ifcGlobalId": product_ids[obj]} if for_ifc else {}),
                 "vertices": vertices,
                 "faces": faces,
                 "face_materials": indices,
@@ -114,10 +118,12 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
                 "material": material,
                 "ifc_class": explicit if isinstance(explicit, str) else None,
                 "properties": props,
+                **({"sync": bim_parameters.metadata(obj)} if for_ifc else {}),
                 "technical": technical.stored(obj),
             }
         )
     return {
+        **({"ifcGlobalId": project_id} if for_ifc else {}),
         "project": os.path.splitext(_document())[0],
         "site": scene.name,
         "building": scene.name,
@@ -173,14 +179,14 @@ def ifc_bytes() -> bytes:
         for e in bonsai.by_type("IfcElement")
     ):
         changes = {}
-        extra = collect(skip_represented=True, changes=changes, textures=True)["objects"]
+        extra = collect(skip_represented=True, changes=changes, textures=True, for_ifc=True)["objects"]
         if extra or changes:
             try:
                 bonsai = ifc_builder.merge_bonsai(bonsai, extra, changes)
             except RuntimeError as exc:
                 raise LinkError("IFC_INVALID_GEOMETRY") from exc
         return bonsai.to_string().encode("utf-8")
-    data = collect(textures=True)
+    data = collect(textures=True, for_ifc=True)
     if not data["objects"]:
         raise LinkError("NO_ELEMENTS")
     try:
@@ -236,9 +242,12 @@ def _with_bim_metadata(raw, *, selected=False):
     from . import bim_sheets, structural_panel
     bim_sheets.embed(doc, bpy.context)
     for scene in doc.get("scenes", []):
-        for private in ("_lumora_scene_revision", structural_panel.GLOBAL, "_lumora_frame", "lumora_frame", "lumora_site", "lumora_struct_view"):
+        for private in (ifc_identity.KEY, "_lumora_scene_revision", structural_panel.GLOBAL, "_lumora_frame", "lumora_frame", "lumora_site", "lumora_struct_view"):
             scene.get("extras", {}).pop(private, None)
-    tool, _ = _bonsai_file()
+    tool, source = _bonsai_file()
+    project_id, product_ids = ifc_identity.blender_ids(bpy.context.scene, source if tool is not None else None)
+    for exported_scene in doc.get("scenes", []):
+        exported_scene.setdefault("extras", {})["Lumora.IfcProject"] = project_id
     for node in doc.get("nodes", []):
         if "mesh" not in node or not node.get("name"):
             continue
@@ -247,6 +256,7 @@ def _with_bim_metadata(raw, *, selected=False):
             continue
         extras = node.setdefault("extras", {})
         from . import ifc_technical, technical
+        extras.pop(ifc_identity.KEY, None)
         extras.pop(ifc_technical.KEY, None)
         if sheet := technical.stored(obj):
             for name, values in ifc_technical.groups(sheet).items():
@@ -255,13 +265,20 @@ def _with_bim_metadata(raw, *, selected=False):
         extras.pop("lumora_member", None)
         extras.pop("lumora_frame", None)
         extras.pop("_lumora_bim", None)
-        extras.pop("_lumora_revit_id", None)
+        for private in tuple(extras):
+            if private.startswith("_lumora_revit_"):
+                del extras[private]
         for key in tuple(extras):
             if key.startswith("_lumora_cad_"):
                 del extras[key]
         for key in bim.edits(obj).get("props", {}):
             extras.pop(key, None)
-        extras.update(_bim_extras(obj, tool))
+        metadata = _bim_extras(obj, tool)
+        if obj in product_ids:
+            metadata.setdefault("GlobalId", product_ids[obj])
+        extras.update(metadata)
+        for field, value in ifc_identity.revit_fields(bim.properties(obj)).items():
+            extras["Lumora_Revit." + field] = value
         for key in tuple(extras):
             if key.startswith((structural_panel.PREFIX, "Lumora_Propiedades." + structural_panel.PREFIX)):
                 del extras[key]

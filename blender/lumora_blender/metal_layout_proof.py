@@ -9,6 +9,7 @@ import json
 import numpy as np
 
 from . import (
+    metal_jacket_cycles as jackets,
     metal_cap_cloud as cloud,
     metal_cap_faces as nodal,
     metal_cyclic as cycles,
@@ -59,6 +60,7 @@ def template(g, ref, o, pid=None):
     )
     return dict(
         schema=SCHEMA,
+        jackets=jackets.template(),
         project=project,
         projectId=pid,
         geometry=signature(g, ref, o),
@@ -118,6 +120,10 @@ def optional(v, hi=1e8):
 
 def validate(doc, g, ref, o, pid=None):
     base = template(g, ref, o, pid)
+    if "jackets" in doc:
+        jackets.validate(doc["jackets"], ref)
+    else:
+        base.pop("jackets")
     fields(doc, set(base) | ({"cloud"} if "cloud" in doc else set()))
     if doc["schema"] != SCHEMA or doc["project"] != base["project"] or doc["geometry"] != base["geometry"]:
         raise ValueError(

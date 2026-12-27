@@ -154,3 +154,34 @@ assert set(preview(updated).values()) == {"same", "local"}
 assert preview(dict(updated, items=updated["items"][:2]))["FC"] == "absent"
 refuse(lambda: preview(repeated(3, 3) | {"items":instance("../X", "FA", "FB", 3)}))
 print("PASS repeated xref, separate hosts, local edits, unloaded reference and stable instances")
+
+# Move the external plant as a unit, then edit the pipe locally before a new reload.
+def floor(rev, delta):
+    wall, door = instance("AB", "B1", "B2", 2)
+    rows = [wall, door,
+            dict(a, id="B3", category="IfcSpace", kind="contour", cadLabel="Sala",
+                 points=[[0,0,0], [6,0,0], [6,4,0], [0,4,0]]),
+            dict(a, id="B4", category="IfcGridAxis", cadLabel="A", width=.01, height=.01),
+            dict(a, id="B5", category="IfcPipeSegment", width=.05, height=.05,
+                 points=[[0,2,1],[6,2,1]])]
+    for row in rows:
+        row["points"] = [[x+delta, y, z+3] for x,y,z in row["points"]]
+        row["storey"] = "Planta alta"
+        row.setdefault("xref", dict(instance="AB", name="ARQ", handle=row["id"]))
+    return dict(plan(rev, *rows), drawingId="levels")
+
+
+keys = ("B1","B2","B3","B4","B5")
+cad_plan.revision(command(floor(1,0), *keys))
+assert obj("B3")["CAD.AreaM2"] == 24 and obj("B4")["CAD.Label"] == "A"
+assert obj("B3").hide_render and obj("B4").display_type == "WIRE"
+ids = [obj(k).as_pointer() for k in keys]
+cad_plan.revision(command(floor(2,5), *keys))
+assert all(obj(k)["ifc_storey"] == "Planta alta" for k in keys)
+assert set(preview(floor(2,5)).values()) == {"same"}
+assert obj("B5").location.x == 5 and obj("B2").location.x == 7
+obj("B5").location.y += .5
+assert preview(floor(3,7))["B5"] == "conflict"
+cad_plan.revision(command(floor(3,7), *keys[:-1]))
+assert obj("B5").location.y == 2.5 and [obj(k).as_pointer() for k in keys] == ids
+print("PASS Xref floor translation with room, grid, hosted door and protected pipe")

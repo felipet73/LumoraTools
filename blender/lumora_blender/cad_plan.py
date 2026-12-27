@@ -14,7 +14,7 @@ ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcPump", "IfcV
 RUN = ROUND | {"IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment"}
 SOLID = {"IfcStair", "IfcWall", "IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn", "IfcBuildingElementProxy",
          "IfcDoor", "IfcWindow", "IfcOutlet", "IfcSwitchingDevice", "IfcElectricDistributionBoard",
-         "IfcLightFixture", "IfcSanitaryTerminal"}
+         "IfcLightFixture", "IfcSanitaryTerminal", "IfcSpace", "IfcGridAxis"}
 COLORS = {"IfcPipeSegment": (.05, .35, .65), "IfcCableSegment": (.9, .35, .04),
           "IfcColumn": (.38, .44, .52), "IfcWall": (.8, .77, .69), "IfcBeam": (.32, .37, .45),
           "IfcDoor": (.45, .19, .08), "IfcWindow": (.28, .62, .8), "IfcSlab": (.45, .47, .52)}
@@ -66,6 +66,14 @@ def _reviewed(item):
         raise LinkError("CAD_INVALID")
     if out["kind"] == "block" and len(points) != 1:
         raise LinkError("CAD_INVALID")
+    if out["category"] == "IfcSpace" and out["kind"] != "contour":
+        raise LinkError("CAD_INVALID")
+    if out["category"] == "IfcGridAxis" and (out["kind"] != "path" or len(points) != 2
+            or abs(points[0][2] - points[1][2]) > .002 or math.dist(*points) < .1):
+        raise LinkError("CAD_INVALID")
+    for key in ("storey", "cadLabel"):
+        if item.get(key) is not None:
+            out[key] = _label(item[key]).strip()
     ports = item.get("ports") or []
     if not isinstance(ports, list) or len(ports) > 32:
         raise LinkError("CAD_INVALID")
@@ -308,7 +316,7 @@ def build(message, *, _stage=None, _first=False):
             category = item["category"]
             layer, ident = _label(item["layer"]), _label(item["id"])
             block = _label(item.get("block", ""))
-            name = f"{category[3:]} · {block or layer} · {ident}"
+            name = f"{category[3:]} · {item.get('cadLabel') or block or layer} · {ident}"
             mesh = bpy.data.meshes.new(name)
             meshes.append(mesh)
             mesh.from_pydata(vertices, [], faces)
@@ -318,6 +326,18 @@ def build(message, *, _stage=None, _first=False):
             obj = bpy.data.objects.new(name, mesh)
             created.append(obj)
             obj.location = location
+            if category in {"IfcSpace", "IfcGridAxis"}:
+                # Preserve editable model geometry without obscuring the occupied space.
+                obj.display_type = 'WIRE'
+                obj.hide_render = True
+                obj.color = (.18, .77, .61, 1) if category == "IfcSpace" else (.99, .61, .12, 1)
+                if category == "IfcSpace":
+                    pts = item["points"]
+                    x, y, _ = pts[0]
+                    obj["CAD.AreaM2"] = abs(sum((p[0]-x)*(q[1]-y) - (q[0]-x)*(p[1]-y)
+                                                for p, q in zip(pts, pts[1:] + pts[:1]))) / 2
+            if item.get("cadLabel"):
+                obj["CAD.Label"] = item["cadLabel"]
             obj["ifc_class"] = category
             obj["ifc_storey"] = level or item.get("storey") or f"Z {round(item['points'][0][2], 3):g} m"
             obj["CAD.Handle"], obj["CAD.Layer"], obj["CAD.Block"] = ident, layer, block

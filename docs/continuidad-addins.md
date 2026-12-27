@@ -58,6 +58,12 @@ En **Plano AutoCAD** de Blender se puede abrir un archivo local o elegirlo en Ar
 4. En Revit confirmar las medidas, elegir niveles y tipos nativos compatibles en la vista previa y revisar la correspondencia. Los muros rectos, suelos de contorno simple y vanos con anfitrión inequívoco pasan al flujo nativo. Usar **Mover vanos seleccionados** para desplazamientos sobre el mismo muro y **Crear solo altas independientes** para conjuntos nuevos sin dependencia de los modificados. Volver a comparar después de cada operación. Las entregas con recibo contractual conservan el flujo anterior.
 5. Probar con [R1](planta-r1.lumora-plan.json) y [R2](planta-r2.lumora-plan.json) indicando 1 y 2 respectivamente, sin IA y con emparejamiento activo. En R1 se esperan dos muros de 15 cm y una puerta de 90 × 210 cm. Mover localmente el muro D y guardar. En R2 verificar que D se conserva, la puerta C cambia su centro de 1,50 a 3,00 m y solo se añade el muro E. En Revit aplicar el desplazamiento y el alta en dos comparaciones. Repetir R2 para verificar que las altas no vuelven a ofrecerse.
 
+#### Plantas de AutoCAD · 0.152.0
+
+Exportar de nuevo con LUMORABLENDER al recargar la referencia. En el panel elegir la planta o el conjunto, revisar ambientes y ejes, mantener vacío el nivel manual para respetar los nombres detectados y comparar con una revisión mayor del mismo dibujo. Mantener el origen de trabajo. Los ambientes se representan con volúmenes de alambre editables, área en m² y etiqueta. Los ejes rectos también se ocultan del render. Las cotas de los puntos siguen en metros.
+
+Al aplicar se conservan el objeto, sus materiales y los metadatos propios. Revisar juntos anfitrión y vano, o los tramos conectados. Un cambio local de posición, malla, nivel o datos CAD protege la pieza. La ausencia en una planta filtrada o referencia descargada no ordena borrar. Verificar manualmente entidades recreadas con otros identificadores y trazados con modificadores o enrutamiento activo.
+
 #### Referencias externas y estados dinámicos · 0.151.0
 
 1. En AutoCAD 2027, carga los DWG referenciados y ejecuta **LUMORABLENDER**. Sin selección se recorre el espacio modelo. Al seleccionar una inserción Xref se incluyen sus entidades visibles compatibles. Las referencias descargadas, anidadas en ciclo, recortadas, con transformación no compatible o más allá de ocho niveles pueden quedar fuera. Revisa el contador antes de interpretar ausencias. Una superposición anidada se omite.

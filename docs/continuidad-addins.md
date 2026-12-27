@@ -390,3 +390,11 @@ La [guía de estructuras](../structures/README.md) explica cómo ejecutar y cont
 **Evidencia de desarrollo.** Con OpenSees 3.8.0, los dos ejemplos con y sin diafragma rígido suman 13.005 componentes contrastadas dentro de los márgenes de ejemplo. Sin diafragma se verifican además los períodos por solución modal nativa. Las pruebas de la API CSI emplean respuestas simuladas.
 
 **Pendiente de cierre.** Correr los mismos ZIP en ETABS licenciado y registrar versión, modelos, ejes, signos, torsión, cortante, offsets, máscaras de diafragma y estaciones. Revisar las divergencias con un especialista. Extender la homologación a liberaciones, excentricidades, losas y muros discretizados, combinaciones de diseño y correspondencia de formas modales. ETA-02 y TEK-01 siguen en la hoja de ruta.
+
+### ETA-01 · Compatibilidad de superficies, conexiones y formas · 0.179
+
+La [guía de estructuras](../structures/README.md) incluye la preparación y las pruebas. En pórticos ortogonales lineales ya se intercambian las subestructuras de los muros Q4 con aberturas y las membranas de losas, brazos rígidos transversales constantes y liberaciones de flexión por extremo. La comparación de períodos emplea las formas XY ponderadas por masa, con revisión de subespacios cercanos. Las superficies se equilibran en dos soluciones externas y se distinguen de los esfuerzos de barra. El intercambio usa una revisión distinta al cambiar de modelo bruto a MEF y al cambiar los vanos o la configuración del estudio.
+
+**Evidencia.** Se ejercitaron ambos estados de diafragma, rótulas y excentricidades con OpenSeesPy 3.8.0. El edificio de dos pisos de la prueba combinada tiene 108 elementos Q4 de muro, un vano, cuatro paños de losa y seis modos XY. Se recuperaron 4.353 componentes dentro del margen de referencia. El estudio del muro mantiene una advertencia de pérdida de contacto en la zapata y ocho revisiones pendientes. Acuerdo numérico y seguridad del diseño se evalúan por separado.
+
+**Pendientes.** Validar en Windows con ETABS y SAP2000 licenciados la inserción excéntrica, reacciones, liberaciones y cargas equilibradas de cada caso. Contrastar aparte con láminas nativas de cada programa, flexión fuera del plano de losas, geometría no ortogonal, extremos con brazos distintos y combinaciones de diseño. Mantener revisión profesional y continuar ETA-02 y TEK-01.

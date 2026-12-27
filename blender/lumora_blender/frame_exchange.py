@@ -9,6 +9,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import frame_benchmark as benchmark
 from .frame_geometry import identity
+from .frame_components import reference
+from .frame_modes import table as mode_table
 
 
 def encode(value):
@@ -16,10 +18,15 @@ def encode(value):
 
 
 def revision(model):
-    return identity(model["format"], encode(model["input"]))
+    keys = [model["format"], encode(model["input"])]
+    if "fem" in model:
+        fem = model["fem"]
+        keys.extend(["membrane/1", encode(fem["settings"]), encode(fem["additional"])])
+    return identity(*keys)
 
 
 def exchange_data(model):
+    model = reference(model)
     result = model["result"]
     data = dict(
         format=model["format"],
@@ -30,20 +37,26 @@ def exchange_data(model):
         factors=result["cases"],
         nodes=[{k: n[k] for k in ("xyz", "support", "id", "earthquake", "wind")} for n in model["nodes"]],
         bars=[
-            ({"wall": True} if b.get("wall") else {}) | {k: b[k] for k in ("i", "j", "id", "axis", "b", "h", "fc", "intervals", "length", "extra", "top")}
+            {k: b[k] for k in ("i", "j", "id", "axis", "b", "h", "fc", "intervals", "length",
+                               "extra", "top", "offset", "released", "wall") if k in b}
             for b in model["bars"]
         ],
         beamFactor=result["beamFactor"],
         columnFactor=result["columnFactor"],
         diaphragms=[f["ids"] for f in result["floors"] if result["rigid"] and len(f["ids"]) > 1],
     )
+    if result.get("interfaces"):
+        data.update(interfaces=result["interfaces"], active=result["active"])
+        if "fem" in model:
+            data["wallMesh"] = [{k: p[k] for k in ("host", "axis", "origin", "points", "holes", "cells", "thickness")}
+                                for p in model["fem"]["panels"]]
     if result.get("modal"):
         data["modal"] = result["modal"]["spec"]
     return data
 
 
 def review(model, incoming, limits=None):
-    return benchmark.register(model, incoming, revision(model), limits)
+    return benchmark.register(reference(model), incoming, revision(model), limits)
 
 
 def compare(model, incoming):
@@ -82,6 +95,8 @@ def export(model, mode, cages=None):
         from .frame_ifc import snapshot
 
         return snapshot(model,cages)
+    if mode in ("html", "zip", "json"):
+        model = reference(model)
     if mode == "html":
         from .frame_report import render
 
@@ -95,8 +110,20 @@ def export(model, mode, cages=None):
         if "fem" in model:
             z.writestr("muros-mef.json", encode(model["fem"]))
         z.writestr("frame.json", encode(exchange_data(model)))
+        z.writestr("conexiones.csv", _csv(
+            [["id", "X_m", "Y_m", "Z_m", "My_I_libre", "Mz_I_libre", "My_J_libre", "Mz_J_libre"]] +
+            [[b["id"], *b.get("offset", [0]*3), *[int(i in b.get("released", [])) for i in (4,5,10,11)]]
+             for b in model["bars"]]
+        ))
         if model.get("comparison", {}).get("reports"):
-            z.writestr("comparacion.csv", _csv(comparison_csv(model, model["comparison"])))
+            study = model["comparison"]
+            z.writestr("comparacion.csv", _csv(comparison_csv(model, study)))
+            if study.get("matches"):
+                z.writestr("formas.csv", _csv(
+                    [["motor", "modo_Blender", "modo_externo", "MAC", "subespacio", "signo", "estado"]] +
+                    [[benchmark.owner(src), i, item["index"], item["mac"], item.get("subspace"),
+                      item["sign"], item["state"]] for src, i, item in mode_table(study)]
+                ))
         z.writestr("analisis.json", export(model, "json"))
         z.writestr("portico.ifc", export(model, "ifc",cages))
         z.writestr("memoria.html", export(model, "html"))
@@ -129,7 +156,7 @@ def export(model, mode, cages=None):
                 ]
             ),
         )
-        for filename in ("frame_csi.py", "frame_opensees.py"):
+        for filename in ("frame_csi.py", "frame_opensees.py", "frame_interfaces.py"):
             z.write(Path(__file__).with_name(filename), filename)
         z.writestr("LEEME.txt", README.encode("utf-8-sig"))
     return out.getvalue()
@@ -150,7 +177,7 @@ Verificación opcional con OpenSeesPy
 En una carpeta de confianza, extrae el ZIP y revisa el código. Fuera de Blender,
 con una versión de Python compatible con OpenSeesPy, ejecuta en un proceso nuevo
 
-python -m pip install openseespy
+python -m pip install openseespy numpy
 python frame_opensees.py
 
 Elige OpenSees-*.json en Comparar resultados externos. Se resuelve cada caso
@@ -160,8 +187,9 @@ El cálculo de Blender es independiente de los programas externos.
 
 Conector opcional experimental de CSI en Windows
 Extrae todo el ZIP. Revisa el script antes de ejecutarlo. Requiere Python 3.10+
-de 64 bits, comtypes (python -m pip install comtypes) y la aplicación licenciada con
-API local registrada. Desde esta carpeta elige uno de estos comandos.
+de 64 bits, comtypes y NumPy (python -m pip install comtypes numpy) y la aplicación licenciada con
+API local registrada. Los modelos con membranas requieren --resolver.
+Para crear solo la geometría del pórtico sin membranas, puedes ejecutar
 
 python frame_csi.py ETABS
 python frame_csi.py SAP2000
@@ -172,6 +200,14 @@ Para resolver en una carpeta nueva y generar el archivo de contraste usa por eje
 
 python frame_csi.py ETABS --resolver
 
+Las superficies de esta revisión son subestructuras lineales Q4 comunes. Ambos
+scripts miden la flexibilidad del pórtico, equilibran la contribución de las
+membranas y vuelven a resolver con fuerzas de interfaz. La segunda solución CSI
+contiene cargas estáticas equivalentes, válidas solo para esos casos y esa revisión.
+No las reutilices después de editar el modelo. Conserva frame_interfaces.py junto
+a los scripts. Las barras auxiliares del muro no representan el esfuerzo del paño.
+El CSV conexiones.csv indica brazos rígidos en ejes de planta y momentos liberados.
+
 En Blender abre Pórtico → Comparar resultados externos y elige resultados.json.
 La API debe admitir las llamadas de la versión instalada. Revisa los ejes, perfiles,
 zonas rígidas, cortante, torsión, convenciones de cargas y diafragmas antes de comparar.
@@ -181,7 +217,8 @@ locales en x/L = 0, 0.5 y 1 por caso simple y servicio D+L por superposición.
 Hasta 24 nudos libres con masa, ambos scripts incluyen casos unitarios XY para
 calcular hasta seis períodos en Blender por flexibilidad. En CSI los casos LM_FLEX
 son auxiliares y deben excluirse de combinaciones de diseño. Las masas son las del
-modelo de Blender. Comprueba la correspondencia de las formas modales.
+modelo de Blender. Comprueba la correspondencia de las formas modales en formas.csv
+y en la memoria HTML. Los grupos próximos requieren revisar el subespacio.
 Las tolerancias son de revisión. Un dato ausente queda pendiente. Las combinaciones
 de diseño están en frame.json. El ZIP exportado tras comparar incluye comparacion.csv. No se copian el armado, la malla física ni los resultados al modelo
 de cálculo local. Sección rectangular elástica equivalente, sin diseño automático CSI.

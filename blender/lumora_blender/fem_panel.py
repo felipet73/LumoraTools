@@ -36,7 +36,7 @@ class LUMORA_OT_wall_fem(bpy.types.Operator):
             o = ctx.scene.lumora_steel
             model = frame_panel.solved(ctx)
             if self.action == "DROP":
-                frame_panel.save(ctx, {k: v for k, v in model.items() if k != "fem"})
+                frame_panel.save(ctx, {k: v for k, v in model.items() if k not in ("fem", "comparison")})
                 o.fem_overlay = False
                 return {"FINISHED"}
             holes = deepcopy(model.get("fem", {}).get("additional", {}))
@@ -55,7 +55,12 @@ class LUMORA_OT_wall_fem(bpy.types.Operator):
                             [round(v, 5) for v in (a, a + o.fem_width, z, z + o.fem_height)]
                         )
             fem = wall_fem.study(model, holes, **settings(o))
-            frame_panel.save(ctx, dict(model, fem=fem))
+            from . import frame_exchange
+
+            updated = dict(model, fem=fem)
+            if updated.get("comparison", {}).get("revision") != frame_exchange.revision(updated):
+                updated.pop("comparison", None)
+            frame_panel.save(ctx, updated)
             o.fem_overlay = True
             ctx.scene.lumora_frame.overlay = False
             summary = fem["summary"]

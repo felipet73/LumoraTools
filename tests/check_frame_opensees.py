@@ -61,3 +61,33 @@ for fixture in (portal, building):
             for value, period in zip(eigenvalues, model["result"]["modal"]["periods"]):
                 assert math.isclose(2 * math.pi / math.sqrt(value), period, rel_tol=1e-6)
             ops.wipe()
+
+
+def check_surfaces(model):
+    packet = exchange.exchange_data(model)
+    results = frame_opensees.resolve(ops, packet)
+    study = exchange.review(model, results)
+    print("Q4", study["summary"])
+    assert not study["stats"][0]["outside"] and not study["stats"][0]["missing"]
+    assert all(item["mac"] > .999999 for item in study["matches"][0])
+    rows = exchange.compare(model, results)["rows"]
+    assert max(abs(row["difference"]) for row in rows) < 1e-6
+    return rows
+
+
+for rigid in (False, True):
+    parts = bay()
+    parts[-1]["membrane"] = True
+    parts[0].update(wx=9, wy=2, eccentricity=[.08, .05])
+    parts[4].update(eccentricity=[.1, -.2], released=[4, 11])
+    model = fe.solve(geo.generate(parts), SITE, .5, .8, rigid)
+    model.update(format="lumora-frame/1", input=dict(parts=parts, rigid=rigid), basis=[1, 0])
+    assert any(row["kind"] == "slab" for row in check_surfaces(model))
+
+import test_wall_design as samples
+from analytical_addon import wall_fem
+
+samples.Walls.setUpClass()
+model = dict(samples.Walls.solved, format="lumora-frame/1")
+model["fem"] = wall_fem.study(model, {samples.Walls.names[0]: [[.6, 1.4, 0, 2.1]]})
+assert any(row["kind"] == "wall" for row in check_surfaces(model))

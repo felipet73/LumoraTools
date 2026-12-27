@@ -78,9 +78,16 @@ def inspect(message):
         bars=len(model["bars"]),
         warnings=len(model["warnings"]),
     )
-    if "fem" not in model:
-        info["frame"]["stationReview"] = True
-        info["frame"]["periodCount"] = len((model["result"].get("modal") or {}).get("periods", []))
+    if "fem" not in model or "analysis" in model["fem"]:
+        result = frame_exchange.reference(model)["result"]
+        blocks = result.get("interfaces", [])
+        info["frame"].update(
+            stationReview=True, periodCount=len((result.get("modal") or {}).get("periods", [])),
+            components=dict(walls=sum(b["kind"] == "wall" for b in blocks),
+                            panels=sum(b["kind"] == "slab" for b in blocks),
+                            eccentric=sum(bool(b.get("offset")) for b in model["bars"]),
+                            released=sum(bool(b.get("released")) for b in model["bars"])),
+        )
         study = model.get("comparison", {})
         if study.get("reports") and study.get("revision") == info["frame"]["revision"]:
             info["frame"]["comparison"] = review_summary(study)
@@ -196,7 +203,7 @@ def package(message):
 
 
 def review_summary(study):
-    return {key: study[key] for key in ("summary", "sources", "stats")}
+    return {key: study[key] for key in ("summary", "sources", "stats", "matches") if key in study}
 
 
 def compare(message):

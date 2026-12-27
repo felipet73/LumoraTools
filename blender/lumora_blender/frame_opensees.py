@@ -1,13 +1,19 @@
 """Optional independent static verification using OpenSeesPy outside Blender.
 
 Run in a fresh Python process. Only the reviewed geometry, input forces and
-sections from frame.json are used. No Lumora stiffness matrices or results.
+sections from frame.json are used. Q4 studies additionally use the common
+condensed substructure, never the response of the Blender frame.
 """
 
 import json
 import math
 from datetime import datetime
 from pathlib import Path
+
+if __package__:
+    from . import frame_interfaces as interfaces
+else:
+    import frame_interfaces as interfaces
 
 
 def build(ops, data):
@@ -37,6 +43,7 @@ def build(ops, data):
         ops.rigidDiaphragm(3, master, *aux)
     ops.geomTransf("Linear", 1, 0, 0, 1)
     ops.geomTransf("Linear", 2, -1, 0, 0)
+    linked = {}
     for i, bar in enumerate(data["bars"], 1):
         col = bar["axis"] == 2
         factor = data["columnFactor" if col else "beamFactor"]
@@ -62,11 +69,32 @@ def build(ops, data):
                 2,
             )
             continue
+        ends = []
+        for side, index in enumerate((bar["i"], bar["j"])):
+            base = current = index + 1
+            arm = bar.get("offset", [0, 0, 0])
+            xyz = [v + d for v, d in zip(data["nodes"][index]["xyz"], arm)]
+            if any(arm):
+                tag += 1
+                ops.node(tag, *xyz)
+                ops.rigidLink("beam", current, tag)
+                linked.setdefault(base, []).append((tag, arm))
+                current = tag
+            # Keep all translations and unreleased global rotations. An auxiliary
+            # joint lets the hinge rotate without also rotating the rigid arm.
+            local = ((0, 1, 2), (1, 0, 2), (2, 1, 0))[bar["axis"]]
+            free = {4 + local[d % 6 - 3] for d in bar.get("released", []) if d // 6 == side}
+            if free:
+                tag += 1
+                ops.node(tag, *xyz)
+                ops.equalDOF(current, tag, *(d for d in range(1, 7) if d not in free))
+                linked.setdefault(base, []).append((tag, arm))
+                current = tag
+            ends.append(current)
         ops.element(
             "elasticBeamColumn",
             i,
-            bar["i"] + 1,
-            bar["j"] + 1,
+            *ends,
             b * h,
             E,
             E / 2.4,
@@ -75,6 +103,19 @@ def build(ops, data):
             factor * h * b**3 / 12,
             2 if col else 1,
         )
+
+    return linked
+
+
+def reaction(ops, tag, linked):
+    out = list(ops.nodeReaction(tag))
+    for other, arm in linked.get(tag, []):
+        load = ops.nodeReaction(other)
+        for i in range(3):
+            j, k = (i+1)%3, (i+2)%3
+            out[i] += load[i]
+            out[i+3] += load[i+3] + arm[j] * load[k] - arm[k] * load[j]
+    return out
 
 
 def loading(ops, data, k):
@@ -146,7 +187,8 @@ def sections(ops, bar, tag, k, case):
 
 
 def analyze(ops, data, case):
-    ops.constraints("Lagrange" if data["diaphragms"] else "Plain")
+    constrained = data["diaphragms"] or any(b.get("offset") or b.get("released") for b in data["bars"])
+    ops.constraints("Lagrange" if constrained else "Plain")
     ops.numberer("RCM")
     ops.system("UmfPack")
     ops.algorithm("Linear")
@@ -173,24 +215,51 @@ def flexibility(ops, data):
     return columns
 
 
+def interface_loads(ops, data):
+    tests = interfaces.probes(data)
+
+    def read(case):
+        build(ops, data)
+        if case.startswith("LM_FLEX_"):
+            node, axis = tests[int(case.rsplit("_", 1)[1]) - 1]
+            ops.timeSeries("Linear", 1)
+            ops.pattern("Plain", 1, 1)
+            vector = [0.0] * 6
+            vector[axis] = 1.0
+            ops.load(node + 1, *vector)
+        else:
+            loading(ops, data, data["cases"].index(case))
+        analyze(ops, data, case)
+        return [ops.nodeDisp(j + 1) for j in range(len(data["nodes"]))]
+
+    return interfaces.couple(data, read)
+
+
 def resolve(ops, data):
     if data["format"] != "lumora-frame/1" or data["units"] != "kN,m,rad":
         raise ValueError("Formato incompatible")
     rows, forces = [], []
+    loads, modal, expected = interface_loads(ops, data) if data.get("interfaces") else ({}, {}, {})
     for k, case in enumerate(data["cases"]):
-        build(ops, data)
-        if not loading(ops, data, k):
+        linked = build(ops, data)
+        if not loading(ops, data, k) and case not in loads:
             continue
+        for j, vector in loads.get(case, {}).items():
+            ops.load(j + 1, *vector)
         analyze(ops, data, case)
         ops.reactions()
         for i, node in enumerate(data["nodes"], 1):
             row = dict(id=node["id"], case=case, displacement=ops.nodeDisp(i))
             if node["support"]:
-                row["reaction"] = ops.nodeReaction(i)
+                row["reaction"] = reaction(ops, i, linked)
             rows.append(row)
         for i, bar in enumerate(data["bars"], 1):
-            forces.extend(sections(ops, bar, i, k, case))
-    modal = dict(modal=data["modal"], flexibility=flexibility(ops, data)) if data.get("modal") else {}
+            if not (bar.get("wall") and data.get("wallMesh")):
+                forces.extend(sections(ops, bar, i, k, case))
+    if expected:
+        interfaces.check_motion(data, rows, expected)
+    elif data.get("modal"):
+        modal = dict(modal=data["modal"], flexibility=flexibility(ops, data))
     ops.wipe()
     return dict(
         **modal, source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows,

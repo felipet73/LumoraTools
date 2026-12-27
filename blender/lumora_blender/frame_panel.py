@@ -10,6 +10,8 @@ from bpy.props import (
     BoolProperty,
     EnumProperty,
     FloatProperty,
+    BoolVectorProperty,
+    FloatVectorProperty,
     PointerProperty,
     StringProperty,
 )
@@ -37,9 +39,9 @@ def changed(self, ctx):
 
 def review_limits(ctx):
     o = ctx.scene.lumora_frame
-    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s"), (
+    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s", "mac"), (
         o.diff_percent, o.diff_mm / 1000, o.diff_mrad / 1000, o.diff_force, o.diff_moment, o.diff_ppm / 1e6,
-        o.diff_ms / 1000,
+        o.diff_ms / 1000, o.diff_mac,
     )))
 
 
@@ -50,6 +52,8 @@ class FrameOptions(bpy.types.PropertyGroup):
     diff_mrad: FloatProperty(name="Giro · mrad", min=0, precision=4, default=0.01)
     diff_force: FloatProperty(name="Fuerza · kN", min=0, precision=4, default=0.01)
     diff_moment: FloatProperty(name="Momento · kN·m", min=0, precision=4, default=0.01)
+    diff_mac: FloatProperty(name="MAC mínimo", default=0.90, min=0, max=1, precision=3,
+        description="Coincidencia mínima entre formas XY ponderadas por masa. Los modos casi repetidos se revisan aparte")
     diff_ms: FloatProperty(name="Período · ms", min=0, precision=3, default=1)
     diff_ppm: FloatProperty(name="Deriva · ppm", min=0, default=10)
     tolerance: FloatProperty(update=changed, name="Tolerancia · mm", min=1, max=100, default=10)
@@ -86,6 +90,12 @@ class FramePart(bpy.types.PropertyGroup):
         name="Muro de corte",
         description="El pórtico usa la referencia bruta. En Hormigón armado → Elementos finitos se consideran vanos pasantes",
     )
+    membrane: BoolProperty(name="Membrana Q4 en el plano", update=changed,
+        description="Rigidez horizontal del paño entre sus cuatro nudos. Mantiene las cargas tributarias")
+    eccentricity: FloatVectorProperty(name="Brazos locales · mm", size=2, min=-5000, max=5000,
+        update=changed, description="Desfase del eje analítico respecto a los nudos en y, z locales. Igual en I y J")
+    releases: BoolVectorProperty(name="Liberar momentos", size=4, update=changed,
+        description="Rótula de flexión en el extremo físico. Se conserva la continuidad de los cortes interiores")
     wx: FloatProperty(update=changed, name="W X en cabeza · kN")
     wy: FloatProperty(update=changed, name="W Y en cabeza · kN")
     exclude: BoolProperty(update=changed, name="Excluir del pórtico")
@@ -180,6 +190,13 @@ def inputs(ctx):
             support=setting.support,
             distribution=setting.distribution,
         )
+        if kind == geo.SLAB and setting.membrane:
+            p["membrane"] = True
+        if kind in (geo.BEAM, geo.COLUMN):
+            if any(setting.eccentricity):
+                p["eccentricity"] = [v / 1000 for v in setting.eccentricity]
+            if any(setting.releases):
+                p["released"] = [v for v, flag in zip((4, 5, 10, 11), setting.releases) if flag]
         if kind in geo.VERTICAL:
             p.update(wx=setting.wx, wy=setting.wy)
         p.update({key: getattr(obj.lumora_member, key) for key in INPUTS})
@@ -287,11 +304,18 @@ def calculate(ctx, solve):
             model["warnings"].append("Fuera del análisis · " + ", ".join(data["ignored"][i : i + 6]))
     if solve:
         frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"])
-        from .frame_exchange import revision
+        from .frame_exchange import reference, revision
 
+        if "fem" in previous:
+            from . import wall_fem
+
+            prior = previous["fem"]
+            model["fem"] = wall_fem.study(model, prior["additional"], **prior["settings"])
         study = previous.get("comparison", {})
         if study.get("reports") and study["revision"] == revision(model):
-            model["comparison"] = frame_benchmark.assess(model, study["reports"], revision(model), review_limits(ctx))
+            model["comparison"] = frame_benchmark.assess(
+                reference(model), study["reports"], revision(model), review_limits(ctx)
+            )
     save(ctx, model)
 
 
@@ -463,7 +487,7 @@ def draw(ui, ctx):
     opts = ctx.scene.lumora_frame
     _line(
         ui,
-        "Escena completa · prismas rectangulares, ejes ortogonales y uniones rígidas. Losas como cargas. Revisa piezas excluidas y cargas.",
+        "Escena completa · ejes ortogonales. Revisa excentricidades, liberaciones, cargas y membranas antes de calcular.",
         "INFO",
     )
     for prop in ("tolerance", "infer", "rigid", "beam", "column", "earthquake"):
@@ -496,7 +520,22 @@ def draw(ui, ctx):
             if kind in geo.VERTICAL:
                 box.prop(obj.lumora_frame, "wx")
                 box.prop(obj.lumora_frame, "wy")
+            if kind in (geo.BEAM, geo.COLUMN):
+                box.label(text="Brazos locales · mm")
+                row = box.row(align=True)
+                for i, axis in enumerate(("y", "z")):
+                    row.prop(obj.lumora_frame, "eccentricity", index=i, text=axis)
+                box.label(text="Liberar momento · I inicio / J fin")
+                for end in range(2):
+                    row = box.row(align=True)
+                    for j, axis in enumerate(("My", "Mz")):
+                        row.prop(obj.lumora_frame, "releases", index=end * 2 + j, text="IJ"[end] + " · " + axis)
             if kind == geo.SLAB:
+                box.prop(obj.lumora_frame, "membrane")
+                if obj.lumora_frame.membrane:
+                    box.prop(obj.lumora_member, "fc")
+                    if opts.rigid:
+                        _line(box, "Desactiva el diafragma rígido para estudiar la flexibilidad de la losa.")
                 box.prop(obj.lumora_frame, "distribution")
                 for prop in ("usage", *geo.LOADS):
                     box.prop(obj.lumora_member, prop)
@@ -584,14 +623,22 @@ def draw(ui, ctx):
             ("zip", "ETABS / SAP2000 / OpenSees · ZIP"),
         ):
             ui.operator("lumora.frame_export", text=name, icon="EXPORT").mode = mode
-        if m["result"].get("modal"):
-            _line(ui, "Períodos XY · s · " + " / ".join(f"{t:.4g}" for t in m["result"]["modal"]["periods"]))
+        result = m.get("fem", {}).get("analysis", m)["result"]
+        if "fem" in m:
+            check = m["fem"]["summary"]
+            _line(ui, f"Muros MEF · {check['outside']} fuera de límite · {check['pending']} por revisar")
+            if "analysis" not in m["fem"]:
+                _line(ui, "Vuelve a calcular los muros MEF antes de comparar.")
+            else:
+                _line(ui, "La comparación usa los muros MEF. El cálculo base del pórtico permanece separado.")
+        if result.get("modal"):
+            _line(ui, "Períodos XY · s · " + " / ".join(f"{t:.4g}" for t in result["modal"]["periods"]))
         else:
-            _line(ui, "Sin períodos XY. Requiere recalcular un pórtico de hasta 24 nudos libres sin malla MEF.")
+            _line(ui, "Sin períodos XY. Requiere recalcular un pórtico de hasta 24 nudos libres con masa.")
         ui.prop(opts, "show_limits")
         if opts.show_limits:
             box = ui.box()
-            for field in ("percent", "mm", "mrad", "force", "moment", "ppm", "ms"):
+            for field in ("percent", "mm", "mrad", "force", "moment", "ppm", "ms", "mac"):
                 box.prop(opts, "diff_" + field)
             _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Se actualiza al importar o recalcular.")
         _line(ui, "Importa un JSON por motor de la misma revisión. Guarda el .blend para conservarlos.")

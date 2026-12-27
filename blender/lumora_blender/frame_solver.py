@@ -7,6 +7,7 @@ import math
 import numpy as np
 
 from .structural_loads import checked, seismic
+from . import frame_components
 
 CASES = ("D", "L", "Lr", "S", "R", "EX", "EY", "WX", "WY")
 # Local x follows the member. Local y is horizontal, z is up for beams.
@@ -264,6 +265,10 @@ def modal_spec(floors):
 
 
 def periods(spec, columns):
+    return modes(spec, columns)["periods"]
+
+
+def modes(spec, columns):
     """Eigenvalues of sqrt(M) C sqrt(M) are 1/omega² for flexibility C.
 
     This eliminates massless coordinates statically. Rigid diaphragm constraints
@@ -279,13 +284,15 @@ def periods(spec, columns):
     if np.max(abs(matrix - matrix.T)) > 1e-6 * np.max(abs(matrix)):
         raise ValueError("La flexibilidad no cumple reciprocidad")
     try:
-        values = np.linalg.eigvalsh((matrix + matrix.T) / 2)
+        values, vectors = np.linalg.eigh((matrix + matrix.T) / 2)
     except np.linalg.LinAlgError as exc:
         raise ValueError("No se pudo resolver la flexibilidad") from exc
     cutoff = 1e-10 * values[-1]
     if not np.isfinite(values).all() or values[-1] <= 0 or values[0] < -cutoff:
         raise ValueError("Flexibilidad incompatible con una estructura estable")
-    return (2 * math.pi * np.sqrt(values[values > cutoff][::-1][:6])).tolist()
+    indices = np.flatnonzero(values > cutoff)[::-1][:6]
+    return dict(periods=(2 * math.pi * np.sqrt(values[indices])).tolist(),
+                shapes=(vectors[:, indices].T / root).tolist())
 
 
 def _balance(nodes, F, reaction):
@@ -371,6 +378,8 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
     F = np.zeros((len(K), len(CASES)))
     weights = np.zeros((len(nodes), 2))
     elements = []
+    interfaces = []
+    corrections = {}
     for bar in bars:
         i, j = bar["i"], bar["j"]
         dof = np.r_[i * 6 : i * 6 + 6, j * 6 : j * 6 + 6]
@@ -380,14 +389,17 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
             # The condensed membrane owns in-plane bending, axial stiffness
             # and body loads. Keep only the weak axis and torsion of the line.
             panel = panels[bar["name"]]
+            gross = k.copy()
             remove = [0, 2 - panel.axis, 4 + panel.axis]
             remove += [v + 6 for v in remove]
             k[remove, :] = 0
             k[:, remove] = 0
             k *= panel.volume / panel.part["volume"]
+            corrections.setdefault(bar["name"], []).append((dof, t.T @ (k - gross) @ t))
             fe.fill(0)
             weight.fill(0)
             bar["intervals"] = [[0.0, bar["length"], [[0.0] * 5, [0.0] * 5]]]
+        k, t, fe = frame_components.member(bar, k, t, fe)
         weights[[i, j]] += weight
         if bar["axis"] == 2 and bar["top"]:
             F[6 * j + 2, 0] -= bar["extra"]
@@ -404,6 +416,11 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
     if panels:
         for panel in panels.values():
             panel.assemble(K, F, weights)
+            interfaces.append(frame_components.wall(panel, corrections[panel.name]))
+    membranes = list(frame_components.slabs(model, K))
+    if membranes and rigid:
+        model["warnings"].append("El diafragma rígido impide la deformación de las membranas de losa. Desactívalo para estudiar su flexibilidad.")
+    interfaces.extend(membranes)
     floors, reference = _lateral(nodes, weights, site, F)
     if not np.any(F[:, 7:]):
         model["warnings"].append("Sin fuerzas nodales de viento")
@@ -411,7 +428,7 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         model["warnings"].append("Sin sismo en el análisis del pórtico")
     elif site.get("irregular") or min(site["plan"], site["elevation"]) < 1:
         model["warnings"].append("Irregularidad · se requiere revisión dinámica y torsional")
-    spec = modal_spec(floors) if not panels else None
+    spec = modal_spec(floors)
     modal = None
     if spec:
         indices = [6 * j + axis for j, axis in spec["dofs"]]
@@ -420,7 +437,7 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         response = _solve(K, np.column_stack((F, probes)), nodes, floors, rigid)
         U = response[:, :len(CASES)]
         try:
-            modal = dict(spec=spec, periods=periods(spec, response[indices, len(CASES):].T.tolist()))
+            modal = dict(spec=spec, **modes(spec, response[indices, len(CASES):].T.tolist()))
         except ValueError as exc:
             model["warnings"].append("Períodos pendientes · " + str(exc))
     else:
@@ -459,6 +476,7 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
                     model["warnings"].append(f"Deriva media >2 % · {axis.upper()} · cota {z0:g}")
     model["result"] = dict(
         active=active,
+        interfaces=interfaces,
         modal=modal,
         basis=list(CASES),
         cases={k: v.tolist() for k, v in cases.items()},

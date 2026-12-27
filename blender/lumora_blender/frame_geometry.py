@@ -290,6 +290,8 @@ def _panels(slab, bars, tol):
             continue
         if inside:
             raise ValueError("Viga interior parcial en " + slab["name"] + ". Divide la losa en paños.")
+        if slab.get("membrane"):
+            slab.setdefault("panels", []).append(box)
         sides = [all(full(k, v, *box[k]) for v in box[1 - k]) for k in (0, 1)]
         spans = [r - l for l, r in box]
         mode = slab.get("distribution", "AUTO")
@@ -421,6 +423,20 @@ def generate(parts, tol=0.01, assume=False):
             )
             if p["kind"] == WALL:
                 bars[-1]["wall"] = True
+            if p.get("eccentricity") or p.get("released"):
+                if p["kind"] not in (BEAM, COLUMN):
+                    raise ValueError("Los brazos y rótulas requieren una viga o columna")
+                y, z = p.get("eccentricity", (0, 0))
+                if not all(isfinite(v) and abs(v) <= 5 for v in (y, z)):
+                    raise ValueError("Revisa la excentricidad en metros")
+                if y or z:
+                    bars[-1]["offset"] = ([0, y, z], [-y, 0, z], [-z, y, 0])[k]
+                releases = p.get("released", [])
+                if any(type(d) is not int or d not in (4, 5, 10, 11) for d in releases):
+                    raise ValueError("Solo se admiten liberaciones locales My y Mz en I y J")
+                active = sorted({d for d in releases if (a == cuts[0] if d < 6 else c == cuts[-1])})
+                if active:
+                    bars[-1]["released"] = active
     if any(b.get("wall") for b in bars):
         warnings.append(
             "Muros de corte como barras equivalentes centradas con deformación por cortante. Revisar diafragma, torsión, sistema sísmico, R, cimentación y armado con un modelo de superficie."
@@ -435,6 +451,7 @@ def generate(parts, tol=0.01, assume=False):
     )
     surfaces = {}
     for s in slabs:
+        s.pop("panels", None)
         _panels(s, bars, tol)
         loads = [checked(s.get(key, 0), key) for key in LOADS]
         loads[0] += s["size"][2] * s.get("density", 24.0)

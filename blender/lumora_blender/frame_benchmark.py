@@ -1,15 +1,22 @@
 """Static solver comparisons. Missing observations never stand for zero loads."""
 
 from itertools import combinations
+
+import numpy as np
+
+from .frame_components import reference
+from . import frame_modes
 from math import isfinite
 
 # Engineering review thresholds, not code acceptance criteria.
-DEFAULTS = {"percent": 1.0, "m": 1e-5, "rad": 1e-5, "kN": 0.01, "kN·m": 0.01, "ratio": 1e-5, "s": 0.001}
+DEFAULTS = {"percent": 1.0, "m": 1e-5, "rad": 1e-5, "kN": 0.01, "kN·m": 0.01, "ratio": 1e-5, "s": 0.001, "mac": 0.90}
 STATIONS = (0.0, 0.5, 1.0)
 FIELDS = {
     "displacement": (("X", "Y", "Z", "RX", "RY", "RZ"), ("m", "rad")),
     "reaction": (("Fx", "Fy", "Fz", "Mx", "My", "Mz"), ("kN", "kN·m")),
     "section": (("N", "Vy", "Vz", "T", "My", "Mz"), ("kN", "kN·m")),
+    "wall": (("Fu", "Fz", "M⊥"), ("kN", "kN·m")),
+    "slab": (("Fx", "Fy"), ("kN", "kN")),
     "drift": (("ΔX/h", "ΔY/h"), ("ratio", "ratio")),
 }
 
@@ -37,6 +44,8 @@ def read(model, packet, revision):
         raise ValueError("Se requieren kN, m y rad")
     source = packet.get("source")
     owner(source)
+    if model["result"].get("interfaces") and packet.get("interfaceRevision") != revision:
+        raise ValueError("Falta la segunda solución de membranas de esta revisión")
     cases = model["result"]["basis"]
     nodes = {n["id"]: n for n in model["nodes"]}
     bars = {b["id"] for b in model["bars"]}
@@ -72,12 +81,12 @@ def read(model, packet, revision):
         observations.append([case, "section", key, x, _vector(row["values"])])
     report = dict(source=source, observations=observations, count=len(rows))
     if "flexibility" in packet:
-        from .frame_solver import periods
+        from .frame_solver import modes
 
         modal = model["result"].get("modal")
         if not modal or packet.get("modal") != modal["spec"]:
             raise ValueError("Revisa las masas, los nudos y los ejes de las cargas unitarias")
-        report["periods"] = periods(modal["spec"], packet["flexibility"])
+        report.update(modes(modal["spec"], packet["flexibility"]))
     return report
 
 
@@ -150,6 +159,8 @@ def _reference(model, case):
             if field == "displacement" or node["support"]:
                 vectors[field, node["id"], None] = [row[k] for row in node[field + "s"]]
     for bar in model["bars"]:
+        if bar.get("wall") and "fem" in model:
+            continue
         for x in STATIONS:
             vectors["section", bar["id"], x] = _section(bar, k, x)
     return vectors
@@ -157,6 +168,23 @@ def _reference(model, case):
 
 def _service(dead, live):
     return {key: [x + y for x, y in zip(dead[key], live[key])] for key in dead if key in live}
+
+
+def surface_actions(model, case, group):
+    for block in model["result"].get("interfaces", []):
+        values = [group.get(("displacement", model["nodes"][i]["id"], None)) for i in block["nodes"]]
+        if any(v is None for v in values):
+            continue
+        dim = 2 if block["kind"] == "slab" else 6
+        motion = np.asarray(values)[:, :dim].ravel()
+        forces = np.asarray(block["stiffness"]) @ motion
+        if case == "D":
+            forces -= block["dead"]
+        for i, load in zip(block["nodes"], forces.reshape(-1, dim)):
+            if block["kind"] == "wall":
+                axis = block["axis"]
+                load = load[[axis, 2, 4 - axis]]
+            group[block["kind"], block["id"] + "-" + str(i + 1), None] = load.tolist()
 
 
 def vectors(model, reports):
@@ -175,6 +203,7 @@ def vectors(model, reports):
         sets = [_reference(model, case)] + [s.get(case, {}) for s in by_source]
         for group in sets:
             _drifts(model, group)
+            surface_actions(model, case, group)
         yield case, sets
         if case == "D" and service:
             dead = sets
@@ -185,8 +214,12 @@ def vectors(model, reports):
 
 def matrix(model, study):
     """Stream component rows for the report. Keep only compact observations in Blender."""
+    model = reference(model)
     names = {n["id"]: "N" + str(i) for i, n in enumerate(model["nodes"], 1)}
     names.update({b["id"]: "B" + str(i) + " · " + b["name"] for i, b in enumerate(model["bars"], 1)})
+    for j, part in enumerate(model["result"].get("interfaces", []), 1):
+        for i in part["nodes"]:
+            names[part["id"] + "-" + str(i+1)] = f"S{j} · {part['name']} · N{i+1}"
     for case, sets in vectors(model, study["reports"]):
         for key, local in sets[0].items():
             kind, identifier, station = key
@@ -195,12 +228,18 @@ def matrix(model, study):
             values = [s.get(key) for s in sets]
             for i, field in enumerate(labels):
                 row = [v[i] if v is not None else None for v in values]
-                unit = units[int(i >= 3)]
+                unit = units[int(i >= (2 if kind == "wall" else 3))]
                 yield case, kind, name, identifier, station, field, unit, row
 
     modal = model["result"].get("modal")
     if modal:
-        results = [modal["periods"]] + [r.get("periods", []) for r in study["reports"]]
+        results = [modal["periods"]]
+        for i, report in enumerate(study["reports"]):
+            periods = report.get("periods", [])
+            if study.get("matches"):
+                periods = [periods[item["index"] - 1] if item["state"] == "Dentro" else None
+                           for item in study["matches"][i]]
+            results.append(periods)
         for i in range(max(map(len, results))):
             row = [v[i] if i < len(v) else None for v in results]
             yield "Modal XY", "period", f"Modo {i + 1}", i + 1, None, "T", "s", row
@@ -217,8 +256,6 @@ def evaluate(row, unit, limits):
 
 
 def register(model, packet, revision, limits=None):
-    if "fem" in model:
-        raise ValueError("La malla de muros no es equivalente al pórtico de barras exportado")
     latest = read(model, packet, revision)
     old = model.get("comparison", {})
     reports = [latest]
@@ -234,7 +271,10 @@ def assess(model, reports, revision, limits=None):
         type(v) in (float, int) and isfinite(v) and 0 <= v <= 1e6 for v in limits.values()
     ):
         raise ValueError("Tolerancias no válidas")
-    study = dict(revision=revision, reports=reports, count=latest["count"], limits=limits,
+    if limits["mac"] > 1:
+        raise ValueError("MAC debe estar entre 0 y 1")
+    matches = frame_modes.review(model["result"].get("modal"), reports, limits["mac"])
+    study = dict(revision=revision, reports=reports, count=latest["count"], limits=limits, matches=matches,
                  sources=["Blender"] + [r["source"] for r in reports])
     stats = {(i,j):dict(pair=[i,j], compared=0, missing=0, outside=0)
              for i,j in combinations(range(len(reports) + 1), 2)}
@@ -259,6 +299,9 @@ def assess(model, reports, revision, limits=None):
             worst = item["worst"]
             summary.append(f"{worst['name']} · {worst['case']} · {worst['field']} · "
                            f"Δ {worst['delta']:.5g} {worst['unit']}")
+    for src, rows in zip(study["sources"][1:], matches):
+        good = sum(item["state"] == "Dentro" for item in rows)
+        summary.append(f"{src} · {good}/{len(rows)} formas XY emparejadas por MAC con Blender")
     if len({n["xyz"][2] for n in model["nodes"] if n["support"]}) != 1:
         summary.append("Sin derivas medias por falta de una base común")
     study.update(stats=list(stats.values()), summary=summary)

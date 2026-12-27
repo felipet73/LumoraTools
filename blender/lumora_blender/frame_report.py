@@ -11,6 +11,9 @@ def render(model):
         from .frame_benchmark import matrix
 
         detail = {key: study[key] for key in ("revision", "sources", "limits", "summary", "stats")}
+        detail["matches"] = study.get("matches", [])
+        detail["shapes"] = [r.get("shapes", []) for r in study["reports"]]
+        detail["periods"] = [r.get("periods", []) for r in study["reports"]]
         detail["matrix"] = list(matrix(model, study))
         model = dict(model, comparison=detail)
     # The data island must remain inert for arbitrary object names and imported labels.
@@ -70,11 +73,22 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <section id="levels"><h2>Pisos y respuesta estática</h2><p id="site"></p><div id="stories" class="scroll"></div>
 <h3>P-Delta · estabilidad por piso</h3>
 <p>Deriva media amplificada para sismo. El diseño usa el mayor factor por acción lateral. Los esfuerzos para comparar con otros programas son de primer orden.</p>
-<div id="stability" class="scroll"></div><p id="modes"></p></section>
+<div id="stability" class="scroll"></div><p id="modes"></p>
+<div id="shapeView" hidden><h3>Correspondencia de formas XY</h3>
+<p id="shapeRule"></p><div id="modalPairs" class="scroll"></div>
+<nav><label>Formas superpuestas <select id="modePair"></select></label>
+<label>Planta <select id="modeFloor"></select></label></nav>
+<svg id="motion" viewBox="0 0 820 320" width="100%" role="img" aria-label="Formas XY comparadas en planta"></svg>
+<small>Gris · configuración inicial. Verde · Blender. Violeta · motor elegido con signo alineado. Desplazamientos amplificados con una escala común. Los grupos próximos requieren revisión de su subespacio.</small>
+</div></section>
+<section id="parts179" hidden><h2>Superficies y conexiones</h2>
+<p id="surfaceNote"></p><div class="scroll" id="surfaceTable"></div>
+<div class="scroll" id="arms"></div></section>
 <section><h2>Barras y tributación</h2><div id="bars" class="scroll"></div>
 <details><summary>Coordenadas de los nudos</summary><div id="joints" class="scroll"></div></details>
 <details><summary>Acciones de losa</summary><div id="slabs" class="scroll"></div></details>
 </section>
+<div id="femReview"></div>
 <section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p>
 <div id="reviewFilters" hidden>
 <p id="margin"></p>
@@ -147,6 +161,58 @@ m.warnings.forEach(w=>el('aside',$('warnings'),w));
 table('factors',['Caso',...r.basis],Object.entries(r.cases).map(([k,v])=>[k,...v]));
 $('balance').textContent='Residuo máximo de equilibrio · '+Math.max(...r.balance.slice(0,3)).toExponential(2)+' kN · '+Math.max(...r.balance.slice(3)).toExponential(2)+' kN·m';
 $('modes').textContent=r.modal?'Períodos XY en s · '+r.modal.periods.map(t=>fmt(t,5)).join(' / ')+'. Masas sísmicas nodales, flexibilidad lineal. Orden por período decreciente. Revisar formas modales próximas.':'Sin períodos XY de referencia.';
+if(m.fem?.summary){
+ const s=m.fem.summary;
+ el('aside',$('femReview'),'Verificación del muro · '+s.outside+' fuera de límite · '+s.pending+' por revisar. La coincidencia entre motores no certifica el diseño.');
+ for(const item of m.fem.rows.filter(v=>v.state==='FUERA'))el('aside',$('femReview'),item.host+' · '+item.item+' · '+item.detail);
+}
+const special=bars.flatMap((b,i)=>b.released||b.offset?[[('B'+(i+1)+' · '+b.name),...(b.offset||[0,0,0]).map(x=>fmt(1000*x,1)),...[4,5,10,11].map(d=>b.released?.includes(d)?'Libre':'Continuo')]]:[]);
+if(r.interfaces?.length||special.length){
+ $('parts179').hidden=false;
+ if(special.length)table('arms',['Barra','X mm','Y mm','Z mm','My I','Mz I','My J','Mz J'],special);
+ if(r.interfaces?.length){
+  $('surfaceNote').textContent='Acoplamiento lineal con subestructuras Q4 compartidas. Acciones de interfaz obtenidas de desplazamientos, en ejes de planta. En el muro, u sigue la dirección indicada y M⊥ gira en el otro eje horizontal positivo. Las barras auxiliares de muro muestran solo la contribución débil y torsional. Las losas mantienen su reparto gravitatorio.';
+  table('surfaceTable',['Interfaz','Pieza','Plano','Nudos'],r.interfaces.map((p,i)=>['S'+(i+1),p.name,p.kind==='slab'?'XY':p.axis?'YZ':'XZ',p.nodes.map(j=>'N'+(j+1)).join(' · ')]));
+ }
+}
+if(m.comparison?.matches?.length){
+ const study=m.comparison, modal=r.modal, list=[];
+ $('shapeView').hidden=false;
+ $('shapeRule').textContent='MAC ponderado por masa. Mínimo '+fmt(study.limits.mac,3)+'. Los períodos separados en un 0,5 % o menos se revisan en grupo.';
+ study.matches.forEach((rows,j)=>rows.forEach((entry,i)=>{
+  const label=study.sources[j+1]+' · '+(i+1)+' ↔ '+(entry.index??'—');
+  if(entry.index&&modal.shapes[i])opt('modePair',j+','+i,label);
+  list.push([study.sources[j+1],i+1,entry.index??'—',fmt(modal.periods[i],5),fmt(study.periods[j][entry.index-1],5),fmt(entry.mac,5),fmt(entry.subspace,5),entry.state]);
+ }));
+ table('modalPairs',['Motor','Modo Blender','Modo externo','T local (s)','T externo (s)','MAC','Subespacio','Estado'],list);
+ r.floors.forEach((f,i)=>opt('modeFloor',i,'Piso '+(i+1)));
+ function motion(){
+  const svg=$('motion');svg.replaceChildren();
+  if(!$('modePair').value)return;
+  const [j,i]=$('modePair').value.split(',').map(Number), match=study.matches[j][i];
+  const ids=r.floors[+$('modeFloor').value].ids;
+  const shapes=[modal.shapes[i], study.shapes[j][match.index-1].map(v=>match.sign*v)];
+  const delta=Math.max(...shapes.flat().map(Math.abs))||1;
+  const xy=ids.map(n=>nodes[n].xyz), xs=xy.map(v=>v[0]), ys=xy.map(v=>v[1]);
+  const cx=(Math.max(...xs)+Math.min(...xs))/2, cy=(Math.max(...ys)+Math.min(...ys))/2;
+  const scale=Math.min(660/Math.max(1,Math.max(...xs)-Math.min(...xs)),190/Math.max(1,Math.max(...ys)-Math.min(...ys)));
+  function add(tag,props){const v=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,x] of Object.entries(props))v.setAttribute(k,x);svg.append(v)}
+  [null,...shapes].forEach((shape,k)=>{
+   const pos={}, color=['#94a3b8','#008475','#7c3aed'][k];
+   ids.forEach(n=>{
+    const [x,y]=nodes[n].xyz, d=modal.spec.dofs.findIndex(([node])=>node===n);
+    const shift=axis=>shape&&d>=0?shape[d+axis]*47/delta:0;
+    pos[n]=[410+(x-cx)*scale+shift(0),160-(y-cy)*scale-shift(1)];
+   });
+   for(const b of bars)if(pos[b.i]&&pos[b.j]){
+    const [x1,y1]=pos[b.i],[x2,y2]=pos[b.j];
+    add('line',{x1,y1,x2,y2,stroke:color,'stroke-width':k?2.6:1.5,'stroke-dasharray':k===2?'8 5':'none'});
+   }
+   for(const [cx,cy] of Object.values(pos))add('circle',{cx,cy,r:k===2?3:5,fill:color});
+  });
+ }
+ $('modePair').onchange=$('modeFloor').onchange=motion;motion();
+}
 if(m.comparison?.matrix){
  const study=m.comparison, {sources,limits,stats,matrix}=study;
  $('compare').hidden=$('reviewFilters').hidden=false;
@@ -156,7 +222,7 @@ if(m.comparison?.matrix){
   ['m','rad','kN','kN·m','ratio','s'].map(u=>number(limits[u])+' '+u).join(', ')+').';
  stats.forEach(({pair:[i,j]},k)=>opt('pair',k,sources[i]+' → '+sources[j]));
  for(const c of new Set(matrix.map(row=>row[0])))opt('load',c,c);
- for(const [kind,label] of Object.entries({displacement:'Desplazamientos',reaction:'Reacciones',drift:'Derivas',section:'Esfuerzos',period:'Períodos XY'}))opt('kind',kind,label);
+ for(const [kind,label] of Object.entries({displacement:'Desplazamientos',reaction:'Reacciones',drift:'Derivas',section:'Esfuerzos',period:'Períodos XY',slab:'Losas · membrana',wall:'Muros · membrana'}))opt('kind',kind,label);
  let page=0, rows=[], pair;
  const size=100;
  function display(){

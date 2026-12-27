@@ -402,8 +402,9 @@ class Exchange(unittest.TestCase):
         external = csi.extract(Endpoint(), data, "ETABS", names, patterns, frames)
         self.assertEqual(len(external["sections"]), 32)
         stats = exchange.review(example(), external)["stats"][0]
-        self.assertEqual(stats["compared"], (8 * 6 + 4 * 6 + 8 * 6 + 2) * 5 + 6)
-        self.assertEqual(stats["missing"], 2 * 8 * 6 * 5)
+        # The identity flexibility from this fake has repeated modes.
+        self.assertEqual(stats["compared"], (8 * 6 + 4 * 6 + 8 * 6 + 2) * 5)
+        self.assertEqual(stats["missing"], 2 * 8 * 6 * 5 + 6)
         self.assertIn("flexibility", external)
         with self.assertRaises(RuntimeError):
             csi.call(lambda: 1)

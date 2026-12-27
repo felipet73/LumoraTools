@@ -8,6 +8,11 @@ import math
 from datetime import datetime
 from pathlib import Path
 
+if __package__:
+    from . import frame_interfaces as interfaces
+else:
+    import frame_interfaces as interfaces
+
 TARGETS = {
     "ETABS": ("ETABSv1", "CSI.ETABS.API.ETABSObject", ".edb"),
     "SAP2000": ("SAP2000v1", "CSI.SAP2000.API.SapObject", ".sdb"),
@@ -21,6 +26,20 @@ def call(method, *args):
     if code != 0:
         raise RuntimeError(f"CSI · {getattr(method, '__name__', 'API')} · código {code}")
     return values
+
+
+def connections(m, name, bar):
+    if "offset" in bar:
+        # CSI centroid, identical I/J offsets in the building frame. Keep
+        # the rigid-arm stiffness transformation enabled.
+        arm = bar["offset"]
+        call(m.FrameObj.SetInsertionPoint, name, 10, False, False, True, arm[:], arm[:], "Global")
+    if "released" in bar:
+        # Local y maps to CSI 3, z to CSI 2 in both beam and column axes.
+        ends = [[False] * 6 for _ in range(2)]
+        for d in bar["released"]:
+            ends[d // 6][9 - d % 6] = True
+        call(m.FrameObj.SetReleases, name, *ends, [0.0] * 6, [0.0] * 6)
 
 
 def build(m, data, program, frames=None):
@@ -69,11 +88,15 @@ def build(m, data, program, frames=None):
             call(m.PropMaterial.SetMaterial, mat, 2)
             call(m.PropMaterial.SetMPIsotropic, mat, 4700000.0 * math.sqrt(b["fc"]), 0.2, 1e-5)
             call(m.PropFrame.SetRectangle, sec, mat, b["h"], b["b"])
-            call(m.PropFrame.SetModifiers, sec, [1.0, 1.0, 1.0, 1.0, factor, factor, 1.0, 1.0])
+            # Ordinary frame members use Euler–Bernoulli bending. Keep the
+            # rectangular shear areas of the Timoshenko reference piers.
+            shear = 1.0 if b.get("wall") else 0.0
+            call(m.PropFrame.SetModifiers, sec, [1.0, shear, shear, 1.0, factor, factor, 1.0, 1.0])
             sections[key] = sec
         bar = call(m.FrameObj.AddByPoint, names[b["i"]], names[b["j"]], "", sections[key], f"LMB{i + 1}")[0]
         if not bar:
             raise ValueError("No se creó la barra " + str(i + 1))
+        connections(m, bar, b)
         if frames is not None:
             if bar in frames:
                 raise ValueError("Identificador de barra CSI repetido")
@@ -108,6 +131,9 @@ def build(m, data, program, frames=None):
                 [0.0, 0.0, -b["extra"], 0.0, 0.0, 0.0],
                 False,
             )
+    if data.get("interfaces"):
+        for case in data["active"]:
+            pattern(data["cases"].index(case))
     for i, (case, factors) in enumerate(data["factors"].items()):
         if case in data["cases"]:
             continue
@@ -117,11 +143,8 @@ def build(m, data, program, frames=None):
             if scale and k in patterns:
                 call(m.RespCombo.SetCaseList, combo, 0, patterns[k], scale)
         print(combo, "=", case)
-    if frames is not None and data.get("modal"):
-        dofs = data["modal"]["dofs"]
-        if not 0 < len(dofs) <= 48:
-            raise ValueError("Cantidad de cargas unitarias fuera del alcance")
-        for index, (node, axis) in enumerate(dofs):
+    if frames is not None:
+        for index, (node, axis) in enumerate(interfaces.probes(data)):
             name = f"LM_FLEX_{index + 1}"
             call(m.LoadPatterns.Add, name, 8, 0.0, True)
             vector = [0.0] * 6
@@ -159,10 +182,47 @@ def section_forces(m, bar, name, pattern, case):
             yield dict(id=bar["id"], case=case, station=station, values=options[0])
 
 
+def apply_interfaces(m, data, names, patterns):
+    """Replace the surrogate pier contribution through equilibrated joint loads.
+
+    Keep the final static load cases in the new CSI file. The unit patterns
+    are calculation helpers and are never included in design combinations.
+    """
+    active_nodes = {j for j, _ in interfaces.probes(data)}
+
+    def read(label):
+        case = label if label.startswith("LM_FLEX_") else patterns[data["cases"].index(label)]
+        call(m.Results.Setup.DeselectAllCasesAndCombosForOutput)
+        call(m.Results.Setup.SetCaseSelectedForOutput, case)
+        values = [[0.0] * 6 for _ in names]
+        for i in active_nodes:
+            row = call(m.Results.JointDispl, names[i], 0, 0, *[[] for _ in range(11)])
+            if row[0] != 1 or row[1][0] != names[i] or row[3][0] != case:
+                raise ValueError("Respuesta de interfaz ambigua en " + case)
+            values[i] = [float(v[0]) for v in row[6:12]]
+        return values
+
+    loads, extra, expected = interfaces.couple(data, read)
+    call(m.SetModelIsLocked, False)
+    for case, case_loads in loads.items():
+        pattern = patterns[data["cases"].index(case)]
+        for i, vector in case_loads.items():
+            if any(vector):
+                call(m.PointObj.SetLoadForce, names[i], pattern, vector, False)
+    call(m.File.Save)
+    call(m.Analyze.RunAnalysis)
+    return extra, expected
+
+
 def extract(m, data, program, names, patterns, frames=None):
     out, forces = [], []
     if frames is not None and len(frames) != len(data["bars"]):
         raise ValueError("Faltan barras del modelo CSI")
+    extra, expected = {}, {}
+    if data.get("interfaces"):
+        if frames is None:
+            raise ValueError("Las membranas requieren la opción --resolver")
+        extra, expected = apply_interfaces(m, data, names, patterns)
     for k, case in patterns.items():
         call(m.Results.Setup.DeselectAllCasesAndCombosForOutput)
         call(m.Results.Setup.SetCaseSelectedForOutput, case)
@@ -178,11 +238,15 @@ def extract(m, data, program, names, patterns, frames=None):
             out.append(row)
         if frames is not None:
             for b, name in zip(data["bars"], frames):
-                forces.extend(section_forces(m, b, name, case, data["cases"][k]))
+                if not (b.get("wall") and data.get("wallMesh")):
+                    forces.extend(section_forces(m, b, name, case, data["cases"][k]))
     report = dict(source=program, units="kN,m,rad", revision=data["revision"], rows=out)
     if frames is not None:
         report.update(convention="lumora-local-positive/1", sections=forces)
-        if data.get("modal"):
+        if expected:
+            interfaces.check_motion(data, out, expected)
+            report.update(extra)
+        elif data.get("modal"):
             dofs = data["modal"]["dofs"]
             columns = []
             for index in range(len(dofs)):
@@ -211,6 +275,8 @@ def main():
     data = json.loads((folder / "frame.json").read_text(encoding="utf-8"))
     if data["format"] != "lumora-frame/1" or data["units"] != "kN,m,rad":
         raise ValueError("Formato incompatible")
+    if data.get("interfaces") and not args.resolver:
+        parser.error("Las membranas necesitan --resolver para equilibrar sus cargas en dos análisis.")
     import comtypes.client
     from comtypes import gen
 

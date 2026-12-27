@@ -65,7 +65,7 @@ for invalid in [dict(stair,risers=0),dict(stair,risers=15),dict(stair,cadHandles
     raise AssertionError("Invalid stair accepted")
 print("PASS anonymous CAD, solid stair, MEP connections, reversed ascent and local beam conflict")
 
-# An approved cage must never silently follow a new CAD cross section.
+# Changes to approved reinforcement require a fresh review.
 import lumora_blender as addon
 from lumora_blender import native_guide as guide, floor_guide, rebar_panel
 addon.register()
@@ -75,7 +75,7 @@ bpy.ops.object.select_all(action="DESELECT")
 obj.select_set(True)
 ctx.view_layer.objects.active = obj
 guide.options(ctx).floor_selected = True
-rev = dict(request, items=[dict(column, sectionDepth=.55),beam,stair,*pipes],revision=3)
+rev = dict(request, items=[dict(column, sectionDepth=.55, height=4, points=[[1,6,3]]),beam,stair,*pipes],revision=3)
 before = preview(rev)
 assert next(r for r in before["rows"] if r["id"]=="3")["state"]=="update", before
 assert bpy.ops.lumora.floor_step(action="SCAN")=={"FINISHED"},guide.RUN
@@ -83,13 +83,80 @@ floor=guide.RUN["floor"]
 assert floor["total"]==1 and floor_guide.group(floor)[0]["kind"]=="IfcColumn"
 assert bpy.ops.lumora.floor_apply(token=floor["version"])=={"FINISHED"}
 assert rebar_panel.children(obj)
-assert next(r for r in preview(rev)["rows"] if r["id"]=="3")["state"]=="reinforced"
-for token in [before["token"],preview(rev)["token"]]:
+from lumora_blender import cad_rebar
+from unittest.mock import patch
+
+def row(message):
+    return next(r for r in preview(message)["rows"] if r["id"]=="3")
+
+def rejected(token):
     try:
         cad_plan.revision(dict(rev,action="apply",token=token,selected=["3"]))
     except LinkError:
-        continue
-    raise AssertionError("CAD replaced a reinforced column")
-assert get("3")==obj and rebar_panel.children(obj)
+        return
+    raise AssertionError("Unsafe revision accepted")
+
+review = row(rev)
+assert review["state"]=="update",review
+assert review["rebar"]["after"]>review["rebar"]["before"]
+rejected(before["token"])
+groups = rebar_panel.children(obj)
+child = groups[0]
+child["Fabricante"]="Local"
+mat = child.data.materials[0]
+initial = [(g.data,g["Cantidad"]) for g in groups]
+mesh = obj.data
+old_location = obj.location.copy()
+# Fail after swapping the curves, before committing the ledger.
+token=preview(rev)["token"]
+with patch.object(cad_rebar, "_validate", side_effect=[None,ValueError("post-check")]) as check:
+    rejected(token)
+    assert check.call_count==2
+assert mesh==obj.data and obj.location==old_location
+assert initial==[(g.data,g["Cantidad"]) for g in groups]
+assert preview(rev)["token"]==token
+pt=child.data.splines[0].points[0]
+x=pt.co.x
+pt.co.x+=.02
+assert row(rev)["state"]=="reinforced"
+rejected(token)
+pt.co.x=x
+bad=dict(rev,items=[dict(column,width=.09),beam,stair,*pipes])
+assert row(bad)["state"]=="reinforced"
+result=apply(rev)
+assert result["rebarUpdated"]==1
+assert get("3")==obj and rebar_panel.children(obj)==groups
+assert abs(obj.dimensions.y-.55)<1e-5 and abs(obj.dimensions.z-4)<1e-5
+assert child["Fabricante"]=="Local" and child.data.materials[0]==mat
+assert row(rev)["state"]=="same"
+assert sum(g["Cantidad"] for g in groups)==review["rebar"]["after"]
+part,basis=rebar_panel.recognize(obj,ctx)
+rebar_panel.collect(ctx.scene,dict(parts=[part],basis=basis),only=groups)
+# A second drawing with a rotated beam, slab and footing can update by floor.
+from lumora_blender import guided_rebar
+def floor_plan(n):
+    edge = 4 + n
+    return dict(drawingId="second", revision=n, name="Estructura", items=[
+        dict(id="B1", layer="0", kind="path", points=[[0,0,0],[edge,1,0]],
+             category="IfcBeam", width=.35, height=.55, offset=3),
+        *[dict(id=uid, layer="0", kind="contour", category=kind, width=.3, height=h, offset=z,
+               points=[[0,0,z],[edge,0,z],[edge,3,z],[0,3,z]])
+          for uid,kind,z,h in [("B2","IfcSlab",3,.22),("B3","IfcFooting",0,.5)]]])
+apply(floor_plan(1))
+hosts=[get(uid) for uid in ("B1","B2","B3")]
+for host in hosts:
+    part,basis=rebar_panel.recognize(host,ctx)
+    spec=guided_rebar.settings(ctx,host,part["kind"])
+    host[rebar_panel.KEY]=json.dumps(spec)
+    rebar_panel.place(host,rebar_panel.steel.layout(part,spec),basis,1)
+ctx.view_layer.update()
+review=preview(floor_plan(2))
+assert all(r["state"]=="update" and r.get("rebar") for r in review["rows"]),review
+assert apply(floor_plan(2))["rebarUpdated"]==3
+assert all(r["state"]=="same" for r in preview(floor_plan(2))["rows"])
+for host in hosts:
+    part,basis=rebar_panel.recognize(host,ctx)
+    rebar_panel.collect(ctx.scene,dict(parts=[part],basis=basis),only=rebar_panel.children(host))
+assert len([o for o in ctx.scene.objects if o.get("CAD.Drawing")=="second"])==3
 addon.unregister()
-print("PASS CAD revision protects the approved column and rejects stale tokens")
+print("PASS selective CAD reinforcement, rollback, stale decisions, local edits and replay")

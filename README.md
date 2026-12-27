@@ -1,6 +1,10 @@
 # LumoraTools
 
-### Blender 0.156 · Armado por niveles
+### Blender 0.157 · Revisiones de AutoCAD con armado
+
+Conserva el identificador del dibujo, incrementa la revisión y compara en la misma escena. Antes de aprobar un cambio puedes ver la cantidad de barras anterior y propuesta. Al aplicar, Lumora reajusta el armado reproducible de cada anfitrión aceptado. Conserva las opciones de armado guardadas, los objetos, los materiales y las propiedades propias. Si hay barras editadas, vanos incompatibles o el acero no cabe, se mantiene el conjunto original. Revisa los encuentros y recalcula la estructura antes de emitir planos.
+
+### Armado por niveles
 
 1. En modo Objeto abre **N → Lumora → Guía IA → Planta**. Pulsa **Reconocer planta** para leer las mallas visibles de la capa actual o activa **Solo selección visible**. Se usa el nivel BIM o una colección identificable como planta. Si faltan ambos datos, se estima una agrupación por cota de base o coronación con una tolerancia de 25 cm, sin escribir ese nivel en el modelo.
 2. Comprueba los niveles con las flechas y revisa los avisos. El reconocimiento combina clase, nombre y geometría evaluada. Admite prismas rectangulares macizos de hormigón. Identifica expresamente los muros de corte y las zapatas ambiguas. Tras corregir niveles o piezas excluidas, vuelve a leer la planta.

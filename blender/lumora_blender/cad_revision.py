@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import bpy
 
-from . import cad_live, cad_live_geometry, cad_plan
+from . import cad_live, cad_live_geometry, cad_plan, cad_rebar
 from .link import LinkError
 
 
@@ -56,7 +56,8 @@ def _local(obj):
 
 
 def _protected(obj):
-    if (obj.type != "MESH" or obj.parent or obj.constraints or obj.animation_data
+    if (obj.type != "MESH" or obj.library or obj.data.library or len(obj.users_scene) != 1
+            or obj.data.users != 1 or obj.parent or obj.constraints or obj.animation_data
             or obj.modifiers or obj.override_library or obj.data.animation_data or obj.get(cad_live.cad_routing.ACTIVE)
             or any(slot.link == "OBJECT" for slot in obj.material_slots)
             or obj.data.get("_lm_protected") or len(obj.data.keys()) or obj.data.has_custom_normals):
@@ -151,7 +152,11 @@ def _review(message):
     for item in items:
         if item.get("hostId") and message.get("cutOpenings", True) and not item.get("host"):
             trouble.add(item["id"].upper())
-    statuses, observed = {}, {}
+    statuses, observed, rebar = {}, {}, {}
+    bundles = defaultdict(list)
+    for child in scene.objects:
+        if child.parent and child.get("_lumora_rebar_group"):
+            bundles[child.parent].append(child)
     for uid in sorted(set(current) | set(previous) | set(next_rows)):
         base, new, existing = previous.get(uid), next_rows.get(uid), current[uid]
         obj = existing[0] if len(existing) == 1 else None
@@ -182,11 +187,12 @@ def _review(message):
             state = "identity"
         elif local != base["local"]:
             state = "conflict"
-        elif obj.get("_lumora_rebar_layout") or any(o.get("_lumora_rebar_group") for o in obj.children):
-            # The CAD replacement would leave an approved cage at its old shape/position.
-            state = "reinforced"
         elif _protected(obj) or raw[uid].get("routing"):
             state = "protected"
+        elif "_lumora_rebar_layout" in obj or bundles[obj]:
+            rebar[uid], stamp = cad_rebar.inspect(obj, prepared[uid], origin, units, bundles[obj])
+            observed[uid] += (stamp,)
+            state = "update" if stamp else "reinforced"
         else:
             state = "update"
         statuses[uid] = state
@@ -214,13 +220,15 @@ def _review(message):
                 state = "dependency"
             row = next_rows.get(uid) or previous.get(uid) or {}
             results.append(dict(id=uid, state=state, group=start, category=row.get("category", "")))
+            if uid in rebar:
+                results[-1]["rebar"] = rebar[uid]
     # Lumora Link sends a fresh request id for each call, including Apply.
     options = ("name", "level", "cutOpenings", "connectMep", "autoUpdate", "stretchMep", "toleranceMm")
     token = _hash([drawing, rev, raw, saved, next_rows, observed, results, origin, units,
                    {k: message.get(k) for k in options}])
     return dict(token=token, rows=results, revision=rev, base=saved.get("revision", 0)), (
         message, current, previous, next_rows, key, units, batch,
-        {uid for uid, state in statuses.items() if state == "adopt"})
+        {uid for uid, state in statuses.items() if state == "adopt"}, rebar)
 
 def first_import(message):
     # Compatibility with pre-review panels. Guard against a blind second build.
@@ -283,7 +291,9 @@ def handle(message):
 
 
 def _apply(context, chosen):
-    message, current, previous, next_rows, key, units, prior_batch, adopt = context
+    message, current, previous, next_rows, key, units, prior_batch, adopt, rebar = context
+    curves = []
+    refits = chosen.intersection(rebar)
     batch = prior_batch or uuid4().hex
     stage = {"batch": batch}
     scene = bpy.context.scene
@@ -319,6 +329,9 @@ def _apply(context, chosen):
         if keep:
             scene.collection.children.link(stage["root"])
         bpy.context.view_layer.update()
+        for uid in sorted(refits):
+            if cad_rebar.refit(changed[uid], units, curves) != rebar[uid]["after"]:
+                raise ValueError("Cambió el armado previsto.")
         records = previous.copy()
         for uid, obj in changed.items():
             records[uid] = dict(next_rows[uid], local=_local(obj))
@@ -326,6 +339,7 @@ def _apply(context, chosen):
                                 batch=batch, revision=message["revision"]))
         scene.update_tag()
     except Exception as exc:
+        cad_rebar.finish(curves, rollback=True)
         for obj, data, location, props in reversed(backups):
             obj.data, obj.location = data, location
             _replace(obj, props)
@@ -334,15 +348,17 @@ def _apply(context, chosen):
         elif key in scene:
             del scene[key]
         _cleanup(stage, set())
+        bpy.context.view_layer.update()
         raise LinkError("CAD_INVALID") from exc
 
     title = stage["root"].name if keep else message.get("name", "AutoCAD")
+    cad_rebar.finish(curves, rollback=False)
     _cleanup(stage, keep)
     for _, mesh, _, _ in backups:
         if not mesh.users:
             bpy.data.meshes.remove(mesh)
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Lumora · Revisión AutoCAD")
-    return dict(report, count=len(changed), created=len(keep), updated=len(backups),
+    return dict(report, count=len(changed), created=len(keep), updated=len(backups), rebarUpdated=len(refits),
                 collection=title, batch=batch if stage["linked"] else None,
                 stretchMep=bool(message.get("stretchMep", True)))

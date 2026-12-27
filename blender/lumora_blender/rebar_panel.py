@@ -202,11 +202,15 @@ def host(obj):
 def shape(obj, ctx):
     graph = ctx.evaluated_depsgraph_get()
     xyz = frame_panel._points(obj, graph, ctx.scene.unit_settings.scale_length)
-    c, s = frame_panel.grid_basis(obj.evaluated_get(graph))
+    return projected(obj.name, bim.current(obj)[0], xyz, frame_panel.grid_basis(obj.evaluated_get(graph)))
+
+
+def projected(name, kind, xyz, basis):
+    c, s = basis
     xyz[:, :2] = xyz[:, :2] @ np.array([[c, -s], [s, c]])
     return dict(
-        kind=bim.current(obj)[0],
-        name=obj.name,
+        kind=kind,
+        name=name,
         lo=xyz.min(axis=0).round(5).tolist(),
         hi=xyz.max(axis=0).round(5).tolist(),
     ), [c, s]

@@ -84,6 +84,15 @@ def _reviewed(item):
                block=_label(item.get("block", "")), dynamic=bool(item.get("dynamic")),
                centered=bool(item.get("centered")), ports=[_point(p) for p in ports],
                system=_label(item.get("system", "")))
+    if item.get("packageId"):
+        # Keep the reviewed CAD-BIM identity separate from the DWG handles.
+        from uuid import UUID
+        out["packageId"] = str(UUID(str(item["packageId"])))
+        out["revision"] = int(_number(item["revision"], 1, 2147483647))
+        out["storey"] = _label(item["storey"])
+        out["sourceHandles"] = ", ".join(_label(v) for v in item["sourceHandles"][:16])
+        if item.get("hostId"):
+            out["hostId"] = str(UUID(str(item["hostId"])))
     out["routing"] = cad_routing.options(item)
     return out
 
@@ -244,11 +253,17 @@ def build(message):
             created.append(obj)
             obj.location = location
             obj["ifc_class"] = category
-            obj["ifc_storey"] = level or f"Z {round(item['points'][0][2], 3):g} m"
+            obj["ifc_storey"] = level or item.get("storey") or f"Z {round(item['points'][0][2], 3):g} m"
             obj["CAD.Handle"], obj["CAD.Layer"], obj["CAD.Block"] = ident, layer, block
             if item.get("inline"):
                 obj["CAD.MEP.Inline"] = item["inline"]
             obj["CAD.Drawing"] = _label(message.get("drawingId", ""))
+            if item.get("packageId"):
+                obj["CAD.Package"] = item["packageId"]
+                obj["CAD.Revision"] = item["revision"]
+                obj["CAD.SourceHandles"] = item["sourceHandles"]
+                if item.get("hostId"):
+                    obj["CAD.HostId"] = item["hostId"]
             obj["CAD.Dynamic"] = bool(item.get("dynamic"))
             obj["CAD.OriginM"] = ", ".join(str(v) for v in origin)
             if "domain" in item or category in cad_openings.OPENINGS | {"IfcWall"}:

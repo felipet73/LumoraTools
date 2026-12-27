@@ -4,22 +4,22 @@ Entrega coordinada con [Lumora #131](https://github.com/felipet73/Lumora/pull/13
 
 ## 13 · Primer cambio compartido con Lumora
 
-**Objetivo inmediato.** Desde Blender y Revit, abrir una revisión que el dueño autorizó para la empresa, modificarla en privado y devolver una propuesta trazable. Una publicación requiere una decisión expresa. La edición local puede avanzar sin esperar la conclusión de todos los procesos de obra.
+### Archivos de la empresa y publicación opcional
 
-### Qué existe y qué hay que conectar
+La empresa puede trabajar en Archivos desde su contexto, con o sin proyecto local. No necesita que la contratante tenga cuenta en Lumora. Cuando hay un proyecto compartido, el selector incorpora las revisiones que ese usuario puede consultar. El proyecto externo conserva su identificador y nunca se usa como `activeProjectId` local.
 
-Lumora ya agrupa los proyectos compartidos en `GET /works/book/projects`. Los campos `centralId`, `accessKind` y `accessId` seleccionan una relación. El servidor comprueba la autorización. En paralelo, `POST /api/bim/model-links/resolve` resuelve `contextId` y `documentKey` en el ámbito propio. `POST /api/bim/model-links` vincula un documento a un proyecto local autorizado. El mismo documento en otro ámbito se mantiene aislado.
+1. En **Modelos**, elegir la carpeta de Archivos o una revisión compartida. En **Abrir en Revit** se abre una copia editable de RVT o se convierte IFC en un RVT de trabajo. Un RVT colaborativo se desvincula de la central de origen. **Importar en Revit** sigue disponible para vincular. Guardar con Ctrl+S antes de enviar un RVT.
+2. En **Abrir en Blender**, guardar antes los cambios y pasar a modo Objeto. BLEND se abre sin ejecutar scripts del archivo ni cargar su interfaz. Para GLB e IFC el complemento prepara una escena separada. IFC requiere Bonsai y cerrar cualquier proyecto IFC anterior.
+3. Usar **Guardar revisión en Archivos** y una carpeta interna con permiso de carga. Se crea un archivo nuevo en el formato de entrada. El original se conserva. Se comprueban el documento activo y la sesión de edición. Si solo falla el registro del origen, **Reintentar registro** reutiliza el archivo guardado durante la sesión.
+4. Con una relación vigente, usar **Publicar revisión en el proyecto** en la copia guardada o volver a seleccionarla en Modelos. Elegir un entregable habilitado, revisar el destino y confirmar. La publicación queda en el historial del entregable y en el Libro de Obra. Una base común superada exige revisar los cambios antes de volver a entregar. La copia interna sigue en Archivos.
 
-La extensión a entregas de terceros está pendiente. Evitar guardar el proyecto externo como `activeProjectId`, hacer pasar su ID por un proyecto local o crear automáticamente una copia para satisfacer el vínculo. La empresa puede operar sin proyecto propio. La clave temporal de Lumora Link solo conecta aplicaciones locales.
+Instalar el complemento de Blender 0.143 y el de Revit 2027 actualizados, aplicar la migración `1790021500000` y desplegar API y paneles correspondientes. `GET /works/model-revisions` consulta la generación desde el archivo autorizado. `POST /works/model-revisions` vincula archivo y origen. La exportación interna y el registro son dos peticiones. El registro guarda contexto, autor, versión y huellas de ambos extremos. La publicación usa `PUBLISH_DELIVERY` con control de versiones. Un vínculo no concede acceso a los archivos privados.
 
-### Propuesta de intercambio aún por implementar
+### Validación y pendientes
 
-1. **Abrir.** API resuelve sesión, usuario, empresa y contexto laboral, vínculo vigente, contrato si aplica, entregable, revisión permitida y acciones. El cliente muestra propietario, empresa activa, rol y destino antes de actuar.
-2. **Trabajar.** Conservar modelo lógico, programa y documento de origen, rama, pieza estable, versión base, unidades, sistema de referencia, transformación y huellas de archivos y derivados. Mantener aparte el identificador físico que puede cambiar al restaurar una pieza.
-3. **Entregar.** Presentar diferencias y archivos incluidos. El servidor comprueba otra vez rol, audiencia, revisión base, permiso de publicación e identificador único de operación. Si cambió la base, recuperar el borrador y comparar. Si caducó el acceso, proteger el trabajo privado y cancelar el envío común.
-4. **Registrar.** Vincular actividad, destinatarios, decisión, responsable, hora y nueva versión. Al reanudar un envío comprobar el resultado previo antes de repetirlo.
-
-- **INT-01 · P0 · API y conectores.** Acordar estos datos con ejemplos de contrato múltiple, sin proyecto local y permiso retirado. **Cierre.** Un reintento entrega una sola revisión. Un usuario que solo lee o perdió el puesto no publica ni recibe datos internos.
+- Probar en Windows un RVT local y uno colaborativo, IFC con Bonsai y un BLEND con recursos empaquetados, primero sin contrato y luego con un entregable. Comprobar acceso de lectura, cambio de documento, permiso revocado, doble envío y dos empresas que parten de la misma revisión. El límite del transporte de modelos es 200 MiB.
+- El intercambio IFC y GLB vuelve a exportar el modelo. Revisar las propiedades y los materiales de ese formato. Conservar aparte los originales nativos y empaquetar recursos externos antes de intercambiar un BLEND.
+- **INT-01 · P0.** Falta decidir con el frente de proyectos la transferencia futura de información común cuando se incorpore la contratante, con selección, aprobación y conservación de versiones. No se trasladan archivos automáticamente. Pendientes la comparación de cambios por pieza dentro de este flujo y la recuperación del registro tras cerrar la sesión.
 
 ## 14 · Fase 1. Revit y Blender
 
@@ -40,7 +40,11 @@ Base de [LumoraTools #17](https://github.com/felipet73/LumoraTools/pull/17) (`e1
 
 ## 15 · Fase 2. AutoCAD y coordinación con Civil 3D
 
-### AutoCAD a Blender
+### AutoCAD a Revit y Blender
+
+El paquete CAD–BIM `.lcbx` y su manifiesto `.json` pasan por el mismo lector en ambos paneles. Se comprueban esquema, unidades, referencias y, en LCBX, contenido y huellas del paquete. En **Modelos** de Revit, guardar el proyecto activo y usar **Plano desde Archivos** para revisar tipos y equivalencias en el diálogo nativo. El flujo de entrega contractual conserva su recibo independiente.
+
+En **Plano AutoCAD** de Blender se puede abrir un archivo local o elegirlo en Archivos. Se conservan los identificadores de dibujo, revisión, entidad y anfitrión, las referencias de AutoCAD, planta y transformación en metros. Los muros se agrupan por sección y nivel. Revisar espesores y desfases de losa porque el manifiesto solo contiene su perímetro. El formato `.lumora-plan.json` de `LUMORABLENDER` conserva su flujo propio para geometría, bloques y MEP. El lector común admite hasta dos niveles y 2.000 elementos por manifiesto. La lectura directa de DWG y el reconocimiento siguen en AutoCAD.
 
 La base de [LumoraAutoCADAPI #53](https://github.com/felipet73/LumoraAutoCADAPI/pull/53) (`c0d3223`, fusionado) incluye lectura del DWG, bloques dinámicos, atributos, revisión de candidatos y entrega CAD–BIM. Hay herramientas para enriquecer una copia y trabajar con paquetes `.lcbx`. Blender dispone de generación de plantas, vanos, continuidad MEP, accesorios, rutas, interferencias y herramientas de cálculo hidráulico.
 
@@ -111,4 +115,4 @@ Acordar por proyecto el plan de ejecución BIM (BEP), nomenclatura, zonas, respo
 
 ### Punto de partida
 
-Comenzar con **INT-01 y REV-01**. Una empresa externa abre un IFC autorizado desde Lumora y trabaja con una copia de prueba en Blender y Revit. Tras un corte de conexión recupera la revisión y solo publica si el permiso sigue vigente. La empresa dueña conserva una referencia común. Reusar este mismo ensayo en AutoCAD, Civil 3D, ETABS y Tekla antes de ampliar sus escrituras nativas. Para los casos detallados consultar [hoja de ruta del CDE](lumora-cde.md).
+Validar **INT-01 y REV-01** y avanzar con **CAD-01**. Una empresa externa abre un IFC autorizado desde Lumora y trabaja con una copia de prueba en Blender y Revit. Tras un corte de conexión recupera la revisión y solo publica si el permiso sigue vigente. La empresa dueña conserva una referencia común. Reusar este mismo ensayo en AutoCAD, Civil 3D, ETABS y Tekla antes de ampliar sus escrituras nativas. Para los casos detallados consultar [hoja de ruta del CDE](lumora-cde.md).

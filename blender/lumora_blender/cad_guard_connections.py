@@ -105,19 +105,36 @@ def connect(ctx, data, plans, network, created, snapshots, allow_reference):
         joints.extend([(main,fitting,base),(fitting,branch,top),(branch,body,inlet)])
         if params["kind"]=="RELIEF":
             out = inlet+UP*cad_protection._profile(params)[-1][0]
-            p = out+UP*max(.35,width*3)
-            q = p+UP.cross(b-a).normalized()*max(.75,width*6)
-            end = q-UP*(p.z-out.z+.2)
-            first = cad_fabrication.arc(out,p,q,1.5*width)[0]
-            last = cad_fabrication.arc(p,q,end,1.5*width)[0]
-            paths = [[out,first[0]],first,[first[-1],last[0]],last,[last[-1],end]]
+            proposal = params["outlet"]
+            pts = list(map(Vector,proposal["points"]))
+            if (pts[0]-out).length>.001:
+                raise LinkError("WATER_SITE")
+            outer = proposal["outerMm"]*.001
             prev = body
+            cursor = out
+            if proposal["dn"]!=params["dn"]:
+                cursor = out+UP*.2
+                prev = parts(collection,"Ampliación de descarga","IfcPipeFitting",
+                             cad_fabrication._body(out,cursor,width,outer,"REDUCER"),
+                             out,scale,created,"OUTLET_TRANSITION")
+                joints.append((body,prev,out))
+            paths = []
+            for a0,p,q in zip(pts,pts[1:],pts[2:]):
+                arc = cad_fabrication.arc(a0,p,q,proposal["dn"]*.0015)[0]
+                paths.extend(([cursor,arc[0]],arc))
+                cursor = arc[-1]
+            paths.append([cursor,pts[-1]])
+            body["LM.Guard.Discharge"] = json.dumps(proposal)
+            body["LM.Guard.Criteria"] = json.dumps(params["outletCriteria"])
             for j,path in enumerate(paths):
                 elbow = j%2
-                obj = parts(collection, "Codo 90°" if elbow else "Descarga de alivio",
+                obj = parts(collection, ("Codo 90°" if elbow else "Descarga de alivio")+" DN "+str(proposal["dn"]),
                             "IfcPipeFitting" if elbow else "IfcPipeSegment",
-                            cad_clearance.sweep(path,width,None),path[0],scale,created,
+                            cad_clearance.sweep(path,outer,None),path[0],scale,created,
                             "OUTLET_ELBOW" if elbow else "DISCHARGE")
+                obj["LM.Guard.DNmm"] = proposal["dn"]
+                obj["LM.Guard.BoreMm"] = proposal["boreMm"]
+                obj["LM.Guard.BackBar"] = proposal["backBar"]
                 joints.append((prev,obj,path[0]))
                 prev = obj
             prev["LM.Guard.Outlet"] = "ATMOSPHERE"
@@ -125,7 +142,8 @@ def connect(ctx, data, plans, network, created, snapshots, allow_reference):
             obj["LM.Guard.Index"] = i
             obj["LM.Guard.Host"] = identity
             obj["LM.Guard.Station"] = item["station"]
-            obj["LM.Guard.DNmm"] = pipe["bore"] if obj==main else params["dn"]
+            if "LM.Guard.DNmm" not in obj:
+                obj["LM.Guard.DNmm"] = pipe["bore"] if obj==main else params["dn"]
             obj["ifc_storey"] = bim.metadata(main)[1]
             if item.get("product") is not None and obj==body:
                 product = data["surge"]["catalog"][item["product"]]

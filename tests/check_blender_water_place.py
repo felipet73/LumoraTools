@@ -37,18 +37,39 @@ axis["points"][1][0] = 99
 rejected("WATER_INVALID")
 assert not scene.objects
 axis["points"][1][0] = 100
+def preview():
+    report = placement.preview(dict(batch=batch))
+    batch["outletCheck"] = report["outletCheck"]
+    return report["plan"]
+
+
+assert preview()["status"]=="MISSING"
+rejected("WATER_OUTLET")
+layout["outlet"] = dict(target=[100,2,.4],approved=False,maxBar=.6,maxSpeed=3,flowLps=.8,
+                        clearanceMm=50,roughnessMm=.045,elbowK=.9,gapMm=150)
+assert preview()["status"]=="UNCONFIRMED"
+rejected("WATER_OUTLET")
+layout["outlet"]["approved"] = True
+proposal = preview()
+print(proposal)
+assert proposal["status"]=="SIZED"
+bpy.ops.mesh.primitive_cube_add(size=1,location=(1000,20,3))
+rejected("WATER_OUTLET")
+assert preview()["status"]=="BLOCKED"
+bpy.data.objects.remove(bpy.context.object,do_unlink=True)
+assert preview()==proposal
 rejected("WATER_MISSING")
 assert not scene.objects
 batch["createMain"] = True
-assert placement.place(dict(batch=batch)) == dict(count=2, created=True, connections=11)
-assert len(scene.objects) == 12
+assert placement.place(dict(batch=batch)) == dict(count=2, created=True, connections=12)
+assert len(scene.objects) == 13
 from lumora_blender import scene as exchange
-assert exchange.ifc_bytes().count(b"IFCRELCONNECTSPORTS(") == 11
+assert exchange.ifc_bytes().count(b"IFCRELCONNECTSPORTS(") == 12
 assert sum(o.get("LM.Guard.Outlet")=="ATMOSPHERE" for o in scene.objects)==1
-assert placement.place(dict(batch=batch)) == dict(count=2, created=False, connections=11)
+assert placement.place(dict(batch=batch)) == dict(count=2, created=False, connections=12)
 layout["revision"] += 1
 rejected("WATER_EXISTS")
-assert len(scene.objects) == 12
+assert len(scene.objects) == 13
 layout["revision"] -= 1
 main = next(o for o in scene.objects if o["LM.Guard.Part"]=="MAIN")
 main.location.y += .3
@@ -66,10 +87,12 @@ batch["createMain"] = False
 batch["format"] = "lumora-water/5"
 data["surge"]["catalog"] = json.loads((Path(__file__).parents[1]/"docs/catalogo-protecciones-ejemplo.json").read_text(encoding="utf8"))
 data["surge"]["pairsOnly"] = True
+assert preview()["status"]=="SIZED"
 rejected("WATER_HOST")
 assert len(scene.objects)==1
 main.location.y = 0
 bpy.context.view_layer.update()
+assert preview()["status"]=="SIZED"
 # A failed integrity check rolls back host ports and every new mesh.
 plumbing = placement.cad_guard_connections
 original = plumbing.intact
@@ -79,9 +102,9 @@ try:
 finally:
     plumbing.intact = original
 assert len(scene.objects)==1 and "_lumora_guard_ports" not in main
-assert placement.place(dict(batch=batch))["connections"]==11
+assert placement.place(dict(batch=batch))["connections"]==12
 assert len(json.loads(main["_lumora_guard_ports"]))==2
-assert exchange.ifc_bytes().count(b"IFCRELCONNECTSPORTS(")==11
+assert exchange.ifc_bytes().count(b"IFCRELCONNECTSPORTS(")==12
 assert {o.get("LM.Guard.sku") for o in scene.objects if o.get("LM.Guard.Part")=="BODY"}=={"R-15-B","V-008"}
 addon.unregister()
 print("Blender combined placement OK")

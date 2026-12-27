@@ -20,6 +20,40 @@ def run(a, b, **options):
 
 
 balance = import_module("water_addon.cad_balance")
+outlet = import_module("water_addon.cad_outlet")
+
+
+class ReliefOutletTest(unittest.TestCase):
+    def plan(self, *boxes, **kwargs):
+        c = dict(target=[100,2,.4],approved=True,maxBar=.6,maxSpeed=3,flowLps=.8,
+                 clearanceMm=50,roughnessMm=.045,elbowK=.9,gapMm=150)
+        c.update(kwargs)
+        return outlet.solve(c,[100,0,.592],dict(dn=15,peakLps=.734),boxes)
+
+    def test_free_outlet(self):
+        result = self.plan()
+        self.assertEqual((result["status"],result["dn"],result["elbows"]),("SIZED",20,2))
+        self.assertAlmostEqual(result["speed"],.0008/(math.pi*.02093**2/4))
+        self.assertAlmostEqual(result["backBar"],.23978878224)
+        self.assertAlmostEqual(result["requiredBar"]-result["backBar"],.45*998.2*9.80665/1e5)
+        self.assertEqual(self.plan(maxSpeed=2)["dn"],25)
+        self.assertEqual(self.plan(maxBar=.2)["dn"],25)
+        self.assertEqual(self.plan(maxBar=.01)["status"],"LIMIT")
+        self.assertEqual(self.plan(target=[100,2,10])["status"],"LIMIT")
+        self.assertEqual(self.plan(approved=False)["status"],"UNCONFIRMED")
+        self.assertEqual(self.plan(maxBar=float("nan"))["status"],"MISSING")
+        self.assertEqual(self.plan(flowLps=.3)["flowLps"],.734)
+
+    def test_alternate_and_air_gap(self):
+        wall = ("column",([99.9,.8,0],[100.1,1.2,5]))
+        result = self.plan(wall)
+        self.assertEqual(result["elbows"],4)
+        self.assertAlmostEqual(result["length"],4.292)
+        self.assertEqual(result["points"][-1],[100,2,.4])
+        floor = ("floor",([99,1,.2],[101,3,.22]))
+        self.assertEqual(self.plan(floor),dict(status="BLOCKED",blocker="floor"))
+        self.assertEqual(self.plan(target=[100,0,0])["status"],"GEOMETRY")
+        self.assertEqual(self.plan(wall,maxBar=.1)["status"],"LIMIT")
 
 
 def _edge(a, b, rise=0):

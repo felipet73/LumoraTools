@@ -5,7 +5,8 @@ import math
 import re
 
 import bpy
-from . import cad_balance, cad_protection, cad_guard_connections
+from . import cad_balance, cad_protection, cad_guard_connections, cad_outlet
+from mathutils import Vector
 from .link import LinkError
 from .cad_hydraulics import _number
 
@@ -39,11 +40,47 @@ def position(axis, pipe, fraction):
     return target
 
 
-def place(message):
+def cursor(_message):
+    scene = bpy.context.scene
+    return dict(target=list(scene.cursor.location*(scene.unit_settings.scale_length or 1)))
+
+
+def obstacles(ctx, axes, network, envelopes, selected):
+    scale = ctx.scene.unit_settings.scale_length or 1
+    ctx.view_layer.update()
+    graph = ctx.evaluated_depsgraph_get()
+
+    def bounds(obj, matrix):
+        corners = [matrix @ Vector(c)*scale for c in obj.bound_box]
+        return obj.name[:80], ([min(v) for v in zip(*corners)], [max(v) for v in zip(*corners)])
+
+    physical = {"MESH","CURVE","SURFACE","META","FONT","VOLUME","POINTCLOUD"}
+    for obj in ctx.scene.objects:
+        if obj.type in physical:
+            current = obj.evaluated_get(graph)
+            yield bounds(current,current.matrix_world)
+    for instance in graph.object_instances:
+        if instance.is_instance and instance.object.type in physical:
+            yield bounds(instance.object,instance.matrix_world)
+    # Include missing reference pipes and other proposed equipment.
+    for index,axis in axes.items():
+        r = network["pipes"][index]["bore"]*.0005
+        for p,q in zip(axis["points"],axis["points"][1:]):
+            yield axis["host"],cad_outlet.box(p,q,r)
+    for i,(p,z,r) in enumerate(envelopes):
+        if i!=selected:
+            yield "Guard "+str(i+1), ([p.x-r,p.y-r,p.z],[p.x+r,p.y+r,z])
+
+
+def preview(message):
+    return place(message,preview_only=True)
+
+
+def place(message,preview_only=False):
     # This is a separate, explicit write operation. Never use the dimensions
     # supplied by a report without re-solving the hydraulic input locally.
     batch = message.get("batch")
-    if not isinstance(batch,dict) or batch.get("confirm") is not True:
+    if not isinstance(batch,dict) or (not preview_only and batch.get("confirm") is not True):
         raise LinkError("WATER_CONFIRM")
     try:
         report = cad_balance.check(message)
@@ -66,7 +103,9 @@ def place(message):
             raise ValueError("hosts")
         if len({a["host"] for a in axes.values()})!=len(axes):
             raise ValueError("duplicate host")
-        stamp = hashlib.sha256(json.dumps([layout,batch["network"]],sort_keys=True,
+        relief = next((i for i,v in enumerate(items) if v["kind"]=="RELIEF"),None)
+        check = batch.get("outletCheck") if relief is not None else None
+        stamp = hashlib.sha256(json.dumps([layout,batch["network"],check] if check else [layout,batch["network"]],sort_keys=True,
                                           allow_nan=False).encode()).hexdigest()
         plans = []
         envelopes = []
@@ -95,12 +134,29 @@ def place(message):
         raise LinkError("WATER_INVALID") from exc
     ctx = bpy.context
     existing = [o for o in ctx.scene.objects if o.get("LM.Guard.Network")==key]
-    if existing:
+    if existing and not preview_only:
         if (all(o.get("LM.Guard.Design")==stamp for o in existing)
                 and len(existing)==existing[0].get("LM.Guard.Parts")
                 and cad_guard_connections.intact(ctx.scene,existing)):
             return dict(count=len(plans),created=False,connections=existing[0]["LM.Guard.Joints"])
         raise LinkError("WATER_EXISTS")
+    if relief is not None:
+        base,z,_ = envelopes[relief]
+        result = cad_outlet.solve(layout.get("outlet"),[base.x,base.y,z],items[relief],
+                                  obstacles(ctx,axes,batch["network"],envelopes,relief))
+        product = items[relief].get("product")
+        if product is not None and result.get("flowLps",0)>batch["network"]["surge"]["catalog"][product]["maxLps"]:
+            result["status"] = "RATING"
+        proof = hashlib.sha256(json.dumps([layout,batch["network"],result],
+                                          sort_keys=True,allow_nan=False).encode()).hexdigest()
+        if preview_only:
+            return dict(plan=result,outletCheck=proof)
+        if result["status"]!="SIZED" or proof!=check:
+            raise LinkError("WATER_OUTLET")
+        plans[relief][2]["outlet"] = result
+        plans[relief][2]["outletCriteria"] = layout["outlet"]
+    elif preview_only:
+        return dict(plan=dict(status="NONE"))
     created = []
     snapshots = {}
     try:

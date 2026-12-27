@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 166, 0),
+    "version": (0, 167, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -65,6 +65,8 @@ def start_link() -> LinkServer:
                 "bimParameters": bim_parameters.sync,
                 "revitHistory": revit_link.history.control,
                 "waterBalance": cad_balance.check,
+                "waterCursor": cad_balance_place.cursor,
+                "waterOutlet": cad_balance_place.preview,
                 "waterPlace": cad_balance_place.place,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect, "cadRevision": cad_plan.revision,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,

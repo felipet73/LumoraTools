@@ -31,6 +31,62 @@ def _node(kind, value=0, z=0):
     return dict(kind=kind, value=value, z=z)
 
 
+class SharedSurgeTest(unittest.TestCase):
+    def scenario(self):
+        return dict(mode="PRESSURE", nodes=[_node("SOURCE",3), _node("FLOW",1)],
+                    pipes=[dict(_edge(0,1), lengths=[100])],
+                    surge=dict(wave=1000,duration=.35,limit=6,atmosphere=101.325,vapor=2.339))
+
+    def test_fast_closure_matches_joukowsky_and_warns_on_vapor(self):
+        data=self.scenario()
+        data["nodes"][1]["motion"]=dict(delay=.02,ramp=0)
+        result=balance.calculate(data)
+        wave=result["surge"]
+        expected=998.2*1000*result["pipes"][0]["velocity"]/1e5
+        self.assertLess(abs(wave["rows"][0]["rise"]-expected),expected*.03)
+        self.assertTrue(wave["exceeds"])
+        self.assertTrue(wave["cavitation"])
+        data["nodes"][1]["motion"]["ramp"]=.32
+        slow=balance.calculate(data)["surge"]
+        self.assertLess(slow["rows"][0]["high"],wave["rows"][0]["high"])
+
+    def test_pump_and_linear_kv(self):
+        data=self.scenario()
+        p=data["pipes"][0]
+        p.update(deviceA=dict(kind="PUMP",shut=40,head=30,rated=1,motion=dict(delay=.02,ramp=.04)),
+                 deviceB=dict(kind="VALVE",kv=36,opening=50))
+        result=balance.calculate(data)
+        self.assertEqual(result["pipes"][0]["gain"],30)
+        self.assertAlmostEqual(result["pipes"][0]["valveLoss"],.04*hydro.BAR)
+        self.assertLess(result["surge"]["rows"][0]["low"],result["minBar"])
+        p["deviceA"]["reverse"]=True
+        with self.assertRaisesRegex(ValueError,"pumpRange"):
+            balance.calculate(data)
+
+    def test_held_setting_preserves_steady_state(self):
+        data=self.scenario()
+        data["pipes"][0].update(deviceB=dict(kind="VALVE",kv=20,opening=100,motion=dict(delay=.01,ramp=0,target=100)),
+                                coefficients=[1.4])
+        result=balance.calculate(data)
+        self.assertLess(result["surge"]["rows"][0]["rise"],1e-7)
+
+    def test_bad_inputs_are_not_safe_results(self):
+        data=self.scenario()
+        with self.assertRaisesRegex(ValueError,"event"):
+            balance.calculate(data)
+        data["nodes"][1]["motion"]=dict(delay=.1)
+        data["surge"]["wave"]=0
+        with self.assertRaisesRegex(ValueError,"input"):
+            balance.calculate(data)
+        data["surge"]["wave"]=1000
+        data["pipes"][0]["lengths"]=[.0001]
+        with self.assertRaisesRegex(ValueError,"resolution"):
+            balance.calculate(data)
+        data["mode"]="GRAVITY"
+        with self.assertRaisesRegex(ValueError,"pressureOnly"):
+            balance.calculate(data)
+
+
 class CrossCheck(unittest.TestCase):
     def test_loop_after_reroute_and_remote_branch(self):
         data = dict(mode="PRESSURE", nodes=[_node("SOURCE", 3), _node("JOINT"), _node("FLOW", 2, 1)],

@@ -1,6 +1,6 @@
 """Independent cross-check of one metric hydraulic graph from Revit. No bpy edits."""
 import math
-from . import cad_hydraulics as water
+from . import cad_hydraulics as water, cad_balance_surge as transient
 
 
 def _list(values, high):
@@ -79,9 +79,11 @@ def calculate(data):
     if len({v for e in edges for v in e[:2]}) != len(nodes):
         raise ValueError("ports")
 
+    ends, motions = transient.controls(data)
+
     def drop(i, q):
         _, _, d, rough, length, k = edges[i]
-        return water.loss(q, d, length, rough, k)
+        return water.loss(q, d, length, rough, k) + sum(dev.drop(q) for dev in ends[i] if dev)
 
     # Same mass and energy solver as the editable Blender pipe network.
     flows, order, parents, heads = water._balance(edges, bounds, gravity, drop, z, set())
@@ -101,17 +103,28 @@ def calculate(data):
             a, b, d, rough, _, _ = pipe
             residual = max(residual, abs(heads[a] - heads[b] - drop(i, q)))
             low = min(bars[a], bars[b])
-            h = heads[a]
+            gain = valve = 0.
+            for dev in ends[i]:
+                if dev and dev.sign:
+                    gain += abs(dev.drop(q, True))
+                elif dev:
+                    valve += abs(dev.drop(q))
+            h = heads[a] - (ends[i][0].drop(q) if ends[i][0] else 0)
+            low = min(low, (h-z[a])/water.BAR)
             elevation = z[a]
             for length, rise, k in zip(pipes[i]["lengths"], pipes[i]["rises"], pipes[i]["coefficients"]):
                 h -= water.loss(q, d, length, rough, k)
                 elevation += rise
                 low = min(low, (h - elevation) / water.BAR)
-            row.update(minBar=low, velocity=abs(q)*4/(math.pi*d*d), loss=abs(drop(i, q)))
+            row.update(minBar=low, velocity=abs(q)*4/(math.pi*d*d),
+                       loss=abs(water.loss(q,d,pipe[4],rough,pipe[5]))+valve, gain=gain, valveLoss=valve)
         rows.append(row)
     if residual > .00001:
         raise ValueError("convergence")
-    return dict(bars=bars, pipes=rows, cost=None if None in costs else sum(costs),
+    surge = None
+    if data.get("surge") is not None:
+        surge = transient.simulate(data, edges, z, heads, flows, ends, motions)
+    return dict(bars=bars, pipes=rows, cost=None if None in costs else sum(costs), surge=surge,
                 minBar=None if gravity else min(row["minBar"] for row in rows), residual=residual)
 
 
@@ -119,8 +132,8 @@ def check(message):
     from .link import LinkError
     try:
         batch = message["batch"]
-        if batch["format"] != "lumora-water/1":
+        if batch["format"] not in ("lumora-water/1", "lumora-water/2"):
             raise ValueError("input")
         return calculate(batch["network"])
-    except (ValueError, KeyError, TypeError, IndexError, ArithmeticError) as exc:
+    except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, AttributeError) as exc:
         raise LinkError("WATER_INVALID") from exc

@@ -22,6 +22,7 @@ class Reach:
         self.area = pi * self.d**2 / 4
         self.impedance = wave / (G * self.area)
         self.relative = roughness / self.d
+        self.extra = 0.0  # distributed loss coefficient (K D/L) in the shared graph
         self.n = max(1, floor(length / (wave * step) + 1e-10))
         self.courant = min(1.0, wave * step * self.n / length)
         self.resistance = wave * step / (2 * G * self.d * self.area**2)
@@ -41,7 +42,7 @@ class Reach:
 
         def term(q):
             f = friction(abs(q) * self.d / (self.area * NU), self.relative)
-            return b * q - f * self.resistance * q * abs(q)
+            return b * q - (f + self.extra) * self.resistance * q * abs(q)
 
         down = [term(q) for q in self.q]
         up = [down[i] if q == self.q[i] else term(q) for i, q in enumerate(self.up)]

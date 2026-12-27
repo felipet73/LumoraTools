@@ -1,5 +1,9 @@
 # LumoraTools
 
+### Blender 0.163 · Golpe de ariete en alternativas de Revit
+
+Compara parada de bombas, cierres de válvulas y consumos en el vínculo local o en el panel de AutoCAD de Blender mediante escenarios JSON de Revit. [Supuestos y límites del transitorio](docs/continuidad-addins.md#transitorios-compartidos-0163).
+
 ### Blender 0.162 · Contrastar el equilibrio de red con Revit
 
 En Blender abre el vínculo Lumora y copia el código. En la revisión 3D de Revit entra en **Equilibrio de red**, configura los extremos y elige **Comparar con Blender**. También puedes guardar el escenario y abrirlo desde el panel de planos de AutoCAD en Blender. La comprobación calcula el mismo grafo en ambos motores sin alterar la escena. [Alcance](docs/continuidad-addins.md#equilibrio-de-red-con-revit-0162).

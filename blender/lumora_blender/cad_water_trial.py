@@ -7,11 +7,49 @@ from .cad_hydraulics import _number
 from .link import LinkError
 
 
+# Factors preserve the relative roughness and local losses of different runs.
+# The air correction is additive because an initially empty pocket is possible.
+def _adjust(network, values):
+    limits = dict(roughnessFactor=(0, 10), lossFactor=(0, 10),
+                  outletRoughnessMm=(0, 3), elbowK=(0, 20),
+                  airDeltaL=(-10000, 10000), openingMs=(.01, 600000), closingMs=(.01, 600000))
+    if not isinstance(values, dict) or set(values) != set(limits):
+        raise ValueError("adjustment")
+    for key, bounds in limits.items():
+        _number(values[key], *bounds)
+    s = network["surge"]
+    prop = s["propagation"]
+    initial = prop["filling"]
+    if len(s["lines"]) != 1 or s["catalog"][0]["kind"] != "RELIEF":
+        raise ValueError("outlet")
+    key, line = next(iter(s["lines"].items()))
+    outlet = dict(line, roughnessMm=values["outletRoughnessMm"], elbowK=values["elbowK"])
+    catalog = list(s["catalog"])
+    travel = dict(catalog[0]["travel"], openingMs=values["openingMs"], closingMs=values["closingMs"])
+    catalog[0] = dict(catalog[0], travel=travel)
+    air = initial["airL"] + values["airDeltaL"]
+    if not 0 <= air <= 10000:
+        return None
+    pipes = []
+    for pipe in network["pipes"]:
+        rough = pipe["roughness"] * values["roughnessFactor"]
+        coefficients = [v * values["lossFactor"] for v in pipe["coefficients"]]
+        if not 0 <= rough <= pipe["bore"]/10 or any(not 0 <= k <= 30000 for k in coefficients):
+            return None
+        pipes.append(dict(pipe, roughness=rough, coefficients=coefficients))
+    propagation = dict(prop, filling=dict(initial, airL=air))
+    return dict(network, pipes=pipes, surge=dict(s, lines={key:outlet}, catalog=catalog,
+                                                propagation=propagation))
+
+
 def replay(batch):
     # Each candidate starts from the reviewed conditions, never a previous
     # candidate. Keep the entire existing mesh, site and design checks.
     fit = batch.get("fit")
-    if batch["format"] != "lumora-water-trial/3":
+    extended = batch["format"] == "lumora-water-trial/4"
+    if extended != (batch.get("adjustment") is not None):
+        raise ValueError("adjustment")
+    if not extended and batch["format"] != "lumora-water-trial/3":
         if fit is not None:
             raise ValueError("fit")
         return _solve(batch)
@@ -21,8 +59,21 @@ def replay(batch):
     surge = network["surge"]
     propagation = dict(surge["propagation"], speed=_number(fit["speed"], 10, 3000))
     candidate = dict(surge, wave=_number(fit["wave"], 10, 3000), propagation=propagation)
-    result = _solve(dict(batch, format="lumora-water-trial/2", network=dict(network, surge=candidate)))
-    return dict(result, fit=dict(wave=candidate["wave"], speed=propagation["speed"]))
+    model = dict(network, surge=candidate)
+    echo = dict(fit=dict(wave=candidate["wave"], speed=propagation["speed"]))
+    if extended:
+        model = _adjust(model, batch["adjustment"])
+        echo["adjustment"] = batch["adjustment"].copy()
+    if model is not None:
+        try:
+            result = _solve(dict(batch, format="lumora-water-trial/2", network=model))
+            return dict(result, **echo)
+        except LinkError:
+            if not extended:
+                raise
+    # An infeasible candidate cannot win. Keep evaluating other combinations.
+    return dict(fingerprint=batch["fingerprint"], grid="MISSING", status="PENDING", values=[],
+                reason="PARAMETER" if model is None else "HYDRAULICS", **echo)
 
 
 def _solve(batch):

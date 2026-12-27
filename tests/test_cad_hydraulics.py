@@ -109,6 +109,36 @@ class SharedSurgeTest(unittest.TestCase):
         calibrated = trial.check(dict(batch=proposed))
         self.assertEqual(calibrated["fit"], fit)
         self.assertEqual(calibrated["trace"], trace)
+        parameters = dict(roughnessFactor=1, lossFactor=1, outletRoughnessMm=.045, elbowK=.9,
+                          airDeltaL=0, openingMs=20, closingMs=45)
+        extended = dict(proposed, format="lumora-water-trial/4", adjustment=parameters)
+        replayed = trial.check(dict(batch=extended))
+        self.assertEqual(replayed["trace"], trace)
+        self.assertEqual(replayed["adjustment"], parameters)
+        updated = dict(parameters, roughnessFactor=2, lossFactor=3, outletRoughnessMm=.11,
+                       elbowK=1.5, airDeltaL=.01, openingMs=17, closingMs=49)
+        pipe = dict(data["pipes"][0], coefficients=[2])
+        model = trial._adjust(dict(data, pipes=[pipe]), updated)
+        self.assertEqual(model["pipes"][0]["roughness"], pipe["roughness"]*2)
+        self.assertEqual(model["pipes"][0]["coefficients"], [6])
+        self.assertEqual(pipe["coefficients"], [2])
+        modified = model["surge"]
+        self.assertAlmostEqual(modified["propagation"]["filling"]["airL"], .025)
+        self.assertEqual(modified["catalog"][0]["travel"]["openingMs"], 17)
+        self.assertEqual(modified["catalog"][0]["travel"]["closingMs"], 49)
+        self.assertEqual(catalog[0]["travel"]["openingMs"], 20)
+        self.assertEqual(data["surge"]["propagation"]["filling"]["airL"], .015)
+        outlet = next(iter(modified["lines"].values()))
+        self.assertEqual((outlet["roughnessMm"], outlet["elbowK"]), (.11, 1.5))
+        self.assertEqual((line["roughnessMm"], line["elbowK"]), (.045, .9))
+        invalid = trial.check(dict(batch=dict(extended, adjustment=dict(parameters, airDeltaL=-1))))
+        self.assertEqual((invalid["status"], invalid["reason"]), ("PENDING", "PARAMETER"))
+        for bad in (None, {}, dict(parameters, openingMs=0), dict(parameters, elbowK=21),
+                    dict(parameters, lossFactor=float("nan"))):
+            with self.assertRaises(trial.LinkError):
+                trial.check(dict(batch=dict(extended, adjustment=bad)))
+        with self.assertRaises(trial.LinkError):
+            trial.check(dict(batch=dict(proposed, adjustment=parameters)))
         self.assertEqual((original["wave"], original["propagation"]["speed"]), (980, 245))
         for bad in (None, {}, dict(fit, speed=3001), dict(fit, wave=float("nan")), dict(fit, speed=True)):
             with self.assertRaises(trial.LinkError):

@@ -263,6 +263,14 @@ En la versión 0.167 el cálculo estacionario al pico complementaba el transitor
 
 Los datos de [ejemplo CSV](catalogo-protecciones-ejemplo.csv) y [ejemplo JSON](catalogo-protecciones-ejemplo.json) son ficticios y representan la misma lista. Carga solo uno para probar.
 
+### Calibración ampliada, sensibilidad e incertidumbre · 0.175
+
+En **Ensayos de alivio → 5 · Calibración y validación independiente** selecciona las variables a estimar y confirma los intervalos según el protocolo de la obra. La red mantiene las diferencias entre tramos al multiplicar las rugosidades y los coeficientes de pérdida local por factores comunes separados. Un coeficiente cero continúa en cero. La descarga tiene su propia rugosidad en mm y su propio K por codo. La corrección de aire en litros se suma al volumen inicial de cada maniobra. Los tiempos de apertura y cierre de la válvula de alivio son independientes, en ms. Consulta las referencias documentales antes de variarlos.
+
+Los cambios se ensayan en memoria a partir de la red original. El protocolo `lumora-water-trial/4` devuelve los parámetros utilizados y conserva el control de malla, emplazamiento y apertura. Una alternativa inviable queda pendiente. Se conservan los protocolos anteriores.
+
+El panel común calcula la sensibilidad con perturbaciones individuales sobre las curvas de ajuste y explora la incertidumbre de los parámetros con variaciones simultáneas sobre maniobras reservadas tras fijar el resultado. Revisa la cobertura de escenarios válidos. El intervalo observado en una muestra finita no es una garantía ni un intervalo de confianza. El lote exportado debe conservarse con las evidencias del proyecto. Verifica la aplicabilidad del modelo con el responsable técnico antes de usarlo en obra.
+
 ### Calibración de celeridades y validación independiente · 0.174
 
 En **Ensayos de alivio** confirma la ficha, las condiciones de la maniobra y el registro temporal CSV de LumoraCloud. En el paso 5 elige **Añadir al ajuste**. Actualiza las condiciones y el CSV de otra maniobra, confirma sus datos y elige **Reservar para validar**. También puedes cargar los expedientes temporales del paso 4 por separado. Revisa las maniobras y los límites de ambos parámetros antes de pulsar **Calibrar y validar**. Para fijar una celeridad iguala los dos límites al valor inicial.

@@ -103,6 +103,18 @@ class SharedSurgeTest(unittest.TestCase):
         self.assertLess(min(b for p,q,b in samples), 0)
         self.assertTrue(all(len(sample) == 3 for sample in samples))
         self.assertNotIn("trace", result)
+        fit = dict(wave=1000, speed=250)
+        original = dict(data["surge"], wave=980, propagation=dict(data["surge"]["propagation"], speed=245))
+        proposed = dict(series, format="lumora-water-trial/3", fit=fit, network=dict(data, surge=original))
+        calibrated = trial.check(dict(batch=proposed))
+        self.assertEqual(calibrated["fit"], fit)
+        self.assertEqual(calibrated["trace"], trace)
+        self.assertEqual((original["wave"], original["propagation"]["speed"]), (980, 245))
+        for bad in (None, {}, dict(fit, speed=3001), dict(fit, wave=float("nan")), dict(fit, speed=True)):
+            with self.assertRaises(trial.LinkError):
+                trial.check(dict(batch=dict(proposed, fit=bad)))
+        with self.assertRaises(trial.LinkError):
+            trial.check(dict(batch=dict(series, fit=fit)))
         with self.assertRaises(trial.LinkError):
             trial.check(dict(batch=dict(series, readings=readings)))
         readings[0]["measured"] = 5

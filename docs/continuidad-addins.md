@@ -263,6 +263,14 @@ En la versión 0.167 el cálculo estacionario al pico complementaba el transitor
 
 Los datos de [ejemplo CSV](catalogo-protecciones-ejemplo.csv) y [ejemplo JSON](catalogo-protecciones-ejemplo.json) son ficticios y representan la misma lista. Carga solo uno para probar.
 
+### Calibración de celeridades y validación independiente · 0.174
+
+En **Ensayos de alivio** confirma la ficha, las condiciones de la maniobra y el registro temporal CSV de LumoraCloud. En el paso 5 elige **Añadir al ajuste**. Actualiza las condiciones y el CSV de otra maniobra, confirma sus datos y elige **Reservar para validar**. También puedes cargar los expedientes temporales del paso 4 por separado. Revisa las maniobras y los límites de ambos parámetros antes de pulsar **Calibrar y validar**. Para fijar una celeridad iguala los dos límites al valor inicial.
+
+El panel común prueba candidatos dentro de los límites del proyecto. El complemento recibe `lumora-water-trial/3` con las celeridades de la red y la descarga en m/s, sin las series medidas. Recalcula en memoria con las condiciones originales de cada evento y devuelve las celeridades empleadas junto con las curvas. Mantiene las comprobaciones de los pasos 1 a 4 y admite las versiones anteriores del protocolo. Las maniobras reservadas se evalúan después de fijar los parámetros. Comprueba por separado las desviaciones de los tres canales y el resultado de validación.
+
+El JSON del lote permite volver a comprobar los archivos del mismo proyecto y repetir el ajuste en el otro complemento. El cálculo no modifica el documento ni los costos. Los límites iniciales de ±5 % son orientativos. El responsable del proyecto debe verificar el origen independiente de las mediciones, justificar los límites y revisar el modelo antes de utilizarlo.
+
 ### Curvas temporales de alivio · 0.173
 
 En **Ensayos de alivio** abre la misma red de Equilibrio de red con refinamiento automático en ambos paneles. Selecciona ficha, banco si corresponde y condiciones reales del proyecto. En el paso 4 elige **Curvas temporales**, descarga la plantilla, completa la identificación, los límites del protocolo y las lecturas y súbela como CSV a Archivos del proyecto. Selecciona ese archivo en LumoraCloud. El modo anterior de cuatro picos permanece disponible.

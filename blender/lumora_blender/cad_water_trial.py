@@ -8,6 +8,24 @@ from .link import LinkError
 
 
 def replay(batch):
+    # Each candidate starts from the reviewed conditions, never a previous
+    # candidate. Keep the entire existing mesh, site and design checks.
+    fit = batch.get("fit")
+    if batch["format"] != "lumora-water-trial/3":
+        if fit is not None:
+            raise ValueError("fit")
+        return _solve(batch)
+    if not isinstance(fit, dict) or set(fit) != {"wave", "speed"}:
+        raise ValueError("fit")
+    network = batch["network"]
+    surge = network["surge"]
+    propagation = dict(surge["propagation"], speed=_number(fit["speed"], 10, 3000))
+    candidate = dict(surge, wave=_number(fit["wave"], 10, 3000), propagation=propagation)
+    result = _solve(dict(batch, format="lumora-water-trial/2", network=dict(network, surge=candidate)))
+    return dict(result, fit=dict(wave=candidate["wave"], speed=propagation["speed"]))
+
+
+def _solve(batch):
     network = batch["network"]
     s = network["surge"]
     sites = batch["sites"]

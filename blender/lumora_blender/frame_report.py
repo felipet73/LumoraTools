@@ -72,20 +72,24 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <div id="info"></div><div id="values" class="scroll"></div>
 <small>Valores firmados en ejes locales. N positivo a tracción. V en kN, momentos y torsión en kN·m. Entre paréntesis figura la combinación.</small>
 </section></div>
-<section id="plates" hidden><h2>Losas · resultantes por lámina</h2>
+<section id="plates" hidden><h2>Muros y losas · resultantes por lámina</h2>
 <nav><select id="plateZ" aria-label="Nivel"></select><select id="plateField" aria-label="Componente"></select>
 <select id="plateLoad" aria-label="Caso o combinación"></select><select id="plateSource" aria-label="Motor de la lámina"></select></nav>
 <div class="layout"><div><svg viewBox="0 0 600 320" id="plateMap" role="group" aria-label="Elegir lámina"></svg>
-<small>X → &nbsp; Y ↑ &nbsp; · &nbsp; <b style="color:#166db6">Azul −</b> &nbsp; <b style="color:#ac470e">Naranja +</b> · Gris sin dato. Escala simétrica por vista.</small></div>
+<small><span id="plateAxes"></span> &nbsp; · &nbsp; <b style="color:#166db6">Azul −</b> &nbsp; <b style="color:#ac470e">Naranja +</b> · Gris sin dato. Escala simétrica por vista.</small></div>
 <div><p id="plateRange"></p><strong id="platePart"></strong><p id="plateXY"></p><div id="plateDetail" class="scroll"></div>
-<p>Selecciona una celda en planta. La selección inicial señala la mayor magnitud del nivel.</p>
-<small>Promedios de celda en ejes del edificio. M positivo indica tracción inferior. Verifica convergencia de malla y máximos locales antes de dimensionar.</small></div></div></section>
+<p>Selecciona una celda. La selección inicial señala la mayor magnitud de esta vista.</p>
+<small>Promedios de celda. M positivo indica tracción en la cara negativa. Comprueba convergencia y máximos locales.</small></div></div>
+<div id="meshSteel" hidden><h3>Armado preliminar · envolvente de Blender</h3>
+<p id="meshHost"></p><div id="meshTable" class="scroll"></div>
+<small>Pulsa una celda crítica para ver su combinación. U y V son los ejes indicados en el mapa. Áreas de acero en mm²/m.
+El cálculo de tracción contempla la torsión concurrente. Revisa cortante, compresión, punzonamiento, bordes, empalmes y anclajes con el responsable estructural.</small></div></section>
 <section><nav><h2>Resultados por caso</h2><select id="case" aria-label="Caso"></select></nav>
 <p id="ends"></p><div id="actions" class="scroll"></div>
 <h3>Reacciones en apoyos</h3><div id="reactions" class="scroll"></div></section>
 <section id="levels"><h2>Pisos y respuesta estática</h2><p id="site"></p><div id="stories" class="scroll"></div>
 <h3>P-Delta · estabilidad por piso</h3>
-<p>Deriva media amplificada para sismo. El diseño usa el mayor factor por acción lateral. Los esfuerzos para comparar con otros programas son de primer orden.</p>
+<p>Deriva media amplificada para sismo. Las verificaciones de barras usan el mayor factor por acción lateral. El predimensionado de láminas usa acciones de primer orden. Los esfuerzos para comparar con otros programas son de primer orden.</p>
 <div id="stability" class="scroll"></div><p id="modes"></p>
 <div id="shapeView" hidden><h3>Correspondencia de formas XY</h3>
 <p id="shapeRule"></p><div id="modalPairs" class="scroll"></div>
@@ -138,6 +142,10 @@ function draw(){
  const scale=Math.min(510/Math.max(.01,hi[0]-lo[0]),308/Math.max(.01,hi[1]-lo[1]));
  const at=p=>proj(p).map((v,i)=>[280,180][i]+scale*(v-(lo[i]+hi[i])/2));
  function svg(tag,attr){const v=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attr)v.setAttribute(k,attr[k]);pic.append(v);return v}
+ for(const c of m.shells||[]){
+  if(all||c.nodes.every(i=>nodes[i].xyz[2]===+z))
+   svg('polygon',{points:c.nodes.map(i=>at(nodes[i].xyz).join(',')).join(' '),fill:'#38a6df','fill-opacity':.18,stroke:'#65bdec','stroke-opacity':.55});
+ }
  if(!all)bars.forEach((b,i)=>{if(b.start[2]!==+z)return;for(const p of b.patches)svg('polygon',{points:p.polygon.map(t=>at(t).join(',')).join(' '),fill:i===+$('member').value?'#ffac5c':b.axis?'#8e88ee':'#408ecc',opacity:.48})})
  bars.forEach((b,i)=>{if(!all&&(b.axis===2||b.start[2]!==+z))return;
  const [x1,y1]=at(b.start),[x2,y2]=at(b.end),picked=i===+$('member').value;
@@ -148,10 +156,10 @@ function draw(){
 }
 function actions(){
  const b=bars[+$('member').value],co=r.cases[$('case').value],calc=M=>M.map(row=>fmt(row.reduce((v,x,i)=>v+x*co[i],0)));
- $('ends').textContent='Acciones de extremo sobre la barra '+$('member').selectedOptions[0].text;
+ $('ends').textContent=b?'Acciones de extremo sobre la barra '+$('member').selectedOptions[0].text:'Modelo de láminas sin barras';
  const h=['Extremo','Fx kN','Fy kN','Fz kN','Mx kN·m','My kN·m','Mz kN·m'];
- const ends=calc(b.actions);
- table('actions',h,[['i · N'+(b.i+1),...ends.slice(0,6)],['j · N'+(b.j+1),...ends.slice(6)]]);
+ if(b){const ends=calc(b.actions);
+ table('actions',h,[['i · N'+(b.i+1),...ends.slice(0,6)],['j · N'+(b.j+1),...ends.slice(6)]]);}
  h[0]='Nudo';table('reactions',h,nodes.flatMap((n,i)=>n.support?[['N'+(i+1),...calc(n.reactions)]]:[]));
 }
 function choose(i){
@@ -244,11 +252,12 @@ function* designRows(label){
 }
 if(m.shells?.length){
  $('plates').hidden=false;
- const fields=['Nxx','Nyy','Nxy','Mxx','Myy','Mxy','Qx','Qy'];
  const origin=c=>nodes[c.nodes[0]].xyz;
- const layers=[...new Set(m.shells.map(c=>origin(c)[2]))].sort((a,b)=>a-b);
- layers.forEach(z=>opt('plateZ',z,'Cota '+fmt(z)+' m'));
- fields.forEach((field,i)=>opt('plateField',i,field));
+ const layer=c=>c.plane&&c.plane!=='XY'?'wall-'+c.name:String(origin(c)[2]);
+ const layers=[...new Map(m.shells.map(c=>[layer(c),c])).values()].sort((a,b)=>origin(a)[2]-origin(b)[2]);
+ layers.forEach(c=>opt('plateZ',layer(c),layer(c).startsWith('wall-')?'Muro · '+c.name:'Planta · '+fmt(origin(c)[2])+' m'));
+ const baseFields=['Nxx','Nyy','Nxy','Mxx','Myy','Mxy','Qx','Qy'];
+ baseFields.forEach((field,i)=>opt('plateField',i,field));
  $('plateField').value='3';
  const sources=m.comparison?.sources||['Blender'];
  sources.forEach((name,j)=>opt('plateSource',j,name));
@@ -260,10 +269,15 @@ if(m.shells?.length){
   const pic=$('plateMap'),load=$('plateLoad').value,k=+$('plateField').value,j=+$('plateSource').value;
   const unit=k>=3&&k<=5?'kN·m/m':'kN/m';
   const factors=r.cases[load]||r.basis.map(c=>+(c===load));
+  const plane=layers.find(c=>layer(c)===$('plateZ').value).plane||'XY';
+  const normal={XY:'+Z',XZ:'−Y',YZ:'+X'}[plane];
+  const fields=plane==='XY'?baseFields:baseFields.map(t=>t.replaceAll('x','u').replaceAll('y','v'));
+  fields.forEach((text,i)=>$('plateField').options[i].text=text);
+  $('plateAxes').textContent='U = '+plane[0]+' →   V = '+plane[1]+' ↑   Normal '+normal;
   const cells=[];
   m.shells.forEach((c,i)=>{
-   const [x,y,z]=origin(c);
-   if(z!==+$('plateZ').value)return;
+   if(layer(c)!==$('plateZ').value)return;
+   const x=origin(c)[plane==='YZ'?1:0],y=origin(c)[plane==='XY'?1:2];
    const byCase=series.get(JSON.stringify(['shell',c.id,null,fields[k]]))?.cases;
    const values=sources.map((_,s)=>{
     let sum=0;
@@ -292,8 +306,24 @@ if(m.shells?.length){
    selected=o.i;
    for(const rect of pic.querySelectorAll('rect'))rect.classList.toggle('picked',rect.dataset.id===String(o.i));
    $('platePart').textContent='L'+(o.i+1)+' · '+o.c.name+' · '+fields[k];
-   $('plateXY').textContent='Centro XY ('+fmt(o.x+o.c.dx/2)+', '+fmt(o.y+o.c.dy/2)+') m · e = '+fmt(o.c.t*1000,1)+' mm';
+   $('plateXY').textContent='Centro '+plane+' ('+fmt(o.x+o.c.dx/2)+', '+fmt(o.y+o.c.dy/2)+') m · e = '+fmt(o.c.t*1000,1)+' mm';
    table('plateDetail',['Motor',unit,'Δ con Blender'],sources.map((name,s)=>[name,o.values[s]==null?'Pendiente':fmt(o.values[s],5),s&&o.values[s]!=null?fmt(Math.abs(o.values[s]-o.values[0])<5e-6?0:o.values[s]-o.values[0],5):'—']));
+   const draft=r.surfaceSteel?.find(d=>d.name===o.c.name);
+   $('meshSteel').hidden=!draft;
+   if(draft){
+    $('meshHost').textContent=draft.name+' · fy '+fmt(draft.fy,0)+' MPa · recubrimiento '+fmt(draft.cover,0)+' mm · mínimo por eje '+fmt(100*draft.ratio,3)+' % · '+(draft.pending||'doble malla uniforme');
+    const body=table('meshTable',['Cara','Dirección','Celda crítica','Caso','Demanda','Mínimo','Requerida','Ø / paso mm','Propuesta'],
+     draft.groups.map(g=>[g.face,g.axis+' · '+plane[g.axis==='U'?0:1],'L'+g.cell,g.case,fmt(g.demand,1),fmt(g.minimum,1),fmt(g.required,1),'Ø'+g.diameter+' / '+g.spacing,fmt(g.provided,1)]));
+    draft.groups.forEach((g,i)=>{
+     const at=body.rows[i].cells[2];at.replaceChildren();
+     el('button',at,'L'+g.cell).onclick=()=>{
+      selected=g.cell-1;$('plateLoad').value=g.case;$('plateSource').value='0';
+      const a=g.axis==='U'?0:1;
+      $('plateField').value=String([a,3+a,2,5].reduce((p,k)=>Math.abs(g.actions[k])*(k>=3?1000/g.lever:.5)>Math.abs(g.actions[p])*(p>=3?1000/g.lever:.5)?k:p,a));
+      plot();$('plateMap').scrollIntoView({block:'center'});
+     };
+    });
+   }
   }
   for(const o of cells){
    const x=cx+scale*o.x,y=cy-scale*(o.y+o.c.dy),width=o.c.dx*scale,height=o.c.dy*scale;
@@ -302,7 +332,7 @@ if(m.shells?.length){
    const title='L'+(o.i+1)+' · '+(o.v==null?'Pendiente':fmt(o.v,4)+' '+unit);
    const rect=shape('rect',{x,y,width,height,fill,tabindex:0,role:'button','data-id':o.i,'aria-label':title});
    rect.onclick=rect.onfocus=()=>inspect(o);
-   if(width>35&&height>16)shape('text',{x:x+width/2,y:y+height/2+4,'text-anchor':'middle',fill:ratio>.75?'white':'#102c40','pointer-events':'none','font-size':12}).textContent='L'+(o.i+1);
+   if(width>19&&height>14)shape('text',{x:x+width/2,y:y+height/2+4,'text-anchor':'middle',fill:ratio>.75?'white':'#102c40','pointer-events':'none','font-size':Math.min(12,width/(1.5+String(o.i+1).length)*1.45)}).textContent='L'+(o.i+1);
   }
   inspect(cells.find(o=>o.i===selected)||cells.find(o=>o.v!=null&&Math.abs(o.v)===peak)||cells[0]);
  }
@@ -319,7 +349,7 @@ if(m.comparison?.matrix){
  stats.forEach(({pair:[i,j]},k)=>opt('pair',k,sources[i]+' → '+sources[j]));
  for(const c of new Set(matrix.map(row=>row[0])))opt('load',c,c);
  for(const c of Object.keys(m.designFactors))opt('load',c,'Diseño · '+c);
- for(const [kind,label] of Object.entries({shell:'Losas · lámina',displacement:'Desplazamientos',reaction:'Reacciones',drift:'Derivas',section:'Esfuerzos',period:'Períodos XY',slab:'Losas · membrana',wall:'Muros · membrana'}))opt('kind',kind,label);
+ for(const [kind,label] of Object.entries({shell:'Muros y losas · lámina',displacement:'Desplazamientos',reaction:'Reacciones',drift:'Derivas',section:'Esfuerzos',period:'Períodos XY',slab:'Losas · membrana',wall:'Muros · membrana'}))opt('kind',kind,label);
  let page=0, rows=[], pair;
  const size=100;
  function display(){
@@ -368,5 +398,7 @@ if(m.comparison?.matrix){
  filter();
 }
 if(m.comparison?.rows){$('compare').hidden=false;$('summary').textContent=m.comparison.summary.join(' · ');table('diff',['Nudo','Caso','Componente','Unidad','Lumora','Externo','Diferencia'],m.comparison.rows.slice().sort((a,b)=>Math.abs(b.difference)-Math.abs(a.difference)).map(v=>['N'+(1+nodes.findIndex(n=>n.id===v.id)),v.case,v.field,v.unit,fmt(v.local,6),fmt(v.external,6),fmt(v.difference,6)]))}
-$('member').onchange=()=>choose(+$('member').value);$('floor').onchange=()=>{const i=bars.findIndex(b=>b.axis!==2&&b.start[2]===+$('floor').value);if(i>=0)choose(i);else draw()};$('case').onchange=actions;choose(Math.max(0,bars.findIndex(b=>b.area>0)));
+$('member').onchange=()=>choose(+$('member').value);$('floor').onchange=()=>{const i=bars.findIndex(b=>b.axis!==2&&b.start[2]===+$('floor').value);if(i>=0)choose(i);else draw()};$('case').onchange=actions;
+if(bars.length)choose(Math.max(0,bars.findIndex(b=>b.area>0)));
+else{$('member').closest('section').hidden=true;draw();actions()}
 </script></html>"""

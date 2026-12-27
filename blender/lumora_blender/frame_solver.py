@@ -149,6 +149,8 @@ def _lateral(nodes, weights, site, F):
             if site and abs(z - base) > 1e-5:
                 raise ValueError("Sismo requiere una base común para los apoyos")
             continue
+        if node.get("wallMassTo"):
+            continue
         if z <= base and site:
             raise ValueError("Revisa cota del nudo " + str(i + 1))
         levels.setdefault(z, []).append(i)
@@ -408,9 +410,12 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         F[dof] += t.T @ fe
         elements.append((dof, k, t, fe))
     for p in model["parts"]:
-        if "base" not in p:
+        if "wallTop" in p:
+            top = p["wallTop"]
+        elif "base" in p:
+            top = next(b["j"] for b in bars if b["name"] == p["name"] and b["top"])
+        else:
             continue
-        top = next(b["j"] for b in bars if b["name"] == p["name"] and b["top"])
         for k, key in enumerate(("wx", "wy")):
             F[6 * top + k, 7 + k] += checked(p.get(key, 0.0), "viento nodal", -1e6, 1e6)
     if panels:
@@ -420,8 +425,18 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
     from . import frame_shell
 
     shells = frame_shell.assemble(model.get("shells", []), K, F, weights)
+    # Cell gravity remains at the actual corners. Only the equivalent lateral
+    # mass is tributary to structural storeys, never to rows of a wall mesh.
+    for i, node in enumerate(nodes):
+        if node.get("wallGravity"):
+            F[6*i+2,0] -= node["wallGravity"]
+            weights[i,0] += node["wallGravity"]
+        if node.get("wallMassTo"):
+            for dest, share in node["wallMassTo"]:
+                weights[dest] += weights[i]*share
+            weights[i] = 0
     membranes = list(frame_components.slabs(model, K))
-    if (membranes or shells) and rigid:
+    if (membranes or any(c.get("plane","XY") == "XY" for c in model.get("shells", []))) and rigid:
         model["warnings"].append("El diafragma rígido restringe la deformación horizontal de las losas. Desactívalo para estudiar su flexibilidad.")
     interfaces.extend(membranes)
     floors, reference = _lateral(nodes, weights, site, F)
@@ -493,4 +508,8 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         beamFactor=beam_factor,
         columnFactor=column_factor,
     )
+    if model.get("shells"):
+        from . import frame_surface_steel
+
+        model["result"]["surfaceSteel"] = frame_surface_steel.design(model)
     return model

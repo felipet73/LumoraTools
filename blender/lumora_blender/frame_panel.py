@@ -47,6 +47,8 @@ def review_limits(ctx):
 
 
 class FrameOptions(bpy.types.PropertyGroup):
+    preview_steel: BoolProperty(name="Vista previa del armado de lámina", default=False, options={"SKIP_SAVE"},
+        description="Malla preliminar del anfitrión activo. No crea barras en el modelo")
     show_limits: BoolProperty(name="Tolerancias de comparación")
     diff_percent: FloatProperty(name="Relativa · %", min=0, max=100, default=1)
     diff_mm: FloatProperty(name="Traslación · mm", min=0, precision=4, default=0.01)
@@ -97,7 +99,12 @@ class FramePart(bpy.types.PropertyGroup):
         description="El pórtico usa la referencia bruta. En Hormigón armado → Elementos finitos se consideran vanos pasantes",
     )
     shell: BoolProperty(name="Lámina · flexión y membrana", update=changed,
-        description="Paños rectangulares de cuatro nudos con cortante transversal. Aplica las cargas a la losa")
+        description="Malla ortogonal de cuatro nudos con cortante transversal y huecos pasantes. Aplica las cargas directamente a las láminas")
+    shell_cover: FloatProperty(name="Recubrimiento libre · mm", min=20, max=150, default=40, update=changed)
+    shell_fy: FloatProperty(name="fy · MPa", min=200, max=600, default=420, update=changed)
+    shell_min: FloatProperty(name="Cuantía total por eje · %", min=0, max=5, default=0, update=changed,
+        description="Cero usa 0,18 % en losas y 0,25 % en muros, repartido entre caras. Mínimo editable 0,10 %")
+    shell_pitch: IntProperty(name="Paso máximo · mm", min=75, max=300, default=250, update=changed)
     divisions: IntProperty(name="Divisiones por lado", default=3, min=2, max=8, update=changed,
         description="Usa la misma malla en paños vecinos y compara con otra más fina. Máximo 400 nudos")
     membrane: BoolProperty(name="Membrana Q4 en el plano", update=changed,
@@ -134,12 +141,12 @@ def _points(obj, graph, scale, *, wall=False):
         # The wall opening detector still expects vertical local Z.
         sizes = np.linalg.norm(matrix[:3, :3], axis=0)
         if min(sizes) <= 0 or abs(matrix[2, 2]) < 0.999999 * sizes[2]:
-            raise ValueError("Para analizar vanos, alinea el eje Z del muro con la vertical del modelo")
+            raise ValueError("Para analizar vanos, alinea el eje Z de la superficie con la vertical del modelo")
         axes = matrix[:3, :3] / sizes
         if np.max(abs(axes.T @ axes - np.eye(3))) > 1e-5:
             raise ValueError("Transformación con sesgo")
         if len(mesh.vertices) < 8:
-            raise ValueError("Muro incompleto")
+            raise ValueError("Superficie incompleta")
     raw = np.empty(3 * len(mesh.vertices), dtype=np.float32)
     mesh.vertices.foreach_get("co", raw)
     return (raw.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]) * scale
@@ -184,8 +191,9 @@ def inputs(ctx):
         if len(parts) >= 800:
             raise ValueError("Límite de 800 piezas")
         try:
-            xyz = _points(obj, graph, scene.unit_settings.scale_length, wall=kind == geo.WALL)
-            if kind == geo.WALL:
+            surface = kind == geo.WALL or (kind == geo.SLAB and setting.shell)
+            xyz = _points(obj, graph, scene.unit_settings.scale_length, wall=surface)
+            if surface:
                 mesh = obj.evaluated_get(graph).data
                 tri = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int32)
                 mesh.loop_triangles.foreach_get("vertices", tri)
@@ -200,8 +208,16 @@ def inputs(ctx):
             support=setting.support,
             distribution=setting.distribution,
         )
-        if kind == geo.SLAB and setting.shell:
+        if kind in (geo.SLAB, geo.WALL) and setting.shell:
             p["shell"] = setting.divisions
+            if setting.shell_cover != 40:
+                p["shellCover"] = setting.shell_cover
+            if setting.shell_fy != 420:
+                p["shellFy"] = setting.shell_fy
+            if setting.shell_min:
+                p["shellMinimum"] = max(.001,setting.shell_min/100)
+            if setting.shell_pitch != 250:
+                p["shellSpacing"] = setting.shell_pitch
         elif kind == geo.SLAB and setting.membrane:
             p["membrane"] = True
         if kind in (geo.BEAM, geo.COLUMN):
@@ -232,17 +248,18 @@ def inputs(ctx):
         lo, hi = xyz.min(axis=0), xyz.max(axis=0)
         # Check that all eight bounding corners exist in this common orientation.
         corners = np.minimum(abs(xyz - lo), abs(xyz - hi)).max(axis=1) < 1e-4
-        if len(np.unique(xyz[corners] > (lo + hi) / 2, axis=0)) != 8:
+        shaped = p["kind"] == geo.SLAB and p.get("shell")
+        if not shaped and len(np.unique(xyz[corners] > (lo + hi) / 2, axis=0)) != 8:
             raise ValueError(p["name"] + " · se requiere una retícula ortogonal común")
         if p["name"] in triangles:
             from .wall_openings import detect
 
             try:
-                holes = detect(xyz, triangles[p["name"]])
+                holes = detect(xyz, triangles[p["name"]], slab=bool(shaped))
             except ValueError as exc:
                 raise ValueError(p["name"] + " · " + str(exc)) from exc
             if holes:
-                p["openings"] = holes
+                p["voids" if shaped else "openings"] = holes
         p.update(lo=lo.round(5).tolist(), hi=hi.round(5).tolist())
     ids = [p["sourceId"] for p in parts if p.get("sourceId")]
     if len(ids) != len(set(ids)):
@@ -414,7 +431,7 @@ class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
             return {"CANCELLED"}
 
 
-def overlay_geometry(m, scale, view="NONE", gain=1):
+def overlay_geometry(m, scale, view="NONE", gain=1, host=None):
     def world(v):
         return tuple(x / scale for x in geo.world(m, v))
 
@@ -441,7 +458,18 @@ def overlay_geometry(m, scale, view="NONE", gain=1):
         for patch in b["patches"]:
             vs = [world([x, y, b["start"][2]]) for x, y in patch["polygon"]]
             faces[b["axis"]].extend(vs[i] for i in (0, 1, 2, 0, 2, 3))
-    return [
+    steel = {"−":[], "+":[]}
+    if host:
+        from .frame_surface_steel import preview
+        active = m.get("fem",{}).get("analysis",m)
+        for draft in active.get("result",{}).get("surfaceSteel",[]):
+            if draft["name"] == host:
+                part = next(p for p in m["parts"] if p["name"]==host)
+                for row,a,b in preview(part,draft):
+                    steel[row["face"]].extend((world(a),world(b)))
+    groups = [("LINES",points,color) for points,color in zip(steel.values(),
+              ((.2,.65,1.,1.),(1.,.27,.6,1.))) if points]
+    return groups + [
         ("TRIS", faces[0], (0.05, 0.64, 1, 0.24)),
         ("TRIS", faces[1], (0.78, 0.39, 1, 0.26)),
         ("LINES", lines, (0.02, 0.93, 0.83, 1)),
@@ -471,12 +499,13 @@ def draw_overlay():
     import gpu
     from gpu_extras.batch import batch_for_shader
 
-    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length)
+    host = ctx.active_object.name if opts.preview_steel and ctx.active_object else None
+    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host)
     if CACHE.get("settings") != settings:
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
         batches = [
             (shader, batch_for_shader(shader, kind, {"pos": coords}), color)
-            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2])
+            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2], host)
             if coords
         ]
         CACHE.update(batches=batches, settings=settings)
@@ -522,10 +551,12 @@ def draw(ui, ctx):
             if kind == geo.WALL:
                 box.prop(obj.lumora_frame, "shear_wall")
                 if obj.lumora_frame.shear_wall:
-                    _line(
-                        box,
-                        "Barras de referencia en sección bruta. Para incluir aberturas rectangulares calcula también en Hormigón armado → Elementos finitos.",
-                    )
+                    box.prop(obj.lumora_frame, "shell", text="Lámina independiente con vanos")
+                    if obj.lumora_frame.shell:
+                        box.prop(obj.lumora_frame, "divisions")
+                        _line(box, "Usa vanos rectangulares pasantes. Revisa la base del muro y las conexiones en cada planta.")
+                    else:
+                        _line(box, "Barras de referencia bruta. Para aberturas usa Hormigón armado → Elementos finitos.")
             if kind in (*geo.VERTICAL, geo.FOOTING):
                 box.prop(obj.lumora_frame, "support")
             if kind in (geo.BEAM, *geo.VERTICAL):
@@ -562,6 +593,10 @@ def draw(ui, ctx):
                         _line(box, "Desactiva el diafragma rígido para estudiar la flexibilidad de la losa.")
                 for prop in ("usage", *geo.LOADS):
                     box.prop(obj.lumora_member, prop)
+            if obj.lumora_frame.shell and (kind == geo.SLAB or kind == geo.WALL and obj.lumora_frame.shear_wall):
+                box.label(text="Predimensionado por cara")
+                for key in ("shell_cover","shell_fy","shell_min","shell_pitch"):
+                    box.prop(obj.lumora_frame,key)
             if kind in (geo.SLAB, *geo.VERTICAL, geo.BEAM):
                 box.prop(obj.lumora_member, "density")
     ui.operator("lumora.frame_generate", text="1 · Generar y revisar", icon="MESH_GRID").solve = False
@@ -578,7 +613,7 @@ def draw(ui, ctx):
         text=f"Eje X · {math.degrees(math.atan2(m['basis'][1], m['basis'][0])):.2f}° · {len(m['slabs'])} losas"
     )
     if m.get("shells"):
-        ui.label(text=f"{len(m['shells'])} láminas · XY · normal +Z")
+        ui.label(text=f"{len(m['shells'])} láminas · ejes locales U/V")
     ui.prop(opts, "overlay")
     if opts.overlay:
         _line(
@@ -658,6 +693,25 @@ def draw(ui, ctx):
                 _line(ui, "La comparación usa los muros MEF. El cálculo base del pórtico permanece separado.")
         if "analysis" in m.get("fem", {}) or "fem" not in m:
             analysis = m.get("fem", {}).get("analysis", m)
+            proposals = analysis["result"].get("surfaceSteel", [])
+            if proposals:
+                box = ui.box()
+                box.label(text=f"Armado de láminas · {len(proposals)} anfitriones")
+                if opts.overlay:
+                    box.prop(opts,"preview_steel")
+                else:
+                    _line(box,"Activa Ver ejes, nudos y áreas para previsualizar.")
+                _line(box,"Selecciona una losa o un muro. Azul − y rosa + según la normal local.")
+                for draft in proposals:
+                    if not obj or draft["name"] != obj.name:
+                        continue
+                    _line(box,f"Mínimo total por eje {100*draft['ratio']:.3g} %")
+                    _line(box,draft["name"]+" · UV = "+draft["plane"]+" · normal "+{"XY":"+Z","XZ":"−Y","YZ":"+X"}[draft["plane"]])
+                    if draft["pending"]:
+                        _line(box,draft["pending"],"ERROR")
+                    for g in draft["groups"]:
+                        _line(box,f"{g['face']} {g['axis']} · Ø{g['diameter']} c/{g['spacing']} mm · {g['required']:.0f} mm²/m · L{g['cell']} · {g['case']}")
+                _line(box,"Propuesta de tracción. Revisar compresión, cortante, bordes, anclajes y vanos antes de detallar.")
             combos = frame_benchmark.design_factors(analysis)
             if combos:
                 box = ui.box()
@@ -668,7 +722,7 @@ def draw(ui, ctx):
                     _line(box, label + " · " + " ".join(f"{k:+g}{c}" for c,k in combos[label].items()))
                     if analysis.get("shells"):
                         _line(box, "Mayor magnitud por componente · kN·m/m")
-                        for i, field in enumerate(("Mxx", "Myy", "Mxy"), 3):
+                        for i, field in enumerate(("Muu", "Mvv", "Muv"), 3):
                             values = [np.dot(c["resultants"][i], result["cases"][label]) for c in analysis["shells"]]
                             j = int(np.argmax(np.abs(values)))
                             box.label(text=f"{field}  {values[j]:+.3f}  ·  L{j+1}")

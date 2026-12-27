@@ -3,14 +3,15 @@
 import numpy as np
 
 
-def detect(points, triangles):
+def detect(points, triangles, *, slab=False):
     xyz = np.asarray(points)
     extent = np.ptp(xyz, axis=0)
     long = int(extent[1] > extent[0])
-    xyz = (xyz - xyz.min(axis=0)).round(5)[:, [long, 2, 1 - long]]
+    xyz = (xyz - xyz.min(axis=0)).round(5)[:, [0,1,2] if slab else [long, 2, 1 - long]]
     w, h, t = xyz.max(axis=0)
     tri = xyz[np.asarray(triangles)]
-    error = ValueError("Se requiere un muro prismático con vanos rectangulares pasantes")
+    error = ValueError("Se requiere una losa ortogonal de espesor constante con huecos pasantes" if slab
+                       else "Se requiere un muro prismático con vanos rectangulares pasantes")
     if not len(tri) or len(tri) > 20000 or min(w, h, t) < 0.02:
         raise error
     norm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
@@ -22,7 +23,7 @@ def detect(points, triangles):
         raise error
     xs, zs = [sorted({0.0, span, *tri[plane == i, 0, i]}) for i, span in enumerate((w, h))]
     if len(xs) * len(zs) > 1024 or len(xs) * len(zs) * len(faces) > 1000000:
-        raise ValueError("Simplifica la geometría del muro")
+        raise ValueError("Simplifica la geometría de la superficie")
 
     # Probe each interval on both outer skins. Compare surface areas as a
     # second check for missing jambs, internal faces and blind recesses.
@@ -45,6 +46,18 @@ def detect(points, triangles):
     if left != right or not left:
         raise error
     void = {(i, j) for i in range(len(xs) - 1) for j in range(len(zs) - 1)} - left
+    if slab:
+        # Rectangular complement tiles describe both interior holes and re-entrant edges.
+        area = perimeter = 0.
+        for i,j in left:
+            dx,dy = xs[i+1]-xs[i], zs[j+1]-zs[j]
+            area += dx*dy
+            for di,dj in ((-1,0),(1,0),(0,-1),(0,1)):
+                if (i+di,j+dj) not in left:
+                    perimeter += dy if di else dx
+        if abs(2*area+t*perimeter-np.linalg.norm(norm, axis=1).sum()/2) > max(area,1.)*1e-5:
+            raise error
+        return [[float(xs[i]),float(xs[i+1]),float(zs[j]),float(zs[j+1])] for i,j in sorted(void)]
     holes = []
     while void:
         queue = [min(void)]

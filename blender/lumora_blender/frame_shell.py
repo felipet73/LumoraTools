@@ -51,15 +51,20 @@ def mesh(slabs, surfaces, bars, nodes, joint, identity, tol):
             x, y, level = node["xyz"]
             if level == z and a <= x <= b and c <= y <= d and j not in cell["nodes"]:
                 raise ValueError("Malla incompatible. Alinea los nudos y las divisiones · " + cell["name"])
+    split_bars(bars,nodes,identity,tol)
+    return cells
+
+
+def split_bars(bars, nodes, identity, tol, *, vertical=False):
     split = []
     for bar in bars:
         k = bar["axis"]
-        if k == 2:
+        if k == 2 and not vertical:
             split.append(bar)
             continue
         a, b = bar["start"], bar["end"]
         cuts = sorted((node["xyz"][k], i) for i, node in enumerate(nodes)
-                      if node["xyz"][2] == a[2] and node["xyz"][1-k] == a[1-k]
+                      if all(node["xyz"][d] == a[d] for d in range(3) if d != k)
                       and a[k] <= node["xyz"][k] <= b[k])
         for (x,i),(y,j) in zip(cuts, cuts[1:]):
             if y-x <= tol:
@@ -76,7 +81,6 @@ def mesh(slabs, surfaces, bars, nodes, joint, identity, tol):
                 part["released"] = [v for v in bar["released"] if (i == bar["i"] if v < 6 else j == bar["j"])]
             split.append(part)
     bars[:] = split
-    return cells
 
 
 @lru_cache(maxsize=128)
@@ -121,6 +125,14 @@ def assemble(cells, K, F, weights):
         indices = np.array(cell["nodes"])
         dofs = (indices[:,None] * 6 + np.arange(6)).ravel()
         k, average = element(cell["dx"], cell["dy"], cell["t"], cell["fc"])
+        if cell.get("plane","XY") != "XY":
+            # U horizontal, V vertical. W = U cross V. Transform translations
+            # and rotations, then recover all eight resultants in local U,V.
+            u = np.eye(3)[int(cell["plane"] == "YZ")]
+            v = np.eye(3)[2]
+            transform = np.kron(np.eye(8), np.array([u,v,np.cross(u,v)]))
+            k = transform.T @ k @ transform
+            average = average @ transform
         K[np.ix_(dofs, dofs)] += k
         lump = np.array(cell["loads"]) * (cell["dx"] * cell["dy"] / 4)
         F[indices*6+2, :5] -= lump

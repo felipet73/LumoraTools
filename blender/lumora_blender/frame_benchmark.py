@@ -86,7 +86,8 @@ def read(model, packet, revision):
     shells = packet.get("shellResults", [])
     if not isinstance(shells, list) or len(shells) > len(cells)*len(cases):
         raise ValueError("Cantidad de láminas incorrecta")
-    if shells and packet.get("shellConvention") != "lumora-xy-bottom/1":
+    mixed = any(c.get("plane","XY") != "XY" for c in model.get("shells", []))
+    if shells and packet.get("shellConvention") != ("lumora-uv-minus/1" if mixed else "lumora-xy-bottom/1"):
         raise ValueError("Revisa los ejes y la cara traccionada de la losa")
     for row in shells:
         key, case = row["id"], row["case"]
@@ -234,6 +235,7 @@ def matrix(model, study):
     model = reference(model)
     names = {n["id"]: "N" + str(i) for i, n in enumerate(model["nodes"], 1)}
     names.update({b["id"]: "B" + str(i) + " · " + b["name"] for i, b in enumerate(model["bars"], 1)})
+    vertical = {c["id"] for c in model.get("shells",[]) if c.get("plane","XY") != "XY"}
     for i, cell in enumerate(model.get("shells", []), 1):
         names[cell["id"]] = f"L{i} · {cell['name']}"
     for j, part in enumerate(model["result"].get("interfaces", []), 1):
@@ -249,6 +251,8 @@ def matrix(model, study):
                 row = [v[i] if v is not None else None for v in values]
                 moment = 3 <= i < 6 if kind == "shell" else i >= (2 if kind == "wall" else 3)
                 unit = units[int(moment)]
+                if kind == "shell" and identifier in vertical:
+                    field = field.replace("x","u").replace("y","v")
                 yield case, kind, name, identifier, station, field, unit, row
 
     modal = model["result"].get("modal")

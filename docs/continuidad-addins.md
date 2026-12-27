@@ -406,3 +406,11 @@ El pórtico admite láminas horizontales independientes por motor, con membrana,
 **Verificado localmente.** Blender 4.3.2 y OpenSeesPy 3.8.0, incluyendo losa sobre columnas sin vigas, diafragmas flexibles y rígidos, y dos niveles con 36 celdas, 62 nudos y 54 tramos. El último ejemplo produjo 11.704 comparaciones de casos simples y servicio, más 30.240 valores de diseño en 24 combinaciones, dentro del margen configurado. Para una placa cuadrada simplemente apoyada con lado/espesor 100, la diferencia de flecha frente a Navier disminuyó de 2,34 % a 0,42 % al pasar de 4×4 a 8×8.
 
 **Pendiente de campo.** Ejecutar el mismo paquete en ETABS y SAP2000 con licencia. Documentar versión, ejes, signos, malla automática, reacciones y resultantes de cada área. Hasta entonces las pruebas CSI verifican el contrato de la API con dobles. Los muros con aberturas mantienen la formulación de membrana condensada. Quedan por ampliar las láminas a muros, huecos en losas, contornos no ortogonales y modelos de mayor escala. El acuerdo de motores no certifica el diseño.
+
+### ETA-01 · Fase 3 · Láminas verticales, recortes y doble malla · 0.181
+
+El usuario puede activar láminas independientes en muros con puertas y ventanas rectangulares y en losas ortogonales con huecos y retranqueos. Blender muestra la malla de tracción propuesta por cara sin modificar el modelo. Lumora expone las demandas y el origen por combinación. La memoria vincula las propuestas al mapa por celda. El IFC4 conserva las superficies y su geometría neta. Consulta [procedimiento, hipótesis y pruebas](../structures/README.md).
+
+En el ejemplo de dos niveles se probaron 99 nudos, 59 tramos y 61 láminas. Se verificaron 15.414 valores básicos y de servicio y 37.200 de diseño en 24 combinaciones con Blender y OpenSees. El acuerdo se refiere a este modelo y las tolerancias configuradas.
+
+**Pendiente.** Validación de ejes, esfuerzo cortante y subdivisiones en ETABS y SAP2000 licenciados. Verificar detallado en esquinas entrantes, jambas y dinteles, anclajes y cuantías normativas antes de materializar las propuestas. Quedan fuera de esta versión las geometrías oblicuas, espesor variable y análisis no lineal. Mantener la validación profesional y la continuidad de ETA-02 y TEK-01.

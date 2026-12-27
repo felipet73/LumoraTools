@@ -138,6 +138,11 @@ def loading(ops, data, k):
                 active = True
                 ops.load(i, x, y, 0, 0, 0, 0)
         return active
+    if k == 0:
+        for i,node in enumerate(data["nodes"],1):
+            if node.get("wallGravity"):
+                active = True
+                ops.load(i,0,0,-node["wallGravity"],0,0,0)
     for cell in data.get("shells", []):
         load = -cell["loads"][k] * cell["dx"] * cell["dy"] / 4
         if load:
@@ -283,7 +288,7 @@ def resolve(ops, data):
         modal = dict(modal=data["modal"], flexibility=flexibility(ops, data))
     ops.wipe()
     return dict(
-        **modal, shellResults=shells, shellConvention="lumora-xy-bottom/1", source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows,
+        **modal, shellResults=shells, shellConvention=data.get("shellConvention","lumora-xy-bottom/1"), source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows,
         convention="lumora-local-positive/1", sections=forces
     )
 

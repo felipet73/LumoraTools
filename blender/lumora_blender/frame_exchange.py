@@ -35,7 +35,7 @@ def exchange_data(model):
         basis=model["basis"],
         cases=result["basis"],
         factors=result["cases"],
-        nodes=[{k: n[k] for k in ("xyz", "support", "id", "earthquake", "wind")} for n in model["nodes"]],
+        nodes=[{k: n[k] for k in ("xyz", "support", "id", "earthquake", "wind", "wallGravity") if k in n} for n in model["nodes"]],
         bars=[
             {k: b[k] for k in ("i", "j", "id", "axis", "b", "h", "fc", "intervals", "length",
                                "extra", "top", "offset", "released", "wall") if k in b}
@@ -45,6 +45,8 @@ def exchange_data(model):
         columnFactor=result["columnFactor"],
         diaphragms=[f["ids"] for f in result["floors"] if result["rigid"] and len(f["ids"]) > 1],
     )
+    if any(c.get("plane","XY") != "XY" for c in model.get("shells",[])):
+        data["shellConvention"] = "lumora-uv-minus/1"
     if model.get("shells"):
         data["shells"] = [{k: v for k, v in cell.items() if k != "resultants"} for cell in model["shells"]]
     if result.get("interfaces"):
@@ -93,6 +95,25 @@ def _csv(rows):
     return output.getvalue().encode("utf-8-sig")
 
 
+def steel_csv(model):
+    yield ("revision","anfitrion","plano_UV","estado","cara","direccion","celda","id","combinacion",
+           "fy_MPa","recubrimiento_mm","brazo_mm","As_demanda_mm2_m","As_min_mm2_m",
+           "As_requerida_mm2_m","diametro_mm","paso_mm","As_propuesta_mm2_m",
+           "Nuu_kN_m","Nvv_kN_m","Nuv_kN_m","Muu_kNm_m","Mvv_kNm_m","Muv_kNm_m","Qu_kN_m","Qv_kN_m")
+    rev = revision(model)
+    for draft in model["result"]["surfaceSteel"]:
+        name = draft["name"]
+        if name.lstrip().startswith(("=", "+", "-", "@")):
+            name = "'" + name
+        record = rev,name,draft["plane"]
+        if draft["pending"]:
+            yield (*record,draft["pending"],*([""]*22))
+        for g in draft["groups"]:
+            yield (*record,"PRELIMINAR","Positiva" if g["face"]=="+" else "Negativa",g["axis"],
+                   "L"+str(g["cell"]),g["id"],g["case"],draft["fy"],draft["cover"],g["lever"],
+                   g["demand"],g["minimum"],g["required"],g["diameter"],g["spacing"],g["provided"],*g["actions"])
+
+
 def _write_csv(archive, name, rows):
     with archive.open(name, "w") as target:
         with io.TextIOWrapper(target, encoding="utf-8-sig", newline="") as text:
@@ -132,10 +153,12 @@ def export(model, mode, cages=None):
         ))
         if model.get("shells"):
             z.writestr("laminas.csv", _csv(
-                [["lamina", "id", "i", "j", "k", "l", "dx_m", "dy_m", "t_m", "fc_MPa"]] +
+                [["lamina", "id", "i", "j", "k", "l", "du_m", "dv_m", "t_m", "fc_MPa", "plano_UV"]] +
                 [[f"L{i}", c["id"], *[model["nodes"][j]["id"] for j in c["nodes"]],
-                  c["dx"], c["dy"], c["t"], c["fc"]] for i,c in enumerate(model["shells"], 1)]
+                  c["dx"], c["dy"], c["t"], c["fc"], c.get("plane","XY")] for i,c in enumerate(model["shells"], 1)]
             ))
+        if model["result"].get("surfaceSteel"):
+            _write_csv(z,"armado-laminas.csv", steel_csv(model))
         if model.get("comparison", {}).get("reports"):
             study = model["comparison"]
             _write_csv(z, "comparacion.csv", comparison_csv(model, study))
@@ -249,12 +272,15 @@ Tras comparar, revisa comparacion.csv y diseno.csv. La segunda tabla superpone
 esfuerzos firmados de casos simples por motor y estación en el régimen lineal.
 Si falta un caso necesario, la combinación queda pendiente.
 
-Láminas horizontales · laminas.csv identifica cada celda. Abre la memoria HTML
-para ver los mapas en XY. Normal +Z, carga uniforme nodal equivalente y momentos
-positivos con tracción inferior. Compara promedios por celda, no máximos locales.
+laminas.csv identifica cada celda y su plano local UV. Abre la memoria HTML
+para consultar la planta XY (normal +Z) o la elevación XZ (−Y) o YZ (+X).
+La gravedad actúa en −Z. Momento positivo con tracción en la cara negativa.
+armado-laminas.csv incluye la combinación y las acciones por grupo de barras.
+El predimensionado requiere revisión del responsable del cálculo. Compara promedios por celda, no máximos locales.
 Revisa la convergencia y los ejes CSI. Una subdivisión automática de CSI deja la
-celda pendiente. Para importar usa shellConvention = lumora-xy-bottom/1 y
-shellResults con id, case y values [Nxx,Nyy,Nxy,Mxx,Myy,Mxy,Qx,Qy] en kN/m
+celda pendiente. Para importar usa shellConvention = lumora-uv-minus/1 si hay
+muros de lámina o lumora-xy-bottom/1 si solo hay láminas XY. Incluye
+shellResults con id, case y values [Nuu,Nvv,Nuv,Muu,Mvv,Muv,Qu,Qv] en kN/m
 y kN·m/m para los momentos. No se copian el armado, la malla física ni los resultados al modelo
 de cálculo local. Sección rectangular elástica equivalente, sin diseño automático CSI.
 

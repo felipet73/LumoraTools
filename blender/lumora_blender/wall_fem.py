@@ -36,7 +36,7 @@ def solve(model, holes, settings):
     panels = {}
     count = 0
     for p in study["parts"]:
-        if p["kind"] != "IfcWall":
+        if p["kind"] != "IfcWall" or p.get("shell"):
             continue
         n = p["name"]
         try:

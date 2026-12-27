@@ -83,6 +83,10 @@ def inspect(message):
         blocks = result.get("interfaces", [])
         info["frame"].update(
             stationReview=True, periodCount=len((result.get("modal") or {}).get("periods", [])),
+            shellSteel=[dict(name=host["name"],plane=host["plane"],pending=host["pending"],
+                             groups=[{k: row[k] for k in ("cell","case","face","axis","required",
+                                                         "provided","diameter","spacing")} for row in host["groups"]])
+                        for host in result.get("surfaceSteel",[])],
             components=dict(shells=len(model.get("shells", [])),
                             combinations=len(frame_benchmark.design_factors(frame_exchange.reference(model))),
                             walls=sum(b["kind"] == "wall" for b in blocks),

@@ -112,3 +112,16 @@ for fixture, n, rigid in [(bay, 2, False), (bay, 3, True), (building, 3, False)]
     for row in exchange.benchmark.design_matrix(model, study):
         a,b = row[-1]
         assert abs(a-b) < 1e-6, row
+
+from test_frame_surfaces import surfaces
+
+for axis in (0,1):
+    for combined in (False,True):
+        m = surfaces(axis,combined)
+        packet = exchange.exchange_data(m)
+        results = frame_opensees.resolve(ops,packet)
+        comparison = exchange.compare(m,results)
+        print("Muro MITC4", axis, combined, comparison["summary"])
+        assert max(abs(row["difference"]) for row in comparison["rows"]) < 1e-6
+        study = exchange.review(m,results)
+        assert all(not s["outside"] and not s["missing"] for d in study["design"] for s in d["stats"])

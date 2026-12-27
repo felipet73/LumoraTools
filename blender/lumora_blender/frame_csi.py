@@ -47,18 +47,21 @@ def build_shells(m, data, program, names, pattern):
     sections, loads, objects = {}, {}, []
     for j, cell in enumerate(data.get("shells", []), 1):
         fc, t = cell["fc"], cell["t"]
-        if (fc, t) not in sections:
+        vertical = cell.get("plane","XY") != "XY"
+        if (fc, t, vertical) not in sections:
             sec = "LMQ" + str(len(sections)+1)
             mat = sec + "_C"
             call(m.PropMaterial.SetMaterial, mat, 2)
             call(m.PropMaterial.SetMPIsotropic, mat, 4.7e6 * math.sqrt(fc), .2, 1e-5)
-            if program == "ETABS":
+            if program == "ETABS" and vertical:
+                call(m.PropArea.SetWall, sec, 1, 2, mat, t)
+            elif program == "ETABS":
                 call(m.PropArea.SetSlab, sec, 0, 2, mat, t)
             else:
                 call(m.PropArea.SetShell_1, sec, 2, True, mat, 0.0, t, t)
-            sections[fc,t] = sec
+            sections[fc,t,vertical] = sec
         points = [names[i] for i in cell["nodes"]]
-        area = call(m.AreaObj.AddByPoint, 4, points, "", sections[fc,t], f"LMA{j}")[-1]
+        area = call(m.AreaObj.AddByPoint, 4, points, "", sections[fc,t,vertical], f"LMA{j}")[-1]
         if not area or area in objects:
             raise ValueError("Identificador de área CSI ausente o repetido")
         objects.append(area)
@@ -73,7 +76,7 @@ def build_shells(m, data, program, names, pattern):
 
 
 def shell_force(m, name, pattern):
-    """CSI local 1,2 = X,Y with +3 upwards. Single element, four unique corners."""
+    """CSI local 1,2 = U,V. Vertical areas use +Z for axis 2. Require four distinct corners."""
     count, *cols = call(m.Results.AreaForceShell, name, 0, 0, *[[] for _ in range(23)])
     if count != 4:
         return None  # Auto-meshing and missing stations require separate review.
@@ -106,6 +109,8 @@ def build(m, data, program, frames=None, areas=None):
         names.append(name)
         if n["support"]:
             call(m.PointObj.SetRestraint, name, [True] * 3 + [n["support"] == "FIXED"] * 3)
+        if n.get("wallGravity"):
+            call(m.PointObj.SetLoadForce,name,pattern(0),[0.,0.,-n["wallGravity"],0.,0.,0.],False)
         for j, v in enumerate(n["earthquake"] + n["wind"]):
             if not v:
                 continue
@@ -295,7 +300,7 @@ def extract(m, data, program, names, patterns, frames=None, areas=None):
                     forces.extend(section_forces(m, b, name, case, data["cases"][k]))
     report = dict(source=program, units="kN,m,rad", revision=data["revision"], rows=out)
     if areas:
-        report.update(shellConvention="lumora-xy-bottom/1", shellResults=shells)
+        report.update(shellConvention=data.get("shellConvention","lumora-xy-bottom/1"), shellResults=shells)
     if frames is not None:
         report.update(convention="lumora-local-positive/1", sections=forces)
         if expected:

@@ -42,14 +42,23 @@ def _volume(parts):
                 high[k] = b[k]
 
     ordered = sorted(parts, key=lambda p: ([SLAB, COLUMN, WALL, BEAM].index(p["kind"]), p["name"]))
-    for i, p in enumerate(ordered):
+    from .frame_surface import cutouts
+
+    previous = []
+    for p in ordered:
         boxes = [(p["lo"], p["hi"])]
-        for other in ordered[:i]:
+        if p.get("shell"):
+            for hole in cutouts(p):
+                boxes = [piece for box in boxes for piece in subtract(box, hole)]
+        solid = [dict(lo=a,hi=b,name=p["name"]) for a,b in boxes]
+        for other in previous:
             if any(p["hi"][k] <= other["lo"][k] or p["lo"][k] >= other["hi"][k] for k in range(3)):
                 continue
-            if p["kind"] == SLAB:
+            if p["kind"] == SLAB and any(all(lo[k] < other["hi"][k] and hi[k] > other["lo"][k]
+                                              for k in range(3)) for lo,hi in boxes):
                 raise ValueError("Losas superpuestas · " + other["name"] + " / " + p["name"])
             boxes = [piece for b in boxes for piece in subtract(b, other)]
+        previous.extend(solid)
         p["volume"] = sum(prod(y - x for x, y in zip(lo, hi)) for lo, hi in boxes)
         if p["volume"] < 1e-8:
             raise ValueError("Volumen duplicado · " + p["name"])
@@ -200,14 +209,16 @@ def _supports(nodes, cols, feet, tol, assume, warnings):
                 mode = f.get("support", "AUTO")
             if mode == "AUTO":
                 mode = "FIXED"
-            if max(abs(x - f["center"][0]), abs(y - f["center"][1])) > tol:
+            if not p.get("surface") and max(abs(x - f["center"][0]), abs(y - f["center"][1])) > tol:
                 warnings.append(f["name"] + " · apoyo excéntrico, revisar cimentación")
         if mode == "AUTO" and assume and z == lowest:
             mode = "FIXED"
             warnings.append(p["name"] + " · empotramiento inferior supuesto sin zapata")
-        if mode == "AUTO" and len(node["members"]) == 1:
+        if mode == "AUTO" and not p.get("surface") and len(node["members"]) == 1:
             unconfirmed.append(p["name"])
         if mode in ("FIXED", "PIN"):
+            if node["support"] and node["support"] != mode:
+                raise ValueError("Apoyos incompatibles · " + p["name"])
             node["support"] = mode
     for f in feet:
         if f["name"] not in used:
@@ -286,7 +297,7 @@ def _panels(slab, bars, tol):
                     continue
                 if edge(k, pos, *box[k]):
                     inside = True
-                if full(k, pos, *box[k]):
+                if full(k, pos, *box[k]) or (slab.get("voids") and edge(k,pos,*box[k])):
                     cut = (1 - k, pos)
                     break
             if cut:
@@ -355,11 +366,15 @@ def generate(parts, tol=0.01, assume=False):
         raise ValueError("Nombres de pieza repetidos")
     parts = [dict(p) for p in sorted(parts, key=lambda p: p["name"])]
     warnings = []
-    if any(p.get("openings") for p in parts):
+    if any(p.get("openings") and not p.get("shell") for p in parts):
         warnings.append(
             "Vanos físicos · barras, masas, planos y armado de referencia bruta. Analiza el muro neto en Hormigón armado → Elementos finitos."
         )
     for p in parts:
+        if p.get("voids") and (not p.get("shell") or p["kind"] != SLAB):
+            raise ValueError("Los recortes requieren una losa de lámina")
+        if p.get("shell") and p["kind"] not in (SLAB, WALL):
+            raise ValueError("Selecciona una losa o un muro para crear láminas")
         if p["kind"] not in (BEAM, *VERTICAL, SLAB, FOOTING):
             raise ValueError("Clase incompatible · " + p["name"])
         if not all(isfinite(v) for v in p["lo"] + p["hi"]) or any(
@@ -397,7 +412,12 @@ def generate(parts, tol=0.01, assume=False):
             )
         return index[key]
 
+    advanced = any(p.get("shell") and (p["kind"] == WALL or p.get("voids")) for p in parts)
     for p in lines:
+        if p.get("shell"):
+            p.pop("cuts")
+            checked(p.get("fixed",0), "carga directa")
+            continue
         k = p["axis"]
         cuts = sorted(p.pop("cuts"))
         for a, c in zip(cuts, cuts[1:]):
@@ -463,17 +483,21 @@ def generate(parts, tol=0.01, assume=False):
         loads[1] = max(loads[1], minimum)
         if point:
             warnings.append(f"{s['name']} · comprobar {point:g} kN concentrados por separado")
-        area = s["size"][0] * s["size"][1]
+        area = s["volume"]/s["size"][2] if s.get("voids") else s["size"][0]*s["size"][1]
         assigned = sum(t["area"] for b in bars for t in b["patches"] if t["slab"] == s["name"])
         if not s.get("shell") and abs(area - assigned) > 1e-6 * area:
             raise ValueError("Error de reparto · " + s["name"])
         surfaces[s["name"]] = dict(
             area=area, loads=loads, storage=s.get("usage") in ("LIGHT", "HEAVY"), level=s["level"]
         )
-    if any(s.get("shell") for s in slabs):
+    cells, supports = [], []
+    if advanced:
+        from .frame_surface import mesh as conform
+        cells, supports = conform(parts,surfaces,bars,nodes,joint,identity,tol)
+    elif any(s.get("shell") for s in slabs):
         from .frame_shell import mesh
-
         cells = mesh(slabs, surfaces, bars, nodes, joint, identity, tol)
+    if cells:
         # Reintegrate neighbouring tributary strips on the new beam segments.
         for s in slabs:
             if not s.get("shell"):
@@ -481,18 +505,18 @@ def generate(parts, tol=0.01, assume=False):
                 _panels(s, bars, tol)
     _supports(
         nodes,
-        [p for p in lines if p["axis"] == 2],
+        [p for p in lines if p["axis"] == 2 and not p.get("shell")] + supports,
         [p for p in parts if p["kind"] == FOOTING],
         tol,
         assume,
         warnings,
     )
     if not slabs:
-        warnings.append("Sin losas · solo se consideran cargas de barras")
+        warnings.append("Sin losas · revisa las cargas directas" if cells else "Sin losas · solo se consideran cargas de barras")
     for b in bars:
         b["area"] = sum(t["area"] for t in b["patches"])
     model = dict(nodes=nodes, bars=bars, slabs=surfaces, warnings=warnings, parts=parts)
-    if any(s.get("shell") for s in slabs):
+    if cells:
         model["shells"] = cells
     return model
 

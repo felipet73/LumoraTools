@@ -1,4 +1,4 @@
-"""Shared preliminary sizing. One shunt per trial, connected at a junction or profile station."""
+"""Shared preliminary sizing. One shunt per hydraulic station, connected at a junction or profile station."""
 from math import pi, sqrt
 from .cad_hydraulics import BAR, RHO
 from .cad_surge_devices import DN, RT, air_flux
@@ -7,7 +7,7 @@ from .cad_surge_devices import DN, RT, air_flux
 class Tap:
     def __init__(self, spec, start, atm, dt):
         self.spec, self.dt = spec, dt
-        self.area = .65*pi*(spec["dn"]*.001)**2/4
+        self.area = spec.get("cd",.65)*pi*(spec["dn"]*.001)**2/4
         self.ambient = atm*1000
         self.gas = self.mass = self.volume = self.peak = self.drain = 0.
         self.empty = False
@@ -79,9 +79,42 @@ class Tap:
         return h, max(0., (h-free)/resistance+net(h)+q) if h == floor else 0.
 
 
+def check_catalog(config):
+    from .cad_hydraulics import _number
+    catalog = config.get("catalog")
+    only_pairs = config.get("pairsOnly", False)
+    if type(only_pairs) is not bool or only_pairs and not (catalog and config.get("combine")):
+        raise ValueError("catalog")
+    if catalog is None:
+        return
+    if not config.get("protect") or not isinstance(catalog,list) or not 1 <= len(catalog) <= 64:
+        raise ValueError("catalog")
+    seen = set()
+    for part in catalog:
+        for key in ("maker","sku","source"):
+            v = part[key]
+            if not isinstance(v,str) or not v.strip() or len(v) > (160 if key=="source" else 48):
+                raise ValueError("catalog")
+        identity = (part["maker"].strip().lower(),part["sku"].strip().lower())
+        if identity in seen:
+            raise ValueError("catalog")
+        seen.add(identity)
+        for key,lo,hi in (("dn",10,300),("liters",0,10000),("priceCents",1,999999999),
+                          ("installCents",0,999999999)):
+            if type(part[key]) is not int or not lo <= part[key] <= hi:
+                raise ValueError("catalog")
+        if part["kind"] not in ("TANK","AIR","RELIEF") or (part["kind"]=="TANK") != (part["liters"]>0):
+            raise ValueError("catalog")
+        pn = _number(part["pn"],.1,1000)
+        low = _number(part["minBar"],0,pn)
+        _number(part["maxBar"],low,pn)
+        _number(part["cd"],.01,1)
+        _number(part["maxLps"],.001,1e6)
+
+
 def candidates(sites, config):
     # Sites reference the unprotected high / low stations. Never infer a
-    # commercial rating from DN. The actual ports and PN need catalog checks.
+    # commercial rating from DN. Filter products by supplied PN and port.
     limit = config["limit"]
     for site in sites:
         pipe, station, start, bore, high, low = site
@@ -91,6 +124,21 @@ def candidates(sites, config):
             if kind == "RELIEF" and (not high or start >= limit/1.1):
                 continue
             if kind == "AIR" and (not low or config.get("minimum", 0) >= 0):
+                continue
+            if config.get("catalog"):
+                for index, part in enumerate(config["catalog"]):
+                    if part["kind"]!=kind or part["dn"]>bore or part["pn"]<limit:
+                        continue
+                    setting = 0.
+                    if kind!="AIR":
+                        wanted = .8*start if kind=="TANK" else (start+limit/1.1)/2
+                        setting = max(part["minBar"], min(wanted, part["maxBar"]))
+                        if kind=="TANK" and not 0 < setting < start:
+                            continue
+                        if kind=="RELIEF" and not start < setting <= limit/1.1:
+                            continue
+                    yield dict(kind=kind, pipe=pipe, station=station, dn=part["dn"],
+                               liters=part["liters"], setting=setting, product=index, cd=part["cd"])
                 continue
             sizes = ((15, 8), (25, 24), (50, 80), (80, 300), (125, 1000), (200, 5000), (300, 10000))
             last = None

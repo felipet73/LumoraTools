@@ -52,6 +52,29 @@ class SharedSurgeTest(unittest.TestCase):
         self.assertAlmostEqual(proposal["high"], 4.287177, places=5)
         self.assertGreater(proposal["low"], 2.93)
 
+    def test_installed_price_and_catalog_filters(self):
+        import json
+        catalog = json.loads((Path(__file__).parents[1]/"docs/catalogo-protecciones-ejemplo.json").read_text(encoding="utf8"))
+        data = self.scenario()
+        data["nodes"][1]["motion"] = dict(delay=.02, ramp=0)
+        data["surge"].update(separation=True, protect=True, combine=True, duration=.8, catalog=catalog)
+        catalog.extend([dict(catalog[1], sku="C", pn=5, priceCents=1),
+                        dict(catalog[1], sku="D", maxLps=.01, priceCents=1)])
+        best = balance.calculate(data)["surge"]["protection"]
+        self.assertEqual(best["costCents"],6000)
+        self.assertEqual(best["devices"][0]["product"],1)
+        data["surge"]["pairsOnly"] = True
+        pair = balance.calculate(data)["surge"]["protection"]
+        self.assertEqual(pair["costCents"],19000)
+        self.assertEqual([v["costCents"] for v in pair["offers"]],[19000,26000])
+        catalog.append(catalog[0])
+        with self.assertRaises(ValueError):
+            balance.calculate(data)
+        catalog.pop()
+        catalog[0]["priceCents"] = -1
+        with self.assertRaises(ValueError):
+            balance.calculate(data)
+
     def test_fast_closure_matches_joukowsky_and_warns_on_vapor(self):
         data=self.scenario()
         data["nodes"][1]["motion"]=dict(delay=.02,ramp=0)

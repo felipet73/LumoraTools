@@ -134,7 +134,9 @@ def check(message):
         batch = message["batch"]
         advanced = (batch["network"].get("surge") or {}).get("separation", False)
         combined = (batch["network"].get("surge") or {}).get("combine", False)
-        versions = ("lumora-water/4",) if combined else ("lumora-water/3",) if advanced else ("lumora-water/1", "lumora-water/2")
+        market = (batch["network"].get("surge") or {}).get("catalog") is not None
+        versions = (("lumora-water/5",) if market else ("lumora-water/4",) if combined else
+                    ("lumora-water/3",) if advanced else ("lumora-water/1", "lumora-water/2"))
         if batch["format"] not in versions:
             raise ValueError("input")
         return calculate(batch["network"])

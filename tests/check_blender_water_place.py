@@ -1,6 +1,7 @@
 """Live, confirmed and repeatable placement from a shared water report."""
 from pathlib import Path
 import sys
+import json
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
@@ -36,12 +37,51 @@ axis["points"][1][0] = 99
 rejected("WATER_INVALID")
 assert not scene.objects
 axis["points"][1][0] = 100
-assert placement.place(dict(batch=batch)) == dict(count=2, created=True)
-assert len(scene.objects) == 4
-assert {o["LM.Guard.Part"] for o in scene.objects} == {"BRANCH", "BODY"}
-assert placement.place(dict(batch=batch)) == dict(count=2, created=False)
+rejected("WATER_MISSING")
+assert not scene.objects
+batch["createMain"] = True
+assert placement.place(dict(batch=batch)) == dict(count=2, created=True, connections=11)
+assert len(scene.objects) == 12
+from lumora_blender import scene as exchange
+assert exchange.ifc_bytes().count(b"IFCRELCONNECTSPORTS(") == 11
+assert sum(o.get("LM.Guard.Outlet")=="ATMOSPHERE" for o in scene.objects)==1
+assert placement.place(dict(batch=batch)) == dict(count=2, created=False, connections=11)
 layout["revision"] += 1
 rejected("WATER_EXISTS")
-assert len(scene.objects) == 4
+assert len(scene.objects) == 12
+layout["revision"] -= 1
+main = next(o for o in scene.objects if o["LM.Guard.Part"]=="MAIN")
+main.location.y += .3
+bpy.context.view_layer.update()
+rejected("WATER_EXISTS")
+# Exercise the normal path with a real mesh already attached to the RVT id.
+for obj in list(scene.objects):
+    if obj != main:
+        bpy.data.objects.remove(obj,do_unlink=True)
+for k in list(main.keys()):
+    if k.startswith("LM.Guard.") or k == "_lumora_guard_ports":
+        del main[k]
+main["_lumora_revit_id"] = "pipe"
+batch["createMain"] = False
+batch["format"] = "lumora-water/5"
+data["surge"]["catalog"] = json.loads((Path(__file__).parents[1]/"docs/catalogo-protecciones-ejemplo.json").read_text(encoding="utf8"))
+data["surge"]["pairsOnly"] = True
+rejected("WATER_HOST")
+assert len(scene.objects)==1
+main.location.y = 0
+bpy.context.view_layer.update()
+# A failed integrity check rolls back host ports and every new mesh.
+plumbing = placement.cad_guard_connections
+original = plumbing.intact
+plumbing.intact = lambda *args: False
+try:
+    rejected("WATER_SITE")
+finally:
+    plumbing.intact = original
+assert len(scene.objects)==1 and "_lumora_guard_ports" not in main
+assert placement.place(dict(batch=batch))["connections"]==11
+assert len(json.loads(main["_lumora_guard_ports"]))==2
+assert exchange.ifc_bytes().count(b"IFCRELCONNECTSPORTS(")==11
+assert {o.get("LM.Guard.sku") for o in scene.objects if o.get("LM.Guard.Part")=="BODY"}=={"R-15-B","V-008"}
 addon.unregister()
 print("Blender combined placement OK")

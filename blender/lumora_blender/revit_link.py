@@ -1215,7 +1215,10 @@ def _section(obj, category, vertices):
             end=list(b),
             width=width,
             height=height,
-            branchOf=obj.get("LM.Guard.Host") if obj.get("LM.Guard.Part") == "BRANCH" else None,
+            # Only legacy untrimmed branches touch the main's axis. Physical
+            # branches end at an explicit socket and cannot be tapped again.
+            branchOf=obj.get("LM.Guard.Host") if obj.get("LM.Guard.Part") == "BRANCH"
+                and not obj.get("_lumora_guard_ports") else None,
         )
     return None
 

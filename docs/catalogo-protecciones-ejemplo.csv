@@ -1,0 +1,5 @@
+﻿maker;sku;source;kind;dn;liters;pn;minBar;maxBar;cd;maxLps;priceUsd;installUsd
+DEMO A;R-15-A;Simulación didáctica sin validez comercial;RELIEF;15;0;16;3,5;5;0,65;2;33,00;40,00
+DEMO B;R-15-B;Simulación didáctica sin validez comercial;RELIEF;15;0;16;3,5;5;0,65;2;45,00;15,00
+DEMO B;V-008;Simulación didáctica sin validez comercial;TANK;15;8;16;1;5;0,65;2;105,00;25,00
+DEMO C;A-15;Simulación didáctica sin validez comercial;AIR;15;0;16;0;0;0,65;2;58,00;14,00

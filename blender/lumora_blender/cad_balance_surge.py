@@ -3,7 +3,7 @@ import math
 
 from . import cad_hydraulics as water
 from .cad_network_surge import Reach, _flow
-from .cad_balance_protection import Tap, candidates
+from .cad_balance_protection import Tap, candidates, check_catalog
 
 BAR = water.BAR
 num = water._number
@@ -88,6 +88,7 @@ def controls(data):
         motions.append(motion)
     devices = [d for pair in ends for d in pair if d]
     if config is not None:
+        check_catalog(config)
         for key in ("separation", "protect", "combine"):
             if type(config.get(key, False)) is not bool:
                 raise ValueError("wave")
@@ -373,34 +374,63 @@ def simulate(data, edges, z, heads, flows, ends, motions):
         locations.append((*sites[1], False, True))
     best = excess(result)
     spent = work
+    catalog = config.get("catalog")
+    def price(specs):
+        return sum(catalog[v["product"]]["priceCents"] + catalog[v["product"]]["installCents"] for v in specs)
+
     def plans():
         if config.get("combine") and sites[2]:
             hot = list(candidates([(*sites[0],over,False)],config))
             cold = list(candidates([(*sites[2],False,under)],config))
             # Interleave catalog sizes. Bound pair search even on tiny graphs.
             pairs = [(a,b) for a in hot for b in cold]
-            pairs.sort(key=lambda pair: (sum(v["dn"] for v in pair),sum(v["liters"] for v in pair)))
-            yield from pairs[:36]
-        for item in candidates(locations, config):
-            yield (item,)
-    for specs in plans():
+            if catalog:
+                yield from pairs
+            else:
+                pairs.sort(key=lambda pair: (sum(v["dn"] for v in pair),sum(v["liters"] for v in pair)))
+                yield from pairs[:36]
+        if not config.get("pairsOnly"):
+            for item in candidates(locations, config):
+                yield (item,)
+    # Ordered by installed cents. Once a family passes, all remaining
+    # products of that family are at least as costly.
+    priced = sorted(plans(),key=price) if catalog else plans()
+    solved = set()
+    offers = []
+    for specs in priced:
+        family = "+".join(v["kind"] for v in specs)
+        if family in solved:
+            continue
         spent += work+steps*sum(250 if item["kind"] == "TANK" else 20 for item in specs)
         if spent > 8000000:
-            design["status"] = "BUDGET"
+            if offers:
+                design["partial"] = True
+            else:
+                design["status"] = "BUDGET"
             break
         trial, _, taps = run(specs)
         design["trials"] += 1
         if any(tap.empty or tap.volume > 1e-8 for tap in taps) or trial["cavitation"]:
             continue
+        if catalog and any(t.peak>catalog[v["product"]]["maxLps"] for t,v in zip(taps,specs)):
+            continue
         score = excess(trial)
+        if catalog and not score:
+            solved.add(family)
+            offers.append(dict(family=family, costCents=price(specs), products=[v["product"] for v in specs],
+                               high=max(p["high"] for p in trial["rows"]),low=min(p["low"] for p in trial["rows"])))
         if score < best:
             best = score
             devices = [dict(**item,peakLps=tap.peak,dischargeL=tap.drain) for item,tap in zip(specs,taps)]
+            for item in devices:
+                item.pop("cd",None)
             design.update(**devices[0], high=max(p["high"] for p in trial["rows"]),
                           low=min(p["low"] for p in trial["rows"]))
-            if config.get("combine"):
+            if config.get("combine") or catalog:
                 design["devices"] = devices
             if not score:
                 design["status"] = "SIZED"
-                break
+                if not catalog:
+                    break
+                design.update(costCents=price(specs),offers=offers)
     return result

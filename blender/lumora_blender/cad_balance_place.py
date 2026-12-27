@@ -1,11 +1,11 @@
-"""Install a checked v3/v4 Revit surge set in the active scene, in internal metres."""
+"""Install a checked v3–v5 Revit surge set in the active scene, in internal metres."""
 import hashlib
 import json
 import math
 import re
 
 import bpy
-from . import cad_balance, cad_protection, revit_link
+from . import cad_balance, cad_protection, cad_guard_connections
 from .link import LinkError
 from .cad_hydraulics import _number
 
@@ -64,6 +64,8 @@ def place(message):
         axes = {a["pipe"]:a for a in layout["axes"]}
         if set(axes)!={v["pipe"] for v in items} or len(axes)!=len(layout["axes"]):
             raise ValueError("hosts")
+        if len({a["host"] for a in axes.values()})!=len(axes):
+            raise ValueError("duplicate host")
         stamp = hashlib.sha256(json.dumps([layout,batch["network"]],sort_keys=True,
                                           allow_nan=False).encode()).hexdigest()
         plans = []
@@ -71,7 +73,9 @@ def place(message):
         for item in items:
             axis = axes[item["pipe"]]
             member,t = position(axis,batch["network"]["pipes"][item["pipe"]],item["station"])
-            params = dict(kind=item["kind"],dn=item["dn"],lift=.4,station=t,cd=.65,performance=item)
+            cd = (batch["network"]["surge"]["catalog"][item["product"]]["cd"]
+                  if item.get("product") is not None else .65)
+            params = dict(kind=item["kind"],dn=item["dn"],lift=.4,station=t,cd=cd,performance=item)
             if item["kind"]=="TANK":
                 params.update(liters=item["liters"],precharge=item["setting"],exponent=1.2)
             elif item["kind"]=="RELIEF":
@@ -93,28 +97,30 @@ def place(message):
     existing = [o for o in ctx.scene.objects if o.get("LM.Guard.Network")==key]
     if existing:
         if (all(o.get("LM.Guard.Design")==stamp for o in existing)
-                and len(existing)==2*len(plans)
-                and {(o.get("LM.Guard.Index"),o.get("LM.Guard.Part")) for o in existing}==
-                    {(i,part) for i in range(len(plans)) for part in ("BRANCH","BODY")}):
-            return dict(count=len(plans),created=False)
+                and len(existing)==existing[0].get("LM.Guard.Parts")
+                and cad_guard_connections.intact(ctx.scene,existing)):
+            return dict(count=len(plans),created=False,connections=existing[0]["LM.Guard.Joints"])
         raise LinkError("WATER_EXISTS")
     created = []
+    snapshots = {}
     try:
-        for i,(identity,member,params) in enumerate(plans):
-            hosts = [o for o in ctx.scene.objects if o.get(revit_link.IDENTITY)==identity]
-            if len(hosts)>1:
-                raise LinkError("WATER_SITE")
-            cad_protection.geometry(ctx,hosts[0] if hosts else None,member,params,
-                                    "water-"+key,created,identity)
-            for obj in created[-2:]:
-                obj["LM.Guard.Index"] = i
-                obj["LM.Guard.Network"] = key
-                obj["LM.Guard.Design"] = stamp
-                obj["LM.Guard.Revision"] = rev
-                obj["LM.Guard.Station"] = items[i]["station"]
-        ctx.view_layer.update()
-        return dict(count=len(plans),created=True)
+        joints = cad_guard_connections.connect(ctx,batch["network"],plans,key,created,snapshots,
+                                              batch.get("createMain") is True)
+        for obj in created:
+            obj["LM.Guard.Network"] = key
+            obj["LM.Guard.Design"] = stamp
+            obj["LM.Guard.Revision"] = rev
+            obj["LM.Guard.Parts"] = len(created)
+            obj["LM.Guard.Joints"] = joints
+        if not cad_guard_connections.intact(ctx.scene,created):
+            raise LinkError("WATER_SITE")
+        return dict(count=len(plans),created=True,connections=joints)
     except Exception:
+        for obj,prior in snapshots.items():
+            if prior is not None:
+                obj[cad_guard_connections.PORTS] = prior
+            elif cad_guard_connections.PORTS in obj:
+                del obj[cad_guard_connections.PORTS]
         for obj in reversed(created):
             mesh = obj.data
             materials = list(mesh.materials)

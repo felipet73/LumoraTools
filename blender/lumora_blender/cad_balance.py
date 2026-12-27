@@ -137,7 +137,8 @@ def check(message):
         market = (batch["network"].get("surge") or {}).get("catalog") is not None
         config = batch["network"].get("surge") or {}
         coupled = config.get("lines") is not None or any(p.get("curve") is not None for p in config.get("catalog") or [])
-        versions = (("lumora-water/6",) if coupled else ("lumora-water/5",) if market else ("lumora-water/4",) if combined else
+        from .cad_relief_wave import dynamic
+        versions = (("lumora-water/7",) if dynamic(config) else ("lumora-water/6",) if coupled else ("lumora-water/5",) if market else ("lumora-water/4",) if combined else
                     ("lumora-water/3",) if advanced else ("lumora-water/1", "lumora-water/2"))
         if batch["format"] not in versions:
             raise ValueError("input")

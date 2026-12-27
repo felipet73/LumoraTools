@@ -44,6 +44,7 @@ def rate(points, over):
 
 def from_plan(plan,c):
     return {k:plan[k] for k in ("dn","boreMm","length","elbows","staticBar")} | dict(
+        summitBar=max(0.,plan["requiredBar"]-plan["frictionBar"]-plan["minorBar"]),
         designLps=plan["flowLps"],maxBar=c["maxBar"],roughnessMm=c["roughnessMm"],elbowK=c["elbowK"])
 
 
@@ -62,6 +63,7 @@ def check_lines(config):
                                ("elbowK",0,20),("roughnessMm",0,3),("designLps",1e-10,10000),
                                ("maxBar",.00001,1000),("boreMm",1,500),("length",.25,1e6)):
             _number(line[field],low,high)
+        _number(line.get("summitBar",0),0,1000)
         if line.get("neckMm") is not None:
             _number(line["neckMm"],1,500)
 

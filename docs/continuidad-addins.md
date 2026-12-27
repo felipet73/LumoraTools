@@ -263,6 +263,30 @@ En la versión 0.167 el cálculo estacionario al pico complementaba el transitor
 
 Los datos de [ejemplo CSV](catalogo-protecciones-ejemplo.csv) y [ejemplo JSON](catalogo-protecciones-ejemplo.json) son ficticios y representan la misma lista. Carga solo uno para probar.
 
+### Ondas en la descarga y respuesta de la válvula · 0.169
+
+1. En Revit 2027 activa **Simular** y **Protecciones**. Carga la ficha de cada referencia desde **Catálogos CSV / JSON**. Conserva la curva de agua y registra los tiempos de carrera completa de apertura y cierre en ms, la presión de reasiento como porcentaje del tarado y la fuente. Usa datos del ensayo para el fluido, tarado y condiciones instaladas. Sin estos datos el cálculo indica respuesta instantánea.
+2. En **Descarga** configura el receptor, el caudal mínimo y el límite del fabricante. Para modelar la línea llena, marca **Propagar ondas en descarga llena**, introduce la celeridad propia del ramal en m/s y el paso máximo en ms. Si el tubo está vacío, parcialmente lleno o aspira aire, revisa el régimen de llenado por separado. Una boca abierta puede perder la columna líquida.
+3. Compara el conjunto y exporta el informe. En Blender abre **Plano AutoCAD → Contrastar red de Revit en Blender**. Comprueba el tiempo de viaje, las presiones extremas, las aperturas y el estado final. Verifica la descarga en la escena. Un desvío cambia la malla y obliga a recalcular. El montaje requiere confirmación del destino. El modelo comprueba si la descarga alcanza la presión de vapor y avisa del riesgo de reflujo.
+4. Repite con la mitad del paso y una ventana de tiempo mayor. Compara máximos, mínimos, volúmenes y número de maniobras. Si los valores cambian de forma relevante, el resultado requiere refinamiento y contraste con ensayos.
+
+**Formato.** El intercambio `lumora-water/7` usa `surge.propagation` con `speed` y `stepMs` para las líneas de descarga. En cada producto RELIEF con curva se puede incluir `travel` con `openingMs`, `closingMs`, `reseatPct` y `source`. El CSV de 20 columnas agrega estos campos tras los puntos de la curva, con el nombre `travelSource` para el último. Déjalos vacíos juntos si no dispones del ensayo. Los catálogos de 13 y 16 columnas y los informes anteriores conservan sus opciones. Los tiempos medidos deben tener fuente. El programa comprueba su formato, queda a cargo del proyecto validar la procedencia.
+
+**Modelo y límites.** El método de las características resuelve el ramal y la red sobre el mismo reloj. Se usa una línea de diámetro interior equivalente, inicialmente en reposo, con presión atmosférica en la boca, sin crédito de sifón. La resistencia de Darcy y los accesorios se distribuyen por longitud. El caudal negativo en la boca es una advertencia de posible entrada de aire. La depresión se comprueba de forma conservadora con la cota de la cresta. El modelo de columna llena deja de ser aplicable al alcanzar la presión de vapor. No simula el frente de llenado, el aire atrapado ni la separación de columna dentro del ramal. El coeficiente de Courant se mantiene hasta 1, con 2 a 256 celdas y al menos cuatro pasos por carrera completa. Si falta resolución ajusta el paso, la duración o el alcance del escenario.
+
+La posición efectiva se aproxima con la curva de apertura normalizada por su caudal máximo y una rama de retorno desplazada hasta el reasiento. Se conserva la posición entre ambas ramas y se limita su variación con los tiempos de carrera. Por debajo del tarado el caudal residual decrece con la raíz de la presión efectiva disponible. El modelo aproxima la dinámica del obturador. Requiere contraste con la curva de cierre, el ensayo de carrera y la respuesta de la instalación antes de utilizarse para diseño definitivo.
+
+**Ensayo reproducible.** El catálogo didáctico utiliza la curva de agua de Plast-O-Matic RVDT150T-PV del ejemplo 0.168. Los 20 ms de apertura, 45 ms de cierre, 90 % de reasiento, 250 m/s y los precios son supuestos de prueba. Las fichas revisadas de [Plast-O-Matic](https://plastomatic.com/wp-content/uploads/2023/04/rvdtcatalog0423.pdf) y [Swagelok](https://www.swagelok.com/downloads/webcatalogs/en/ms-01-141.pdf) no aportan ambas carreras para las referencias del ejemplo. Los intervalos de reasiento de RL4 de la página 3 no cubren el tarado de 50 psig.
+
+En la red de 100 m con una demanda de 0,68 L/s que cierra en 15 ms, la descarga DN 40 mide 3,122 m. El tiempo de ida es 12,488 ms. La sensibilidad de las maniobras aconseja revisar la convergencia del ensayo antes de interpretar su frecuencia.
+
+| Paso máximo | Celdas de descarga | Máximo de red | Contrapresión pico | Mínima junto a válvula | Aperturas |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 ms | 12 | 5,09446 bar | 0,67004 bar | −0,72741 bar | 3 |
+| 0,5 ms | 24 | 5,09452 bar | 0,68893 bar | −0,73180 bar | 4 |
+
+[Catálogo JSON para la prueba](catalogo-ondas-alivio-ejemplo.json)
+
 ### Contrapresión y curvas de alivio · Blender 0.168 y Revit 2027
 
 Desde **Equilibrio de red → Protecciones**, carga uno o varios catálogos JSON o CSV y define el escenario y la descarga. Introduce la contrapresión permitida por el fabricante y confirma la seguridad del destino antes de montar. El caudal de proyecto es un mínimo de dimensionamiento. Comprueba el resultado en **Descarga** y exporta el JSON. En el panel de Blender, abre **Plano AutoCAD → Contrastar red de Revit en Blender**, verifica la ruta en la escena actual y revisa el nuevo transitorio antes de insertar.

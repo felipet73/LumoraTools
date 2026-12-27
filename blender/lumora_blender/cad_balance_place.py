@@ -156,11 +156,13 @@ def place(message,preview_only=False):
             graph = batch["network"]
             line = cad_relief.from_plan(result,layout["outlet"])
             lines = {cad_relief.key(items):line}
-            local = cad_balance.check(dict(batch=dict(format="lumora-water/6",network=dict(
+            from .cad_relief_wave import dynamic
+            fmt = "lumora-water/7" if dynamic(graph["surge"]) else "lumora-water/6"
+            local = cad_balance.check(dict(batch=dict(format=fmt,network=dict(
                 graph,surge=dict(graph["surge"],lines=lines)))))["surge"]["protection"]
             feedback = local.get("feedback")
             if local["status"]!="SIZED" or not feedback:
-                result["status"] = "CURVE" if local.get("warning")=="CURVE" else "TRANSIENT"
+                result["status"] = local["warning"] if local.get("warning") in ("CURVE","WAVE","GRID") else "TRANSIENT"
             else:
                 selected = local.get("devices") or [local]
                 if cad_relief.key(selected)!=cad_relief.key(items):

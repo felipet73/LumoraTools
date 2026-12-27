@@ -135,6 +135,8 @@ def connect(ctx, data, plans, network, created, snapshots, allow_reference):
                 obj["LM.Guard.DNmm"] = proposal["dn"]
                 obj["LM.Guard.BoreMm"] = proposal["boreMm"]
                 obj["LM.Guard.BackBar"] = proposal["backBar"]
+                if (proposal.get("feedback") or {}).get("response"):
+                    obj["LM.Guard.Response"] = json.dumps(proposal["feedback"]["response"])
                 joints.append((prev,obj,path[0]))
                 prev = obj
             prev["LM.Guard.Outlet"] = "ATMOSPHERE"
@@ -147,6 +149,8 @@ def connect(ctx, data, plans, network, created, snapshots, allow_reference):
             obj["ifc_storey"] = bim.metadata(main)[1]
             if item.get("product") is not None and obj==body:
                 product = data["surge"]["catalog"][item["product"]]
+                if product.get("travel"):
+                    obj["LM.Guard.Travel"] = json.dumps(product["travel"])
                 if product.get("curve"):
                     obj["LM.Guard.Curve"] = json.dumps(product["curve"])
                 for key in ("maker","sku","source","priceCents","installCents","pn"):

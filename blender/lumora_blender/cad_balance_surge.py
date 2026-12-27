@@ -3,7 +3,7 @@ import math
 
 from . import cad_hydraulics as water
 from .cad_network_surge import Reach, _flow
-from . import cad_relief
+from . import cad_relief, cad_relief_wave
 from .cad_balance_protection import Tap, candidates, check_catalog
 
 BAR = water.BAR
@@ -227,7 +227,8 @@ def simulate(data, edges, z, heads, flows, ends, motions):
     minimum = num(config.get("minimum", 0), threshold, limit)
     if minimum >= limit or minimum <= threshold:
         raise ValueError("wave")
-    steps = max(80, math.ceil(12*duration*wave/min(e[4] for e in edges)))
+    steps = max(80, math.ceil(12*duration*wave/min(e[4] for e in edges)),
+                math.ceil(cad_relief_wave.steps_for(config)))
     dt = duration/steps
     cells = [max(1, math.floor(e[4]/(wave*dt)+1e-10)) for e in edges]
     work = steps*(sum(cells)+len(edges)*4)
@@ -405,7 +406,7 @@ def simulate(data, edges, z, heads, flows, ends, motions):
         coupled = config.get("lines") is not None and specs[0]["kind"]=="RELIEF"
         link = config["lines"].get(cad_relief.key(specs)) if coupled else None
         cost = work+steps*sum(250 if item["kind"] == "TANK" else 20 for item in specs)
-        spent += cost+(cost+steps*60 if coupled else 0)
+        spent += cost+(cost+steps*(316 if config.get("propagation") else 60) if coupled else 0)
         if spent > 8000000:
             if offers:
                 design["partial"] = True
@@ -416,15 +417,23 @@ def simulate(data, edges, z, heads, flows, ends, motions):
         if coupled and (link is None or link["dn"]<specs[0]["dn"]):
             design.setdefault("warning","ROUTE")
             continue
+        propagation = config.get("propagation")
+        if link and propagation:
+            count = cad_relief_wave.cell_count(link,propagation,dt)
+            if not 2<=count<=256:
+                design["warning"] = "GRID"
+                continue
         trial, _, taps = run(specs)
         feedback = None
         if link:
             free_high = max(p["high"] for p in trial["rows"])
             free_peak = taps[0].peak
-            trial,_,taps = run([dict(specs[0],line=link),*specs[1:]])
+            trial,_,taps = run([dict(specs[0],line=link,propagation=propagation),*specs[1:]])
             feedback = dict(peakBar=taps[0].back_peak,peakAt=taps[0].back_at,
                             freeHigh=free_high,freePeakLps=free_peak,designLps=link["designLps"],
                             dn=link["dn"],length=link["length"],curve=bool(taps[0].curve))
+            if taps[0].reach or taps[0].stroke:
+                feedback["response"] = cad_relief_wave.summary(taps[0])
         if taps[0].issue:
             design["warning"] = taps[0].issue
             continue
@@ -443,6 +452,7 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             for item in devices:
                 item.pop("cd",None)
                 item.pop("curve",None)
+                item.pop("travel",None)
             design["feedback"] = feedback
             design.update(**devices[0], high=max(p["high"] for p in trial["rows"]),
                           low=min(p["low"] for p in trial["rows"]))

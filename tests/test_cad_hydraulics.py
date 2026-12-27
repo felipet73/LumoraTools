@@ -98,6 +98,74 @@ class SharedSurgeTest(unittest.TestCase):
         line["maxBar"] = .001
         self.assertEqual(solve()["kind"],"TANK")
 
+    def test_outlet_characteristic_arrival_and_open_end_reflection(self):
+        wave = import_module("water_addon.cad_relief_wave")
+        line = dict(dn=40,boreMm=40,length=2.,elbows=2,staticBar=0.,maxBar=1.,
+                    roughnessMm=.045,elbowK=.9,designLps=1)
+        pipe = wave.OutletReach(line,40,dict(speed=500),.001)
+        self.assertEqual(pipe.n,4)
+        self.assertAlmostEqual(pipe.pressure(.1),.3971715,places=4)
+        pipe.commit(.1)
+        for tick in range(1,9):
+            pipe.incoming()
+            if tick<4:
+                self.assertEqual(pipe.outflow,0)
+            if tick==4:
+                self.assertAlmostEqual(pipe.outflow,.2,places=3)
+            if tick<8:
+                self.assertLess(abs(pipe.incident),.001)
+            pipe.commit(0)
+        self.assertAlmostEqual(pipe.incident,-.7943,places=3)
+
+    def test_stroke_respects_full_travel_and_reseating(self):
+        wave = import_module("water_addon.cad_relief_wave")
+        spec = dict(kind="RELIEF",curve=dict(points=[[0,0],[1,2]]),setting=4,
+                    travel=dict(openingMs=4,closingMs=8,reseatPct=90,source="test bench"))
+        valve = wave.Stroke(spec,.001)
+        for _ in range(10):
+            self.assertEqual(valve.flow(5),.5)
+        self.assertEqual(valve.flow(3.9,True),0)
+        for step in range(1,5):
+            self.assertEqual(valve.flow(5,True),step*.5)
+        self.assertGreater(valve.flow(3.9,True),0)
+        self.assertEqual(valve.position,.875)
+        for _ in range(7):
+            valve.flow(3.5,True)
+        self.assertEqual(valve.position,0)
+        self.assertEqual(valve.cycles,1)
+        self.assertAlmostEqual(valve.closed-valve.opened,.011)
+        for k,v in (("openingMs",0),("closingMs",-1),("reseatPct",100),("source","")):
+            with self.assertRaises(ValueError):
+                wave.check_travel(dict(spec,travel=dict(spec["travel"],**{k:v})))
+
+    def test_flooded_discharge_and_timed_valve(self):
+        import json
+        products=json.loads((Path(__file__).parents[1]/"docs/catalogo-ondas-alivio-ejemplo.json").read_text(encoding="utf8"))
+        data=self.scenario()
+        data["nodes"][1].update(value=.68,motion=dict(delay=.02,ramp=.015))
+        line=dict(dn=40,boreMm=40.89,length=3.122,elbows=2,staticBar=0.,maxBar=1.,
+                  roughnessMm=.045,elbowK=.9,designLps=.8,summitBar=.0441)
+        s=data["surge"]
+        s.update(separation=True,protect=True,duration=.8,catalog=products,
+                 lines={"0:RELIEF:40:0:0":line},propagation=dict(speed=250,stepMs=1))
+        def solve():
+            return balance.check(dict(batch=dict(network=data,format="lumora-water/7")))["surge"]["protection"]
+        d=solve()
+        self.assertEqual(d["status"],"SIZED")
+        self.assertAlmostEqual(d["high"],5.09445562,places=5)
+        r=d["feedback"]["response"]
+        self.assertEqual(r["cells"],12)
+        self.assertEqual(r["cycles"],3)
+        self.assertAlmostEqual(r["travelMs"],12.488)
+        self.assertGreater(r["outletPeakLps"],d["peakLps"])
+        line["maxBar"]=.6
+        self.assertEqual(solve()["warning"],"LINE")
+        line["maxBar"]=1
+        s["propagation"]["speed"]=300
+        self.assertEqual(solve()["warning"],"WAVE")
+        s["propagation"]["speed"]=2500
+        self.assertEqual(solve()["warning"],"GRID")
+
     def test_curve_domain_and_implicit_boundary(self):
         relief = import_module("water_addon.cad_relief")
         protection = import_module("water_addon.cad_balance_protection")

@@ -1,7 +1,7 @@
 """Shared preliminary sizing. One shunt per hydraulic station, connected at a junction or profile station."""
 from math import pi, sqrt
 from .cad_hydraulics import BAR, RHO
-from . import cad_relief
+from . import cad_relief, cad_relief_wave
 from .cad_surge_devices import DN, RT, air_flux
 
 
@@ -16,6 +16,10 @@ class Tap:
         self.line = spec.get("line")
         self.factor = self.curve["backFactor"] if self.curve else 1.
         self.back_peak = self.back_at = 0.
+        self.back_low = self.line["staticBar"] if self.line else 0.
+        self.reach = (cad_relief_wave.OutletReach(self.line,spec["dn"],spec["propagation"],dt)
+                      if self.line and spec.get("propagation") else None)
+        self.stroke = cad_relief_wave.Stroke(spec,dt) if spec.get("travel") else None
         self.ticks = 0
         self.issue = None
         self.capacity = spec["liters"]*.001
@@ -30,7 +34,8 @@ class Tap:
         if kind == "RELIEF":
             if self.curve:
                 over = (p-self.setting)*1e-5
-                q = .001*cad_relief.rate(self.curve["points"],over)
+                q = .001*(self.stroke.flow(p*1e-5,commit) if self.stroke else
+                          cad_relief.rate(self.curve["points"],over))
                 if commit and over>self.curve["points"][-1][0]+1e-8:
                     self.issue = "CURVE"
             else:
@@ -76,16 +81,29 @@ class Tap:
         # Parameterize the coupled boundary by effective valve head.
         # Evaluate network characteristics at upstream head, at every trial.
         offset = self.line["staticBar"]*BAR*self.factor if self.line else 0.
-        hi = max(free, 1.)
+        if self.reach:
+            self.reach.incoming()
+            offset += self.reach.incident*BAR*self.factor
+        hi = max(free-offset, 1.)
         def state(x,commit=False):
             q = self.flow(x,commit)
             if not self.line:
                 return x,q
-            back = cad_relief.back(self.line,self.spec["dn"],q*1000)
+            back = (self.reach.pressure(q*1000) if self.reach else
+                    cad_relief.back(self.line,self.spec["dn"],q*1000))
             h = x+self.factor*back*BAR
             if commit:
                 self.ticks += 1
-                if q>0 and back>self.back_peak:
+                if self.reach:
+                    self.reach.commit(q*1000)
+                    self.back_low = min(self.back_low,back)
+                    if self.reach.invalid:
+                        self.issue = "GRID"
+                    elif self.reach.low+self.line["staticBar"]-self.line.get("summitBar",0)<=floor/BAR:
+                        self.issue = "WAVE"
+                    elif back>self.line["maxBar"]+1e-8:
+                        self.issue = self.issue or "LINE"
+                if (q>0 or self.reach) and back>self.back_peak:
                     self.back_peak,self.back_at = back,self.ticks*self.dt
                 if q>0 and (h<=back*BAR or back>self.line["maxBar"]+1e-8 or
                             q*1000>self.line["designLps"]+1e-6):
@@ -143,6 +161,7 @@ def check_catalog(config):
         _number(part["cd"],.01,1)
         _number(part["maxLps"],.001,1e6)
         cad_relief.check_curve(part)
+        cad_relief_wave.check_travel(part)
 
 
 def candidates(sites, config):
@@ -172,7 +191,8 @@ def candidates(sites, config):
                         if kind=="RELIEF" and not (start < setting <= ceiling and setting<limit):
                             continue
                     yield dict(kind=kind, pipe=pipe, station=station, dn=part["dn"],
-                               liters=part["liters"], setting=setting, product=index, cd=part["cd"],curve=part.get("curve"))
+                               liters=part["liters"], setting=setting, product=index, cd=part["cd"],curve=part.get("curve"),
+                               travel=part.get("travel"))
                 continue
             sizes = ((15, 8), (25, 24), (50, 80), (80, 300), (125, 1000), (200, 5000), (300, 10000))
             last = None

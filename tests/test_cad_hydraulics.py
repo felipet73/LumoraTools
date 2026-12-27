@@ -37,6 +37,21 @@ class SharedSurgeTest(unittest.TestCase):
                     pipes=[dict(_edge(0,1), lengths=[100])],
                     surge=dict(wave=1000,duration=.35,limit=6,atmosphere=101.325,vapor=2.339))
 
+    def test_combined_devices_share_one_transient(self):
+        data = self.scenario()
+        data["nodes"][1]["motion"] = dict(delay=.02, ramp=0)
+        data["surge"].update(separation=True, protect=True, combine=True, duration=.8)
+        result = balance.calculate(data)["surge"]
+        proposal = result["protection"]
+        self.assertEqual(proposal["status"], "SIZED")
+        a, b = proposal["devices"]
+        self.assertEqual((a["kind"], b["kind"]), ("RELIEF", "TANK"))
+        self.assertNotEqual(a["station"], b["station"])
+        self.assertGreater(min(a["peakLps"], b["peakLps"]), 0)
+        self.assertGreater(result["rows"][0]["high"], 13)
+        self.assertAlmostEqual(proposal["high"], 4.287177, places=5)
+        self.assertGreater(proposal["low"], 2.93)
+
     def test_fast_closure_matches_joukowsky_and_warns_on_vapor(self):
         data=self.scenario()
         data["nodes"][1]["motion"]=dict(delay=.02,ramp=0)

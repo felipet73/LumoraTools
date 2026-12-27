@@ -88,9 +88,11 @@ def controls(data):
         motions.append(motion)
     devices = [d for pair in ends for d in pair if d]
     if config is not None:
-        for key in ("separation", "protect"):
+        for key in ("separation", "protect", "combine"):
             if type(config.get(key, False)) is not bool:
                 raise ValueError("wave")
+        if config.get("combine") and not config.get("protect"):
+            raise ValueError("wave")
         if not config.get("separation") and (config.get("protect") or any(d.rotor for d in devices)):
             raise ValueError("wave")
     if (devices or duration) and data["mode"] != "PRESSURE":
@@ -240,10 +242,11 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             demands.append(0.)
     floors = [v+threshold*BAR if separate else -math.inf for v in z]
 
-    def run(spec=None):
+    def run(specs=()):
         adj = [[] for _ in z]
         reaches, elevations, initial, peaks, ports = [], [], [], [], []
-        tap = tap_node = None
+        taps = [None]*len(specs)
+        node_taps = {}
         for i, (a, b, d, rough, length, k) in enumerate(edges):
             left, right = ends[i]
             q = flows[i]
@@ -264,13 +267,15 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             adj[a].append(first)
             adj[b].append(last)
             ports.append((first,last))
-            if spec and spec["pipe"] == i:
+            for index,spec in enumerate(specs):
+                if spec["pipe"] != i:
+                    continue
                 j = round(spec["station"]*p.n)
-                tap = Tap(spec, (p.h[j]-levels[j])/BAR, air, dt)
+                taps[index] = tap = Tap(spec, (p.h[j]-levels[j])/BAR, air, dt)
                 if 0 < j < p.n:
-                    p.tap = j, levels[j], tap
+                    p.taps[j] = levels[j], tap
                 else:
-                    tap_node = a if j == 0 else b
+                    node_taps[a if j == 0 else b] = tap
         current = [heads[i] for i in range(len(z))]
         pockets = [0.]*len(z)
         high, low = -math.inf, math.inf
@@ -286,7 +291,7 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                     load = demands[i]*ratio(motions[i], time)
                     if nodes[i]["kind"] != "SOURCE":
                         current[i], void = _junction(connections, load, z[i], floors[i], current[i],
-                                                     pockets[i]/dt, tap if i == tap_node else None)
+                                                     pockets[i]/dt, node_taps.get(i))
                         if pockets[i] and not void:
                             connections[0].pipe.collapses += 1
                         pockets[i] = void*dt
@@ -309,7 +314,7 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                     if pressure < row["low"]-1e-10:
                         row.update(low=pressure, lowAt=time)
                     row["rise"] = max(row["rise"], (h-initial[i][j])/BAR)
-                    if not spec and j <= p.n and (pressure > high+1e-9 or pressure < low-1e-9):
+                    if not specs and j <= p.n and (pressure > high+1e-9 or pressure < low-1e-9):
                         cell = j
                         if not j and (ends[i][0] or nodes[p.a]["kind"]=="SOURCE"):
                             cell = 1
@@ -325,7 +330,26 @@ def simulate(data, edges, z, heads, flows, ends, motions):
         result = dict(rows=peaks, step=dt, steps=steps, vaporBar=threshold,
                       exceeds=any(r["high"]>limit for r in peaks),
                       cavitation=any(r["low"]<=threshold+(1e-9 if separate else 0) for r in peaks))
-        return result, sites, tap
+        if not specs and config.get("combine"):
+            # Two ports on the same hydraulic junction are a single boundary.
+            # Move the secondary trial to a distinct interior mesh station.
+            first, second = sites
+            def node(site):
+                i, u = site[:2]
+                return edges[i][int(u)] if u in (0, 1) else None
+            if ((node(first) is not None and node(first)==node(second)) or
+                (first[0]==second[0] and abs(first[1]-second[1])*edges[first[0]][4]<.6)):
+                i,u,_,bore = second
+                n = reaches[i].n
+                j = round(u*n)
+                offset = max(1,math.ceil(.6*n/edges[i][4]))
+                cell = j+offset if u < .5 else j-offset
+                if 0 < cell < n and (i!=first[0] or abs(first[1]-cell/n)*edges[i][4]>=.59999):
+                    second = (i,cell/n,(initial[i][cell]-elevations[i][cell])/BAR,bore)
+                else:
+                    second = None
+            sites.append(second)
+        return result, sites, taps
 
     result, sites, _ = run()
     if separate:
@@ -349,20 +373,33 @@ def simulate(data, edges, z, heads, flows, ends, motions):
         locations.append((*sites[1], False, True))
     best = excess(result)
     spent = work
-    for spec in candidates(locations, config):
-        spent += work+steps*(250 if spec["kind"] == "TANK" else 20)
+    def plans():
+        if config.get("combine") and sites[2]:
+            hot = list(candidates([(*sites[0],over,False)],config))
+            cold = list(candidates([(*sites[2],False,under)],config))
+            # Interleave catalog sizes. Bound pair search even on tiny graphs.
+            pairs = [(a,b) for a in hot for b in cold]
+            pairs.sort(key=lambda pair: (sum(v["dn"] for v in pair),sum(v["liters"] for v in pair)))
+            yield from pairs[:36]
+        for item in candidates(locations, config):
+            yield (item,)
+    for specs in plans():
+        spent += work+steps*sum(250 if item["kind"] == "TANK" else 20 for item in specs)
         if spent > 8000000:
             design["status"] = "BUDGET"
             break
-        trial, _, tap = run(spec)
+        trial, _, taps = run(specs)
         design["trials"] += 1
-        if tap.empty or tap.volume > 1e-8 or trial["cavitation"]:
+        if any(tap.empty or tap.volume > 1e-8 for tap in taps) or trial["cavitation"]:
             continue
         score = excess(trial)
         if score < best:
             best = score
-            design.update(**spec, high=max(p["high"] for p in trial["rows"]),
-                          low=min(p["low"] for p in trial["rows"]), peakLps=tap.peak, dischargeL=tap.drain)
+            devices = [dict(**item,peakLps=tap.peak,dischargeL=tap.drain) for item,tap in zip(specs,taps)]
+            design.update(**devices[0], high=max(p["high"] for p in trial["rows"]),
+                          low=min(p["low"] for p in trial["rows"]))
+            if config.get("combine"):
+                design["devices"] = devices
             if not score:
                 design["status"] = "SIZED"
                 break

@@ -28,6 +28,13 @@ def steps_for(config):
         if not isinstance(wave,dict) or config.get("lines") is None:
             raise ValueError("wave")
         _number(wave["speed"],10,3000)
+        filling = wave.get("filling")
+        if filling is not None:
+            if not isinstance(filling,dict) or config.get("convergencePct") is None:
+                raise ValueError("filling")
+            _number(filling["initialPct"],0,100)
+            _number(filling["airL"],0,10000)
+            _number(filling["exponent"],1,1.4)
         required = config["duration"]*1000/_number(wave["stepMs"],.001,1000)
     for product in config.get("catalog") or []:
         t = product.get("travel")
@@ -127,7 +134,7 @@ def summary(tap):
     w,t = tap.reach,tap.stroke
     if not w and not t:
         return None
-    return dict(cells=w.n if w else 0,travelMs=w.ms if w else 0,
+    return dict(filling=w.report() if tap.filling else None, cells=w.n if w else 0,travelMs=w.ms if w else 0,
                 outletPeakLps=w.outflow if w else None,reverseLps=w.reverse if w else None,
                 minBackBar=tap.back_low,
                 maxStroke=t.maximum if t else None,endStroke=t.position if t else None,

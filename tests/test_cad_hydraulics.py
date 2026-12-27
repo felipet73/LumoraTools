@@ -166,6 +166,76 @@ class SharedSurgeTest(unittest.TestCase):
         s["propagation"]["speed"]=2500
         self.assertEqual(solve()["warning"],"GRID")
 
+    def test_blind_pocket_and_vented_front_mass_balance(self):
+        model = import_module("water_addon.cad_outlet_filling")
+        line=dict(dn=40,boreMm=40.89,length=3.122,elbows=2,staticBar=0.,maxBar=3.,
+                  roughnessMm=.045,elbowK=.9,designLps=.8,summitBar=0.)
+        conf=dict(speed=250,stepMs=1,filling=dict(initialPct=50,airL=.015,exponent=1.2))
+        reach=model.FillingReach(line,40,conf,.001,1.,-.98)
+        reach.incoming()
+        pressure=reach.pressure(.8)
+        reach.pressure(.2)
+        self.assertEqual(reach.air,.015)
+        reach.commit(.8)
+        self.assertAlmostEqual(reach.air,.015/(1+pressure)**(1/1.2),places=10)
+        self.assertAlmostEqual(reach.wet-reach.capacity*.5+.015-reach.air,.0008,places=10)
+        self.assertEqual(reach.water,0)
+        self.assertIsNone(reach.full)
+        reach.mouth(-.5)
+        reach.mouth(.7)
+        self.assertAlmostEqual(reach.water,.0002)
+
+    def test_discharge_grid_convergence_and_collapse(self):
+        import json
+        data=self.scenario()
+        data["nodes"][1].update(value=.68,motion=dict(delay=.02,ramp=.015))
+        line=dict(dn=40,boreMm=40.89,length=3.122,elbows=2,staticBar=0.,maxBar=3.,
+                  roughnessMm=.045,elbowK=.9,designLps=.8,summitBar=.0441)
+        products=json.loads((Path(__file__).parents[1]/"docs/catalogo-ondas-alivio-ejemplo.json").read_text(encoding="utf8"))
+        s=data["surge"]
+        fill=dict(initialPct=0,airL=0,exponent=1.2)
+        s.update(separation=True,protect=True,duration=.38,catalog=products,convergencePct=2.,
+                 lines={"0:RELIEF:40:0:0":line},propagation=dict(speed=250,stepMs=1,filling=fill))
+        def solve(fmt="lumora-water/8"):
+            result=balance.check(dict(batch=dict(network=data,format=fmt)))["surge"]
+            feedback=result["protection"]["feedback"]
+            grid=result["convergence"]
+            self.assertEqual(grid,feedback["convergence"])
+            self.assertEqual(len(grid["samples"]),3)
+            self.assertAlmostEqual(grid["samples"][0]["stepMs"],4*grid["samples"][2]["stepMs"])
+            return grid,feedback["response"]["filling"]
+        grid,f=solve()
+        self.assertEqual(grid["status"],"PASS")
+        self.assertIsNone(f["fullAt"])
+        self.assertGreater(f["finalPct"],1)
+        self.assertEqual(f["deliveredL"],0)
+        fill.update(initialPct=99,airL=.015)
+        grid,f=solve()
+        self.assertEqual(grid["status"],"REFINE")
+        self.assertLess(f["airMinL"],.015)
+        self.assertGreater(f["deliveredL"],0)
+        self.assertGreater(f["fullAt"],0)
+        fill.update(initialPct=100,airL=0)
+        s["propagation"]["speed"]=340
+        grid,f=solve()
+        self.assertGreater(f["collapses"],0)
+        self.assertGreater(f["peakVoidL"],f["endVoidL"])
+        self.assertTrue(grid["eventsChanged"])
+        self.assertEqual(grid["status"],"REFINE")
+        link=import_module("water_addon.link")
+        with self.assertRaises(link.LinkError):
+            solve("lumora-water/7")
+        fill["airL"]=-1
+        with self.assertRaises(link.LinkError):
+            solve()
+
+    def test_incomplete_grid_verification_is_not_a_pass(self):
+        audit=import_module("water_addon.cad_convergence")
+        trial=dict(steps=1500,step=.001,rows=[dict(high=1.,low=0.,collapses=0,vaporPeakL=0)])
+        g=audit.verify(dict(convergencePct=2.),None,(),trial,[],[400])
+        self.assertEqual(g["status"],"LIMIT")
+        self.assertEqual(len(g["samples"]),1)
+
     def test_curve_domain_and_implicit_boundary(self):
         relief = import_module("water_addon.cad_relief")
         protection = import_module("water_addon.cad_balance_protection")

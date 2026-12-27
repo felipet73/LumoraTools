@@ -17,13 +17,13 @@ def _flow(head, b, r):
 
 
 class Reach:
-    def __init__(self, edge, start, end, flow, roughness, wave, step):
+    def __init__(self, edge, start, end, flow, roughness, wave, step, cells=None):
         self.a, self.b, self.uid, self.d, length, _ = edge
         self.area = pi * self.d**2 / 4
         self.impedance = wave / (G * self.area)
         self.relative = roughness / self.d
         self.extra = 0.0  # distributed loss coefficient (K D/L) in the shared graph
-        self.n = max(1, floor(length / (wave * step) + 1e-10))
+        self.n = cells or max(1, floor(length / (wave * step) + 1e-10))
         self.courant = min(1.0, wave * step * self.n / length)
         self.resistance = wave * step / (2 * G * self.d * self.area**2)
         self.h = [start + (end - start) * i / self.n for i in range(self.n + 1)]

@@ -157,7 +157,8 @@ def place(message,preview_only=False):
             line = cad_relief.from_plan(result,layout["outlet"])
             lines = {cad_relief.key(items):line}
             from .cad_relief_wave import dynamic
-            fmt = "lumora-water/7" if dynamic(graph["surge"]) else "lumora-water/6"
+            fmt = ("lumora-water/8" if graph["surge"].get("convergencePct") is not None else
+                   "lumora-water/7" if dynamic(graph["surge"]) else "lumora-water/6")
             local = cad_balance.check(dict(batch=dict(format=fmt,network=dict(
                 graph,surge=dict(graph["surge"],lines=lines)))))["surge"]["protection"]
             feedback = local.get("feedback")

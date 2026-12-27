@@ -6,7 +6,7 @@ from .cad_surge_devices import DN, RT, air_flux
 
 
 class Tap:
-    def __init__(self, spec, start, atm, dt):
+    def __init__(self, spec, start, atm, dt, vapor=2.339):
         self.spec, self.dt = spec, dt
         self.area = spec.get("cd",.65)*pi*(spec["dn"]*.001)**2/4
         self.ambient = atm*1000
@@ -17,8 +17,15 @@ class Tap:
         self.factor = self.curve["backFactor"] if self.curve else 1.
         self.back_peak = self.back_at = 0.
         self.back_low = self.line["staticBar"] if self.line else 0.
-        self.reach = (cad_relief_wave.OutletReach(self.line,spec["dn"],spec["propagation"],dt)
-                      if self.line and spec.get("propagation") else None)
+        wave = spec.get("propagation")
+        self.reach = None
+        self.filling = self.line is not None and wave and wave.get("filling")
+        if self.filling:
+            from .cad_outlet_filling import FillingReach
+            self.reach = FillingReach(self.line,spec["dn"],wave,dt,atm/100,(vapor-atm)/100)
+            self.back_low = self.reach.base
+        elif self.line and wave:
+            self.reach = cad_relief_wave.OutletReach(self.line,spec["dn"],wave,dt)
         self.stroke = cad_relief_wave.Stroke(spec,dt) if spec.get("travel") else None
         self.ticks = 0
         self.issue = None
@@ -83,7 +90,7 @@ class Tap:
         offset = self.line["staticBar"]*BAR*self.factor if self.line else 0.
         if self.reach:
             self.reach.incoming()
-            offset += self.reach.incident*BAR*self.factor
+            offset = self.reach.pressure(0.)*BAR*self.factor
         hi = max(free-offset, 1.)
         def state(x,commit=False):
             q = self.flow(x,commit)
@@ -99,7 +106,7 @@ class Tap:
                     self.back_low = min(self.back_low,back)
                     if self.reach.invalid:
                         self.issue = "GRID"
-                    elif self.reach.low+self.line["staticBar"]-self.line.get("summitBar",0)<=floor/BAR:
+                    elif not self.filling and self.reach.low+self.line["staticBar"]-self.line.get("summitBar",0)<=floor/BAR:
                         self.issue = "WAVE"
                     elif back>self.line["maxBar"]+1e-8:
                         self.issue = self.issue or "LINE"

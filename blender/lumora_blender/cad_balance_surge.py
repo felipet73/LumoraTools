@@ -90,6 +90,8 @@ def controls(data):
     devices = [d for pair in ends for d in pair if d]
     if config is not None:
         check_catalog(config)
+        if config.get("convergencePct") is not None:
+            num(config["convergencePct"],.1,25)
         for key in ("separation", "protect", "combine"):
             if type(config.get(key, False)) is not bool:
                 raise ValueError("wave")
@@ -245,7 +247,10 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             demands.append(0.)
     floors = [v+threshold*BAR if separate else -math.inf for v in z]
 
-    def run(specs=()):
+    base_steps = steps
+    def run(specs=(), scale=1):
+        steps = base_steps*scale
+        dt = duration/steps
         adj = [[] for _ in z]
         reaches, elevations, initial, peaks, ports = [], [], [], [], []
         taps = [None]*len(specs)
@@ -255,7 +260,7 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             q = flows[i]
             ha = heads[a] - (left.drop(q) if left else 0)
             hb = heads[b] + (right.drop(q) if right else 0)
-            p = Reach((a, b, i, d, length, k), ha, hb, q, rough, wave, dt)
+            p = Reach((a, b, i, d, length, k), ha, hb, q, rough, wave, dt, cells[i]*scale)
             levels = profile(data["pipes"][i], z[a], z[b], p.n)
             p.vapor = [v+threshold*BAR if separate else -math.inf for v in levels]
             p.extra = k*d/length
@@ -274,7 +279,7 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                 if spec["pipe"] != i:
                     continue
                 j = round(spec["station"]*p.n)
-                taps[index] = tap = Tap(spec, (p.h[j]-levels[j])/BAR, air, dt)
+                taps[index] = tap = Tap(spec, (p.h[j]-levels[j])/BAR, air, dt, vapor)
                 if 0 < j < p.n:
                     p.taps[j] = levels[j], tap
                 else:
@@ -359,8 +364,18 @@ def simulate(data, edges, z, heads, flows, ends, motions):
         events = [*motions, *(d.motion for pair in ends for d in pair if d)]
         last = max(m[0]+m[1] for m in events if m)
         result["shortWindow"] = duration-last < 2*max(e[4] for e in edges)/wave
-    if not config.get("protect"):
+    selected = (),result,[]
+    def finish():
+        if config.get("convergencePct") is not None:
+            from .cad_convergence import verify
+            audit = verify(config,run,*selected,cells)
+            result["convergence"] = audit
+            feedback = (result.get("protection") or {}).get("feedback")
+            if feedback:
+                feedback["convergence"] = audit
         return result
+    if not config.get("protect"):
+        return finish()
     def excess(r):
         return max(0., max(p["high"] for p in r["rows"])-limit, minimum-min(p["low"] for p in r["rows"]))
     over = result["exceeds"]
@@ -368,7 +383,7 @@ def simulate(data, edges, z, heads, flows, ends, motions):
     design = dict(status="PENDING" if over or under else "CLEAR", trials=0)
     result["protection"] = design
     if not over and not under:
-        return result
+        return finish()
     locations = []
     if over:
         locations.append((*sites[0], True, under and sites[0]==sites[1]))
@@ -423,12 +438,14 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             if not 2<=count<=256:
                 design["warning"] = "GRID"
                 continue
+        loaded = specs
         trial, _, taps = run(specs)
         feedback = None
         if link:
             free_high = max(p["high"] for p in trial["rows"])
             free_peak = taps[0].peak
-            trial,_,taps = run([dict(specs[0],line=link,propagation=propagation),*specs[1:]])
+            loaded = [dict(specs[0],line=link,propagation=propagation),*specs[1:]]
+            trial,_,taps = run(loaded)
             feedback = dict(peakBar=taps[0].back_peak,peakAt=taps[0].back_at,
                             freeHigh=free_high,freePeakLps=free_peak,designLps=link["designLps"],
                             dn=link["dn"],length=link["length"],curve=bool(taps[0].curve))
@@ -448,6 +465,7 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                                high=max(p["high"] for p in trial["rows"]),low=min(p["low"] for p in trial["rows"])))
         if score < best:
             best = score
+            selected = loaded,trial,taps
             devices = [dict(**item,peakLps=tap.peak,dischargeL=tap.drain) for item,tap in zip(specs,taps)]
             for item in devices:
                 item.pop("cd",None)
@@ -465,4 +483,4 @@ def simulate(data, edges, z, heads, flows, ends, motions):
                 design.update(costCents=price(specs),offers=offers)
     if design["status"]=="SIZED":
         design.pop("warning",None)
-    return result
+    return finish()

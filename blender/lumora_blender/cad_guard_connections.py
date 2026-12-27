@@ -135,6 +135,9 @@ def connect(ctx, data, plans, network, created, snapshots, allow_reference):
                 obj["LM.Guard.DNmm"] = proposal["dn"]
                 obj["LM.Guard.BoreMm"] = proposal["boreMm"]
                 obj["LM.Guard.BackBar"] = proposal["backBar"]
+                if (proposal.get("feedback") or {}).get("convergence"):
+                    obj["LM.Guard.Convergence"] = json.dumps(proposal["feedback"]["convergence"])
+                    obj["LM.Guard.Propagation"] = json.dumps(data["surge"].get("propagation"))
                 if (proposal.get("feedback") or {}).get("response"):
                     obj["LM.Guard.Response"] = json.dumps(proposal["feedback"]["response"])
                 joints.append((prev,obj,path[0]))

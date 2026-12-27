@@ -66,6 +66,8 @@ def bind(obj, item, batch, message, units, ports=(), origin=(0., 0., 0.)):
     data["tolerance"] = float(message.get("toleranceMm", 20)) / 1000
     data["id"] = item["id"]
     data["order"] = item["order"]
+    if "jointRings" in item:
+        data["knots"]=item["jointRings"]
     if category == "IfcWall":
         data["cuts"] = _cuts_key(item.get("cuts", {}), units)
     elif category in cad_mep.FITTINGS:

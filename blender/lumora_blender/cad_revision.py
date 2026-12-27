@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import bpy
 
-from . import cad_live, cad_live_geometry, cad_plan, cad_rebar, cad_joints
+from . import cad_live, cad_live_geometry, cad_plan, cad_rebar, cad_joints, cad_passages
 from .link import LinkError
 
 
@@ -112,6 +112,21 @@ def _review(message):
     original = message
     message, joints, edges, trouble, moved = cad_joints.coordinate(message, previous, initial)
     items, links, report = cad_plan._prepare(message, full_issues=trouble)
+    def intact(uid,obj):
+        return previous.get(uid,{}).get("local")==_local(obj) and not _protected(obj)
+
+    def taps(values):
+        return sorted((a,b,tuple(round(v,5) for v in p),tuple(round(v,5) for v in q)) for a,b,p,q in values)
+
+    message, checks, collisions, bypasses, passages = cad_passages.inspect(
+        message, items, links, previous, current, units, intact)
+    trouble.update(uid for uid,info in checks.items() if info.get("keep"))
+    if bypasses:
+        original_taps=taps(links)
+        items, links, report = cad_plan._prepare(message, full_issues=trouble)
+        if taps(links)!=original_taps:
+            # A new takeoff anywhere on the bypass requires manual coordination.
+            trouble.update(bypasses)
     prepared = {item["id"].upper(): item for item in items}
     batches = {obj.get(cad_live.BATCH) for objects in current.values() for obj in objects if obj.get(cad_live.BATCH)}
     batch = saved.get("batch") or (next(iter(batches)) if len(batches) == 1 else None)
@@ -140,6 +155,8 @@ def _review(message):
         source = _hash([data, item.get("cuts"), item.get("host"), sorted(item.get("neighbors", [])),
                         message.get("level", "")])
         next_rows[uid] = dict(source=source, shape=shape, handles=handles, category=item["category"], revision=rev)
+        if uid in bypasses:
+            next_rows[uid]["bypass"]=bypasses[uid]
         if uid in joints:
             next_rows[uid]["joint"] = joints[uid]
         if item.get("host"):
@@ -162,6 +179,10 @@ def _review(message):
             if uid in previous and joints[uid]["kind"] in cad_joints.cad_mep.DOMAINS:
                 if set(previous[uid]["peers"])!=set(next_rows[uid]["peers"]):
                     trouble.add(uid)
+    for uid,other in collisions:
+        if checks.get(uid,{}).get("status")=="reroute":
+            groups[uid].add(other)
+            groups[other].add(uid)
     # Keep the old and new dependencies together during this change only.
     for uid, base in previous.items():
         for peer in base["peers"]:
@@ -248,15 +269,17 @@ def _review(message):
             results.append(dict(id=uid, state=state, group=start, category=row.get("category", "")))
             if uid in coordinated or uid in moved:
                 results[-1]["coordination"] = "follow" if uid in moved else "joint"
+            if uid in checks:
+                results[-1]["inspection"]=checks[uid]
             if uid in rebar:
                 results[-1]["rebar"] = rebar[uid]
     # Lumora Link sends a fresh request id for each call, including Apply.
-    options = ("name", "level", "cutOpenings", "connectMep", "autoUpdate", "stretchMep", "toleranceMm")
-    token = _hash([drawing, rev, original["items"], raw, saved, next_rows, observed, results, origin, units,
+    options = ("name", "level", "cutOpenings", "connectMep", "autoUpdate", "stretchMep", "toleranceMm", "mepReview", "mepClearanceMm")
+    token = _hash([drawing, rev, original["items"], raw, saved, next_rows, observed, results, origin, units, passages,
                    {k: message.get(k) for k in options}])
-    return dict(token=token, rows=results, revision=rev, base=saved.get("revision", 0)), (
+    return dict(token=token, rows=results, revision=rev, passages=len(passages), base=saved.get("revision", 0)), (
         message, current, previous, next_rows, key, units, batch,
-        {uid for uid, state in statuses.items() if state == "adopt"}, rebar)
+        {uid for uid, state in statuses.items() if state == "adopt"}, rebar, bypasses, passages, checks)
 
 def first_import(message):
     # Compatibility with pre-review panels. Guard against a blind second build.
@@ -302,7 +325,12 @@ def handle(message):
         review, context = _review(message)
         if message.get("action") == "preview":
             return review
-        if message.get("action") != "apply" or message.get("token") != review["token"]:
+        if message.get("token") != review["token"]:
+            raise LinkError("CAD_STALE")
+        if message.get("action") == "passages":
+            return cad_passages.mark(bpy.context.scene, context[0]["drawingId"],review["revision"],
+                                     context[5],context[-2])
+        if message.get("action") != "apply":
             raise LinkError("CAD_STALE")
         selection = message.get("selected")
         if not isinstance(selection, list) or not selection or not all(isinstance(k, str) for k in selection):
@@ -319,11 +347,11 @@ def handle(message):
 
 
 def _apply(context, chosen):
-    message, current, previous, next_rows, key, units, prior_batch, adopt, rebar = context
+    message, current, previous, next_rows, key, units, prior_batch, adopt, rebar, bypasses, _, checks = context
     curves = []
     refits = chosen.intersection(rebar)
     batch = prior_batch or uuid4().hex
-    stage = {"batch": batch}
+    stage = {"batch": batch, "bypasses": bypasses}
     scene = bpy.context.scene
     backups, keep, changed = [], set(), {}
     original = scene.get(key)
@@ -387,6 +415,7 @@ def _apply(context, chosen):
             bpy.data.meshes.remove(mesh)
     if bpy.ops.ed.undo_push.poll():
         bpy.ops.ed.undo_push(message="Lumora · Revisión AutoCAD")
-    return dict(report, count=len(changed), created=len(keep), updated=len(backups), rebarUpdated=len(refits),
+    return dict(report, rerouted=sum(checks.get(k,{}).get("status")=="reroute" for k in chosen),
+                count=len(changed), created=len(keep), updated=len(backups), rebarUpdated=len(refits),
                 collection=title, batch=batch if stage["linked"] else None,
                 stretchMep=bool(message.get("stretchMep", True)))

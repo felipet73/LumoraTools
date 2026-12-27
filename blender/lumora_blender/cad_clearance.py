@@ -7,12 +7,14 @@ from mathutils.bvhtree import BVHTree
 
 from . import bim, cad_spatial
 
-OBSTACLES = ("IfcWall", "IfcBeam", "IfcColumn", "IfcSlab", "IfcPipe", "IfcDuct", "IfcCable",
+OBSTACLES = ("IfcWall", "IfcBeam", "IfcColumn", "IfcSlab", "IfcFooting", "IfcPile", "IfcReinforcingBar", "IfcPipe", "IfcDuct", "IfcCable",
              "IfcValve", "IfcFlow", "IfcSanitary", "IfcLightFixture", "IfcElectric", "IfcOutlet",
              "IfcAirTerminal", "IfcPump", "IfcFan", "IfcDistribution", "IfcChiller")
 
 
 def obstacle(obj):
+    if obj.get("_lumora_rebar_group") and obj.type == 'CURVE':
+        return True
     return obj.type == 'MESH' and (bim.metadata(obj)[0].startswith(OBSTACLES)
                                    or obj.name.startswith(OBSTACLES))
 
@@ -98,7 +100,7 @@ class Scene:
         self.boxes, self.trees, self.changed = {}, {}, set()
         for obj in scene.objects:
             if obstacle(obj):
-                evaluated = obj.evaluated_get(self.graph) if obj.modifiers or obj.data.shape_keys else obj
+                evaluated = obj.evaluated_get(self.graph) if obj.type=="CURVE" or obj.modifiers or obj.data.shape_keys else obj
                 self.boxes[obj] = _bounds([(evaluated.matrix_world @ Vector(p))*scale
                                            for p in evaluated.bound_box])
         self._index()
@@ -116,12 +118,17 @@ class Scene:
 
     def _tree(self, obj):
         if obj not in self.trees:
-            other = obj.evaluated_get(self.graph) if obj.modifiers or obj.data.shape_keys else obj
-            verts = [(other.matrix_world @ v.co)*self.scale for v in other.data.vertices]
-            mesh = other.data
-            if not mesh.polygons:
-                return None, None
-            self.trees[obj] = (BVHTree.FromPolygons(verts, [p.vertices[:] for p in mesh.polygons]), verts[0])
+            other = obj.evaluated_get(self.graph) if obj.type=="CURVE" or obj.modifiers or obj.data.shape_keys else obj
+            convert = obj.type=="CURVE"
+            mesh = other.to_mesh() if convert else other.data
+            try:
+                if not mesh or not mesh.polygons:
+                    return None, None
+                verts = [(other.matrix_world @ v.co)*self.scale for v in mesh.vertices]
+                self.trees[obj] = (BVHTree.FromPolygons(verts, [p.vertices[:] for p in mesh.polygons]), verts[0])
+            finally:
+                if convert:
+                    other.to_mesh_clear()
         return self.trees[obj]
 
     def hits(self, shape, ignore):

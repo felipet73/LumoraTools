@@ -313,6 +313,15 @@ def build(message, *, _stage=None, _first=False):
         for order, item in enumerate(items):
             item["order"] = order
             location, vertices, faces = _geometry(item, origin, units)
+            bypass=(_stage or {}).get("bypasses",{}).get(item["id"].upper())
+            if bypass:
+                from .cad_clearance import sweep
+                shape=sweep(bypass,item["width"],None if item["category"]=="IfcPipeSegment" else item["height"])
+                if not shape:
+                    raise LinkError("CAD_INVALID")
+                vertices,faces=shape
+                vertices=[v/units for v in vertices]
+                item["jointRings"]=list(range(len(bypass)))
             category = item["category"]
             layer, ident = _label(item["layer"]), _label(item["id"])
             block = _label(item.get("block", ""))

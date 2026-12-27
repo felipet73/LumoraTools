@@ -1,5 +1,10 @@
 # LumoraTools
 
+### Blender 0.159 · Pasos de instalaciones en revisiones de AutoCAD
+
+En **Comparar en Blender**, elige **Detectar interferencias** o **Proponer desvíos** y define la holgura por lado en mm. Revisa las filas MEP y los diámetros, las secciones y los choques con barras. **Marcar pasos en Blender** sustituye las reservas de ese dibujo por contornos auxiliares en la posición propuesta. Una reserva requiere revisión de estructura y de obra antes de perforar. Confirma los desvíos junto con sus dependencias. La comparación no cambia el modelo.
+
+
 ### Blender 0.158 · Encuentros de planta
 
 Para coordinar revisiones, importa primero la planta de referencia en modo Objeto. Si el archivo viene de 0.157, compara primero la revisión original y acepta **Registrar base intacta**. Mantén el identificador del dibujo y aumenta la revisión. Al mover una columna, **Comparar en Blender** propone junto con ella los extremos de vigas, vértices de losa, centros de zapata y redes de tuberías o ductos que coincidían con el nudo. Activa la conexión MEP e incluye toda la red. Selecciona el conjunto para revisar sus barras y confirma una sola vez. Un conflicto conserva el grupo y permite seguir con los demás.

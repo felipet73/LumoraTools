@@ -83,7 +83,9 @@ def inspect(message):
         blocks = result.get("interfaces", [])
         info["frame"].update(
             stationReview=True, periodCount=len((result.get("modal") or {}).get("periods", [])),
-            components=dict(walls=sum(b["kind"] == "wall" for b in blocks),
+            components=dict(shells=len(model.get("shells", [])),
+                            combinations=len(frame_benchmark.design_factors(frame_exchange.reference(model))),
+                            walls=sum(b["kind"] == "wall" for b in blocks),
                             panels=sum(b["kind"] == "slab" for b in blocks),
                             eccentric=sum(bool(b.get("offset")) for b in model["bars"]),
                             released=sum(bool(b.get("released")) for b in model["bars"])),
@@ -203,7 +205,7 @@ def package(message):
 
 
 def review_summary(study):
-    return {key: study[key] for key in ("summary", "sources", "stats", "matches") if key in study}
+    return {key: study[key] for key in ("summary", "sources", "stats", "matches", "design") if key in study}
 
 
 def compare(message):

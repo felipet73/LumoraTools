@@ -54,7 +54,7 @@ def slabs(model, K):
     points = {tuple(node["xyz"]): i for i, node in enumerate(model["nodes"])}
     covered = set()
     for part in model["parts"]:
-        if not part.get("membrane"):
+        if not part.get("membrane") or part.get("shell"):
             continue
         name = part["name"]
         for (x1, x2), (y1, y2) in part["panels"]:

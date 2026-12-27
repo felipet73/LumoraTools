@@ -42,7 +42,50 @@ def connections(m, name, bar):
         call(m.FrameObj.SetReleases, name, *ends, [0.0] * 6, [0.0] * 6)
 
 
-def build(m, data, program, frames=None):
+def build_shells(m, data, program, names, pattern):
+    """One thick shell per analytical cell. Never add area self-weight twice."""
+    sections, loads, objects = {}, {}, []
+    for j, cell in enumerate(data.get("shells", []), 1):
+        fc, t = cell["fc"], cell["t"]
+        if (fc, t) not in sections:
+            sec = "LMQ" + str(len(sections)+1)
+            mat = sec + "_C"
+            call(m.PropMaterial.SetMaterial, mat, 2)
+            call(m.PropMaterial.SetMPIsotropic, mat, 4.7e6 * math.sqrt(fc), .2, 1e-5)
+            if program == "ETABS":
+                call(m.PropArea.SetSlab, sec, 0, 2, mat, t)
+            else:
+                call(m.PropArea.SetShell_1, sec, 2, True, mat, 0.0, t, t)
+            sections[fc,t] = sec
+        points = [names[i] for i in cell["nodes"]]
+        area = call(m.AreaObj.AddByPoint, 4, points, "", sections[fc,t], f"LMA{j}")[-1]
+        if not area or area in objects:
+            raise ValueError("Identificador de área CSI ausente o repetido")
+        objects.append(area)
+        call(m.AreaObj.SetLocalAxes, area, 0.0)
+        for k, q in enumerate(cell["loads"]):
+            if q:
+                for i in cell["nodes"]:
+                    loads[i,k] = loads.get((i,k), 0.0) - q*cell["dx"]*cell["dy"]/4
+    for (i,k), load in loads.items():
+        call(m.PointObj.SetLoadForce, names[i], pattern(k), [0., 0., load, 0., 0., 0.], False)
+    return objects
+
+
+def shell_force(m, name, pattern):
+    """CSI local 1,2 = X,Y with +3 upwards. Single element, four unique corners."""
+    count, *cols = call(m.Results.AreaForceShell, name, 0, 0, *[[] for _ in range(23)])
+    if count != 4:
+        return None  # Auto-meshing and missing stations require separate review.
+    if len(cols) != 23 or any(c is None or len(c) != count for c in cols):
+        raise ValueError("AreaForceShell incompleto en " + name)
+    if (set(cols[0]) != {name} or len(set(cols[1])) != 1 or len(set(cols[2])) != 4
+            or set(cols[3]) != {pattern} or not set(cols[4]) <= {None, "", "Static"}):
+        return None
+    return [math.fsum(cols[i])/4 for i in (6,7,8,13,14,15,19,20)]
+
+
+def build(m, data, program, frames=None, areas=None):
     """All points and loads in building axes. Self-weight is explicit in D."""
     names = []
     sections = {}
@@ -131,6 +174,9 @@ def build(m, data, program, frames=None):
                 [0.0, 0.0, -b["extra"], 0.0, 0.0, 0.0],
                 False,
             )
+    shells = build_shells(m, data, program, names, pattern)
+    if areas is not None:
+        areas.extend(shells)
     if data.get("interfaces"):
         for case in data["active"]:
             pattern(data["cases"].index(case))
@@ -214,7 +260,10 @@ def apply_interfaces(m, data, names, patterns):
     return extra, expected
 
 
-def extract(m, data, program, names, patterns, frames=None):
+def extract(m, data, program, names, patterns, frames=None, areas=None):
+    shells = []
+    if len(areas or []) != len(data.get("shells", [])):
+        raise ValueError("Faltan áreas del modelo CSI")
     out, forces = [], []
     if frames is not None and len(frames) != len(data["bars"]):
         raise ValueError("Faltan barras del modelo CSI")
@@ -226,6 +275,10 @@ def extract(m, data, program, names, patterns, frames=None):
     for k, case in patterns.items():
         call(m.Results.Setup.DeselectAllCasesAndCombosForOutput)
         call(m.Results.Setup.SetCaseSelectedForOutput, case)
+        for cell, name in zip(data.get("shells", []), areas or []):
+            values = shell_force(m, name, case)
+            if values is not None:
+                shells.append(dict(id=cell["id"], case=data["cases"][k], values=values))
         for n, name in zip(data["nodes"], names):
             row = dict(id=n["id"], case=data["cases"][k])
             for field, method in (("displacement", m.Results.JointDispl), ("reaction", m.Results.JointReact)):
@@ -241,6 +294,8 @@ def extract(m, data, program, names, patterns, frames=None):
                 if not (b.get("wall") and data.get("wallMesh")):
                     forces.extend(section_forces(m, b, name, case, data["cases"][k]))
     report = dict(source=program, units="kN,m,rad", revision=data["revision"], rows=out)
+    if areas:
+        report.update(shellConvention="lumora-xy-bottom/1", shellResults=shells)
     if frames is not None:
         report.update(convention="lumora-local-positive/1", sections=forces)
         if expected:
@@ -289,14 +344,15 @@ def main():
     call(m.InitializeNewModel, 6)
     call(m.File.NewBlank)
     frames = [] if args.resolver else None
-    names, patterns = build(m, data, args.program, frames)
+    areas = []
+    names, patterns = build(m, data, args.program, frames, areas)
     output = folder / (args.program + "-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     output.mkdir(exist_ok=False)
     call(m.File.Save, str(output / ("Lumora" + suffix)))
     print("Modelo creado en", output)
     if args.resolver:
         call(m.Analyze.RunAnalysis)
-        report = extract(m, data, args.program, names, patterns, frames)
+        report = extract(m, data, args.program, names, patterns, frames, areas)
         (output / "resultados.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
 
 

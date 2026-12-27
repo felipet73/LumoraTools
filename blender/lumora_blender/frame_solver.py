@@ -417,9 +417,12 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         for panel in panels.values():
             panel.assemble(K, F, weights)
             interfaces.append(frame_components.wall(panel, corrections[panel.name]))
+    from . import frame_shell
+
+    shells = frame_shell.assemble(model.get("shells", []), K, F, weights)
     membranes = list(frame_components.slabs(model, K))
-    if membranes and rigid:
-        model["warnings"].append("El diafragma rígido impide la deformación de las membranas de losa. Desactívalo para estudiar su flexibilidad.")
+    if (membranes or shells) and rigid:
+        model["warnings"].append("El diafragma rígido restringe la deformación horizontal de las losas. Desactívalo para estudiar su flexibilidad.")
     interfaces.extend(membranes)
     floors, reference = _lateral(nodes, weights, site, F)
     if not np.any(F[:, 7:]):
@@ -442,6 +445,8 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
             model["warnings"].append("Períodos pendientes · " + str(exc))
     else:
         U = _solve(K, F, nodes, floors, rigid)
+    for cell, dofs, average in shells:
+        cell["resultants"] = (average @ U[dofs]).tolist()
     reactions = K @ U - F
     active = [case for i, case in enumerate(CASES) if np.any(F[:, i])]
     cases = combinations(active)

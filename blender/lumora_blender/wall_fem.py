@@ -30,6 +30,8 @@ def peak(values, labels):
 
 def solve(model, holes, settings):
     study = deepcopy({k: model[k] for k in ("parts", "nodes", "bars", "slabs", "input", "basis")})
+    if model.get("shells"):
+        study["shells"] = deepcopy(model["shells"])
     study["warnings"] = []
     panels = {}
     count = 0
@@ -342,7 +344,7 @@ def run(model, holes, settings):
         rows.extend(r.rows)
     return dict(
         panels=records,
-        analysis={k: trial[k] for k in ("nodes", "bars", "result", "warnings")},
+        analysis={k: trial[k] for k in ("nodes", "bars", "result", "warnings", "shells") if k in trial},
         stability=stability,
         rows=rows,
         warnings=trial["warnings"],

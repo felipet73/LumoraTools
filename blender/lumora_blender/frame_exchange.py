@@ -45,6 +45,8 @@ def exchange_data(model):
         columnFactor=result["columnFactor"],
         diaphragms=[f["ids"] for f in result["floors"] if result["rigid"] and len(f["ids"]) > 1],
     )
+    if model.get("shells"):
+        data["shells"] = [{k: v for k, v in cell.items() if k != "resultants"} for cell in model["shells"]]
     if result.get("interfaces"):
         data.update(interfaces=result["interfaces"], active=result["active"])
         if "fem" in model:
@@ -71,12 +73,13 @@ def compare(model, incoming):
     return dict(source=incoming["source"], count=study["count"], summary=study["summary"], rows=rows)
 
 
-def comparison_csv(model, study):
+def comparison_csv(model, study, *, design=False):
     yield ("revision", "caso", "tipo", "id", "x/L", "componente", "unidad", "A", "B",
            "valor A", "valor B", "B-A", "tolerancia", "estado")
     sources = [benchmark.owner(s) for s in study["sources"][1:]]
     sources.insert(0, "Blender")
-    for case, kind, _, key, x, field, unit, row in benchmark.matrix(model, study):
+    rows = benchmark.design_matrix if design else benchmark.matrix
+    for case, kind, _, key, x, field, unit, row in rows(model, study):
         for i, j, delta, limit in benchmark.evaluate(row, unit, study["limits"]):
             status = "PENDIENTE" if delta is None else "REVISAR" if abs(delta) > limit else "DENTRO"
             yield (study["revision"], case, kind, key, x, field, unit, sources[i], sources[j],
@@ -88,6 +91,12 @@ def _csv(rows):
     w = csv.writer(output)
     w.writerows(rows)
     return output.getvalue().encode("utf-8-sig")
+
+
+def _write_csv(archive, name, rows):
+    with archive.open(name, "w") as target:
+        with io.TextIOWrapper(target, encoding="utf-8-sig", newline="") as text:
+            csv.writer(text).writerows(rows)
 
 
 def export(model, mode, cages=None):
@@ -115,9 +124,22 @@ def export(model, mode, cages=None):
             [[b["id"], *b.get("offset", [0]*3), *[int(i in b.get("released", [])) for i in (4,5,10,11)]]
              for b in model["bars"]]
         ))
+        factors = benchmark.design_factors(model)
+        z.writestr("combinaciones.csv", _csv(
+            [["revision", "combinacion", *model["result"]["basis"]]] +
+            [[revision(model), label, *[values.get(k, 0) for k in model["result"]["basis"]]]
+             for label, values in factors.items()]
+        ))
+        if model.get("shells"):
+            z.writestr("laminas.csv", _csv(
+                [["lamina", "id", "i", "j", "k", "l", "dx_m", "dy_m", "t_m", "fc_MPa"]] +
+                [[f"L{i}", c["id"], *[model["nodes"][j]["id"] for j in c["nodes"]],
+                  c["dx"], c["dy"], c["t"], c["fc"]] for i,c in enumerate(model["shells"], 1)]
+            ))
         if model.get("comparison", {}).get("reports"):
             study = model["comparison"]
-            z.writestr("comparacion.csv", _csv(comparison_csv(model, study)))
+            _write_csv(z, "comparacion.csv", comparison_csv(model, study))
+            _write_csv(z, "diseno.csv", comparison_csv(model, study, design=True))
             if study.get("matches"):
                 z.writestr("formas.csv", _csv(
                     [["motor", "modo_Blender", "modo_externo", "MAC", "subespacio", "signo", "estado"]] +
@@ -200,7 +222,9 @@ Para resolver en una carpeta nueva y generar el archivo de contraste usa por eje
 
 python frame_csi.py ETABS --resolver
 
-Las superficies de esta revisión son subestructuras lineales Q4 comunes. Ambos
+Las láminas de losa son elementos independientes en Blender, OpenSees y CSI.
+Solo los muros MEF y la opción de membrana plana usan subestructuras Q4 comunes.
+Cuando el paquete incluye estas subestructuras, ambos
 scripts miden la flexibilidad del pórtico, equilibran la contribución de las
 membranas y vuelven a resolver con fuerzas de interfaz. La segunda solución CSI
 contiene cargas estáticas equivalentes, válidas solo para esos casos y esa revisión.
@@ -220,7 +244,18 @@ son auxiliares y deben excluirse de combinaciones de diseño. Las masas son las 
 modelo de Blender. Comprueba la correspondencia de las formas modales en formas.csv
 y en la memoria HTML. Los grupos próximos requieren revisar el subespacio.
 Las tolerancias son de revisión. Un dato ausente queda pendiente. Las combinaciones
-de diseño están en frame.json. El ZIP exportado tras comparar incluye comparacion.csv. No se copian el armado, la malla física ni los resultados al modelo
+de diseño están en frame.json. combinaciones.csv enumera los factores activos.
+Tras comparar, revisa comparacion.csv y diseno.csv. La segunda tabla superpone
+esfuerzos firmados de casos simples por motor y estación en el régimen lineal.
+Si falta un caso necesario, la combinación queda pendiente.
+
+Láminas horizontales · laminas.csv identifica cada celda. Abre la memoria HTML
+para ver los mapas en XY. Normal +Z, carga uniforme nodal equivalente y momentos
+positivos con tracción inferior. Compara promedios por celda, no máximos locales.
+Revisa la convergencia y los ejes CSI. Una subdivisión automática de CSI deja la
+celda pendiente. Para importar usa shellConvention = lumora-xy-bottom/1 y
+shellResults con id, case y values [Nxx,Nyy,Nxy,Mxx,Myy,Mxy,Qx,Qy] en kN/m
+y kN·m/m para los momentos. No se copian el armado, la malla física ni los resultados al modelo
 de cálculo local. Sección rectangular elástica equivalente, sin diseño automático CSI.
 
 Para cualquier otro programa prepara un JSON con source (texto), revision de frame.json,

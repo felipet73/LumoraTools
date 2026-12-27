@@ -42,7 +42,9 @@ assert bpy.ops.lumora.frame_generate(solve=True) == {"FINISHED"}
 assert bpy.ops.lumora.wall_fem() == {"FINISHED"}
 info = frame_link.inspect(dict(product="ETABS"))["frame"]
 print("Interfaces", info["components"])
-assert info["components"] == dict(walls=1, panels=4, eccentric=2, released=2)
+assert info["components"]["combinations"] > 0
+assert info["components"] == dict(walls=1, panels=4, eccentric=2, released=2,
+                                  shells=0, combinations=info["components"]["combinations"])
 assert info["wallFEM"]["openings"] == 1
 assert info["periodCount"] == 6
 assert bpy.ops.lumora.frame_export(mode="zip", filepath=str(folder/"Superficies.zip")) == {"FINISHED"}

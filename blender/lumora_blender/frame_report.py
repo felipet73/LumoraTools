@@ -3,6 +3,7 @@
 import json
 
 from .frame_stability import stories
+from .frame_benchmark import design_factors
 
 
 def render(model):
@@ -18,7 +19,7 @@ def render(model):
         model = dict(model, comparison=detail)
     # The data island must remain inert for arbitrary object names and imported labels.
     payload = json.dumps(
-        dict(model, stability=stories(model)), ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        dict(model, stability=stories(model), designFactors=design_factors(model)), ensure_ascii=False, allow_nan=False, separators=(",", ":")
     ).replace("<", "\\u003c")
     return PAGE.replace("FRAME_PAYLOAD", payload)
 
@@ -45,6 +46,10 @@ option{color:#163248;background:white}#diagram{width:100%;display:block;margin:8
 .scroll{overflow:auto;max-height:420px}table{font-size:13px;width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 td,th{padding:7px 9px;border-bottom:1px solid #e2eaec}th{background:#ebf4f6;position:sticky;top:0}td:first-child,th:first-child{text-align:left}
 tr[data-bar]{cursor:pointer}tr[data-bar]:hover,tr.on{background:#def5f0}
+#plateMap{display:block;width:100%;background:#edf4f7;border-radius:10px}
+#plateMap rect{stroke:white;stroke-width:1.5;cursor:pointer}
+#plateMap rect.picked,#plateMap rect:hover,#plateMap rect:focus{stroke:#0b3a50;stroke-width:4}
+#plateRange{font-weight:600}#platePart{font-size:16px;margin:12px 0 6px}
 #member{margin:8px 0;width:100%;font-size:16px}#info{color:#12645e;padding:9px 0}
 summary{cursor:pointer;font-weight:650;padding:8px 0}
 @media(max-width:860px){main{padding:10px}.layout{display:block}section,article{padding:12px}}
@@ -67,6 +72,14 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <div id="info"></div><div id="values" class="scroll"></div>
 <small>Valores firmados en ejes locales. N positivo a tracción. V en kN, momentos y torsión en kN·m. Entre paréntesis figura la combinación.</small>
 </section></div>
+<section id="plates" hidden><h2>Losas · resultantes por lámina</h2>
+<nav><select id="plateZ" aria-label="Nivel"></select><select id="plateField" aria-label="Componente"></select>
+<select id="plateLoad" aria-label="Caso o combinación"></select><select id="plateSource" aria-label="Motor de la lámina"></select></nav>
+<div class="layout"><div><svg viewBox="0 0 600 320" id="plateMap" role="group" aria-label="Elegir lámina"></svg>
+<small>X → &nbsp; Y ↑ &nbsp; · &nbsp; <b style="color:#166db6">Azul −</b> &nbsp; <b style="color:#ac470e">Naranja +</b> · Gris sin dato. Escala simétrica por vista.</small></div>
+<div><p id="plateRange"></p><strong id="platePart"></strong><p id="plateXY"></p><div id="plateDetail" class="scroll"></div>
+<p>Selecciona una celda en planta. La selección inicial señala la mayor magnitud del nivel.</p>
+<small>Promedios de celda en ejes del edificio. M positivo indica tracción inferior. Verifica convergencia de malla y máximos locales antes de dimensionar.</small></div></div></section>
 <section><nav><h2>Resultados por caso</h2><select id="case" aria-label="Caso"></select></nav>
 <p id="ends"></p><div id="actions" class="scroll"></div>
 <h3>Reacciones en apoyos</h3><div id="reactions" class="scroll"></div></section>
@@ -92,14 +105,14 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p>
 <div id="reviewFilters" hidden>
 <p id="margin"></p>
-<small>Deriva media de primer orden sin amplificar. Esfuerzos en la cara positiva de la sección. Pulsa una barra para localizarla. El ZIP contiene la tabla completa en comparacion.csv.</small>
+<small>Deriva media de primer orden sin amplificar. Esfuerzos en la cara positiva de la sección. Pulsa una barra para localizarla. El ZIP incluye comparacion.csv y diseno.csv. Las combinaciones superponen esfuerzos de primer orden con su signo.</small>
 <nav aria-label="Filtros de comparación">
 <select id="pair" aria-label="Motores A y B"></select>
-<select id="load" aria-label="Caso de carga"><option value="">Todos los casos</option></select>
+<select id="load" aria-label="Caso de carga"><option value="">Todos los casos básicos y servicio</option></select>
 <select id="kind" aria-label="Magnitud"><option value="">Todas las magnitudes</option></select>
 <select id="status" aria-label="Estado"><option value="">Todos los estados</option><option>Revisar</option><option>Pendiente</option><option>Dentro</option></select>
 </nav>
-<nav><button id="prevDiff">Anterior</button><button id="nextDiff">Siguiente</button><span role="status" id="rangeDiff"></span></nav></div>
+<p id="formula"></p><nav><button id="prevDiff">Anterior</button><button id="nextDiff">Siguiente</button><span role="status" id="rangeDiff"></span></nav></div>
 <div class="scroll" id="diff"></div></section>
 <section><h2>Hipótesis y controles</h2><div id="warnings"></div><p id="method"></p>
 <p>Hormigón normal, E = 4700 √f’c en MPa, ν = 0,20. Uniones rígidas, barras de Euler–Bernoulli. Muros de corte equivalentes de Timoshenko con área de cortante 5A/6 e inercia relativa de columnas. Se descuenta el volumen superpuesto y se distribuye el peso de cada pieza a lo largo de su eje. El peso de la zapata queda fuera del pórtico.</p>
@@ -213,16 +226,100 @@ if(m.comparison?.matches?.length){
  }
  $('modePair').onchange=$('modeFloor').onchange=motion;motion();
 }
+const series=new Map(), basic=m.comparison?.matrix||[];
+for(const row of basic){
+ const [load,kind,name,id,x,field]=row;
+ if(!['shell','section','wall','slab'].includes(kind)||!r.basis.includes(load))continue;
+ const key=JSON.stringify([kind,id,x,field]);
+ if(!series.has(key))series.set(key,{info:row.slice(1,7),cases:new Map()});
+ series.get(key).cases.set(load,row[7]);
+}
+function* designRows(label){
+ const terms=Object.entries(m.designFactors[label]);
+ for(const {info,cases} of series.values()){
+  const values=m.comparison.sources.map((_,j)=>terms.every(([c])=>cases.get(c)?.[j]!=null)?
+    terms.reduce((sum,[c,k])=>sum+k*cases.get(c)[j],0):null);
+  yield [label,...info,values];
+ }
+}
+if(m.shells?.length){
+ $('plates').hidden=false;
+ const fields=['Nxx','Nyy','Nxy','Mxx','Myy','Mxy','Qx','Qy'];
+ const origin=c=>nodes[c.nodes[0]].xyz;
+ const layers=[...new Set(m.shells.map(c=>origin(c)[2]))].sort((a,b)=>a-b);
+ layers.forEach(z=>opt('plateZ',z,'Cota '+fmt(z)+' m'));
+ fields.forEach((field,i)=>opt('plateField',i,field));
+ $('plateField').value='3';
+ const sources=m.comparison?.sources||['Blender'];
+ sources.forEach((name,j)=>opt('plateSource',j,name));
+ const names=new Set([...r.active,'Servicio D+L',...Object.keys(m.designFactors)]);
+ for(const label of names)opt('plateLoad',label,Object.hasOwn(m.designFactors,label)?'Diseño · '+label:label);
+ $('plateLoad').value='2';
+ let selected;
+ function plot(){
+  const pic=$('plateMap'),load=$('plateLoad').value,k=+$('plateField').value,j=+$('plateSource').value;
+  const unit=k>=3&&k<=5?'kN·m/m':'kN/m';
+  const factors=r.cases[load]||r.basis.map(c=>+(c===load));
+  const cells=[];
+  m.shells.forEach((c,i)=>{
+   const [x,y,z]=origin(c);
+   if(z!==+$('plateZ').value)return;
+   const byCase=series.get(JSON.stringify(['shell',c.id,null,fields[k]]))?.cases;
+   const values=sources.map((_,s)=>{
+    let sum=0;
+    for(const [a,f] of factors.entries()){
+     if(!f||!r.active.includes(r.basis[a]))continue;
+     const value=s===0?c.resultants[k][a]:byCase?.get(r.basis[a])?.[s];
+     if(value==null)return null;
+     sum+=value*f;
+    }
+    return sum;
+   });
+   cells.push({x,y,c,i,values,v:values[j]});
+  });
+  const xmin=Math.min(...cells.map(o=>o.x)),xmax=Math.max(...cells.map(o=>o.x+o.c.dx));
+  const ymin=Math.min(...cells.map(o=>o.y)),ymax=Math.max(...cells.map(o=>o.y+o.c.dy));
+  const scale=Math.min(570/(xmax-xmin),298/(ymax-ymin)),cx=300-(xmin+xmax)*scale/2,cy=160+(ymin+ymax)*scale/2;
+  const valid=cells.flatMap(o=>o.v==null?[]:[o.v]),peak=Math.max(0,...valid.map(Math.abs));
+  $('plateRange').textContent=(valid.length?fmt(Math.min(...valid),4)+' a '+fmt(Math.max(...valid),4)+' '+unit:'Sin datos')+' · '+(cells.length-valid.length)+' pendientes';
+  pic.replaceChildren();
+  function shape(tag,attrs){
+   const s=document.createElementNS(pic.namespaceURI,tag);
+   for(const [key,v] of Object.entries(attrs))s.setAttribute(key,v);
+   pic.append(s);return s;
+  }
+  function inspect(o){
+   selected=o.i;
+   for(const rect of pic.querySelectorAll('rect'))rect.classList.toggle('picked',rect.dataset.id===String(o.i));
+   $('platePart').textContent='L'+(o.i+1)+' · '+o.c.name+' · '+fields[k];
+   $('plateXY').textContent='Centro XY ('+fmt(o.x+o.c.dx/2)+', '+fmt(o.y+o.c.dy/2)+') m · e = '+fmt(o.c.t*1000,1)+' mm';
+   table('plateDetail',['Motor',unit,'Δ con Blender'],sources.map((name,s)=>[name,o.values[s]==null?'Pendiente':fmt(o.values[s],5),s&&o.values[s]!=null?fmt(Math.abs(o.values[s]-o.values[0])<5e-6?0:o.values[s]-o.values[0],5):'—']));
+  }
+  for(const o of cells){
+   const x=cx+scale*o.x,y=cy-scale*(o.y+o.c.dy),width=o.c.dx*scale,height=o.c.dy*scale;
+   const ratio=peak?Math.abs(o.v)/peak:0;
+   const fill=o.v==null?'#a7b0b7':'hsl('+(o.v<0?210:22)+' 78% '+(97-58*ratio)+'%)';
+   const title='L'+(o.i+1)+' · '+(o.v==null?'Pendiente':fmt(o.v,4)+' '+unit);
+   const rect=shape('rect',{x,y,width,height,fill,tabindex:0,role:'button','data-id':o.i,'aria-label':title});
+   rect.onclick=rect.onfocus=()=>inspect(o);
+   if(width>35&&height>16)shape('text',{x:x+width/2,y:y+height/2+4,'text-anchor':'middle',fill:ratio>.75?'white':'#102c40','pointer-events':'none','font-size':12}).textContent='L'+(o.i+1);
+  }
+  inspect(cells.find(o=>o.i===selected)||cells.find(o=>o.v!=null&&Math.abs(o.v)===peak)||cells[0]);
+ }
+ for(const id of ['plateZ','plateField','plateLoad','plateSource'])$(id).onchange=()=>{selected=null;plot()};
+ plot();
+}
 if(m.comparison?.matrix){
  const study=m.comparison, {sources,limits,stats,matrix}=study;
  $('compare').hidden=$('reviewFilters').hidden=false;
  $('summary').textContent=study.summary.join(' · ');
  const number=v=>v==null?'—':v!==0&&Math.abs(v)<1e-6?v.toExponential(3):v.toLocaleString('es-EC',{maximumSignificantDigits:7});
  $('margin').textContent='Tolerancia de revisión = '+number(limits.percent)+' % del mayor valor absoluto + margen según unidad ('+
-  ['m','rad','kN','kN·m','ratio','s'].map(u=>number(limits[u])+' '+u).join(', ')+').';
+  Object.keys(limits).filter(u=>!['mac','percent'].includes(u)).map(u=>number(limits[u])+' '+u).join(', ')+').';
  stats.forEach(({pair:[i,j]},k)=>opt('pair',k,sources[i]+' → '+sources[j]));
  for(const c of new Set(matrix.map(row=>row[0])))opt('load',c,c);
- for(const [kind,label] of Object.entries({displacement:'Desplazamientos',reaction:'Reacciones',drift:'Derivas',section:'Esfuerzos',period:'Períodos XY',slab:'Losas · membrana',wall:'Muros · membrana'}))opt('kind',kind,label);
+ for(const c of Object.keys(m.designFactors))opt('load',c,'Diseño · '+c);
+ for(const [kind,label] of Object.entries({shell:'Losas · lámina',displacement:'Desplazamientos',reaction:'Reacciones',drift:'Derivas',section:'Esfuerzos',period:'Períodos XY',slab:'Losas · membrana',wall:'Muros · membrana'}))opt('kind',kind,label);
  let page=0, rows=[], pair;
  const size=100;
  function display(){
@@ -247,7 +344,12 @@ if(m.comparison?.matrix){
  function filter(){
   page=0;rows=[];pair=stats[+$('pair').value].pair;
   const [i,j]=pair;
-  for(const row of matrix){
+  const label=$('load').value,design=Object.hasOwn(m.designFactors,label);
+  $('formula').textContent=design?'Diseño · '+label+'  =  '+Object.entries(m.designFactors[label]).map(([c,k],i)=>(k<0?'− ':i?'+ ':'')+Math.abs(k)+' '+c).join(' '):'';
+  if(m.shells?.length&&label&&label!=='Modal XY'&&Array.from($('plateLoad').options).some(o=>o.value===label)){
+   $('plateLoad').value=label;$('plateLoad').onchange();
+  }
+  for(const row of design?designRows(label):matrix){
    const [load,kind,name,id,x,field,unit,values]=row;
    if(($('load').value&&$('load').value!==load)||($('kind').value&&$('kind').value!==kind))continue;
    const a=values[i],b=values[j],missing=a==null||b==null;

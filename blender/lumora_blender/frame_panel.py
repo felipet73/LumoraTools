@@ -10,6 +10,7 @@ from bpy.props import (
     BoolProperty,
     EnumProperty,
     FloatProperty,
+    IntProperty,
     BoolVectorProperty,
     FloatVectorProperty,
     PointerProperty,
@@ -39,9 +40,9 @@ def changed(self, ctx):
 
 def review_limits(ctx):
     o = ctx.scene.lumora_frame
-    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s", "mac"), (
+    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s", "mac", "kN/m", "kN·m/m"), (
         o.diff_percent, o.diff_mm / 1000, o.diff_mrad / 1000, o.diff_force, o.diff_moment, o.diff_ppm / 1e6,
-        o.diff_ms / 1000, o.diff_mac,
+        o.diff_ms / 1000, o.diff_mac, o.diff_line, o.diff_bending,
     )))
 
 
@@ -52,6 +53,10 @@ class FrameOptions(bpy.types.PropertyGroup):
     diff_mrad: FloatProperty(name="Giro · mrad", min=0, precision=4, default=0.01)
     diff_force: FloatProperty(name="Fuerza · kN", min=0, precision=4, default=0.01)
     diff_moment: FloatProperty(name="Momento · kN·m", min=0, precision=4, default=0.01)
+    diff_line: FloatProperty(name="Lámina · kN/m", min=0, precision=4, default=0.01)
+    diff_bending: FloatProperty(name="Lámina · kN·m/m", min=0, precision=4, default=0.01)
+    combination: IntProperty(name="Combinación", default=1, min=1,
+        description="Número de orden en la memoria. Usa las flechas para cambiar de combinación")
     diff_mac: FloatProperty(name="MAC mínimo", default=0.90, min=0, max=1, precision=3,
         description="Coincidencia mínima entre formas XY ponderadas por masa. Los modos casi repetidos se revisan aparte")
     diff_ms: FloatProperty(name="Período · ms", min=0, precision=3, default=1)
@@ -74,6 +79,7 @@ class FrameOptions(bpy.types.PropertyGroup):
         items=[
             ("NONE", "Geometría", ""),
             ("D", "Permanente", ""),
+            ("Servicio D+L", "Servicio D+L", ""),
             ("EX", "Sismo X", ""),
             ("EY", "Sismo Y", ""),
             ("WX", "Viento X", ""),
@@ -90,6 +96,10 @@ class FramePart(bpy.types.PropertyGroup):
         name="Muro de corte",
         description="El pórtico usa la referencia bruta. En Hormigón armado → Elementos finitos se consideran vanos pasantes",
     )
+    shell: BoolProperty(name="Lámina · flexión y membrana", update=changed,
+        description="Paños rectangulares de cuatro nudos con cortante transversal. Aplica las cargas a la losa")
+    divisions: IntProperty(name="Divisiones por lado", default=3, min=2, max=8, update=changed,
+        description="Usa la misma malla en paños vecinos y compara con otra más fina. Máximo 400 nudos")
     membrane: BoolProperty(name="Membrana Q4 en el plano", update=changed,
         description="Rigidez horizontal del paño entre sus cuatro nudos. Mantiene las cargas tributarias")
     eccentricity: FloatVectorProperty(name="Brazos locales · mm", size=2, min=-5000, max=5000,
@@ -190,7 +200,9 @@ def inputs(ctx):
             support=setting.support,
             distribution=setting.distribution,
         )
-        if kind == geo.SLAB and setting.membrane:
+        if kind == geo.SLAB and setting.shell:
+            p["shell"] = setting.divisions
+        elif kind == geo.SLAB and setting.membrane:
             p["membrane"] = True
         if kind in (geo.BEAM, geo.COLUMN):
             if any(setting.eccentricity):
@@ -413,13 +425,19 @@ def overlay_geometry(m, scale, view="NONE", gain=1):
     deformed = []
     for n in m["nodes"]:
         (supports if n["support"] else points).append(world(n["xyz"]))
-    for b in m["bars"]:
-        for i in (b["i"], b["j"]):
+    edges = set()
+    for cell in m.get("shells", []):
+        ids = cell["nodes"]
+        for i,j in zip(ids, ids[1:]+ids[:1]):
+            edges.add(tuple(sorted((i,j))))
+    for first, last in sorted(edges) + [(b["i"], b["j"]) for b in m["bars"]]:
+        for i in (first, last):
             node = m["nodes"][i]
             lines.append(world(node["xyz"]))
             if "result" in m and view in m["result"]["cases"]:
                 u = np.asarray(node["displacements"]) @ m["result"]["cases"][view]
                 deformed.append(world(np.asarray(node["xyz"]) + gain * u[:3]))
+    for b in m["bars"]:
         for patch in b["patches"]:
             vs = [world([x, y, b["start"][2]]) for x, y in patch["polygon"]]
             faces[b["axis"]].extend(vs[i] for i in (0, 1, 2, 0, 2, 3))
@@ -531,12 +549,17 @@ def draw(ui, ctx):
                     for j, axis in enumerate(("My", "Mz")):
                         row.prop(obj.lumora_frame, "releases", index=end * 2 + j, text="IJ"[end] + " · " + axis)
             if kind == geo.SLAB:
-                box.prop(obj.lumora_frame, "membrane")
-                if obj.lumora_frame.membrane:
+                box.prop(obj.lumora_frame, "shell")
+                if obj.lumora_frame.shell:
+                    box.prop(obj.lumora_frame, "divisions")
+                    _line(box, "Carga directa sobre la lámina. Revisa la convergencia al refinar.")
+                else:
+                    box.prop(obj.lumora_frame, "membrane")
+                    box.prop(obj.lumora_frame, "distribution")
+                if obj.lumora_frame.shell or obj.lumora_frame.membrane:
                     box.prop(obj.lumora_member, "fc")
                     if opts.rigid:
                         _line(box, "Desactiva el diafragma rígido para estudiar la flexibilidad de la losa.")
-                box.prop(obj.lumora_frame, "distribution")
                 for prop in ("usage", *geo.LOADS):
                     box.prop(obj.lumora_member, prop)
             if kind in (geo.SLAB, *geo.VERTICAL, geo.BEAM):
@@ -554,6 +577,8 @@ def draw(ui, ctx):
     ui.label(
         text=f"Eje X · {math.degrees(math.atan2(m['basis'][1], m['basis'][0])):.2f}° · {len(m['slabs'])} losas"
     )
+    if m.get("shells"):
+        ui.label(text=f"{len(m['shells'])} láminas · XY · normal +Z")
     ui.prop(opts, "overlay")
     if opts.overlay:
         _line(
@@ -631,6 +656,29 @@ def draw(ui, ctx):
                 _line(ui, "Vuelve a calcular los muros MEF antes de comparar.")
             else:
                 _line(ui, "La comparación usa los muros MEF. El cálculo base del pórtico permanece separado.")
+        if "analysis" in m.get("fem", {}) or "fem" not in m:
+            analysis = m.get("fem", {}).get("analysis", m)
+            combos = frame_benchmark.design_factors(analysis)
+            if combos:
+                box = ui.box()
+                box.label(text=f"Diseño · {len(combos)} combinaciones")
+                box.prop(opts, "combination")
+                if opts.combination <= len(combos):
+                    label = list(combos)[opts.combination-1]
+                    _line(box, label + " · " + " ".join(f"{k:+g}{c}" for c,k in combos[label].items()))
+                    if analysis.get("shells"):
+                        _line(box, "Mayor magnitud por componente · kN·m/m")
+                        for i, field in enumerate(("Mxx", "Myy", "Mxy"), 3):
+                            values = [np.dot(c["resultants"][i], result["cases"][label]) for c in analysis["shells"]]
+                            j = int(np.argmax(np.abs(values)))
+                            box.label(text=f"{field}  {values[j]:+.3f}  ·  L{j+1}")
+                    for item in m.get("comparison", {}).get("design", []):
+                        if item["case"] == label:
+                            for pair in item["stats"]:
+                                names = [m["comparison"]["sources"][j] for j in pair["pair"]]
+                                _line(box, " ↔ ".join(names) + f" · {pair['compared']} comparados · {pair['outside']} fuera · {pair['missing']} pendientes")
+                else:
+                    _line(box, "Selecciona una combinación del listado vigente.")
         if result.get("modal"):
             _line(ui, "Períodos XY · s · " + " / ".join(f"{t:.4g}" for t in result["modal"]["periods"]))
         else:
@@ -638,7 +686,7 @@ def draw(ui, ctx):
         ui.prop(opts, "show_limits")
         if opts.show_limits:
             box = ui.box()
-            for field in ("percent", "mm", "mrad", "force", "moment", "ppm", "ms", "mac"):
+            for field in ("percent", "mm", "mrad", "force", "moment", "line", "bending", "ppm", "ms", "mac"):
                 box.prop(opts, "diff_" + field)
             _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Se actualiza al importar o recalcular.")
         _line(ui, "Importa un JSON por motor de la misma revisión. Guarda el .blend para conservarlos.")

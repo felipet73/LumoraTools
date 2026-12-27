@@ -91,3 +91,24 @@ samples.Walls.setUpClass()
 model = dict(samples.Walls.solved, format="lumora-frame/1")
 model["fem"] = wall_fem.study(model, {samples.Walls.names[0]: [[.6, 1.4, 0, 2.1]]})
 assert any(row["kind"] == "wall" for row in check_surfaces(model))
+
+# Independent shell stiffness and Gauss resultants, with and without beams.
+for fixture, n, rigid in [(bay, 2, False), (bay, 3, True), (building, 3, False)]:
+    parts = fixture()
+    if n == 2:
+        parts = [p for p in parts if p["kind"] != geo.BEAM]
+    for p in parts:
+        if p["kind"] == geo.SLAB:
+            p.update(shell=n)
+    parts[0].update(wx=6, wy=-3)
+    model = fe.solve(geo.generate(parts), SITE, .5, .8, rigid)
+    model.update(format="lumora-frame/1", input=dict(parts=parts, rigid=rigid), basis=[1,0])
+    results = frame_opensees.resolve(ops, exchange.exchange_data(model))
+    study = exchange.review(model, results)
+    print("MITC4", n, rigid, study["summary"])
+    for item in [study, *study["design"]]:
+        pair = item["stats"][0]
+        assert pair["outside"] == pair["missing"] == 0
+    for row in exchange.benchmark.design_matrix(model, study):
+        a,b = row[-1]
+        assert abs(a-b) < 1e-6, row

@@ -1,6 +1,6 @@
 """Static solver comparisons. Missing observations never stand for zero loads."""
 
-from itertools import combinations
+from itertools import combinations, groupby
 
 import numpy as np
 
@@ -9,12 +9,14 @@ from . import frame_modes
 from math import isfinite
 
 # Engineering review thresholds, not code acceptance criteria.
-DEFAULTS = {"percent": 1.0, "m": 1e-5, "rad": 1e-5, "kN": 0.01, "kN·m": 0.01, "ratio": 1e-5, "s": 0.001, "mac": 0.90}
+DEFAULTS = {"percent": 1.0, "m": 1e-5, "rad": 1e-5, "kN": 0.01, "kN·m": 0.01, "ratio": 1e-5, "s": 0.001, "mac": 0.90,
+            "kN/m": 0.01, "kN·m/m": 0.01}
 STATIONS = (0.0, 0.5, 1.0)
 FIELDS = {
     "displacement": (("X", "Y", "Z", "RX", "RY", "RZ"), ("m", "rad")),
     "reaction": (("Fx", "Fy", "Fz", "Mx", "My", "Mz"), ("kN", "kN·m")),
     "section": (("N", "Vy", "Vz", "T", "My", "Mz"), ("kN", "kN·m")),
+    "shell": (("Nxx", "Nyy", "Nxy", "Mxx", "Myy", "Mxy", "Qx", "Qy"), ("kN/m", "kN·m/m")),
     "wall": (("Fu", "Fz", "M⊥"), ("kN", "kN·m")),
     "slab": (("Fx", "Fy"), ("kN", "kN")),
     "drift": (("ΔX/h", "ΔY/h"), ("ratio", "ratio")),
@@ -29,11 +31,11 @@ def owner(source):
     return source if source in ("ETABS", "SAP2000") else "Otro"
 
 
-def _vector(values):
-    if not isinstance(values, list) or len(values) != 6 or any(
+def _vector(values, size=6):
+    if not isinstance(values, list) or len(values) != size or any(
         type(v) not in (float, int) or not -1e12 < v < 1e12 for v in values
     ):
-        raise ValueError("Se requieren seis componentes numéricas finitas")
+        raise ValueError(f"Se requieren {size} componentes numéricas finitas")
     return values[:]
 
 
@@ -79,6 +81,19 @@ def read(model, packet, revision):
             raise ValueError("Estación repetida o discontinua")
         seen.add((key, case, x))
         observations.append([case, "section", key, x, _vector(row["values"])])
+    seen.clear()
+    cells = {cell["id"] for cell in model.get("shells", [])}
+    shells = packet.get("shellResults", [])
+    if not isinstance(shells, list) or len(shells) > len(cells)*len(cases):
+        raise ValueError("Cantidad de láminas incorrecta")
+    if shells and packet.get("shellConvention") != "lumora-xy-bottom/1":
+        raise ValueError("Revisa los ejes y la cara traccionada de la losa")
+    for row in shells:
+        key, case = row["id"], row["case"]
+        if key not in cells or case not in cases or (key, case) in seen:
+            raise ValueError("Lámina o caso ajeno o repetido")
+        seen.add((key, case))
+        observations.append([case, "shell", key, None, _vector(row["values"], 8)])
     report = dict(source=source, observations=observations, count=len(rows))
     if "flexibility" in packet:
         from .frame_solver import modes
@@ -163,6 +178,8 @@ def _reference(model, case):
             continue
         for x in STATIONS:
             vectors["section", bar["id"], x] = _section(bar, k, x)
+    for cell in model.get("shells", []):
+        vectors["shell", cell["id"], None] = [v[k] for v in cell["resultants"]]
     return vectors
 
 
@@ -217,6 +234,8 @@ def matrix(model, study):
     model = reference(model)
     names = {n["id"]: "N" + str(i) for i, n in enumerate(model["nodes"], 1)}
     names.update({b["id"]: "B" + str(i) + " · " + b["name"] for i, b in enumerate(model["bars"], 1)})
+    for i, cell in enumerate(model.get("shells", []), 1):
+        names[cell["id"]] = f"L{i} · {cell['name']}"
     for j, part in enumerate(model["result"].get("interfaces", []), 1):
         for i in part["nodes"]:
             names[part["id"] + "-" + str(i+1)] = f"S{j} · {part['name']} · N{i+1}"
@@ -228,7 +247,8 @@ def matrix(model, study):
             values = [s.get(key) for s in sets]
             for i, field in enumerate(labels):
                 row = [v[i] if v is not None else None for v in values]
-                unit = units[int(i >= (2 if kind == "wall" else 3))]
+                moment = 3 <= i < 6 if kind == "shell" else i >= (2 if kind == "wall" else 3)
+                unit = units[int(moment)]
                 yield case, kind, name, identifier, station, field, unit, row
 
     modal = model["result"].get("modal")
@@ -264,21 +284,36 @@ def register(model, packet, revision, limits=None):
     return assess(model, reports, revision, limits)
 
 
-def assess(model, reports, revision, limits=None):
-    latest = reports[0]
-    limits = dict(DEFAULTS if limits is None else limits)
-    if limits.keys() != DEFAULTS.keys() or not all(
-        type(v) in (float, int) and isfinite(v) and 0 <= v <= 1e6 for v in limits.values()
-    ):
-        raise ValueError("Tolerancias no válidas")
-    if limits["mac"] > 1:
-        raise ValueError("MAC debe estar entre 0 y 1")
-    matches = frame_modes.review(model["result"].get("modal"), reports, limits["mac"])
-    study = dict(revision=revision, reports=reports, count=latest["count"], limits=limits, matches=matches,
-                 sources=["Blender"] + [r["source"] for r in reports])
-    stats = {(i,j):dict(pair=[i,j], compared=0, missing=0, outside=0)
-             for i,j in combinations(range(len(reports) + 1), 2)}
+def design_factors(model):
+    """Only active patterns contribute. An absent result for any of them is unknown."""
+    active = active_cases(model)
+    r = model["result"]
+    return {name: {c: k for c,k in zip(r["basis"], factors) if k and c in active}
+            for name, factors in r["cases"].items()
+            if name not in r["basis"] and name != "Servicio D+L"}
+
+
+def design_matrix(model, study):
+    """Signed, concurrent first-order forces. Never superpose envelopes or absolute errors."""
+    model = reference(model)
+    series = {}
     for case, kind, name, key, x, field, unit, row in matrix(model, study):
+        if kind in ("section", "shell", "wall", "slab") and case in model["result"]["basis"]:
+            series.setdefault((kind,name,key,x,field,unit), {})[case] = row
+    for label, factors in design_factors(model).items():
+        if not factors:
+            continue
+        for point, values in series.items():
+            terms = [(k, values[c]) for c,k in factors.items()]
+            yield label, *point, [sum(k*r[j] for k,r in terms) if all(r[j] is not None for _,r in terms)
+                                  else None for j in range(len(study["sources"]))]
+
+
+def _stats(study, rows):
+    limits = study["limits"]
+    stats = {(i,j):dict(pair=[i,j], compared=0, missing=0, outside=0)
+             for i,j in combinations(range(len(study["sources"])), 2)}
+    for case, kind, name, key, x, field, unit, row in rows:
         for i,j,diff,allowed in evaluate(row, unit, limits):
             item = stats[i,j]
             if diff is None:
@@ -291,6 +326,25 @@ def assess(model, reports, revision, limits=None):
             if score > item.get("score", -1):
                 item.update(score=score, worst=dict(case=case, kind=kind, name=name, id=key, station=x,
                                                    field=field, unit=unit, delta=diff, limit=allowed))
+    return stats
+
+
+def assess(model, reports, revision, limits=None):
+    latest = reports[0]
+    limits = dict(DEFAULTS if limits is None else limits)
+    if limits.keys() != DEFAULTS.keys() or not all(
+        type(v) in (float, int) and isfinite(v) and 0 <= v <= 1e6 for v in limits.values()
+    ):
+        raise ValueError("Tolerancias no válidas")
+    if limits["mac"] > 1:
+        raise ValueError("MAC debe estar entre 0 y 1")
+    matches = frame_modes.review(model["result"].get("modal"), reports, limits["mac"])
+    study = dict(revision=revision, reports=reports, count=latest["count"], limits=limits, matches=matches,
+                 sources=["Blender"] + [r["source"] for r in reports])
+    stats = _stats(study, matrix(model, study))
+    factors = design_factors(model)
+    study["design"] = [{"case": label, "factors": factors[label], "stats": list(_stats(study, group).values())}
+                       for label, group in groupby(design_matrix(model, study), key=lambda row: row[0])]
     summary = [latest["source"] + " · " + str(latest["count"]) + " resultados de nudo y caso"]
     for (i,j), item in stats.items():
         summary.append(f"{study['sources'][i]} ↔ {study['sources'][j]} · {item['compared']} comparados · "
@@ -304,5 +358,9 @@ def assess(model, reports, revision, limits=None):
         summary.append(f"{src} · {good}/{len(rows)} formas XY emparejadas por MAC con Blender")
     if len({n["xyz"][2] for n in model["nodes"] if n["support"]}) != 1:
         summary.append("Sin derivas medias por falta de una base común")
+    design = [pair for combo in study["design"] for pair in combo["stats"]]
+    if design:
+        summary.append(f"Diseño · {len(study['design'])} combinaciones · "
+                       f"{sum(p['outside'] for p in design)} fuera · {sum(p['missing'] for p in design)} sin dato")
     study.update(stats=list(stats.values()), summary=summary)
     return study

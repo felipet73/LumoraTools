@@ -119,6 +119,9 @@ def _axes(parts, tol):
                     for j in (0, 1)
                 )
             ]
+            levels.extend((s["level"], tol + (s["size"][2] if v <= s["level"] else 0))
+                          for s in slabs if s.get("shell") and all(
+                              s["lo"][j]-tol <= p["center"][j] <= s["hi"][j]+tol for j in (0,1)))
             p["ends"].append(_nearest(v, levels, p["name"]))
     joints = []
     for p in sorted(cols, key=lambda c: c["ends"][0]):
@@ -163,6 +166,12 @@ def _axes(parts, tol):
         if a["ends"][0] <= x <= a["ends"][1] and b["ends"][0] <= y <= b["ends"][1]:
             a["cuts"].add(x)
             b["cuts"].add(y)
+    for col in cols:
+        for slab in slabs:
+            z = slab["level"]
+            if (slab.get("shell") and col["ends"][0] < z < col["ends"][1]
+                    and all(slab["lo"][k]-tol <= col["center"][k] <= slab["hi"][k]+tol for k in (0,1))):
+                col["cuts"].add(z)
     return lines, slabs
 
 
@@ -222,7 +231,8 @@ def _supports(nodes, cols, feet, tol, assume, warnings):
         )
     for n in nodes:
         n.pop("neighbors")
-        if not n["support"] and len(n["members"]) == 1:
+        plate = n.pop("_plate", False)
+        if not plate and not n["support"] and len(n["members"]) == 1:
             warnings.append("Extremo libre · " + n["members"][0] + " en " + str(n["xyz"]))
 
 
@@ -290,8 +300,10 @@ def _panels(slab, bars, tol):
             continue
         if inside:
             raise ValueError("Viga interior parcial en " + slab["name"] + ". Divide la losa en paños.")
-        if slab.get("membrane"):
+        if slab.get("membrane") or slab.get("shell"):
             slab.setdefault("panels", []).append(box)
+        if slab.get("shell"):
+            continue
         sides = [all(full(k, v, *box[k]) for v in box[1 - k]) for k in (0, 1)]
         spans = [r - l for l, r in box]
         mode = slab.get("distribution", "AUTO")
@@ -441,14 +453,6 @@ def generate(parts, tol=0.01, assume=False):
         warnings.append(
             "Muros de corte como barras equivalentes centradas con deformación por cortante. Revisar diafragma, torsión, sistema sísmico, R, cimentación y armado con un modelo de superficie."
         )
-    _supports(
-        nodes,
-        [p for p in lines if p["axis"] == 2],
-        [p for p in parts if p["kind"] == FOOTING],
-        tol,
-        assume,
-        warnings,
-    )
     surfaces = {}
     for s in slabs:
         s.pop("panels", None)
@@ -461,16 +465,36 @@ def generate(parts, tol=0.01, assume=False):
             warnings.append(f"{s['name']} · comprobar {point:g} kN concentrados por separado")
         area = s["size"][0] * s["size"][1]
         assigned = sum(t["area"] for b in bars for t in b["patches"] if t["slab"] == s["name"])
-        if abs(area - assigned) > 1e-6 * area:
+        if not s.get("shell") and abs(area - assigned) > 1e-6 * area:
             raise ValueError("Error de reparto · " + s["name"])
         surfaces[s["name"]] = dict(
             area=area, loads=loads, storage=s.get("usage") in ("LIGHT", "HEAVY"), level=s["level"]
         )
+    if any(s.get("shell") for s in slabs):
+        from .frame_shell import mesh
+
+        cells = mesh(slabs, surfaces, bars, nodes, joint, identity, tol)
+        # Reintegrate neighbouring tributary strips on the new beam segments.
+        for s in slabs:
+            if not s.get("shell"):
+                s.pop("panels", None)
+                _panels(s, bars, tol)
+    _supports(
+        nodes,
+        [p for p in lines if p["axis"] == 2],
+        [p for p in parts if p["kind"] == FOOTING],
+        tol,
+        assume,
+        warnings,
+    )
     if not slabs:
         warnings.append("Sin losas · solo se consideran cargas de barras")
     for b in bars:
         b["area"] = sum(t["area"] for t in b["patches"])
-    return dict(nodes=nodes, bars=bars, slabs=surfaces, warnings=warnings, parts=parts)
+    model = dict(nodes=nodes, bars=bars, slabs=surfaces, warnings=warnings, parts=parts)
+    if any(s.get("shell") for s in slabs):
+        model["shells"] = cells
+    return model
 
 
 def world(model, xyz):

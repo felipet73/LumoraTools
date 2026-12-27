@@ -398,3 +398,11 @@ La [guía de estructuras](../structures/README.md) incluye la preparación y las
 **Evidencia.** Se ejercitaron ambos estados de diafragma, rótulas y excentricidades con OpenSeesPy 3.8.0. El edificio de dos pisos de la prueba combinada tiene 108 elementos Q4 de muro, un vano, cuatro paños de losa y seis modos XY. Se recuperaron 4.353 componentes dentro del margen de referencia. El estudio del muro mantiene una advertencia de pérdida de contacto en la zapata y ocho revisiones pendientes. Acuerdo numérico y seguridad del diseño se evalúan por separado.
 
 **Pendientes.** Validar en Windows con ETABS y SAP2000 licenciados la inserción excéntrica, reacciones, liberaciones y cargas equilibradas de cada caso. Contrastar aparte con láminas nativas de cada programa, flexión fuera del plano de losas, geometría no ortogonal, extremos con brazos distintos y combinaciones de diseño. Mantener revisión profesional y continuar ETA-02 y TEK-01.
+
+### ETA-01 · Fase 3 · Láminas y demandas de diseño · 0.180
+
+El pórtico admite láminas horizontales independientes por motor, con membrana, flexión y cortante transversal. La memoria incorpora el mapa de esfuerzos por celda. Lumora y Blender resumen las comparaciones por combinación activa. La guía de [estructuras](../structures/README.md) detalla el intercambio y los límites.
+
+**Verificado localmente.** Blender 4.3.2 y OpenSeesPy 3.8.0, incluyendo losa sobre columnas sin vigas, diafragmas flexibles y rígidos, y dos niveles con 36 celdas, 62 nudos y 54 tramos. El último ejemplo produjo 11.704 comparaciones de casos simples y servicio, más 30.240 valores de diseño en 24 combinaciones, dentro del margen configurado. Para una placa cuadrada simplemente apoyada con lado/espesor 100, la diferencia de flecha frente a Navier disminuyó de 2,34 % a 0,42 % al pasar de 4×4 a 8×8.
+
+**Pendiente de campo.** Ejecutar el mismo paquete en ETABS y SAP2000 con licencia. Documentar versión, ejes, signos, malla automática, reacciones y resultantes de cada área. Hasta entonces las pruebas CSI verifican el contrato de la API con dobles. Los muros con aberturas mantienen la formulación de membrana condensada. Quedan por ampliar las láminas a muros, huecos en losas, contornos no ortogonales y modelos de mayor escala. El acuerdo de motores no certifica el diseño.

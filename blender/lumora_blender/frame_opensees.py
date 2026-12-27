@@ -104,6 +104,14 @@ def build(ops, data):
             2 if col else 1,
         )
 
+    materials = {}
+    for tag, cell in enumerate(data.get("shells", []), 1 + len(data["bars"])):
+        pair = cell["t"], cell["fc"]
+        if pair not in materials:
+            materials[pair] = len(materials) + 1
+            ops.section("ElasticMembranePlateSection", materials[pair], 4.7e6 * math.sqrt(cell["fc"]),
+                        .2, cell["t"], 0.0)
+        ops.element("ShellMITC4", tag, *(j+1 for j in cell["nodes"]), materials[pair])
     return linked
 
 
@@ -130,6 +138,12 @@ def loading(ops, data, k):
                 active = True
                 ops.load(i, x, y, 0, 0, 0, 0)
         return active
+    for cell in data.get("shells", []):
+        load = -cell["loads"][k] * cell["dx"] * cell["dy"] / 4
+        if load:
+            active = True
+            for j in cell["nodes"]:
+                ops.load(j+1, 0, 0, load, 0, 0, 0)
     for i, bar in enumerate(data["bars"], 1):
         col = bar["axis"] == 2
         if k == 0 and col and bar["top"] and bar["extra"]:
@@ -238,7 +252,7 @@ def interface_loads(ops, data):
 def resolve(ops, data):
     if data["format"] != "lumora-frame/1" or data["units"] != "kN,m,rad":
         raise ValueError("Formato incompatible")
-    rows, forces = [], []
+    rows, forces, shells = [], [], []
     loads, modal, expected = interface_loads(ops, data) if data.get("interfaces") else ({}, {}, {})
     for k, case in enumerate(data["cases"]):
         linked = build(ops, data)
@@ -248,6 +262,13 @@ def resolve(ops, data):
             ops.load(j + 1, *vector)
         analyze(ops, data, case)
         ops.reactions()
+        for tag, cell in enumerate(data.get("shells", []), 1 + len(data["bars"])):
+            raw = ops.eleResponse(tag, "stresses")
+            if len(raw) != 32 or not all(map(math.isfinite, raw)):
+                raise ValueError("Faltan resultantes MITC4 en " + cell["id"])
+            # OpenSees integrates moments with the opposite fiber sign.
+            values = [(-1 if 3 <= i < 6 else 1)*sum(raw[i::8])/4 for i in range(8)]
+            shells.append(dict(id=cell["id"], case=case, values=values))
         for i, node in enumerate(data["nodes"], 1):
             row = dict(id=node["id"], case=case, displacement=ops.nodeDisp(i))
             if node["support"]:
@@ -262,7 +283,7 @@ def resolve(ops, data):
         modal = dict(modal=data["modal"], flexibility=flexibility(ops, data))
     ops.wipe()
     return dict(
-        **modal, source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows,
+        **modal, shellResults=shells, shellConvention="lumora-xy-bottom/1", source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows,
         convention="lumora-local-positive/1", sections=forces
     )
 

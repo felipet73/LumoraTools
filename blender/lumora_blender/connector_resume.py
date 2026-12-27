@@ -94,6 +94,11 @@ def exchange(root, batch, scene, session, export, publish):
     if omitted or retry:
         require(push and (not retry or binding["selected"]), "INVALID")
         binding.update(omitted=omitted, retryOnly=retry)
+    parent, level = batch.get("retrySource"), batch.get("detailPass", 0)
+    if parent is not None or level != 0:
+        require(retry and push and not binding["review"] and isinstance(parent, str)
+                and _KEY.fullmatch(parent) and parent != key and type(level) is int and 1 <= level <= 3, "INVALID")
+        binding.update(retrySource=parent, detailPass=level)
     op = batch.get("op")
     meta, payload = root / (key + ".json"), root / (key + ".part")
     with exclusive(root):

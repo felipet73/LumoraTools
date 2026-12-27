@@ -104,5 +104,52 @@ try:
         assert all(obj.location.z == 4 for obj in objects) and inventory() == before
         assert link._publish(pieces(4), doc)["kept"] == 4
         print("PASS · related rollback, stale piece, independent apply, global rollback, all failed, receipt retry")
+
+        # Fail the door at preparation time, plus two independent meshes.
+        s = stage(5)
+        build = link._prepare_mesh
+
+        def reject_except_host(item, *args):
+            if item["id"] != keys[0]:
+                raise link.LinkError("REVIT_MESH")
+            return build(item, *args)
+
+        with patch.object(link, "_prepare_mesh", reject_except_host):
+            assert s.apply()["failed"] == 4
+        review.cancel(applied=True)
+        assert json.loads(receipt.read_text())["meshGroups"] == {
+            keys[0]: keys[1], keys[1]: keys[1], keys[2]: keys[2], keys[3]: keys[3]}
+        retry = link.revit_retessellate
+        batch = dict(document=doc, retrySource="a"*32, detailPass=1)
+        scope = link.scene_scope(scene)
+        offer = retry.require(batch, scope, None)
+
+        def stale(func, *args):
+            try:
+                func(*args)
+                raise AssertionError("Invalid recovery accepted")
+            except link.LinkError as error:
+                assert error.code == "REVIT_STALE"
+
+        for invalid in (dict(document="other"), dict(retrySource="b"*32), dict(detailPass=4), dict(detailPass=0)):
+            stale(retry.require, dict(batch, **invalid), scope, None)
+        stale(retry.require, batch, "other scene", None)
+        stale(retry.require, batch, scope, "other site")
+        stale(offer.check, dict(id=keys[0], revision="new version"))
+        stale(offer.check, dict(id="unknown", revision="5"))
+
+        # Protect a locally changed host, and recover an unrelated piece.
+        objects[0].location.x += 8
+        bpy.context.view_layer.update()
+        other_ticket = Path(root) / ("model." + "b"*32 + ".sent")
+        other_ticket.touch()
+        report = revit_feedback.Report(other_ticket)
+        result = link._publish(pieces(5), doc, retry=offer, detail_pass=1, report=report)
+        assert result["updated"] == 2 and result["failed"] == 2, result
+        assert report.failed == {keys[0]: "REVIT_STALE", keys[1]: "REVIT_RELATED"}, report.failed
+        assert [obj.location.z for obj in objects] == [4, 4, 5, 5]
+        assert not result["canRetriangulate"] and inventory() == before
+        stale(retry.require, dict(batch, detailPass=2), scope, None)
+        print("PASS · approved mesh groups, changed host, unrelated recovery and ticket revocation")
 finally:
     addon.unregister()

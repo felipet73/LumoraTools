@@ -1,4 +1,4 @@
-# Blender 0.149 y Revit 2027 · sincronización local
+# Blender 0.150 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
@@ -18,6 +18,15 @@ En **Aplicar piezas** y en el envío rápido, Blender comprueba la topología y 
 El contador **Mallas reparadas** forma parte de las piezas nuevas o actualizadas. Una reparación cuenta solo después de guardar el conjunto y su historial. Si queda alguna pieza sin superficies utilizables o si falla la segunda validación, se conserva la versión anterior y se informa **REVIT_MESH**. Los componentes vinculados que deban volver juntos figuran como **REVIT_RELATED**. El resto continúa. Cuando una pieza reparada vuelve a llegar sin cambios, se conserva la instancia existente.
 
 Para comprobarlo en una escena temporal, ejecuta `blender --background --factory-startup --python-exit-code 1 -P tests/check_blender_revit_mesh_repair.py` desde la raíz de LumoraTools.
+
+## Retriangulación en Revit y reenvío automático
+
+Actualiza ambos complementos a 0.150. Usa el mismo equipo y usuario de Windows. Mantén abierto el vínculo, deja Blender en modo Objeto en la escena original y conserva el RVT abierto. En el envío rápido la recuperación empieza al terminar de aplicar. Si elegiste revisión, marca los objetos, pulsa **Aplicar piezas** y vuelve al RVT original. Cierra el diálogo de envío y termina cualquier comando activo para que Revit pueda atender el informe. No hace falta volver a copiar el código.
+
+1. Solo participan las mallas aceptadas que Blender no logró reparar y las piezas pendientes de ese mismo conjunto, por ejemplo un vano y su muro. Cancelar la revisión o dejar una pieza sin marcar no autoriza el reenvío. Los fallos de materiales, permisos y almacenamiento siguen su propio diagnóstico.
+2. Revit vuelve a obtener la geometría y triangula las caras con detalle fino (1,00), medio (0,50) y grueso (0,15). Los vecinos conservan su detalle habitual. La barra indica el intento, la pieza y la etapa. El proceso se detiene para cada conjunto en cuanto se confirma. Algunas familias cambian de representación al bajar el detalle. Las mallas ya trianguladas por el proveedor pueden resultar idénticas en todos los niveles. Revisa visualmente el resultado.
+3. Cada intento conserva el identificador y la huella del envío inicial. Repetir la misma revisión mantiene la geometría recuperada. Si cambió el original, la escena, el emplazamiento o una pieza protegida, revisa el pendiente antes de decidir qué versión conservar. Los reintentos pendientes caducan tras una hora y se interrumpen al cerrar el vínculo o sustituir el envío.
+4. El panel de Blender indica el último intento. Revit resume la recuperación y permite seleccionar los pendientes. Después de tres niveles, corrige las instancias restantes en el RVT y usa **Reenviar solo pendientes**. Si se corta la comunicación, reanuda con la misma escena y el mismo vínculo o descarta la copia interrumpida y revisa los pendientes. El código de enlace solo se mantiene en memoria.
 
 ## Envíos parciales y recuperación de piezas
 

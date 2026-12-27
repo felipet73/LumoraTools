@@ -15,7 +15,7 @@ import bpy
 from mathutils import Vector
 
 from . import revit_exchange as exchange, revit_history as history
-from . import revit_rfa, revit_feedback, revit_mesh
+from . import revit_rfa, revit_feedback, revit_mesh, revit_retessellate
 from . import connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
@@ -281,7 +281,9 @@ def _prepare_mesh(item, scale, meshes):
     return mesh, origin, clean.get("faceFinishes"), stats
 
 
-def _publish(items, document, *, reviewed=False, resources=None, remove=(), report=None, dependencies=None):
+def _publish(items, document, *, reviewed=False, resources=None, remove=(), report=None, dependencies=None,
+             retry=None, detail_pass=0):
+    from . import revit_review
     ingest = resources is None
     if ingest:
         exchange.read_site(bpy.context.scene, document)
@@ -303,7 +305,15 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
     made_collection = False
     graph, blocked = dependencies or {}, set()
     native = {}
-    repairs = {}
+    repairs, retry_inputs = {}, {}
+    stale = retry.blocked(index, entries, revit_review._stamp) if retry else set()
+    if retry:
+        # Carry the original dependency groups even if a coarse Revit view
+        # no longer describes all the connections of a family.
+        for key, leader in retry.groups.items():
+            if key != leader:
+                graph.setdefault(key, set()).add(leader)
+                graph.setdefault(leader, set()).add(key)
 
     def restore(records):
         for obj, old, position, rotation, scale_before, attrs, name in reversed(records):
@@ -341,6 +351,12 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                     graph.setdefault(peer, set()).add(it["id"])
             if it.get("deleted"):
                 raise LinkError("REVIT_SEQUENCE")
+            signature = retry.check(it) if retry else fingerprint(it)
+            if report and report.path:
+                retry_inputs[key_id] = (it.get("revision"), signature)
+            if retry and key_id in stale:
+                report.failed[key_id] = "REVIT_STALE"
+                continue
             if not reviewed and obj is None and (it["id"] in entries or it["id"] in occupied):
                 # Quick transfers cannot undo a local deletion.
                 conflicts.append(it["id"])
@@ -355,7 +371,6 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                 if not reject(key_id, exc, "REVIT_NATIVE"):
                     raise
                 continue
-            signature = fingerprint(it)
             if obj is not None:
                 if not reviewed and obj.get(REMOTE) == signature:
                     if it["id"] in graph and _local_state(obj) != obj.get(LOCAL):
@@ -428,10 +443,16 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                 if not reject(key_id, exc, stage):
                     raise
 
+        if retry and resources.site != retry.source_site:
+            raise LinkError("REVIT_STALE")
+
         # A quick send must not move a pipe past a locally edited elbow,
         # or replace a wall while keeping a conflicting opening.
         if not reviewed and graph and changes:
             pending = list(blocked | set(conflicts))
+            if retry:
+                pending.extend(stale)
+                pending.extend(retry.groups.keys() - retry_inputs.keys())
             affected = set()
             while pending:
                 key = pending.pop()
@@ -613,6 +634,17 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
     result["repaired"] = len(repaired)
     if report:
         report.repaired = repaired
+        if report.path:
+            # Creating a retry offer is optional. Never roll back an already
+            # committed application if an unrelated local anchor is ambiguous.
+            try:
+                revit_retessellate.offer(report, document, scene_scope(ctx.scene),
+                    ctx.scene.get(site_key), resources.site, entries, graph, retry_inputs, index,
+                    revit_review._stamp, retry, detail_pass)
+            except (LinkError, SyncError, ReferenceError, RuntimeError, ValueError):
+                revit_retessellate.clear()
+                report.mesh_groups = {}
+                report.waiting_for_detail = False
         return report.finish(result)
     return result
 
@@ -643,6 +675,7 @@ _next_cleanup = 0
 def new_session(*_):
     global _session_id
     _session_id = uuid4().hex
+    revit_retessellate.clear()
     reset()
 
 
@@ -665,7 +698,11 @@ def transfer(message):
     document = _document(b)
     scene = bpy.context.scene
     scope = scene_scope(scene)
+    automatic = message.get("type") == revit_retessellate.ACTION
+    _check(automatic == (b.get("retrySource") is not None))
     if b.get("op") != "close":
+        if automatic and b.get("op") == "begin":
+            revit_retessellate.require(b, scope, scene.get(exchange.site_key(document)))
         if _transfer or _snapshot:
             raise LinkError("REVIT_BUSY")
         if bpy.context.mode != "OBJECT":
@@ -677,6 +714,13 @@ def transfer(message):
         if revit_review.active():
             raise LinkError("REVIT_REVIEW_BUSY")
         path = revit_feedback.ticket(document, b["transfer"])
+        retry = None
+        if automatic:
+            if not path:
+                raise LinkError("REVIT_STALE")
+            retry = revit_retessellate.require(b, scope, scene.get(exchange.site_key(document)))
+        else:
+            revit_retessellate.clear()
         if b["review"]:
             receipt = revit_review.stage(
                 stream, count, document,
@@ -685,11 +729,13 @@ def transfer(message):
             revit_review._session.transfer_id = b["transfer"]
             revit_review._session.ticket = path
             receipt["applicationReceipt"] = bool(path)
+            receipt["canRetriangulate"] = bool(path)
             return receipt
         report = revit_feedback.Report(path) if path else None
-        result = _publish(_pieces(stream, count), document, report=report)
-        if result.get("feedbackError"):
-            revit_review.show_result(result, report)
+        result = _publish(_pieces(stream, count), document, report=report, retry=retry,
+                          detail_pass=b.get("detailPass", 0))
+        if result.get("feedbackError") or automatic:
+            revit_review.show_result(result, report, detail_pass=b.get("detailPass", 0))
         return result
 
     try:

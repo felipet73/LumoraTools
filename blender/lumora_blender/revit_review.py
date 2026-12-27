@@ -435,7 +435,8 @@ class LUMORA_OT_revit_decide(bpy.types.Operator):
             return {"FINISHED"}
         if self.action == "receipt" and _last_result:
             try:
-                link.revit_feedback.deliver(_last_result["path"], _last_result["retry"], _last_result["repaired"])
+                link.revit_feedback.deliver(_last_result["path"], _last_result["retry"],
+                                            _last_result["repaired"], _last_result["groups"])
                 _last_result["retry"] = None
             except OSError:
                 self.report({"ERROR"}, "No se pudo guardar el informe local de Revit.")
@@ -567,19 +568,26 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def show_result(result, report, rows=()):
+def show_result(result, report, rows=(), detail_pass=0):
     global _last_result
     summary = f"Nuevos {result['created']} · Actualizados {result['updated']} · Eliminados {result.get('deleted', 0)}"
     issues = report.failed
     if report.repaired:
         summary += f" · Mallas reparadas {len(report.repaired)}"
-    if issues or report.repaired or result.get("feedbackError"):
-        summary += f" · Pendientes {len(issues)}"
+    if detail_pass:
+        summary = "Última retriangulación · " + ("Fina", "Media", "Gruesa")[detail_pass-1] + " · " + summary
+    if issues or report.repaired or result.get("feedbackError") or detail_pass:
+        if detail_pass:
+            summary += f" · Fallidas en este intento {len(issues)}"
+            if result.get("conflicts"):
+                summary += f" · Conflictos conservados {result['conflicts']}"
+        else:
+            summary += f" · Pendientes {len(issues)}"
         examples = [(r.number, r.name, issues[r.key]) for r in rows if r.key in issues][:6]
         _last_result = dict(scene=bpy.context.scene, summary=summary, path=report.path,
                             retry=report.outcomes() if result.get("feedbackError") else None,
-                            deferred=result.get("deferred"), examples=examples,
-                            repaired=list(report.repaired),
+                            deferred=result.get("deferred"), examples=examples, detail=detail_pass,
+                            repaired=list(report.repaired), groups=report.mesh_groups,
                             fixed=[(r.number, report.repaired[r.key]) for r in rows if r.key in report.repaired][:6])
         redraw()
     return summary
@@ -769,7 +777,9 @@ def draw(layout, context):
             if result["retry"] is not None:
                 box.label(text="Informe sin guardar", icon="ERROR")
                 button(box, "Reintentar informe", "receipt", icon="FILE_REFRESH")
-            elif result["path"] and result["examples"]:
+            elif result["groups"]:
+                box.label(text="Reintento disponible en Revit", icon="FILE_REFRESH")
+            elif result["path"] and (result["examples"] or result["detail"]):
                 box.label(text="En Revit → Enviar a Blender")
                 box.label(text="Ver y seleccionar pendientes en Revit")
             elif not result["path"] and result["examples"]:

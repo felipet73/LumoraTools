@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 149, 0),
+    "version": (0, 150, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -61,6 +61,7 @@ def start_link() -> LinkServer:
                 "revitTransfer8": revit_link.transfer, "revitTransfer9": revit_link.transfer,
                 "revitTransfer10": revit_link.transfer, "revitTransfer11": revit_link.transfer,
                 "revitTransfer12": revit_link.transfer, "revitTransfer13": revit_link.transfer,
+                "revitRetriangulate": revit_link.transfer,
                 "bimParameters": bim_parameters.sync,
                 "revitHistory": revit_link.history.control,
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect, "cadRevision": cad_plan.revision,
@@ -82,6 +83,7 @@ def start_link() -> LinkServer:
 
 def stop_link():
     revit_review.cancel()
+    revit_link.revit_retessellate.clear()
     revit_link.reset()
     frame_link.member_sync.reset()
     global _server

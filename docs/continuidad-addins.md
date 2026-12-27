@@ -32,6 +32,10 @@ Base de [LumoraTools #17](https://github.com/felipet73/LumoraTools/pull/17) (`e1
 - Herramientas para puertas, ventanas, cambio de anfitrión, actualización de vanos, vigas, columnas, conectores y ajuste de ramales, codos y derivaciones MEP. Los cambios incompatibles requieren revisión.
 - Respaldos nativos de familias recuperables y tipos, cotas, etiquetas, restricciones, armaduras, generadores, cadenas parciales, empalmes y acopladores con referencias. La prueba de transporte y persistencia no demuestra la regeneración completa en un RVT real.
 
+### Recuperación en LumoraTools #18 y LumoraRevitAPI #32
+
+Con 0.150, Blender intenta reparar cada malla y Revit puede volver a triangular los conjuntos fallidos en tres niveles. El ensayo .NET con Blender verifica la cola de pendientes, el reenvío selectivo y la repetición de la revisión original con geometrías de prueba. La validación en Windows sigue abierta en REV-01. Incluir Snowdon Towers, seis pérgolas, una familia de detalle variable, una malla irrecuperable y un cambio de escena antes del reintento. Contrastar geometría, coordenadas, acabados, recuentos y pendientes por ID con el RVT.
+
 ### Orden de trabajo
 
 - **REV-01 · P0 · Revit y Blender.** Probar en Windows 2027 con un RVT local y otro de Autodesk Docs, selección y vista de más de 5.000 piezas. Interrumpir bloque y confirmación, reiniciar, reabrir el archivo y repetir. **Cierre.** Cero duplicados y bajas falsas, tres puntos de control, norte, escala, materiales y propiedades coincidentes. Registrar tiempos, memoria y disco.

@@ -66,7 +66,7 @@ def replay(batch):
         echo["adjustment"] = batch["adjustment"].copy()
     if model is not None:
         try:
-            result = _solve(dict(batch, format="lumora-water-trial/2", network=model))
+            result = _solve(dict(batch, format="lumora-water-trial/2", network=model), network["pipes"])
             return dict(result, **echo)
         except LinkError:
             if not extended:
@@ -76,7 +76,7 @@ def replay(batch):
                 reason="PARAMETER" if model is None else "HYDRAULICS", **echo)
 
 
-def _solve(batch):
+def _solve(batch, original_pipes=None):
     network = batch["network"]
     s = network["surge"]
     sites = batch["sites"]
@@ -135,6 +135,15 @@ def _solve(batch):
         count = wave["steps"] * wave["convergence"]["samples"][-1]["scale"]
         if len(history) != count+1:
             return dict(result, reason="TRACE")
+        # Counts refer to the source pipes, not to a trial multiplier of zero.
+        # A change of cycle count invalidates a smooth local derivative.
+        if original_pipes is not None:
+            response = feedback["response"]
+            result["excitation"] = dict(
+                roughPipes=sum(p["roughness"] > 0 for p in original_pipes),
+                lossTerms=sum(k > 0 for p in original_pipes for k in p["coefficients"]),
+                cycles=response["cycles"], firstOpen=response.get("firstOpen"),
+                firstClose=response.get("firstClose"))
         return dict(result, status="TRACE", values=values, reason=None,
                     trace=dict(step=s["duration"]/count, samples=history))
     match = all(abs(v-r["measured"]) <= r["tolerance"] for v, r in zip(values, readings))

@@ -115,6 +115,18 @@ class SharedSurgeTest(unittest.TestCase):
         replayed = trial.check(dict(batch=extended))
         self.assertEqual(replayed["trace"], trace)
         self.assertEqual(replayed["adjustment"], parameters)
+        drivers = replayed["excitation"]
+        self.assertEqual(drivers, calibrated["excitation"])
+        self.assertEqual((drivers["roughPipes"], drivers["lossTerms"]), (1, 0))
+        self.assertGreater(drivers["cycles"], 0)
+        self.assertTrue(0 <= drivers["firstOpen"] <= .38)
+        self.assertNotIn("excitation", history)
+        # A zero multiplier must not masquerade as a missing source coefficient.
+        source = dict(proposed["network"], pipes=[dict(data["pipes"][0], coefficients=[2])])
+        zero = dict(extended, network=source, adjustment=dict(parameters, lossFactor=0))
+        replay_zero = trial.check(dict(batch=zero))
+        self.assertEqual(replay_zero["trace"], trace)
+        self.assertEqual(replay_zero["excitation"]["lossTerms"], 1)
         updated = dict(parameters, roughnessFactor=2, lossFactor=3, outletRoughnessMm=.11,
                        elbowK=1.5, airDeltaL=.01, openingMs=17, closingMs=49)
         pipe = dict(data["pipes"][0], coefficients=[2])

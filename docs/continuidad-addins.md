@@ -263,6 +263,14 @@ En la versión 0.167 el cálculo estacionario al pico complementaba el transitor
 
 Los datos de [ejemplo CSV](catalogo-protecciones-ejemplo.csv) y [ejemplo JSON](catalogo-protecciones-ejemplo.json) son ficticios y representan la misma lista. Carga solo uno para probar.
 
+### Correlación e identificabilidad local · 0.176
+
+En **Ensayos de alivio → 5 · Calibración y validación independiente**, agrega las maniobras de ajuste y marca los parámetros que quieras estudiar. Usa **Diagnosticar parámetros** antes de ajustar o revisa el diagnóstico que se calcula automáticamente en el punto obtenido. Los ensayos reservados permanecen fuera del diagnóstico.
+
+El motor comunica cuántas tuberías tienen rugosidad positiva, cuántos términos de pérdida local son positivos y los ciclos e instantes de apertura y cierre de la válvula. Los recuentos corresponden a las tuberías originales, incluso cuando el factor probado vale cero. No se envían lecturas de sensores al complemento. El panel compara las respuestas de presión, caudal y contrapresión en los tiempos observados y comprueba la dependencia entre pares y frente al conjunto de variables.
+
+Si dos efectos resultan indistinguibles, mide uno por separado o agrega una maniobra que permita separarlos. Revisa las variables que conservarán el valor inicial antes de repetir el cálculo. Una respuesta local distinguible no garantiza unicidad global, precisión fuera del intervalo ensayado ni validez para diseño.
+
 ### Calibración ampliada, sensibilidad e incertidumbre · 0.175
 
 En **Ensayos de alivio → 5 · Calibración y validación independiente** selecciona las variables a estimar y confirma los intervalos según el protocolo de la obra. La red mantiene las diferencias entre tramos al multiplicar las rugosidades y los coeficientes de pérdida local por factores comunes separados. Un coeficiente cero continúa en cero. La descarga tiene su propia rugosidad en mm y su propio K por codo. La corrección de aire en litros se suma al volumen inicial de cada maniobra. Los tiempos de apertura y cierre de la válvula de alivio son independientes, en ms. Consulta las referencias documentales antes de variarlos.

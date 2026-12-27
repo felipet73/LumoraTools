@@ -18,6 +18,17 @@ def _hash(data):
     return hashlib.sha256(_json(data).encode()).hexdigest()
 
 
+def _numeric(value):
+    # JS serializes 1.0 as 1. Neither units nor geometry changed.
+    if isinstance(value,float) and value.is_integer():
+        return int(value)
+    if isinstance(value,(list,tuple)):
+        return [_numeric(x) for x in value]
+    if isinstance(value,dict):
+        return {k:_numeric(v) for k,v in value.items()}
+    return value
+
+
 def _input(message):
     drawing = cad_plan._label(message.get("drawingId", "")).strip().lower()
     revision = message.get("revision", 1)
@@ -152,8 +163,12 @@ def _review(message):
             refs[h].add(uid)
         data = {k: v for k, v in raw[uid].items() if k not in ("packageId", "revision")}
         shape = _hash([item["category"], sorted(item["points"])])
-        source = _hash([data, item.get("cuts"), item.get("host"), sorted(item.get("neighbors", [])),
-                        message.get("level", "")])
+        values = [data, item.get("cuts"), item.get("host"), sorted(item.get("neighbors", [])),
+                  message.get("level", "")]
+        source = _hash(_numeric(values))
+        # Accept exact legacy fingerprints too, without rewriting their baseline.
+        if uid in previous and previous[uid]["source"] != source and _hash(values) == previous[uid]["source"]:
+            source = previous[uid]["source"]
         next_rows[uid] = dict(source=source, shape=shape, handles=handles, category=item["category"], revision=rev)
         if uid in bypasses:
             next_rows[uid]["bypass"]=bypasses[uid]

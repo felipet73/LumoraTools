@@ -99,6 +99,10 @@ assert len(pts)==6 and abs(pts[0][0])<1e-5 and abs(pts[-1][0]-8)<1e-5
 assert pipe["CAD.MEP.Neighbors"]=="B"
 assert all(r["state"]=="same" for r in review(auto)["rows"]),review(auto)
 assert read(drawing(3,4,"OFF"),"A")["state"]=="same"
+browser=drawing(2,4)
+for item in browser["items"]:
+    item["offset"]=int(item["offset"])
+assert all(r["state"]=="same" for r in review(browser)["rows"])
 # Fixed ports inside a column are never moved to force an offset.
 end=drawing(3,0)
 end["items"][0]["points"]=[[0,0,0],[7,0,0]]

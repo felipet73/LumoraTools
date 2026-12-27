@@ -79,6 +79,9 @@ def _classify(obj, stamp, item, base=None):
 
 
 class Review:
+    omitted = 0
+    retry_only = False
+
     def __init__(self, file, count, document, *, allow_deletes=False):
         self.scene = bpy.context.scene
         self.scale = self.scene.unit_settings.scale_length
@@ -321,14 +324,15 @@ def cancel(*_):
         redraw()
 
 
-def stage(stream, count, document, *, allow_deletes=False):
+def stage(stream, count, document, *, allow_deletes=False, omitted=0, retry_only=False):
     global _session
     if active():
         raise LinkError("REVIT_REVIEW_BUSY")
     wm = bpy.context.window_manager
     wm.lm_revit_filter, wm.lm_revit_find = "ALL", ""
     wm.lm_revit_overlay = True
-    _session = Review(stream, count, document, allow_deletes=allow_deletes)
+    _session = Review(stream, count, document, allow_deletes=allow_deletes and not (omitted or retry_only))
+    _session.omitted, _session.retry_only = omitted, retry_only
     redraw()
     return dict(count=count, pending=True, created=0, updated=0, kept=0, conflicts=0, examples=[])
 
@@ -579,6 +583,12 @@ def draw(layout, context):
     box = layout.box()
     header = box.row(align=True)
     header.label(text="Comparar con Revit", icon="VIEW3D")
+    if s.retry_only:
+        box.label(text=f"Reenvío de pendientes · {len(s.rows)}", icon="FILE_REFRESH")
+    if s.omitted:
+        box.label(text=f"Envío parcial · {s.omitted} fallidas en Revit", icon="ERROR")
+        box.label(text="Termina la revisión antes de reenviar.")
+        box.label(text="Las piezas ausentes se conservan.")
     if s.site_changed:
         exchange.draw_site(box, s.resources.site)
     button(header, "", "focus", s.current, "ZOOM_SELECTED")

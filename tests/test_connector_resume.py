@@ -44,6 +44,22 @@ class ResumeTests(unittest.TestCase):
     def append(self):
         return self.request("append", bytes=0, index=0, data=base64.b64encode(self.data).decode())
 
+    def test_partial_and_retry_scope_survive_resume(self):
+        for invalid in (dict(omitted=-1), dict(omitted=True), dict(retryOnly=1),
+                        dict(retryOnly=True, selected=False)):
+            with self.assertRaisesRegex(transport.SyncError, "INVALID"):
+                self.request("begin", **invalid)
+        self.binding.update(omitted=2, retryOnly=True)
+        self.request("begin")
+        self.append()
+        for change in (dict(omitted=0), dict(retryOnly=False)):
+            with self.assertRaisesRegex(transport.SyncError, "SCOPE"):
+                self.request("status", **change)
+        self.assertTrue(self.request("status")["retryOnly"])
+        self.assertEqual(self.request("status")["omitted"], 2)
+        self.request("commit", bytes=len(self.data), index=1)
+        self.assertEqual(self.commits, 1)
+
     def test_recover_ack_scope_and_idempotent_commit(self):
         self.request("begin")
         self.append()

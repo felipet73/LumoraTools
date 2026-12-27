@@ -87,6 +87,13 @@ def exchange(root, batch, scene, session, export, publish):
             and 0 < len(binding["document"]) <= 128 and "\0" not in binding["document"], "INVALID")
     push = binding["direction"] == "push"
     require(push or not binding["review"])
+    # Keep legacy snapshots compatible. Partial exports cannot acquire
+    # full-model deletion rights when resumed with a different pairing code.
+    omitted, retry = batch.get("omitted", 0), batch.get("retryOnly", False)
+    require(type(omitted) is int and omitted >= 0 and type(retry) is bool, "INVALID")
+    if omitted or retry:
+        require(push and (not retry or binding["selected"]), "INVALID")
+        binding.update(omitted=omitted, retryOnly=retry)
     op = batch.get("op")
     meta, payload = root / (key + ".json"), root / (key + ".part")
     with exclusive(root):

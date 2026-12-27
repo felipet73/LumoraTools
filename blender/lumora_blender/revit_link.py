@@ -528,7 +528,10 @@ def transfer(message):
         if revit_review.active():
             raise LinkError("REVIT_REVIEW_BUSY")
         if b["review"]:
-            receipt = revit_review.stage(stream, count, document, allow_deletes=not b["selected"] and message.get("type") in history.TRACKED)
+            receipt = revit_review.stage(
+                stream, count, document,
+                allow_deletes=not b["selected"] and message.get("type") in history.TRACKED,
+                omitted=b.get("omitted", 0), retry_only=b.get("retryOnly", False))
             revit_review._session.transfer_id = b["transfer"]
             return receipt
         return _publish(_pieces(stream, count), document)

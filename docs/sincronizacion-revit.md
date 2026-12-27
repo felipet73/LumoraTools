@@ -1,8 +1,17 @@
-# Blender 0.142 y Revit 2027 · sincronización local
+# Blender 0.146 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
 
+
+## Envíos parciales y recuperación de piezas
+
+1. Si falla la extracción o la validación de una pieza, Revit continúa con las demás. En **N → Lumora → Comparar con Revit**, el aviso **Envío parcial** indica el número de fallos. Las filas ausentes no se marcan para eliminar. Termina la revisión abierta antes de iniciar otro envío.
+2. En Revit, pulsa **Seleccionar pendientes en Revit** o **Ver motivos y elegir piezas**. Corrige el elemento original conservando su identidad. Puedes volver a abrir la lista desde **Enviar a Blender → Ver y seleccionar pendientes en Revit**.
+3. Con la misma escena y el código vigente del vínculo, elige **Enviar a Blender → Reenviar solo pendientes**. Selecciona filas con Ctrl o Mayús, o pulsa **Reenviar todas**. Solo se vuelven a leer esas piezas del RVT. La opción de selección habitual sigue añadiendo anfitriones y ramales.
+4. Blender identifica cada pieza por documento y clave de origen. Una pieza corregida puede ser nueva o actualizar una ya recibida. En modo revisión, recibirla retira su pendiente de exportación y todavía debes aceptar los cambios en Blender. Si descartas la revisión, puedes enviar de nuevo la selección habitual.
+
+Los pendientes se conservan en el equipo y usuario de Revit, separados por documento. Una pieza eliminada y recreada en Revit tiene otra identidad. El reenvío excluye las piezas que ya no existen. Una desconexión se recupera con **Reanudar** y la copia original. Si necesitas incorporar correcciones posteriores, termina o descarta la copia interrumpida primero.
 
 ## Parámetros de instancia y tipo desde Modelos BIM
 

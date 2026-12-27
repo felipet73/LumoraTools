@@ -76,6 +76,22 @@ def replay(batch):
                 reason="PARAMETER" if model is None else "HYDRAULICS", **echo)
 
 
+def _timing(network, site, response):
+    """Physical times of this replay, not the integration step or the sensor clock."""
+    s = network["surge"]
+    travel = s["catalog"][0]["travel"]
+    nodes = network["nodes"]
+    controls = [p.get(end) for p in network["pipes"] for end in ("deviceA", "deviceB")]
+    motions = [item["motion"] for item in [*nodes, *controls] if item and item.get("motion")]
+    ramps = [m.get("ramp", 0) for m in motions if m.get("target", 0) != 100]
+    pipe = network["pipes"][site["pipe"]]
+    return dict(pipeTravelMs=1000*sum(pipe["lengths"])/s["wave"],
+                outletTravelMs=response["travelMs"],
+                openingMs=travel["openingMs"], closingMs=travel["closingMs"],
+                fastestRampMs=min((r*1000 for r in ramps if r > 0), default=None),
+                stepChange=0 in ramps)
+
+
 def _solve(batch, original_pipes=None):
     network = batch["network"]
     s = network["surge"]
@@ -143,7 +159,7 @@ def _solve(batch, original_pipes=None):
                 roughPipes=sum(p["roughness"] > 0 for p in original_pipes),
                 lossTerms=sum(k > 0 for p in original_pipes for k in p["coefficients"]),
                 cycles=response["cycles"], firstOpen=response.get("firstOpen"),
-                firstClose=response.get("firstClose"))
+                firstClose=response.get("firstClose"), timing=_timing(network, sites[0], response))
         return dict(result, status="TRACE", values=values, reason=None,
                     trace=dict(step=s["duration"]/count, samples=history))
     match = all(abs(v-r["measured"]) <= r["tolerance"] for v, r in zip(values, readings))

@@ -374,3 +374,11 @@ Desde **Equilibrio de red → Protecciones**, carga uno o varios catálogos JSON
 - [Swagelok MS-01-141 rev. S, pp. 2, 3 y 5](https://www.swagelok.com/downloads/webcatalogs/en/ms-01-141.pdf#page=5). SS-RL4M8F8 con tarado de 50 psig, curva negra de agua a 20 °C hasta 2 US gpm. Se restó el tarado al eje de presión. Se aplica el factor 0,8 indicado para la variación del tarado de RL4 como desplazamiento aproximado de la curva. Es una válvula proporcional, sin certificación de dispositivo de seguridad ASME según el catálogo.
 
 [Catálogo de ejemplo con curvas de agua](catalogo-curvas-agua-ejemplo.json)
+
+### Plan de ensayos complementarios · 0.177
+
+En **Ensayos de alivio → 5 · Calibración y validación independiente**, usa **Diagnosticar parámetros** o revisa el plan que aparece al calibrar. Se basa en las maniobras de ajuste del proyecto. Configura las muestras por intervalo característico y, si la conoces, la capacidad simultánea del registrador por canal. Descarga el plan con los ensayos, las tomas y las frecuencias propuestas.
+
+El complemento aporta los tiempos físicos de propagación en la tubería protegida y la descarga, los tiempos de apertura y cierre y la rampa positiva más corta entre los controles y nudos activos. Señala maniobras instantáneas idealizadas. El panel combina estos datos con el muestreo observado, la geometría de la revisión y el diagnóstico. La malla numérica no cuenta como lecturas adicionales.
+
+Verifica posiciones, acceso, sincronización, ancho de banda, presión admisible y procedimiento con el responsable de la instalación. Las coordenadas son referencias de replanteo del modelo en metros. El plan no acciona equipos ni autoriza ensayos. Conserva las señales auxiliares como respaldo y vuelve a diagnosticar con mediciones reales de la estación revisada.

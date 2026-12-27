@@ -121,6 +121,18 @@ class SharedSurgeTest(unittest.TestCase):
         self.assertGreater(drivers["cycles"], 0)
         self.assertTrue(0 <= drivers["firstOpen"] <= .38)
         self.assertNotIn("excitation", history)
+        timing = drivers["timing"]
+        self.assertAlmostEqual(timing["pipeTravelMs"], 100)
+        self.assertAlmostEqual(timing["outletTravelMs"], 12.488)
+        self.assertEqual(timing["fastestRampMs"], 15)
+        self.assertFalse(timing["stepChange"])
+        self.assertEqual((timing["openingMs"], timing["closingMs"]), (20, 45))
+        # A step on a control and a slower node ramp must both be reported.
+        control = dict(motion=dict(delay=.02))
+        both = dict(data, pipes=[dict(data["pipes"][0], deviceB=control)])
+        mix = trial._timing(both, batch["sites"][0], dict(travelMs=12.488))
+        self.assertTrue(mix["stepChange"])
+        self.assertEqual(mix["fastestRampMs"], 15)
         # A zero multiplier must not masquerade as a missing source coefficient.
         source = dict(proposed["network"], pipes=[dict(data["pipes"][0], coefficients=[2])])
         zero = dict(extended, network=source, adjustment=dict(parameters, lossFactor=0))

@@ -71,6 +71,37 @@ class SharedSurgeTest(unittest.TestCase):
                     pipes=[dict(_edge(0,1), lengths=[100])],
                     surge=dict(wave=1000,duration=.35,limit=6,atmosphere=101.325,vapor=2.339))
 
+    def test_cloud_trial_uses_only_protected_results_at_reviewed_site(self):
+        import json
+        trial = import_module("water_addon.cad_water_trial")
+        data = self.scenario()
+        data["nodes"][1].update(value=.68, motion=dict(delay=.02, ramp=.015))
+        catalog = json.loads((Path(__file__).parents[1]/"docs/catalogo-ondas-alivio-ejemplo.json").read_text(encoding="utf8"))
+        catalog[0].update(minBar=4.211187026158511, maxBar=4.211187026158511)
+        line = dict(dn=40, boreMm=40.89, length=3.122, elbows=2, staticBar=0, maxBar=3,
+                    roughnessMm=.045, elbowK=.9, designLps=.8, summitBar=.044050491135)
+        data["surge"].update(separation=True, protect=True, duration=.38, catalog=catalog,
+                             convergencePct=2, maxRefinements=7, lines={"0:RELIEF:40:0:0":line},
+                             propagation=dict(speed=250, stepMs=1, filling=dict(initialPct=99,airL=.015,exponent=1.2)))
+        readings = [dict(metric=k, measured=v, tolerance=.001) for k,v in
+                    zip(["high","low","peakBar","peakLps"], [4.8065,2.3992,.6112,.4089])]
+        batch = dict(format="lumora-water-trial/1", projectId="88888888-8888-4888-8888-888888888888",
+                     fingerprint="a"*64, network=data, sites=[dict(pipe=0, station=1)], readings=readings)
+        result = trial.check(dict(batch=batch))
+        self.assertEqual(result["status"], "MATCH", result)
+        readings[0]["measured"] = 5
+        changed = trial.replay(batch)
+        self.assertEqual(changed["status"], "DEVIATION")
+        self.assertEqual(changed["values"], result["values"])
+        batch["sites"][0]["station"] = 0
+        self.assertEqual(trial.replay(batch)["reason"], "SITE")
+        batch["sites"][0]["station"] = 1
+        data["surge"]["maxRefinements"] = 2
+        self.assertEqual(trial.replay(batch)["status"], "PENDING")
+        readings[0]["tolerance"] = float("nan")
+        with self.assertRaises(trial.LinkError):
+            trial.check(dict(batch=batch))
+
     def test_valve_curve_and_discharge_are_solved_together(self):
         import json
         relief = import_module("water_addon.cad_relief")

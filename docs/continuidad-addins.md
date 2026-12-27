@@ -263,6 +263,15 @@ En la versión 0.167 el cálculo estacionario al pico complementaba el transitor
 
 Los datos de [ejemplo CSV](catalogo-protecciones-ejemplo.csv) y [ejemplo JSON](catalogo-protecciones-ejemplo.json) son ficticios y representan la misma lista. Carga solo uno para probar.
 
+### Contraste de transitorios con LumoraCloud · 0.172
+
+En el proyecto activo abre **Ensayos de alivio** en el panel de Revit (Presupuestos o Modelos) o en Blender (AutoCAD → Equilibrio de red). Usa el mismo escenario JSON de Revit `lumora-water/9`, con revisión, descarga trazada y válvula comercial dimensionada. Los cambios se ensayan sobre una copia en memoria.
+
+1. Selecciona en LumoraCloud la ficha de la válvula, el registro de condiciones del proyecto y el ensayo independiente. Se comprueban permisos, proyecto, versión y huella. Revisa las páginas que enviarás al proveedor de IA configurado en Lumora. Comprueba cada lectura con su unidad, cita y página. Corrige omisiones antes de confirmar.
+2. Comprueba fabricante, SKU, DN y curva de agua a descarga atmosférica, maniobra, tarado, aire, celeridades, presiones absolutas locales y condiciones de borde. Identifica el mismo caso en el registro y el ensayo. Confirma también la geometría, rugosidad, equipos y límites que conserva el escenario. Usa tolerancias absolutas del protocolo de ensayo.
+3. Cada motor resuelve la red protegida con la configuración revisada. Compara las envolventes manométricas máxima y mínima de toda la red, contrapresión máxima en la salida de la válvula y caudal pico por la válvula. Un sensor aislado no representa la envolvente de una red. Un ensayo de banco con condiciones distintas sirve como referencia documental, sin justificar el contraste de la obra.
+4. Guarda el expediente local para la otra aplicación y vuelve a verificarlo contra el mismo escenario y los archivos vigentes. Las mediciones quedan fuera del solucionador. El resultado queda pendiente ante cambio de emplazamiento, ventana corta, protección sin resolver o falta de convergencia. Un contraste dentro de tolerancia solo corresponde a esos cuatro indicadores y al evento revisado. Requiere revisión profesional y ensayos representativos antes de definir la instalación.
+
 ### Refinamiento automático de descargas · 0.171
 
 En **Equilibrio de red → Descarga**, activa **Simular llenado y ondas**. Deja la tolerancia en 2 % y el máximo en 7 refinamientos para reproducir los ejemplos. La tolerancia es configurable de 0,1 a 25 % y el máximo entre 2 y 9. Revit exporta `lumora-water/9` con `surge.maxRefinements`. Blender recalcula la red y vuelve a comprobar la ruta real antes de insertar. Para conservar la reproducibilidad, los informes v8 mantienen sus tres mallas al abrirlos. Exporta de nuevo con el refinamiento activo para actualizar el escenario.

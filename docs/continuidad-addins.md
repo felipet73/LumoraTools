@@ -58,6 +58,12 @@ En **Plano AutoCAD** de Blender se puede abrir un archivo local o elegirlo en Ar
 4. En Revit confirmar las medidas, elegir niveles y tipos nativos compatibles en la vista previa y revisar la correspondencia. Los muros rectos, suelos de contorno simple y vanos con anfitrión inequívoco pasan al flujo nativo. Usar **Mover vanos seleccionados** para desplazamientos sobre el mismo muro y **Crear solo altas independientes** para conjuntos nuevos sin dependencia de los modificados. Volver a comparar después de cada operación. Las entregas con recibo contractual conservan el flujo anterior.
 5. Probar con [R1](planta-r1.lumora-plan.json) y [R2](planta-r2.lumora-plan.json) indicando 1 y 2 respectivamente, sin IA y con emparejamiento activo. En R1 se esperan dos muros de 15 cm y una puerta de 90 × 210 cm. Mover localmente el muro D y guardar. En R2 verificar que D se conserva, la puerta C cambia su centro de 1,50 a 3,00 m y solo se añade el muro E. En Revit aplicar el desplazamiento y el alta en dos comparaciones. Repetir R2 para verificar que las altas no vuelven a ofrecerse.
 
+#### Revisión de la planta en Blender · 0.156.0
+
+Después de aceptar una revisión CAD, abrir **Guía IA → Planta** en Blender para revisar los anfitriones de hormigón, el nivel y el armado. Si una revisión posterior del DWG pretende reemplazar un anfitrión con armado Lumora, se muestra **Revisar armado existente**. Conservar una versión del archivo, evaluar el cambio, retirar el armado previo si corresponde y volver a comparar antes de actualizar y armar. Las demás piezas independientes siguen disponibles. Se probó con un cambio de sección de columna en `tests/check_blender_cad_geometry.py`.
+
+Retomar CAD-01 y CAD-02 con dos revisiones de un DWG real, referencias anidadas y varios niveles. Quedan la migración guiada de armados a secciones modificadas, la persistencia de decisiones pendientes entre sesiones y la coordinación constructiva de encuentros. Mantener REV-01 como validación en Windows con modelos reales.
+
 #### Plantas de AutoCAD · 0.152.0
 
 Exportar de nuevo con LUMORABLENDER al recargar la referencia. En el panel elegir la planta o el conjunto, revisar ambientes y ejes, mantener vacío el nivel manual para respetar los nombres detectados y comparar con una revisión mayor del mismo dibujo. Mantener el origen de trabajo. Los ambientes se representan con volúmenes de alambre editables, área en m² y etiqueta. Los ejes rectos también se ocultan del render. Las cotas de los puntos siguen en metros.

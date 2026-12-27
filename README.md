@@ -1,5 +1,15 @@
 # LumoraTools
 
+### Blender 0.156 · Armado por niveles
+
+1. En modo Objeto abre **N → Lumora → Guía IA → Planta**. Pulsa **Reconocer planta** para leer las mallas visibles de la capa actual o activa **Solo selección visible**. Se usa el nivel BIM o una colección identificable como planta. Si faltan ambos datos, se estima una agrupación por cota de base o coronación con una tolerancia de 25 cm, sin escribir ese nivel en el modelo.
+2. Comprueba los niveles con las flechas y revisa los avisos. El reconocimiento combina clase, nombre y geometría evaluada. Admite prismas rectangulares macizos de hormigón. Identifica expresamente los muros de corte y las zapatas ambiguas. Tras corregir niveles o piezas excluidas, vuelve a leer la planta.
+3. Las propuestas locales usan los ajustes del proyecto o el armado existente. Para solicitar IA conecta la guía de Lumora, indica los criterios de los planos y pulsa **Proponer armado con IA**. El envío incluye nombres, posición, materiales y opciones de los pendientes del nivel. Puedes incluir todos los niveles. Se revisan hasta 40 anfitriones por consulta, sin mezclar plantas. Si se interrumpe el envío, se conservan los borradores.
+4. La vista 3D distingue activa en verde, marcadas en azul y pendientes en naranja. Enfoca con la lupa o elige una malla y pulsa **Revisar selección 3D**. Usa **Revisar y ajustar** para corregir medidas. Para ajustar varias de la misma clase se propagan solo los cambios respecto a la primera marcada.
+5. Usa **Aprobar elemento** o marca piezas de un nivel y pulsa **Aprobar lote**. **Listos** y **Selección** omiten clases inferidas, armados existentes, incidencias y avisos de IA. Compruébalos individualmente. La confirmación local vuelve a validar los objetos y reemplaza solo los grupos aprobados. Límite de 30 000 barras por aplicación. Si cambia un anfitrión, vuelve a leerlo o retíralo del lote. Los pendientes se conservan en memoria hasta cerrar la revisión, deshacer o cambiar de archivo.
+
+El asistente prepara geometría preliminar. La comprobación de cargas, anclajes entre elementos y capacidad normativa requiere revisión estructural profesional. Prueba reproducible con `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_floor_guide.py`.
+
 ### Blender 0.155 · Controles nativos y armado guiado
 
 - En **N → Lumora → Guía IA → Ayuda** pide una guía o usa **Resaltar control de Blender** sin conexión. Sigue la flecha roja. La guía comprueba modo Objeto, ajuste, gizmos, superposiciones, rayos X y sombreado. Para ubicación, rotación, escala y cursor 3D, verifica los valores y marca la casilla. Los campos nativos editan directamente el objeto o cursor. Cancelar la guía retira la indicación. Para deshacer una edición manual usa Ctrl+Z.

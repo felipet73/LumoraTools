@@ -182,6 +182,9 @@ def _review(message):
             state = "identity"
         elif local != base["local"]:
             state = "conflict"
+        elif obj.get("_lumora_rebar_layout") or any(o.get("_lumora_rebar_group") for o in obj.children):
+            # The CAD replacement would leave an approved cage at its old shape/position.
+            state = "reinforced"
         elif _protected(obj) or raw[uid].get("routing"):
             state = "protected"
         else:

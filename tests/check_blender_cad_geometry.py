@@ -64,3 +64,32 @@ for invalid in [dict(stair,risers=0),dict(stair,risers=15),dict(stair,cadHandles
         continue
     raise AssertionError("Invalid stair accepted")
 print("PASS anonymous CAD, solid stair, MEP connections, reversed ascent and local beam conflict")
+
+# An approved cage must never silently follow a new CAD cross section.
+import lumora_blender as addon
+from lumora_blender import native_guide as guide, floor_guide, rebar_panel
+addon.register()
+ctx = bpy.context
+obj = get("3")
+bpy.ops.object.select_all(action="DESELECT")
+obj.select_set(True)
+ctx.view_layer.objects.active = obj
+guide.options(ctx).floor_selected = True
+rev = dict(request, items=[dict(column, sectionDepth=.55),beam,stair,*pipes],revision=3)
+before = preview(rev)
+assert next(r for r in before["rows"] if r["id"]=="3")["state"]=="update", before
+assert bpy.ops.lumora.floor_step(action="SCAN")=={"FINISHED"},guide.RUN
+floor=guide.RUN["floor"]
+assert floor["total"]==1 and floor_guide.group(floor)[0]["kind"]=="IfcColumn"
+assert bpy.ops.lumora.floor_apply(token=floor["version"])=={"FINISHED"}
+assert rebar_panel.children(obj)
+assert next(r for r in preview(rev)["rows"] if r["id"]=="3")["state"]=="reinforced"
+for token in [before["token"],preview(rev)["token"]]:
+    try:
+        cad_plan.revision(dict(rev,action="apply",token=token,selected=["3"]))
+    except LinkError:
+        continue
+    raise AssertionError("CAD replaced a reinforced column")
+assert get("3")==obj and rebar_panel.children(obj)
+addon.unregister()
+print("PASS CAD revision protects the approved column and rejects stale tokens")

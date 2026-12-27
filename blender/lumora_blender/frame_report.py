@@ -80,6 +80,15 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <div><p id="plateRange"></p><strong id="platePart"></strong><p id="plateXY"></p><div id="plateDetail" class="scroll"></div>
 <p>Selecciona una celda. La selección inicial señala la mayor magnitud de esta vista.</p>
 <small>Promedios de celda. M positivo indica tracción en la cara negativa. Comprueba convergencia y máximos locales.</small></div></div>
+<div id="refineStudy" hidden><h3>Control de malla · Blender</h3>
+<p id="refSummary"></p><div id="refHistory" class="scroll"></div>
+<p><label>Franja de control <select id="refZone"></select></label> <button id="refWorst">Ver zona crítica</button></p>
+<p id="refMessage"></p><div class="scroll" id="refChanges"></div>
+<div class="scroll" id="refBars"></div>
+<small>Dos pasos consecutivos dentro de tolerancia en todas las franjas del anfitrión. 100 % indica el límite.
+Las tracciones T usan un brazo de referencia e/2. N, Q y T en kN/m. M en kN·m/m.
+Áreas por cara en mm². Verifica desarrollo, confinamiento, acople, cortante y punzonamiento antes de detallar.
+Predimensionado · NEC-SE-HM 2015 y ACI 318S-14.</small></div>
 <div id="meshSteel" hidden><h3>Armado preliminar · envolvente de Blender</h3>
 <p id="meshHost"></p><div id="meshTable" class="scroll"></div>
 <small>Pulsa una celda crítica para ver su combinación. U y V son los ejes indicados en el mapa. Áreas de acero en mm²/m.
@@ -265,6 +274,44 @@ if(m.shells?.length){
  for(const label of names)opt('plateLoad',label,Object.hasOwn(m.designFactors,label)?'Diseño · '+label:label);
  $('plateLoad').value='2';
  let selected;
+ const ref=r.refinement;
+ const usage=x=>fmt(x*10000/ref.percent,1)+' %';
+ function zoneView(){
+  const z=ref.zones[+$('refZone').value];
+  const c=m.shells.find(c=>c.name===z.name);
+  $('plateZ').value=layer(c);
+  const last=z.history.at(-1);
+  if(last){
+   $('plateLoad').value=last.case;
+   const k=['Nuu','Nvv','Nuv','Muu','Mvv','Muv','Qu','Qv'].indexOf(last.field);
+   if(k>=0)$('plateField').value=String(k);
+  }
+  const ready=ref.stable.includes(z.name);
+  $('refMessage').textContent=z.name+' · '+z.label+' · '+fmt(z.area,3)+' m² · '+Math.min(2,z.passes)+'/2 pasos estables. '+
+     (ready?(z.detail||'Propuesta local por cara.'): 'Armado pendiente de convergencia del anfitrión.');
+  table('refChanges',['Paso','Control','Acción','Caso','Anterior','Actual','Límite Δ','Criterio','Uso local'],z.history.map((e,i)=>[i+1,e.metric,e.field,e.case,fmt(e.before,5),fmt(e.after,5),fmt(e.threshold,5),e.absolute?'Absoluto':'Relativo',usage(e.error)]));
+  $('refBars').replaceChildren();
+  if(z.groups.length){
+    const body=table('refBars',['Cara','Eje','Caso','Celda','Ancho mm','Demanda','Mínimo','Malla','Reposición','Adicional','Barras','As extra','ld mm','Revisión'],
+     z.groups.map(g=>[g.face,g.axis,g.case,'',fmt(g.width,0),fmt(g.demand),fmt(g.minimum),fmt(g.credit),fmt(g.replacement),fmt(g.required),
+     g.count?g.count+' Ø'+g.diameter:'—',fmt(g.provided),g.ld||'—',g.note||'Preliminar']));
+    z.groups.forEach((g,i)=>el('button',body.rows[i].cells[3],'L'+g.cell).onclick=()=>{
+     selected=g.cell-1;$('plateLoad').value=g.case;$('plateField').value=g.axis==='U'?'0':'1';$('plateSource').value='0';plot();
+    });
+  }
+  selected=null;$('plateSource').value='0';plot();
+ }
+ if(ref){
+  $('refineStudy').hidden=false;
+  $('refSummary').textContent=ref.pending+' de '+ref.zones.length+' zonas pendientes · '+fmt(ref.percent,1)+' % · umbrales absolutos '+
+    fmt(ref.mm,4)+' mm, '+fmt(ref.force,3)+' kN/m y '+fmt(ref.moment,3)+' kN·m/m. '+ref.reason;
+  table('refHistory',['Paso','Nudos','Celdas','Uso global','Uso local máx.','Zona crítica'],ref.history.map((s,i)=>[i||'Base',s.nodes,s.cells,
+    i?usage(s.translation):'—',i?usage(s.error):'—',i?ref.zones[s.worst].name+' · '+ref.zones[s.worst].label:'—']));
+  opt('refZone','','Seleccionar zona');
+  ref.zones.forEach((z,i)=>opt('refZone',i,z.name+' · '+z.label+' · '+Math.min(2,z.passes)+'/2'));
+  $('refZone').onchange=()=>{if($('refZone').value==='')$('refZone').value='0';zoneView()};
+  $('refWorst').onclick=()=>{$('refZone').value=String(ref.history.at(-1).worst??0);zoneView()};
+ }
  function plot(){
   const pic=$('plateMap'),load=$('plateLoad').value,k=+$('plateField').value,j=+$('plateSource').value;
   const unit=k>=3&&k<=5?'kN·m/m':'kN/m';
@@ -334,10 +381,22 @@ if(m.shells?.length){
    rect.onclick=rect.onfocus=()=>inspect(o);
    if(width>19&&height>14)shape('text',{x:x+width/2,y:y+height/2+4,'text-anchor':'middle',fill:ratio>.75?'white':'#102c40','pointer-events':'none','font-size':Math.min(12,width/(1.5+String(o.i+1).length)*1.45)}).textContent='L'+(o.i+1);
   }
-  inspect(cells.find(o=>o.i===selected)||cells.find(o=>o.v!=null&&Math.abs(o.v)===peak)||cells[0]);
+  let local=[];
+  if(ref && $('refZone').value!==''){
+   const z=ref.zones[+$('refZone').value],[a,b,c,d]=z.bounds;
+   local=cells.filter(o=>o.c.name===z.name && o.x<b-1e-9 && o.x+o.c.dx>a+1e-9 && o.y<d-1e-9 && o.y+o.c.dy>c+1e-9);
+   if(local.length)shape('rect',{x:cx+scale*a,y:cy-scale*d,width:scale*(b-a),height:scale*(d-c),fill:'none',stroke:'#5920ac','stroke-width':3,'pointer-events':'none'});
+  }
+  inspect(cells.find(o=>o.i===selected)||local[0]||cells.find(o=>o.v!=null&&Math.abs(o.v)===peak)||cells[0]);
  }
- for(const id of ['plateZ','plateField','plateLoad','plateSource'])$(id).onchange=()=>{selected=null;plot()};
- plot();
+ for(const id of ['plateZ','plateField','plateLoad','plateSource'])$(id).onchange=()=>{
+  if(ref && id==='plateZ'){
+   $('refZone').value=String(ref.zones.findIndex(z=>m.shells.some(c=>c.name===z.name&&layer(c)===$('plateZ').value)));
+   if($('refZone').value!==''){zoneView();return}
+  }
+  selected=null;plot()
+ };
+ if(ref)$('refWorst').click();else plot();
 }
 if(m.comparison?.matrix){
  const study=m.comparison, {sources,limits,stats,matrix}=study;

@@ -94,6 +94,12 @@ def inspect(message):
                             eccentric=sum(bool(b.get("offset")) for b in model["bars"]),
                             released=sum(bool(b.get("released")) for b in model["bars"])),
         )
+        ref = result.get("refinement")
+        if ref:
+            info["frame"]["refinement"] = {**ref, "zones":[
+                dict(name=z["name"], label=z["label"], passes=z["passes"], detail=z.get("detail",""),
+                     control=z["history"][-1] if z["history"] else None,
+                     groups=[g for g in z["groups"] if g["count"]]) for z in ref["zones"]]}
         study = model.get("comparison", {})
         if study.get("reports") and study.get("revision") == info["frame"]["revision"]:
             info["frame"]["comparison"] = review_summary(study)

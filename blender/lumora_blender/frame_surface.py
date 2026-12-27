@@ -104,7 +104,7 @@ def _conform(grids, tol):
     spread()
 
 
-def mesh(parts, surfaces, bars, nodes, joint, identity, tol):
+def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None):
     from .frame_geometry import WALL, SLAB
     from .frame_shell import split_bars
 
@@ -113,6 +113,12 @@ def mesh(parts, surfaces, bars, nodes, joint, identity, tol):
     floors.update(z for p in parts if p["kind"] == WALL and p.get("shell") for z in p["ends"])
     grids = [_grid(p, nodes, floors) for p in parts if p.get("shell")]
     _conform(grids, tol)
+    if refinement:
+        # Preserve the original optional divisions even close to a targeted cut.
+        for g in grids:
+            for axis, values in refinement.get(g["part"]["name"], {}).items():
+                g["cuts"][axis].update(values)
+        _conform(grids, tol)
     cells, supports, occupied = [], [], set()
     for g in grids:
         p = g["part"]

@@ -358,7 +358,9 @@ def _panels(slab, bars, tol):
                         )
 
 
-def generate(parts, tol=0.01, assume=False):
+def generate(parts, tol=0.01, assume=False, *, refinement=None, node_limit=400):
+    if not 1 <= node_limit <= 800:
+        raise ValueError("Límite de nudos fuera de rango")
     checked(tol, "tolerancia", 0.0001, 0.10)
     if not 1 <= len(parts) <= 800:
         raise ValueError("Se necesitan de 1 a 800 piezas estructurales")
@@ -398,8 +400,8 @@ def generate(parts, tol=0.01, assume=False):
     def joint(xyz):
         key = tuple(xyz)
         if key not in index:
-            if len(nodes) >= 400:
-                raise ValueError("Máximo de 400 nudos por modelo")
+            if len(nodes) >= node_limit:
+                raise ValueError(f"Máximo de {node_limit} nudos por modelo")
             index[key] = len(nodes)
             nodes.append(
                 dict(
@@ -412,7 +414,7 @@ def generate(parts, tol=0.01, assume=False):
             )
         return index[key]
 
-    advanced = any(p.get("shell") and (p["kind"] == WALL or p.get("voids")) for p in parts)
+    advanced = refinement is not None or any(p.get("shell") and (p["kind"] == WALL or p.get("voids")) for p in parts)
     for p in lines:
         if p.get("shell"):
             p.pop("cuts")
@@ -493,7 +495,7 @@ def generate(parts, tol=0.01, assume=False):
     cells, supports = [], []
     if advanced:
         from .frame_surface import mesh as conform
-        cells, supports = conform(parts,surfaces,bars,nodes,joint,identity,tol)
+        cells, supports = conform(parts,surfaces,bars,nodes,joint,identity,tol,refinement)
     elif any(s.get("shell") for s in slabs):
         from .frame_shell import mesh
         cells = mesh(slabs, surfaces, bars, nodes, joint, identity, tol)

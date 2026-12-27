@@ -370,7 +370,7 @@ def _envelopes(bar, cases):
     return result
 
 
-def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, panels=None):
+def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, panels=None, design=True):
     """Populate the reviewed topology with signed, fully superposable basic responses."""
     nodes = model["nodes"]
     bars = model["bars"]
@@ -508,7 +508,9 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         beamFactor=beam_factor,
         columnFactor=column_factor,
     )
-    if model.get("shells"):
+    if design and model.get("shells") and model.get("input",{}).get("refinement"):
+        model["warnings"].append("Armado de láminas pendiente. Este cálculo alternativo requiere su propia verificación de convergencia.")
+    elif design and model.get("shells"):
         from . import frame_surface_steel
 
         model["result"]["surfaceSteel"] = frame_surface_steel.design(model)

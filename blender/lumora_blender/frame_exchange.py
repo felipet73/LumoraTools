@@ -19,6 +19,8 @@ def encode(value):
 
 def revision(model):
     keys = [model["format"], encode(model["input"])]
+    if "refinement" in model["input"]:
+        keys.extend(["local-grid/1", encode([c["id"] for c in model.get("shells",[])])])
     if "fem" in model:
         fem = model["fem"]
         keys.extend(["membrane/1", encode(fem["settings"]), encode(fem["additional"])])
@@ -114,6 +116,38 @@ def steel_csv(model):
                    g["demand"],g["minimum"],g["required"],g["diameter"],g["spacing"],g["provided"],*g["actions"])
 
 
+def refinement_csv(model, local=False):
+    study=model["result"]["refinement"]
+    rev=revision(model)
+    base=["revision","anfitrion","zona","u0_m","u1_m","v0_m","v1_m","area_m2"]
+    if local:
+        yield base+["detalle","cara","eje","celda","combinacion","franja_mm","demanda_mm2","minimo_mm2",
+                    "malla_mm2","reposicion_mm2","adicional_mm2","cantidad","diametro_mm","propuesto_mm2","ld_mm"]
+    else:
+        yield base+["paso","nudos","celdas","uso_global_pct","uso_local_pct","control","accion","combinacion",
+                    "anterior","actual","limite_delta","criterio","tolerancia_pct","umbral_kN_m","umbral_kNm_m","umbral_mm","estado"]
+    for z in study["zones"]:
+        name=z["name"]
+        text="'"+name if name.lstrip().startswith(("=", "+", "-", "@")) else name
+        row=[rev,text,z["label"],*z["bounds"],z["area"]]
+        if local:
+            if not z["groups"]:
+                yield row+[z.get("detail","Pendiente de convergencia del anfitrión")]+[""]*14
+            for g in z["groups"]:
+                yield row+[g["note"] or "Preliminar",g["face"],g["axis"],g["cell"],g["case"],g["width"],
+                           g["demand"],g["minimum"],g["credit"],g["replacement"],g["required"],
+                           g["count"],g["diameter"],g["provided"],g["ld"]]
+        else:
+            scale=10000/study["percent"]
+            for i,s in enumerate(study["history"]):
+                e=z["history"][i-1] if i else None
+                state="Base" if not i else ("Estable" if max(e["error"],s["translation"])*scale<=100 else "Revisar")
+                yield row+[i,s["nodes"],s["cells"]]+([s["translation"]*scale,e["error"]*scale,e["metric"],
+                    e["field"],e["case"],e["before"],e["after"],e["threshold"],
+                    "Absoluto" if e["absolute"] else "Relativo"] if e else [""]*9)+[
+                    study["percent"],study["force"],study["moment"],study["mm"],state]
+
+
 def _write_csv(archive, name, rows):
     with archive.open(name, "w") as target:
         with io.TextIOWrapper(target, encoding="utf-8-sig", newline="") as text:
@@ -157,6 +191,9 @@ def export(model, mode, cages=None):
                 [[f"L{i}", c["id"], *[model["nodes"][j]["id"] for j in c["nodes"]],
                   c["dx"], c["dy"], c["t"], c["fc"], c.get("plane","XY")] for i,c in enumerate(model["shells"], 1)]
             ))
+        if model["result"].get("refinement"):
+            _write_csv(z, "convergencia.csv", refinement_csv(model))
+            _write_csv(z, "refuerzo-local.csv", refinement_csv(model, local=True))
         if model["result"].get("surfaceSteel"):
             _write_csv(z,"armado-laminas.csv", steel_csv(model))
         if model.get("comparison", {}).get("reports"):

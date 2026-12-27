@@ -47,6 +47,17 @@ def review_limits(ctx):
 
 
 class FrameOptions(bpy.types.PropertyGroup):
+    refine: BoolProperty(name="Refinar vanos, apoyos y esquinas", update=changed,
+        description="Recalcula el edificio y espera dos pasos estables antes de predimensionar el armado de cada lámina")
+    refine_percent: FloatProperty(name="Variación relativa · %", default=5, min=0.1, max=10, update=changed)
+    refine_steps: IntProperty(name="Pasos máximos", default=4, min=2, max=6, update=changed)
+    refine_limit: IntProperty(name="Máximo de nudos", default=800, min=50, max=800, update=changed,
+        description="La matriz densa puede ocupar varios GB. Reduce el límite si dispones de poca memoria")
+    refine_force: FloatProperty(name="N, Q y tracción · kN/m",default=.5,min=.001,max=2,precision=3,update=changed)
+    refine_moment: FloatProperty(name="Momentos · kN·m/m",default=.05,min=.001,max=.2,precision=3,update=changed)
+    refine_mm: FloatProperty(name="Traslaciones · mm",default=.001,min=.0001,max=.01,precision=4,update=changed)
+    refine_zone: IntProperty(name="Zona del anfitrión", min=1, default=1,options={"SKIP_SAVE"},
+        description="Ubica la franja de control en el muro o losa seleccionados")
     preview_steel: BoolProperty(name="Vista previa del armado de lámina", default=False, options={"SKIP_SAVE"},
         description="Malla preliminar del anfitrión activo. No crea barras en el modelo")
     show_limits: BoolProperty(name="Tolerancias de comparación")
@@ -106,7 +117,7 @@ class FramePart(bpy.types.PropertyGroup):
         description="Cero usa 0,18 % en losas y 0,25 % en muros, repartido entre caras. Mínimo editable 0,10 %")
     shell_pitch: IntProperty(name="Paso máximo · mm", min=75, max=300, default=250, update=changed)
     divisions: IntProperty(name="Divisiones por lado", default=3, min=2, max=8, update=changed,
-        description="Usa la misma malla en paños vecinos y compara con otra más fina. Máximo 400 nudos")
+        description="Usa la misma malla en paños vecinos y compara con otra más fina. Máximo 400 nudos sin refinamiento automático")
     membrane: BoolProperty(name="Membrana Q4 en el plano", update=changed,
         description="Rigidez horizontal del paño entre sus cuatro nudos. Mantiene las cargas tributarias")
     eccentricity: FloatVectorProperty(name="Brazos locales · mm", size=2, min=-5000, max=5000,
@@ -264,7 +275,12 @@ def inputs(ctx):
     ids = [p["sourceId"] for p in parts if p.get("sourceId")]
     if len(ids) != len(set(ids)):
         raise ValueError("GlobalId de origen repetido. Revisa las copias IFC.")
+    settings = {}
+    if opts.refine and any(p.get("shell") for p in parts):
+        settings["refinement"] = {k: getattr(opts, "refine_" + k)
+                                  for k in ("percent", "steps", "limit", "force", "moment", "mm")}
     return dict(
+        **settings,
         parts=parts,
         basis=[c, s],
         tolerance=opts.tolerance / 1000,
@@ -326,13 +342,14 @@ def calculate(ctx, solve):
         previous = state(ctx, True)
         if not previous:
             raise ValueError("Genera y revisa el modelo antes de calcular")
-    model = geo.generate(data["parts"], data["tolerance"], data["assume"])
-    model.update(format=FORMAT, input=data, basis=data["basis"])
-    if data["ignored"]:
-        for i in range(0, len(data["ignored"]), 6):
-            model["warnings"].append("Fuera del análisis · " + ", ".join(data["ignored"][i : i + 6]))
+    from . import frame_refine
+
+    model = frame_refine.generate(data)
     if solve:
-        frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"])
+        if "refinement" in data:
+            model = frame_refine.solve(model)
+        else:
+            frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"])
         from .frame_exchange import reference, revision
 
         if "fem" in previous:
@@ -345,6 +362,8 @@ def calculate(ctx, solve):
             model["comparison"] = frame_benchmark.assess(
                 reference(model), study["reports"], revision(model), review_limits(ctx)
             )
+    for i in range(0, len(data["ignored"]), 6):
+        model["warnings"].append("Fuera del análisis · " + ", ".join(data["ignored"][i : i + 6]))
     save(ctx, model)
 
 
@@ -431,7 +450,7 @@ class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
             return {"CANCELLED"}
 
 
-def overlay_geometry(m, scale, view="NONE", gain=1, host=None):
+def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1):
     def world(v):
         return tuple(x / scale for x in geo.world(m, v))
 
@@ -469,6 +488,14 @@ def overlay_geometry(m, scale, view="NONE", gain=1, host=None):
                     steel[row["face"]].extend((world(a),world(b)))
     groups = [("LINES",points,color) for points,color in zip(steel.values(),
               ((.2,.65,1.,1.),(1.,.27,.6,1.))) if points]
+    if host:
+        study = active.get("result", {}).get("refinement", {})
+        zones = [z for z in study.get("zones", []) if z["name"] == host]
+        if zones:
+            from .frame_refine import patch
+            z = zones[min(zone, len(zones))-1]
+            color = (.2, 1, .4, .7) if z["passes"] >= 2 else (1, .29, .02, .75)
+            groups.append(("TRIS", [world(x) for x in patch(m, z)], color))
     return groups + [
         ("TRIS", faces[0], (0.05, 0.64, 1, 0.24)),
         ("TRIS", faces[1], (0.78, 0.39, 1, 0.26)),
@@ -500,12 +527,12 @@ def draw_overlay():
     from gpu_extras.batch import batch_for_shader
 
     host = ctx.active_object.name if opts.preview_steel and ctx.active_object else None
-    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host)
+    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host, opts.refine_zone)
     if CACHE.get("settings") != settings:
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
         batches = [
             (shader, batch_for_shader(shader, kind, {"pos": coords}), color)
-            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2], host)
+            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2], host, opts.refine_zone)
             if coords
         ]
         CACHE.update(batches=batches, settings=settings)
@@ -599,6 +626,15 @@ def draw(ui, ctx):
                     box.prop(obj.lumora_frame,key)
             if kind in (geo.SLAB, *geo.VERTICAL, geo.BEAM):
                 box.prop(obj.lumora_member, "density")
+    ui.prop(opts, "refine")
+    if opts.refine:
+        box = ui.box()
+        _line(box, "Activa Lámina en los muros y losas. Dos pasos estables por anfitrión para habilitar el armado.")
+        for key in ("refine_steps", "refine_limit", "refine_percent"):
+            box.prop(opts, key)
+        _line(box, "Umbrales absolutos para respuestas pequeñas")
+        for key in ("refine_force", "refine_moment", "refine_mm"):
+            box.prop(opts, key)
     ui.operator("lumora.frame_generate", text="1 · Generar y revisar", icon="MESH_GRID").solve = False
     try:
         m = state(ctx)
@@ -693,13 +729,44 @@ def draw(ui, ctx):
                 _line(ui, "La comparación usa los muros MEF. El cálculo base del pórtico permanece separado.")
         if "analysis" in m.get("fem", {}) or "fem" not in m:
             analysis = m.get("fem", {}).get("analysis", m)
+            study = analysis["result"].get("refinement")
+            if study:
+                box = ui.box()
+                _line(box, f"Malla · {len(study['history'])-1} pasos · {study['pending']}/{len(study['zones'])} pendientes")
+                if study["reason"]:
+                    _line(box, study["reason"] + ". Se conserva el último cálculo válido.", "ERROR")
+                for i, step in enumerate(study["history"][1:], 1):
+                    use = 10000 / study["percent"]
+                    _line(box, f"{i} · {step['nodes']} nudos · Uso de tolerancia global {use*step['translation']:.1f} % · local {use*step['error']:.1f} %")
+                if opts.overlay:
+                    box.prop(opts, "preview_steel", text="Resaltar zona y armado")
+                zones = [z for z in study["zones"] if obj and z["name"]==obj.name]
+                if zones:
+                    box.prop(opts, "refine_zone")
+                    at = min(opts.refine_zone, len(zones))
+                    z = zones[at-1]
+                    _line(box, f"{at}/{len(zones)} · {z['label']} · {min(z['passes'],2)}/2 pasos estables")
+                    if z["history"]:
+                        e = z["history"][-1]
+                        _line(box, f"{e['metric']} {e['field']} · {e['case']} · {e['before']:.3f} → {e['after']:.3f}")
+                    if z["name"] not in study["stable"]:
+                        _line(box, "Armado pendiente de convergencia del anfitrión.", "INFO")
+                    if z.get("detail"):
+                        _line(box, z["detail"], "ERROR")
+                    for g in z["groups"]:
+                        if g["count"]:
+                            _line(box, f"{g['face']} {g['axis']} · +{g['count']} Ø{g['diameter']} · ld {g['ld']} mm · {g['case']}")
+                            if g["note"]:
+                                _line(box, g["note"], "ERROR")
+                else:
+                    _line(box, "Selecciona el muro o losa para recorrer las zonas.")
             proposals = analysis["result"].get("surfaceSteel", [])
             if proposals:
                 box = ui.box()
                 box.label(text=f"Armado de láminas · {len(proposals)} anfitriones")
-                if opts.overlay:
+                if opts.overlay and not study:
                     box.prop(opts,"preview_steel")
-                else:
+                elif not opts.overlay:
                     _line(box,"Activa Ver ejes, nudos y áreas para previsualizar.")
                 _line(box,"Selecciona una losa o un muro. Azul − y rosa + según la normal local.")
                 for draft in proposals:

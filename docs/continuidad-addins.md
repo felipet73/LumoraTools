@@ -414,3 +414,11 @@ El usuario puede activar láminas independientes en muros con puertas y ventanas
 En el ejemplo de dos niveles se probaron 99 nudos, 59 tramos y 61 láminas. Se verificaron 15.414 valores básicos y de servicio y 37.200 de diseño en 24 combinaciones con Blender y OpenSees. El acuerdo se refiere a este modelo y las tolerancias configuradas.
 
 **Pendiente.** Validación de ejes, esfuerzo cortante y subdivisiones en ETABS y SAP2000 licenciados. Verificar detallado en esquinas entrantes, jambas y dinteles, anclajes y cuantías normativas antes de materializar las propuestas. Quedan fuera de esta versión las geometrías oblicuas, espesor variable y análisis no lineal. Mantener la validación profesional y la continuidad de ETA-02 y TEK-01.
+
+### ETA-01 · Fase 3 · Control de convergencia · 0.182
+
+**Operativo.** Refinamiento sucesivo de las láminas de Blender con franjas físicas en huecos, apoyos y esquinas. La revisión identifica la malla final. LumoraNet, la vista 3D, la memoria y el ZIP distinguen las propuestas preliminares de los anfitriones pendientes. Se conservan los últimos resultados válidos para comparar en ETABS y OpenSees. Ver procedimiento y supuestos en `structures/README.md`.
+
+**Ensayo reproducible.** En Superficies.blend de 0.181 activa el refinamiento y vuelve a generar y calcular con las tolerancias iniciales. Se obtuvieron 99, 257 y 710 nudos. El paso siguiente excedió 800. Las 51 zonas siguen pendientes. Sobre la última malla, Blender 4.3.2 y OpenSees 3.8.0 coincidieron dentro de tolerancias en 83.468 comparaciones básicas y 181.680 de diseño en 24 combinaciones. El caso separado de ventana de `test_frame_refine.py` ejercita el predimensionado con límites de prueba.
+
+**Por continuar.** Incorporar resolución dispersa y transiciones locales para superar la propagación de líneas en edificios completos. Validar la regularización de cargas y apoyos con área real, cortes de equilibrio y ensayos independientes. Completar las verificaciones seccionales, acople sísmico, confinamiento, desarrollo y disposición 3D antes de emitir acero. Probar CSI en Windows con licencia y conservar la continuidad de ETA-02 y TEK-01.

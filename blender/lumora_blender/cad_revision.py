@@ -178,7 +178,7 @@ def _review(message):
             state = "same" if local == base["local"] else "local"
         elif rev <= base["revision"]:
             state = "older"
-        elif base["category"] != new["category"]:
+        elif base["category"] != new["category"] or base["handles"] != new["handles"]:
             state = "identity"
         elif local != base["local"]:
             state = "conflict"

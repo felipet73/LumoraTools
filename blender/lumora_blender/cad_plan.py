@@ -11,7 +11,7 @@ from . import cad_openings, cad_mep, cad_live, cad_live_geometry, cad_routing
 
 ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcPump", "IfcValve"}
 RUN = ROUND | {"IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment"}
-SOLID = {"IfcWall", "IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn", "IfcBuildingElementProxy",
+SOLID = {"IfcStair", "IfcWall", "IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn", "IfcBuildingElementProxy",
          "IfcDoor", "IfcWindow", "IfcOutlet", "IfcSwitchingDevice", "IfcElectricDistributionBoard",
          "IfcLightFixture", "IfcSanitaryTerminal"}
 COLORS = {"IfcPipeSegment": (.05, .35, .65), "IfcCableSegment": (.9, .35, .04),
@@ -79,6 +79,29 @@ def _reviewed(item):
         width = _distance(item, names, scale[0], width)
         height = _distance(item, ("alto", "altura", "height"), scale[2], height)
         depth = _distance(item, ("fondo", "profundidad", "espesor", "depth", "thickness"), scale[1], depth)
+    if item.get("sectionDepth") is not None:
+        if out["category"] != "IfcColumn" or out["kind"] != "block":
+            raise LinkError("CAD_INVALID")
+        depth = _number(item["sectionDepth"], .001, 100)
+        width = _number(item["width"], .001, 100)
+        height = _number(item["height"], .001, 100)
+    if out["category"] == "IfcStair":
+        n = item.get("risers")
+        if (type(n) is not int or not 5 <= n <= 30 or out["kind"] != "path" or len(points) != 2
+                or abs(points[0][2] - points[1][2]) > .002
+                or not .20 <= math.dist(*points)/(n-1) <= .41):
+            raise LinkError("CAD_INVALID")
+        out["risers"] = n
+    if item.get("cadHandles") is not None:
+        handles = item["cadHandles"]
+        if (not isinstance(handles, list) or not 2 <= len(handles) <= 30 or handles[0] != out["id"]
+                or any(not isinstance(h, str) or not 1 <= len(h) <= 16
+                       or not set(h) <= set("0123456789ABCDEF") for h in handles)
+                or len(handles) != len(set(handles)) or item.get("packageId")):
+            raise LinkError("CAD_INVALID")
+        if out.get("risers") and len(handles) != out["risers"]:
+            raise LinkError("CAD_INVALID")
+        out["sourceHandles"] = ", ".join(handles)
     out.update(points=points, width=width, height=height, depth=depth, scale=scale,
                offset=_number(item["offset"], -100, 100), rotation=_number(item.get("rotation", 0)),
                block=_label(item.get("block", "")), dynamic=bool(item.get("dynamic")),
@@ -167,7 +190,23 @@ def _geometry(item, origin, units):
                     for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         prism(ring, delta)
 
-    if (kind == "block" and category in {"IfcPump", "IfcValve"} and len(item["ports"]) == 2
+    if category == "IfcStair":
+        # Transverse lines mark risers. End the top riser with a short lip,
+        # leaving any full landing to be modelled separately.
+        n = item["risers"]
+        axis = points[1].copy()
+        axis.z = 0
+        pitch = axis.length/(n-1)
+        axis.normalize()
+        up = Vector((0, 0, 1))
+        side = up.cross(axis)
+        profile = [-side*width/2]
+        for i in range(n):
+            front = axis*(i*pitch) - side*width/2 + up*(height*(i+1)/n)
+            profile.extend((front, front + axis*(pitch if i < n-1 else .03)))
+        profile.append(profile[-1]-up*height)
+        prism(profile, side*width)
+    elif (kind == "block" and category in {"IfcPump", "IfcValve"} and len(item["ports"]) == 2
             and math.dist(*item["ports"]) >= .005):
         # Use ordered CAD sockets instead of a vertical proxy at the insertion point.
         from .cad_fabrication import _body
@@ -272,10 +311,15 @@ def build(message, *, _stage=None, _first=False):
             if item.get("inline"):
                 obj["CAD.MEP.Inline"] = item["inline"]
             obj["CAD.Drawing"] = _label(message.get("drawingId", ""))
+            if item.get("sourceHandles"):
+                obj["CAD.SourceHandles"] = item["sourceHandles"]
+            if category == "IfcStair":
+                obj["CAD.Risers"] = item["risers"]
+                obj["CAD.RiseM"] = item["height"]/item["risers"]
+                obj["CAD.TreadM"] = math.dist(*item["points"])/(item["risers"]-1)
             if item.get("packageId"):
                 obj["CAD.Package"] = item["packageId"]
                 obj["CAD.Revision"] = item["revision"]
-                obj["CAD.SourceHandles"] = item["sourceHandles"]
                 if item.get("hostId"):
                     obj["CAD.HostId"] = item["hostId"]
             obj["CAD.Dynamic"] = bool(item.get("dynamic"))

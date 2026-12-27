@@ -137,6 +137,7 @@ def capture(message):
         "snapshot": token,
         "objects": [_describe(obj, _unit(context)) for obj in objects],
         "supportsCreation": True,
+        "supportsNativeGuide": True,
         "supportsLoft": True,
         "supportsCharacter": True,
         "supportsMotion": True,
@@ -546,20 +547,13 @@ class LUMORA_OT_apply_ai_edits(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def apply(message):
-    global _capture, _pending, _result, _receipt
-    snapshot, changes, assemblies = message.get("snapshot"), message.get("operations"), message.get("assemblies", [])
-    if _receipt is not None and (snapshot, changes, assemblies) == _receipt[:3]:
-        return _receipt[3]
-    if _capture is None or snapshot != _capture[0]:
-        raise LinkError("AI_SELECTION_CHANGED")
-    context = bpy.context
+def check_plan(context, state, placement, changes, assemblies):
     try:
         selected = _selection(context, allow_empty=True)
         context.view_layer.update()
     except LinkError:
         raise LinkError("AI_SELECTION_CHANGED") from None
-    if _state(context, selected) != _capture[1]:
+    if _state(context, selected) != state:
         raise LinkError("AI_SELECTION_CHANGED")
     objects = {_uid(obj): obj for obj in selected}
     _validate(changes, objects)
@@ -567,21 +561,38 @@ def apply(message):
     if not changes and not assemblies:
         raise LinkError("AI_INVALID_EDITS")
     if assemblies:
-        if _placement(context) != _capture[2]:
+        if _placement(context) != placement:
             raise LinkError("AI_SELECTION_CHANGED")
         collection = context.view_layer.active_layer_collection.collection
         if collection.library or not getattr(collection, "is_editable", True):
             raise LinkError("AI_CREATE_READ_ONLY")
+    return objects
+
+
+def execute_plan(objects, changes, assemblies):
+    global _pending, _result
     _pending = (objects, changes, assemblies)
     _result = None
     try:
         if "FINISHED" not in bpy.ops.lumora.apply_ai_edits() or _result is None:
             raise LinkError("AI_EDIT_FAILED")
-        _receipt = (snapshot, changes, assemblies, _result)
-        _capture = None
         return _result
     finally:
         _pending = None
+
+
+def apply(message):
+    global _capture, _receipt
+    snapshot, changes, assemblies = message.get("snapshot"), message.get("operations"), message.get("assemblies", [])
+    if _receipt is not None and (snapshot, changes, assemblies) == _receipt[:3]:
+        return _receipt[3]
+    if _capture is None or snapshot != _capture[0]:
+        raise LinkError("AI_SELECTION_CHANGED")
+    objects = check_plan(bpy.context, _capture[1], _capture[2], changes, assemblies)
+    result = execute_plan(objects, changes, assemblies)
+    _receipt = (snapshot, changes, assemblies, result)
+    _capture = None
+    return result
 
 
 def _rebar_option(ctx, objects):

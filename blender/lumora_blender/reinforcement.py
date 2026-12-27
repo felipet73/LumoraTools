@@ -92,6 +92,39 @@ def stations(length, spec):
     return points, gap / count
 
 
+def bar_rows(col, width, depth, opt, lifts):
+    """Check the actual bar rows independently of stirrup spacing."""
+    cover, tie = opt["cover"], opt["tie"]
+    bars = []
+
+    def inset(d):
+        # Keep corner bars inside the inside bend, not at the sharp vertex.
+        return cover + max(tie + d / 2, 3 * tie if lifts else 0)
+
+    def row(n, d, upper, label):
+        r = inset(d)
+        if width - 2 * r <= (n - 1) * d or depth <= 2 * r:
+            raise ValueError("Las barras no caben en el ancho de la sección")
+        for i in range(n):
+            bars.append((label, d, r + (width - 2 * r) * i / (n - 1), depth - r if upper else r))
+
+    if col:
+        d = opt["vertical_d"]
+        for upper in (False, True):
+            row(opt["faces"], d, upper, "Vertical")
+        r = inset(d)
+        for j in range(1, opt["side"] + 1):
+            for x in (r, width - r):
+                bars.append(("Vertical", d, x, r + (depth - 2 * r) * j / (opt["side"] + 1)))
+    else:
+        row(opt["bottom"], opt["bottom_d"], False, "Inferior")
+        row(opt["top"], opt["top_d"], True, "Superior")
+    clearance = min(dist(a[2:], b[2:]) - (a[1] + b[1]) / 2 for i, a in enumerate(bars) for b in bars[:i])
+    if clearance <= 0:
+        raise ValueError("Se superponen barras. Ajusta diámetros, recubrimiento o cantidad")
+    return bars, clearance
+
+
 def layout(part, options):
     if part["kind"] == "IfcWall":
         if options.get("fem") == 1:
@@ -155,33 +188,7 @@ def layout(part, options):
         ring, lifts = hoop(width, depth, opt)
         if any(b - a <= 2 * tie for a, b in zip(zs, zs[1:])):
             raise ValueError("Los ganchos de estribos contiguos se superponen")
-    bars = []
-
-    def inset(d):
-        # Keep corner bars inside the inside bend, not at the sharp vertex.
-        return cover + max(tie + d / 2, 3 * tie if lifts else 0)
-
-    def row(n, d, upper, label):
-        r = inset(d)
-        if width - 2 * r <= (n - 1) * d or depth <= 2 * r:
-            raise ValueError("Las barras no caben en el ancho de la sección")
-        for i in range(n):
-            bars.append((label, d, r + (width - 2 * r) * i / (n - 1), depth - r if upper else r))
-
-    if col:
-        d = opt["vertical_d"]
-        for upper in (False, True):
-            row(opt["faces"], d, upper, "Vertical")
-        r = inset(d)
-        for j in range(1, opt["side"] + 1):
-            for x in (r, width - r):
-                bars.append(("Vertical", d, x, r + (depth - 2 * r) * j / (opt["side"] + 1)))
-    else:
-        row(opt["bottom"], opt["bottom_d"], False, "Inferior")
-        row(opt["top"], opt["top_d"], True, "Superior")
-    clearance = min(dist(a[2:], b[2:]) - (a[1] + b[1]) / 2 for i, a in enumerate(bars) for b in bars[:i])
-    if clearance <= 0:
-        raise ValueError("Se superponen barras. Ajusta diámetros, recubrimiento o cantidad")
+    bars, clearance = bar_rows(col, width, depth, opt, lifts)
     cage = dict(
         cover=cover,
         lifts=lifts,

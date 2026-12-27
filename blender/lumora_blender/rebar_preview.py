@@ -57,7 +57,7 @@ def identity(ctx, obj):
 
 def active(ctx, obj):
     return bool(obj and LIVE.get("target") == identity(ctx, obj)
-                and ctx.mode == "OBJECT" and ctx.scene.lumora_struct_view == "REBAR")
+                and ctx.mode == "OBJECT" and ("draft" in LIVE or ctx.scene.lumora_struct_view == "REBAR"))
 
 
 def start(ctx, obj):
@@ -116,7 +116,7 @@ def refresh(ctx, obj):
         return
     scale = ctx.scene.unit_settings.scale_length
     opts = ctx.scene.lumora_steel
-    spec = rebar_panel.proposal(opts)
+    spec = LIVE.get("draft") or rebar_panel.proposal(opts)
     signature = (scale, spec, obj.name, tuple(val for row in obj.matrix_world for val in row))
     if signature != LIVE.get("signature"):
         LIVE.pop("gpu", None)

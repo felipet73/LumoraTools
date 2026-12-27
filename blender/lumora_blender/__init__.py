@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 153, 0),
+    "version": (0, 154, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -18,7 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
 from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
-from . import bim_parameters  # noqa: E402
+from . import bim_parameters, native_guide  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -67,7 +67,7 @@ def start_link() -> LinkServer:
                 "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect, "cadRevision": cad_plan.revision,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
-                **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS,
+                **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS, **native_guide.HANDLERS,
             },
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
@@ -82,6 +82,7 @@ def start_link() -> LinkServer:
 
 
 def stop_link():
+    native_guide.disconnect()
     revit_review.cancel()
     revit_link.revit_retessellate.clear()
     revit_link.reset()
@@ -497,6 +498,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
     bl_category = "Lumora"
 
     def draw(self, context):
+        native_guide.draw(self.layout, context)
         revit_review.draw(self.layout, context)
         col = self.layout.column(align=True)
         if web_pane.executable():
@@ -525,7 +527,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
         if context.active_object and context.mode == "OBJECT":
             from . import rebar_panel, rebar_preview
             target = rebar_panel.host(context.active_object)
-            if target and rebar_preview.active(context, target):
+            if target and rebar_preview.active(context, target) and "draft" not in rebar_preview.LIVE:
                 box = col.box()
                 box.label(text="Vista previa de armado", icon="HIDE_OFF")
                 structural_panel._line(box, "Abre Estructuras → Hormigón armado para ajustar y aplicar.")
@@ -574,6 +576,7 @@ classes = (
     studio.LUMORA_OT_studio,
     character.LUMORA_OT_motion,
     scene_edit.LUMORA_OT_apply_ai_edits,
+    *native_guide.CLASSES,
     bim_ai.LUMORA_OT_apply_bim,
     bim_ai.LUMORA_OT_restore_bim_view,
     bim_compare.LUMORA_OT_close_comparison,
@@ -636,6 +639,7 @@ def register():
         bpy.utils.register_class(cls)
     revit_review.install(True)
     structural_panel.install(True)
+    native_guide.install(True)
     cad_live.install(True)
     bim_restore.register_pick()
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
@@ -643,6 +647,7 @@ def register():
 
 def unregister():
     revit_review.install(False)
+    native_guide.install(False)
     structural_panel.install(False)
     cad_live.install(False)
     bim_restore.unregister_pick()

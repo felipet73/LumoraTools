@@ -473,6 +473,8 @@ class LUMORA_OT_steel(bpy.types.Operator):
         try:
             if ctx.mode != "OBJECT":
                 raise ValueError("Cambia a modo Objeto")
+            if "draft" in rebar_preview.LIVE:
+                raise ValueError("Confirma o cancela la propuesta en Guía IA antes de editar el armado")
             opts = ctx.scene.lumora_steel
             active = host(ctx.active_object)
             if not active:
@@ -682,6 +684,9 @@ def draw_host(ui, ctx):
         _line(ui, "Selecciona una malla o sus barras en modo Objeto.", "INFO")
         return
     live = rebar_preview.active(ctx, obj)
+    if "draft" in rebar_preview.LIVE:
+        _line(ui, "El armado temporal se ajusta y confirma en Guía IA, al inicio del panel Lumora.", "INFO")
+        return
     if live:
         row = ui.row(align=True)
         row.label(text="Vista previa 3D", icon="HIDE_OFF")

@@ -1,5 +1,13 @@
 # LumoraTools
 
+### Blender 0.154 · Guía IA dentro de la vista 3D
+
+- **N → Lumora → Guía IA · paso a paso** muestra la selección actual. En **Armar** selecciona una viga o columna rectangular y pulsa **Guiar armado local** para trabajar sin conexión. Los botones azules indican el siguiente control y los iconos de información explican cada campo.
+- Para utilizar el proveedor de IA, abre **Crear y modificar con IA** desde el complemento y pulsa **Conectar guía en Blender** en tu contexto de Lumora. Mantén ese panel abierto o minimizado. Ya en la barra lateral nativa elige **Armar**, **Dibujar** o **Ayuda**, escribe la petición y pulsa **Pedir a la IA**. Al consultar se envían la instrucción, los datos descriptivos de la selección y, según el modo, las herramientas disponibles o las medidas de armado. Las credenciales permanecen en Lumora.
+- **Armar** completa medidas explícitas para su revisión. Ajusta barras y estribos sobre la vista temporal. **Dibujar** permite crear piezas en el cursor o mover, girar, escalar, renombrar, cambiar materiales y biselar la selección. Si faltan datos, corrige las sugerencias en la propia guía. **Ayuda** comprueba modo, selección, clase y anfitrión según el paso. Las tareas sin comprobación automática requieren una revisión manual explícita. Los resaltados pertenecen al panel de Lumora.
+- Antes de cambiar el modelo, revisa cada paso y usa **Revisar y confirmar → Aplicar al modelo**. Se vuelven a validar el contexto y los datos. **Cancelar** descarta el borrador. Los cambios aplicados admiten **Ctrl+Z**. Las verificaciones geométricas no certifican la capacidad estructural.
+- Despliega la API y el panel Tools correspondientes. Para probar el complemento ejecuta `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_native_guide.py` desde el repositorio.
+
 ### Blender 0.153 · Armar una pieza y pedir ayuda
 
 1. En modo Objeto selecciona una columna, viga, losa o zapata rectangular. Abre **N → Lumora → Estructuras → Armar elemento seleccionado**. Las herramientas de perfiles y uniones están en **Estructuras metálicas**.

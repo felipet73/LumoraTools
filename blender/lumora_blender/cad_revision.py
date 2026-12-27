@@ -1,4 +1,4 @@
-"""Three-way CAD review. Only persist small fingerprints, never the incoming file."""
+"""Three-way CAD review. Persist fingerprints and the metric joints needed for later revisions."""
 from collections import defaultdict
 import hashlib
 import json
@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import bpy
 
-from . import cad_live, cad_live_geometry, cad_plan, cad_rebar
+from . import cad_live, cad_live_geometry, cad_plan, cad_rebar, cad_joints
 from .link import LinkError
 
 
@@ -104,7 +104,13 @@ def _review(message):
     # The first entity of an export may change or disappear. Retain the original frame.
     origin = saved.get("origin") or list(cad_plan._point(message.get("origin", [0, 0, 0])))
     message = dict(message, origin=origin, drawingId=drawing)
-    trouble = set()
+    if not isinstance(message.get("items"), list) or not 0 < len(message["items"]) <= 10000:
+        raise LinkError("CAD_INVALID")
+    initial = [cad_plan._reviewed(item) for item in message["items"]]
+    if len({item["id"].upper() for item in initial}) != len(initial) or sum(len(i["points"]) for i in initial)>80000:
+        raise LinkError("CAD_INVALID")
+    original = message
+    message, joints, edges, trouble, moved = cad_joints.coordinate(message, previous, initial)
     items, links, report = cad_plan._prepare(message, full_issues=trouble)
     prepared = {item["id"].upper(): item for item in items}
     batches = {obj.get(cad_live.BATCH) for objects in current.values() for obj in objects if obj.get(cad_live.BATCH)}
@@ -134,6 +140,8 @@ def _review(message):
         source = _hash([data, item.get("cuts"), item.get("host"), sorted(item.get("neighbors", [])),
                         message.get("level", "")])
         next_rows[uid] = dict(source=source, shape=shape, handles=handles, category=item["category"], revision=rev)
+        if uid in joints:
+            next_rows[uid]["joint"] = joints[uid]
         if item.get("host"):
             groups[uid].add(item["host"].upper())
     for a, b, _, _ in links:
@@ -143,6 +151,17 @@ def _review(message):
             groups[peer].add(uid)
     for uid in next_rows:
         next_rows[uid]["peers"] = sorted(groups[uid])
+    # A structural tie is a review dependency, never a new MEP port.
+    coordinated=set()
+    for uid,col in edges:
+        groups[uid].add(col)
+        groups[col].add(uid)
+        coordinated.update((uid,col))
+    if edges:
+        for uid in (coordinated | moved) & joints.keys():
+            if uid in previous and joints[uid]["kind"] in cad_joints.cad_mep.DOMAINS:
+                if set(previous[uid]["peers"])!=set(next_rows[uid]["peers"]):
+                    trouble.add(uid)
     # Keep the old and new dependencies together during this change only.
     for uid, base in previous.items():
         for peer in base["peers"]:
@@ -167,7 +186,7 @@ def _review(message):
         elif not new:
             state = "absent"
         elif uid in trouble:
-            state = "geometry"
+            state = "joint" if uid in coordinated else "geometry"
         elif (not base and new["shape"] in orphans) or any((old_handles[h] | refs[h]) - {uid} for h in new["handles"]):
             state = "identity"
         elif rev < saved.get("revision", 0):
@@ -180,7 +199,14 @@ def _review(message):
         elif not obj:
             state = "deleted"
         elif base["source"] == new["source"]:
-            state = "same" if local == base["local"] else "local"
+            if local != base["local"]:
+                state = "local"
+            elif "joint" in new and "joint" not in base:
+                state = "adopt"
+            elif uid in coordinated and _protected(obj):
+                state = "protected"
+            else:
+                state = "same"
         elif rev <= base["revision"]:
             state = "older"
         elif base["category"] != new["category"] or base["handles"] != new["handles"]:
@@ -220,11 +246,13 @@ def _review(message):
                 state = "dependency"
             row = next_rows.get(uid) or previous.get(uid) or {}
             results.append(dict(id=uid, state=state, group=start, category=row.get("category", "")))
+            if uid in coordinated or uid in moved:
+                results[-1]["coordination"] = "follow" if uid in moved else "joint"
             if uid in rebar:
                 results[-1]["rebar"] = rebar[uid]
     # Lumora Link sends a fresh request id for each call, including Apply.
     options = ("name", "level", "cutOpenings", "connectMep", "autoUpdate", "stretchMep", "toleranceMm")
-    token = _hash([drawing, rev, raw, saved, next_rows, observed, results, origin, units,
+    token = _hash([drawing, rev, original["items"], raw, saved, next_rows, observed, results, origin, units,
                    {k: message.get(k) for k in options}])
     return dict(token=token, rows=results, revision=rev, base=saved.get("revision", 0)), (
         message, current, previous, next_rows, key, units, batch,

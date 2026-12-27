@@ -1,6 +1,10 @@
 # LumoraTools
 
-### Blender 0.157 · Revisiones de AutoCAD con armado
+### Blender 0.158 · Encuentros de planta
+
+Para coordinar revisiones, importa primero la planta de referencia en modo Objeto. Si el archivo viene de 0.157, compara primero la revisión original y acepta **Registrar base intacta**. Mantén el identificador del dibujo y aumenta la revisión. Al mover una columna, **Comparar en Blender** propone junto con ella los extremos de vigas, vértices de losa, centros de zapata y redes de tuberías o ductos que coincidían con el nudo. Activa la conexión MEP e incluye toda la red. Selecciona el conjunto para revisar sus barras y confirma una sola vez. Un conflicto conserva el grupo y permite seguir con los demás.
+
+### Revisiones de AutoCAD con armado
 
 Conserva el identificador del dibujo, incrementa la revisión y compara en la misma escena. Antes de aprobar un cambio puedes ver la cantidad de barras anterior y propuesta. Al aplicar, Lumora reajusta el armado reproducible de cada anfitrión aceptado. Conserva las opciones de armado guardadas, los objetos, los materiales y las propiedades propias. Si hay barras editadas, vanos incompatibles o el acero no cabe, se mantiene el conjunto original. Revisa los encuentros y recalcula la estructura antes de emitir planos.
 

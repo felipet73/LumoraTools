@@ -162,3 +162,9 @@ Acordar por proyecto el plan de ejecución BIM (BEP), nomenclatura, zonas, respo
 ### Punto de partida
 
 Validar **INT-01 y REV-01** y avanzar con **CAD-01**. Una empresa externa abre un IFC autorizado desde Lumora y trabaja con una copia de prueba en Blender y Revit. Tras un corte de conexión recupera la revisión y solo publica si el permiso sigue vigente. La empresa dueña conserva una referencia común. Reusar este mismo ensayo en AutoCAD, Civil 3D, ETABS y Tekla antes de ampliar sus escrituras nativas. Para los casos detallados consultar [hoja de ruta del CDE](lumora-cde.md).
+
+#### Encuentros de planta · 0.158.0
+
+Los nudos se reconocen con 2 mm de tolerancia en la base y coronación de columnas del mismo dibujo y ámbito de referencia. Coinciden la cara superior de vigas y losas, el centro superior de la zapata o un extremo de tubería o ducto. Un cruce en proyección no establece conexión. Para traslaciones uniformes se mueve el conjunto. Dos apoyos con desplazamientos compatibles pueden reajustar bordes de una losa rectangular paralela a XY. Las redes conservan accesorios, tomas y vecinos mediante traslación completa. La selección comprueba tanto los contactos anteriores como la propuesta y conserva las ediciones locales. Se guardan los ejes métricos originales y ajustados para evitar deriva entre entregas.
+
+Probar `tests/check_blender_cad_joints.py`. Quedan los apoyos excéntricos, los contactos de cara fuera de eje, las penetraciones, la resolución de interferencias y el cambio de topología MEP. La coordinación geométrica requiere revisión de cálculo y anclajes por el responsable estructural.

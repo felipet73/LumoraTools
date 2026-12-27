@@ -435,7 +435,7 @@ class LUMORA_OT_revit_decide(bpy.types.Operator):
             return {"FINISHED"}
         if self.action == "receipt" and _last_result:
             try:
-                link.revit_feedback.deliver(_last_result["path"], _last_result["retry"])
+                link.revit_feedback.deliver(_last_result["path"], _last_result["retry"], _last_result["repaired"])
                 _last_result["retry"] = None
             except OSError:
                 self.report({"ERROR"}, "No se pudo guardar el informe local de Revit.")
@@ -563,7 +563,7 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
             return {"CANCELLED"}
         summary = show_result(result, _session.report, _session.rows)
         cancel(applied=True)
-        self.report({"WARNING"} if _last_result else {"INFO"}, summary)
+        self.report({"WARNING"} if result.get("failed") or result.get("feedbackError") else {"INFO"}, summary)
         return {"FINISHED"}
 
 
@@ -571,12 +571,16 @@ def show_result(result, report, rows=()):
     global _last_result
     summary = f"Nuevos {result['created']} · Actualizados {result['updated']} · Eliminados {result.get('deleted', 0)}"
     issues = report.failed
-    if issues or result.get("feedbackError"):
+    if report.repaired:
+        summary += f" · Mallas reparadas {len(report.repaired)}"
+    if issues or report.repaired or result.get("feedbackError"):
         summary += f" · Pendientes {len(issues)}"
         examples = [(r.number, r.name, issues[r.key]) for r in rows if r.key in issues][:6]
         _last_result = dict(scene=bpy.context.scene, summary=summary, path=report.path,
                             retry=report.outcomes() if result.get("feedbackError") else None,
-                            deferred=result.get("deferred"), examples=examples)
+                            deferred=result.get("deferred"), examples=examples,
+                            repaired=list(report.repaired),
+                            fixed=[(r.number, report.repaired[r.key]) for r in rows if r.key in report.repaired][:6])
         redraw()
     return summary
 
@@ -752,6 +756,14 @@ def draw(layout, context):
             for number, name, code in result["examples"]:
                 box.label(text=f"ID {number} · {name}", icon="ERROR")
                 box.label(text=code)
+            for number, (removed, separated, unused) in result["fixed"]:
+                box.label(text=f"ID {number} · Reparada", icon="CHECKMARK")
+                if removed:
+                    box.label(text=f"Caras sin área retiradas · {removed}")
+                if separated:
+                    box.label(text=f"Caras superpuestas separadas · {separated}")
+                if unused:
+                    box.label(text=f"Vértices sueltos retirados · {unused}")
             if result["deferred"]:
                 box.label(text=f"Bajas aplazadas · {result['deferred']}")
             if result["retry"] is not None:
@@ -760,7 +772,7 @@ def draw(layout, context):
             elif result["path"] and result["examples"]:
                 box.label(text="En Revit → Enviar a Blender")
                 box.label(text="Ver y seleccionar pendientes en Revit")
-            elif not result["path"]:
+            elif not result["path"] and result["examples"]:
                 box.label(text="Actualiza el conector de Revit.")
             button(box, "Cerrar resumen", "dismiss")
         draw_native(layout, context)

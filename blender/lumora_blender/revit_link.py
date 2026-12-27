@@ -15,7 +15,7 @@ import bpy
 from mathutils import Vector
 
 from . import revit_exchange as exchange, revit_history as history
-from . import revit_rfa, revit_feedback
+from . import revit_rfa, revit_feedback, revit_mesh
 from . import connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
@@ -30,6 +30,7 @@ FIELDS = "_lumora_revit_fields"
 REVISION = "_lumora_revit_revision"
 MAX_ELEMENTS = 5000
 MAX_VERTICES = 300000
+MAX_PIECE_VERTICES = 1500000
 MAX_FACES = 500000
 
 
@@ -126,7 +127,7 @@ def _validate(message, *, single=False):
         nv += len(vertices)
         nf += len(faces)
         if single:
-            if len(items) != 1 or nv > 1500000 or nf > 2500000:
+            if len(items) != 1 or nv > MAX_PIECE_VERTICES or nf > 2500000:
                 raise LinkError("REVIT_PIECE_LIMIT")
         elif nv > MAX_VERTICES or nf > MAX_FACES or len(items) > MAX_ELEMENTS:
             raise LinkError("REVIT_LIMIT")
@@ -248,34 +249,36 @@ def _build_mesh(mesh, item, scale):
     faces = item["faces"]
     mesh.from_pydata(vertices, [], faces)
     if mesh.validate():
-        # A two-sided panel may contain two triangles on the same indices.
-        # Blender removes one, invalidating all subsequent material and UV
-        # indices. Rebuild with separate corners only on repeated triangles.
-        seen, separated = set(), []
-        for face in faces:
-            key = tuple(sorted(face))
-            if key in seen:
-                start = len(vertices)
-                if start + 3 > 1500000:
-                    raise LinkError("REVIT_PIECE_LIMIT")
-                vertices.extend(vertices[i] for i in face)
-                separated.append((start, start+1, start+2))
-            else:
-                seen.add(key)
-                separated.append(face)
-        if len(seen) == len(faces):
-            raise LinkError("REVIT_MESH")
-        mesh.clear_geometry()
-        mesh.from_pydata(vertices, [], separated)
-        if mesh.validate():
-            raise LinkError("REVIT_MESH")
-    if not mesh.polygons or len(mesh.polygons) != len(faces):
         raise LinkError("REVIT_MESH")
     mesh.update()
+    revit_mesh.check_surfaces(mesh, len(faces))
     if item.get("uvs") is not None:
         mesh.uv_layers.new().data.foreach_set("uv", item["uvs"])
         mesh["_lumora_revit_uv"] = True
     return Vector(origin)
+
+
+def _prepare_mesh(item, scale, meshes):
+    """Try the source first. Treat Blender's modified mesh as disposable."""
+    mesh = bpy.data.meshes.new(item["name"])
+    meshes.append(mesh)
+    try:
+        origin = _build_mesh(mesh, item, scale)
+        return mesh, origin, item.get("faceFinishes"), None
+    except LinkError as exc:
+        if exc.code != "REVIT_MESH":
+            raise
+    except (ValueError, TypeError, RuntimeError, OverflowError):
+        # A failed from_pydata or UV assignment can leave partial mesh data.
+        pass
+
+    bpy.data.meshes.remove(mesh)
+    meshes.pop()
+    clean, stats = revit_mesh.rebuild(item, MAX_PIECE_VERTICES)
+    mesh = bpy.data.meshes.new(item["name"])
+    meshes.append(mesh)
+    origin = _build_mesh(mesh, clean, scale)
+    return mesh, origin, clean.get("faceFinishes"), stats
 
 
 def _publish(items, document, *, reviewed=False, resources=None, remove=(), report=None, dependencies=None):
@@ -300,6 +303,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
     made_collection = False
     graph, blocked = dependencies or {}, set()
     native = {}
+    repairs = {}
 
     def restore(records):
         for obj, old, position, rotation, scale_before, attrs, name in reversed(records):
@@ -371,9 +375,9 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                     continue
             stage = "REVIT_MESH"
             try:
-                mesh = bpy.data.meshes.new(it["name"])
-                meshes.append(mesh)
-                origin = _build_mesh(mesh, it, scale)
+                mesh, origin, slots, repair = _prepare_mesh(it, scale, meshes)
+                if repair is not None:
+                    repairs[key_id] = repair
                 stage = "REVIT_SHADER"
                 palette = it.get("finishes") or [{"color": it["color"], "name": ""}]
                 for finish in palette:
@@ -395,8 +399,8 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                             raise
                         materials[key] = mat
                     mesh.materials.append(materials[key])
-                if it.get("faceFinishes") is not None:
-                    mesh.polygons.foreach_set("material_index", it["faceFinishes"])
+                if slots is not None:
+                    mesh.polygons.foreach_set("material_index", slots)
                 stage = "REVIT_OBJECT"
                 if obj is None:
                     obj = bpy.data.objects.new(it["name"], mesh)
@@ -603,7 +607,14 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
     result = dict(count=len(touched) + len(detached) + len(failed) + len(conflicts),
                   deleted=len(detached), collection=target.name if target else "", created=len(created),
                   updated=len(previous), kept=kept, conflicts=len(conflicts), examples=conflicts[:6])
-    return report.finish(result) if report else result
+    # A rebuilt mesh is successful only after its connected group and
+    # the shared history commit. The remote fingerprint remains the original.
+    repaired = {k: stats for k, stats in repairs.items() if k in committed}
+    result["repaired"] = len(repaired)
+    if report:
+        report.repaired = repaired
+        return report.finish(result)
+    return result
 
 
 # One anonymous, bounded spool per local link. No partial collection is

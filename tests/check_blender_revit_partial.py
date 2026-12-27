@@ -22,6 +22,9 @@ def pieces(z):
         row = dict(id=key, name=key, category="IfcBuildingElementProxy", level="PB", revision=str(z),
                    vertices=[[i, 0, z], [i, 1, z], [i+1, 0, z]], faces=[[0, 1, 2]],
                    color=[i * 40, 0, 0], properties={"Revit.Id": str(100+i)})
+        if i == 0 and z == 2:
+            row["vertices"].append([i, 2, z])
+            row["faces"].append([0, 1, 3])
         if i < 2:
             row["relations"] = dict(typeId="t", levelId="pb", ports=[], start=[0, 0, z],
                                     kind="door" if i else "wall", links=[] if i else [keys[1]],
@@ -67,6 +70,7 @@ try:
         assert result["updated"] == 1 and result["failed"] == 3 and result["applicationReceipt"]
         assert [o.location.z for o in objects] == [0, 0, 0, 2] and objects[2].location.y == 7
         assert [o.data.as_pointer() for o in objects[:3]] == meshes[:3]
+        assert result["repaired"] == 0 and json.loads(receipt.read_text())["repaired"] == []
         assert inventory() == before
         assert json.loads(receipt.read_text())["results"] == {
             keys[0]: "REVIT_RELATED", keys[1]: "REVIT_OBJECT", keys[2]: "REVIT_STALE", keys[3]: ""}

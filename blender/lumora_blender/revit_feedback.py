@@ -25,7 +25,7 @@ def ticket(document, transfer):
     return path if path.is_file() else None
 
 
-def deliver(path, outcomes):
+def deliver(path, outcomes, repaired=()):
     # No paths from the mesh file or the socket. Publish the whole report
     # atomically so the Revit command can run as soon as Apply finishes.
     if not path.is_file():
@@ -34,7 +34,8 @@ def deliver(path, outcomes):
     try:
         with NamedTemporaryFile(mode="w", encoding="utf8", dir=path.parent, delete=False) as stream:
             tmp = Path(stream.name)
-            json.dump(dict(transfer=path.stem.split(".")[-1], results=outcomes), stream, ensure_ascii=False)
+            json.dump(dict(transfer=path.stem.split(".")[-1], results=outcomes,
+                           repaired=list(repaired)), stream, ensure_ascii=False)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, path.with_suffix(".applied"))
@@ -47,6 +48,7 @@ class Report:
     def __init__(self, path=None):
         self.path = path
         self.failed = {}
+        self.repaired = {}
         self.success = set()
         self.deferred = 0
 
@@ -67,7 +69,7 @@ class Report:
         result.update(failed=len(self.failed), deferred=self.deferred, applicationReceipt=False)
         if self.path:
             try:
-                deliver(self.path, self.outcomes())
+                deliver(self.path, self.outcomes(), self.repaired)
                 result["applicationReceipt"] = True
             except OSError:
                 # A committed model must never be re-applied due to disk I/O.

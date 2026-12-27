@@ -1,4 +1,4 @@
-# Blender 0.148 y Revit 2027 · sincronización local
+# Blender 0.149 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
@@ -10,6 +10,14 @@ Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los
 - **Marcar nuevas** selecciona las instancias nuevas del filtro. Pulsa **Aplicar piezas** y confirma la cantidad. La lupa centra la cámara. **Aplicar solo ubicación** actualiza las coordenadas del vínculo sin insertar geometría.
 - Si falla una malla, un material o la actualización de una instancia, se aplican las demás piezas independientes. Se conserva el estado anterior de la pieza afectada y de las que dependen de ella, como el muro con sus vanos o un ramal con sus accesorios. Las bajas se aplazan hasta una revisión completa. El resumen muestra totales y ejemplos con su ID y el motivo. El listado completo queda disponible en Revit.
 - Un cambio de escena, escala, historial común o ubicación, o una identidad ambigua, requiere revisar el conjunto. **Actualizar comparación** vuelve a leer la escena frente al envío recibido y descarta las decisiones afectadas por cambios locales. Para cargar modificaciones posteriores del RVT hace falta otro envío.
+
+## Reparación automática de mallas
+
+En **Aplicar piezas** y en el envío rápido, Blender comprueba la topología y el área de las caras. Si la primera construcción falla, hace un segundo intento sobre datos temporales. Descarta triángulos sin área y vértices sueltos, separa las esquinas de las caras superpuestas y conserva ambos lados de los paneles. Reasigna el material y las coordenadas UV de cada cara conservada. No modifica el RVT, no rellena huecos ni une vértices cercanos por distancia.
+
+El contador **Mallas reparadas** forma parte de las piezas nuevas o actualizadas. Una reparación cuenta solo después de guardar el conjunto y su historial. Si queda alguna pieza sin superficies utilizables o si falla la segunda validación, se conserva la versión anterior y se informa **REVIT_MESH**. Los componentes vinculados que deban volver juntos figuran como **REVIT_RELATED**. El resto continúa. Cuando una pieza reparada vuelve a llegar sin cambios, se conserva la instancia existente.
+
+Para comprobarlo en una escena temporal, ejecuta `blender --background --factory-startup --python-exit-code 1 -P tests/check_blender_revit_mesh_repair.py` desde la raíz de LumoraTools.
 
 ## Envíos parciales y recuperación de piezas
 

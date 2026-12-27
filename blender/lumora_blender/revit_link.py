@@ -240,6 +240,44 @@ def fingerprint(item):
     return sha256(json.dumps(item, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _build_mesh(mesh, item, scale):
+    # Coordinates are already in the Revit model frame. Subtract the
+    # instance origin before converting to Blender's single precision.
+    origin = item["vertices"][0]
+    vertices = [tuple((p[i] - origin[i]) / scale for i in range(3)) for p in item["vertices"]]
+    faces = item["faces"]
+    mesh.from_pydata(vertices, [], faces)
+    if mesh.validate():
+        # A two-sided panel may contain two triangles on the same indices.
+        # Blender removes one, invalidating all subsequent material and UV
+        # indices. Rebuild with separate corners only on repeated triangles.
+        seen, separated = set(), []
+        for face in faces:
+            key = tuple(sorted(face))
+            if key in seen:
+                start = len(vertices)
+                if start + 3 > 1500000:
+                    raise LinkError("REVIT_PIECE_LIMIT")
+                vertices.extend(vertices[i] for i in face)
+                separated.append((start, start+1, start+2))
+            else:
+                seen.add(key)
+                separated.append(face)
+        if len(seen) == len(faces):
+            raise LinkError("REVIT_MESH")
+        mesh.clear_geometry()
+        mesh.from_pydata(vertices, [], separated)
+        if mesh.validate():
+            raise LinkError("REVIT_MESH")
+    if not mesh.polygons or len(mesh.polygons) != len(faces):
+        raise LinkError("REVIT_MESH")
+    mesh.update()
+    if item.get("uvs") is not None:
+        mesh.uv_layers.new().data.foreach_set("uv", item["uvs"])
+        mesh["_lumora_revit_uv"] = True
+    return Vector(origin)
+
+
 def _publish(items, document, *, reviewed=False, resources=None, remove=()):
     ingest = resources is None
     if ingest:
@@ -262,10 +300,16 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
     made_collection = False
     graph, blocked = {}, set()
     native = {}
+    processing = None
     try:
         for it in items:
+            processing = it["id"]
             if it.get("native") is not None:
-                history.native_digest(it["native"], document, it["id"], it.get("revision"))
+                try:
+                    history.native_digest(it["native"], document, it["id"], it.get("revision"))
+                except LinkError as exc:
+                    exc.review_code = "REVIT_NATIVE"
+                    raise
                 native[it["id"]] = it["native"]
             if ingest:
                 resources.ingest(it)
@@ -305,14 +349,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
                     continue
             mesh = bpy.data.meshes.new(it["name"])
             meshes.append(mesh)
-            origin = Vector(it["vertices"][0])
-            mesh.from_pydata([(Vector(v) - origin) / scale for v in it["vertices"]], [], it["faces"])
-            if mesh.validate() or not mesh.polygons:
-                raise LinkError("REVIT_INVALID")
-            mesh.update()
-            if it.get("uvs") is not None:
-                mesh.uv_layers.new().data.foreach_set("uv", it["uvs"])
-                mesh["_lumora_revit_uv"] = True
+            origin = _build_mesh(mesh, it, scale)
             palette = it.get("finishes") or [{"color": it["color"], "name": ""}]
             for finish in palette:
                 color = tuple(finish["color"])
@@ -355,6 +392,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
                 attrs[bim._KEY] = json.dumps({"props": values, "definitions": defs}, ensure_ascii=False)
             changes.append((obj, mesh, origin / scale, attrs, it["name"]))
 
+        processing = None
         # A quick send must not move a pipe past a locally edited elbow,
         # or replace a wall while keeping a conflicting opening.
         if graph and changes:
@@ -375,6 +413,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
             target[DOCUMENT] = document
             ctx.scene.collection.children.link(target)
         for obj, mesh, position, attrs, incoming_name in changes:
+            processing = attrs[IDENTITY]
             old_keys = set(json.loads(obj.get(FIELDS, "[]")))
             if reviewed and bim.edits(obj):
                 old_keys.add(bim._KEY)
@@ -398,6 +437,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
             if attrs[REVISION]:
                 entries[attrs[IDENTITY]] = history.record(obj, attrs[REVISION], native=native.get(attrs[IDENTITY]),
                                                            document=document, key=attrs[IDENTITY])
+        processing = None
         for obj in created:
             target.objects.link(obj)
         for obj in remove:
@@ -409,7 +449,9 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=()):
         if resources.site:
             exchange.save_site(ctx.scene, document, resources.site)
         resources.families.save(ctx.scene, document, entries, lambda: history.save(ctx.scene, document, entries))
-    except Exception:
+    except Exception as exc:
+        if processing and isinstance(exc, LinkError):
+            exc.piece = processing
         if ctx.scene.get(site_key) != old_site:
             if old_site is None:
                 del ctx.scene[site_key]

@@ -30,6 +30,7 @@ class Row:
     offset: int
     snapshot: tuple
     accept: bool = False
+    number: str = ""
 
     @property
     def editable(self):
@@ -84,17 +85,23 @@ class Review:
 
     def __init__(self, file, count, document, *, allow_deletes=False):
         self.scene = bpy.context.scene
+        self.allow_deletes = allow_deletes
         self.scale = self.scene.unit_settings.scale_length
         self.document, self.file = document, file
         self.entries = link.history.read(self.scene, document)
         self.resources = exchange.Resources()
         self.old_site = exchange.read_site(self.scene, document)
         self.rows = []
+        self.samples = {}
+        self.overview = count > 1
+        self.extent = None
         self.graph = {}
         self.page = self.current = 0
         self.handler = self.overlay = None
         self.cache = self.summary = None
         self.total = 0
+        self.problem = self.failed = None
+        self.show_site = False
         index = self.index()
         occupied = link.history.present(document)
         scope = link.scene_scope(self.scene)
@@ -112,8 +119,23 @@ class Review:
                     status = "LOCK"
                 if item.get("deleted") and base:
                     item.update({k: base[k] for k in ("name", "category", "level")})
+                number = item["properties"].get("Revit.Id") or item["id"][-8:]
                 self.rows.append(Row(item["id"], item["name"], item["category"] + " · " + item["level"],
-                                     status, offset, stamp))
+                                     status, offset, stamp, number=number))
+                if item["faces"] and count > 1:
+                    # Revit already tessellates instances in model coordinates.
+                    # Keep a bounded sample in that frame, never center by family.
+                    v, faces = item["vertices"], item["faces"]
+                    budget = max(1, 80000 // count)
+                    stride = max(1, (len(faces) + budget - 1) // budget)
+                    self.samples[len(self.rows)-1] = [tuple(x/self.scale for x in v[k])
+                                                       for tri in faces[::stride] for k in tri]
+                    lo = [min(p[i] for p in v) / self.scale for i in range(3)]
+                    hi = [max(p[i] for p in v) / self.scale for i in range(3)]
+                    if self.extent:
+                        lo = list(map(min, lo, self.extent[0]))
+                        hi = list(map(max, hi, self.extent[1]))
+                    self.extent = lo, hi
                 peers = set(rel.related(item.get("relations")))
                 if obj and obj.get(rel.KEY):
                     peers.update(rel.related(rel.read(obj)["base"]))
@@ -142,7 +164,7 @@ class Review:
                                if (mode == "ALL" or row.status == mode or mode == "CONFLICTS" and row.status in CONFLICTS
                                    or mode == "DELETIONS" and row.status in DELETIONS
                                    or mode == "RESTORES" and row.status in RESTORES)
-                               and query in f"{row.name} {row.key} {row.detail}".casefold()]
+                               and query in f"{row.name} {row.number} {row.key} {row.detail}".casefold()]
             self.page = 0
         return self.cache[1]
 
@@ -165,8 +187,10 @@ class Review:
         return bpy.context.scene == self.scene and self.scene.unit_settings.scale_length == self.scale
 
     def apply(self):
-        if not self.valid_scene() or bpy.context.mode != "OBJECT":
-            raise LinkError("REVIT_SEQUENCE")
+        if not self.valid_scene():
+            raise LinkError("REVIT_SCOPE")
+        if bpy.context.mode != "OBJECT":
+            raise LinkError("REVIT_OBJECT_MODE")
         chosen = [r for r in self.rows if r.accept and r.editable]
         if (exchange.read_site(self.scene, self.document) != self.old_site
                 or link.history.read(self.scene, self.document) != self.entries):
@@ -200,9 +224,37 @@ class Review:
             obj = index.resolve(row.key)
             if ((obj is None and row.key in occupied) or _stamp(obj) != row.snapshot or
                     _classify(obj, row.snapshot, self.item(row), self.entries.get(row.key)) != row.status):
-                raise LinkError("REVIT_STALE")
+                error = LinkError("REVIT_STALE")
+                error.piece = row.key
+                raise error
         return link._publish((self.item(row) for row in chosen if row.key not in removals), self.document,
                              reviewed=True, resources=self.resources, remove=[index.resolve(key) for key in removals])
+
+    def refresh(self):
+        # Re-read the current scene against the *same* received snapshot.
+        # Never carry an approval across a change to the local object.
+        if not self.valid_scene():
+            raise LinkError("REVIT_SCOPE")
+        updated = Review(self.file, len(self.rows), self.document, allow_deletes=self.allow_deletes)
+        updated.retry_only, updated.omitted = self.retry_only, self.omitted
+        updated.transfer_id = getattr(self, "transfer_id", None)
+        if updated.old_site == self.old_site:
+            updated.choose([i for i, (old, new) in enumerate(zip(self.rows, updated.rows))
+                           if old.accept and old.status == new.status and old.snapshot == new.snapshot
+                           and self.entries.get(old.key) == updated.entries.get(new.key)], True)
+        if self.handler:
+            bpy.types.SpaceView3D.draw_handler_remove(self.handler, "WINDOW")
+        self.resources.cleanup()
+        return updated
+
+    def frame_all(self, context):
+        self.overview = True
+        self.overlay = None
+        if self.extent and context.area and context.area.type == "VIEW_3D":
+            lo, hi = map(Vector, self.extent)
+            view = context.space_data.region_3d
+            view.view_location = (lo + hi) / 2
+            view.view_distance = max((hi - lo).length * 1.4, .1)
 
     def focus(self, context, index):
         self.current = index
@@ -241,6 +293,9 @@ class Review:
                 info.append("Revit · eliminado")
             else:
                 info.append("Revit      " + size(item["vertices"], 1))
+                center = [(min(v[i] for v in item["vertices"]) + max(v[i] for v in item["vertices"])) / 2
+                          for i in range(3)]
+                info.append("Centro XYZ · " + " / ".join(f"{x:.2f}" for x in center) + " m")
             if obj:
                 local = link.bim.properties(obj)
                 for key, value in item["properties"].items():
@@ -282,14 +337,20 @@ class Review:
                          for v in mesh.edges[i].vertices]
                 if lines:
                     before = batch_for_shader(shader, "LINES", {"pos": lines})
-            self.overlay = shader, incoming, before, local_faces
-        shader, incoming, before, local_faces = self.overlay
+            others = [point for i, points in self.samples.items() if i != self.current
+                      for point in points] if self.overview else []
+            group = batch_for_shader(shader, "TRIS", {"pos": others}) if others else None
+            self.overlay = shader, incoming, before, local_faces, group
+        shader, incoming, before, local_faces, group = self.overlay
         blend, depth = gpu.state.blend_get(), gpu.state.depth_test_get()
         try:
             gpu.state.blend_set("ALPHA")
             gpu.state.depth_test_set("NONE")
             shader.bind()
-            shader.uniform_float("color", (1, .38, .06, .32))
+            if group:
+                shader.uniform_float("color", (1, .72, .18, .22))
+                group.draw(shader)
+            shader.uniform_float("color", (1, .38, .06, .42))
             if incoming:
                 incoming.draw(shader)
             if local_faces:
@@ -344,6 +405,7 @@ class LUMORA_OT_revit_decide(bpy.types.Operator):
     index: IntProperty(default=-1)
 
     def execute(self, context):
+        global _session
         session = _session
         if not session:
             return {"CANCELLED"}
@@ -356,8 +418,31 @@ class LUMORA_OT_revit_decide(bpy.types.Operator):
         rows = session.filtered(context.window_manager)
         if self.action == "page":
             session.page = self.index
+        elif self.action == "site":
+            session.show_site = not session.show_site
+        elif self.action == "refresh":
+            try:
+                _session = session.refresh()
+            except (LinkError, SyncError) as exc:
+                self.report({"ERROR"}, f"No se pudo comparar · {exc}")
+                return {"CANCELLED"}
+            context.window_manager.lm_revit_overlay = True
+            self.report({"INFO"}, "Comparación actualizada. Revisa las decisiones antes de aplicar.")
+        elif self.action == "skip_error" and session.failed is not None:
+            session.choose([session.failed], False)
+            session.problem = session.failed = None
+        elif self.action == "all_views":
+            context.window_manager.lm_revit_overlay = True
+            session.frame_all(context)
+        elif self.action == "single":
+            context.window_manager.lm_revit_overlay = True
+            session.overview = False
+            session.focus(context, session.current)
         elif self.action == "focus":
+            context.window_manager.lm_revit_overlay = True
             session.focus(context, self.index)
+        elif self.action == "new":
+            session.choose([i for i in rows if session.rows[i].status == "NEW"], True)
         elif self.action in ("linked", "unlink"):
             session.choose(session.linked_rows(), self.action == "linked")
         elif self.action in ("incoming", "local"):
@@ -405,10 +490,36 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
         try:
             result = _session.apply()
         except (LinkError, SyncError) as exc:
-            if getattr(exc, "code", "") == "REVIT_RELATED":
-                self.report({"ERROR"}, "Revisa y acepta el conjunto vinculado. Comprueba las piezas protegidas.")
-                return {"CANCELLED"}
-            self.report({"ERROR"}, "Cambió la escena o una pieza. Cancela y vuelve a comparar.")
+            code = getattr(exc, "review_code", getattr(exc, "code", str(exc)))
+            message = {
+                "REVIT_RELATED": "Revisa y acepta el conjunto vinculado.",
+                "REVIT_STALE": "Cambió la revisión local. Vuelve a comparar antes de sustituirla.",
+                "REVIT_SCOPE": "Vuelve a la escena y escala originales.",
+                "REVIT_OBJECT_MODE": "Activa el modo Objeto antes de aplicar.",
+                "REVIT_RESTORE_RFA": "Revisa los archivos de familia incrustados.",
+                "REVIT_NATIVE": "Comprueba los datos de restauración de la familia.",
+                "REVIT_MESH": "La malla necesita corrección en Revit.",
+                "REVIT_PIECE_LIMIT": "Simplifica esta pieza en Revit.",
+                "REVIT_TEXTURE": "Comprueba las imágenes y los canales de textura.",
+                "REVIT_TEXTURE_MISSING": "Falta una imagen de material.",
+                "REVIT_SHADER": "El material requiere un mapa compatible.",
+                "REVIT_SITE": "Comprueba la ubicación del proyecto y sus unidades.",
+                "REVIT_INVALID": "La pieza contiene datos incompatibles.",
+                "REVIT_DUPLICATE": "Hay varias piezas vinculadas con el mismo ID.",
+                "DUPLICATE": "Hay varias piezas vinculadas con el mismo ID.",
+                "REVIT_EMPTY": "Marca las piezas que quieres aplicar.",
+            }.get(code, "Revisa los datos de la transferencia.")
+            key = getattr(exc, "piece", None)
+            failed = next((i for i, row in enumerate(_session.rows) if row.key == key), None)
+            if failed is not None:
+                _session.current = failed
+                _session.overlay = _session.summary = None
+                code += " · ID " + _session.rows[failed].number
+            context.window_manager.lm_revit_overlay = True
+            _session.failed = failed
+            _session.problem = code, message
+            redraw()
+            self.report({"ERROR"}, f"{code} · {message}")
             return {"CANCELLED"}
         cancel()
         self.report({"INFO"}, f"Nuevos {result['created']} · Actualizados {result['updated']} · Eliminados {result.get('deleted', 0)}")
@@ -583,6 +694,14 @@ def draw(layout, context):
     box = layout.box()
     header = box.row(align=True)
     header.label(text="Comparar con Revit", icon="VIEW3D")
+    if s.problem:
+        box.label(text=s.problem[0], icon="ERROR")
+        import textwrap
+        for line in textwrap.wrap(s.problem[1], 36):
+            box.label(text=line)
+        if s.failed is not None and s.rows[s.failed].accept:
+            button(box, "Desmarcar pieza con error", "skip_error", icon="X")
+        button(box, "Actualizar comparación", "refresh", icon="FILE_REFRESH")
     if s.retry_only:
         box.label(text=f"Reenvío de pendientes · {len(s.rows)}", icon="FILE_REFRESH")
     if s.omitted:
@@ -590,22 +709,33 @@ def draw(layout, context):
         box.label(text="Termina la revisión antes de reenviar.")
         box.label(text="Las piezas ausentes se conservan.")
     if s.site_changed:
-        exchange.draw_site(box, s.resources.site)
+        button(box, "Cambio de ubicación", "site", icon="TRIA_DOWN" if s.show_site else "TRIA_RIGHT")
+        if s.show_site:
+            exchange.draw_site(box, s.resources.site)
     button(header, "", "focus", s.current, "ZOOM_SELECTED")
-    box.prop(wm, "lm_revit_overlay", text="Cian · Blender   Naranja · Revit   Rojo · Baja")
+    box.prop(wm, "lm_revit_overlay", text="Vista previa 3D")
+    if not wm.lm_revit_overlay:
+        box.label(text="Piezas en espera · vista oculta", icon="HIDE_ON")
+    if s.samples:
+        views = box.row(align=True)
+        button(views, "Encuadrar todo", "all_views", icon="VIEWZOOM", depress=s.overview)
+        button(views, "Solo actual", "single", depress=not s.overview)
     box.prop(wm, "lm_revit_find", text="", icon="VIEWZOOM")
     box.prop(wm, "lm_revit_filter", text="")
     matches = s.filtered(wm)
+    new = sum(s.rows[i].status == "NEW" and not s.rows[i].accept for i in matches)
+    if new:
+        button(box, f"Marcar nuevas · {new}", "new", icon="CHECKBOX_HLT")
     bar = box.row(align=True)
-    button(bar, "Aceptar sin bajas" if wm.lm_revit_filter == "ALL" else "Usar Revit · filtrados", "accept")
-    button(bar, "Conservar", "keep")
+    button(bar, "Marcar sin bajas" if wm.lm_revit_filter == "ALL" else "Marcar filtro", "accept")
+    button(bar, "Desmarcar", "keep")
     for i in matches[s.page * 6:s.page * 6 + 6]:
         row = s.rows[i]
         line = box.row(align=True)
         toggle = line.row(align=True)
         toggle.enabled = row.editable
         button(toggle, "", "toggle", i, "CHECKBOX_HLT" if row.accept else "CHECKBOX_DEHLT")
-        button(line, row.name, "focus", i, "VIEWZOOM", s.current == i)
+        button(line, f"{i+1} · {row.name}", "focus", i, "VIEWZOOM", s.current == i)
         line.label(text=LABELS[row.status])
     pages = max(1, (len(matches) + 5) // 6)
     bar = box.row(align=True)
@@ -615,7 +745,7 @@ def draw(layout, context):
     current = s.rows[s.current]
     box.separator()
     box.label(text=current.name + " · " + LABELS[current.status], icon="OBJECT_DATA")
-    box.label(text=current.detail)
+    box.label(text=f"ID {current.number} · {current.detail}")
     if current.editable:
         choices = box.row(align=True)
         accept = ("Eliminar en Blender" if current.status in DELETIONS else
@@ -635,13 +765,15 @@ def draw(layout, context):
             box.label(text=text)
     if current.status == "LOCK":
         box.label(text="Sin base fiable o malla personalizada", icon="LOCKED")
-    box.label(text="Sin marcar conserva Blender")
     count = s.total
-    bar = box.row(align=True)
-    action = bar.row(align=True)
+    if not count and any(r.editable for r in s.rows):
+        box.label(text="Marca piezas para importarlas.", icon="INFO")
+    action = box.row()
     action.enabled = (count > 0 or s.site_changed) and s.valid_scene()
-    action.operator("lumora.revit_apply", text=f"Aplicar {count}" if count else "Aplicar ubicación", icon="CHECKMARK")
-    button(bar, "Cancelar", "cancel")
+    label = f"Aplicar piezas · {count} de {len(s.rows)}" if count else (
+        "Aplicar solo ubicación" if s.site_changed else "Ninguna pieza marcada")
+    action.operator("lumora.revit_apply", text=label, icon="CHECKMARK")
+    button(box, "Cancelar revisión", "cancel")
 
 
 CLASSES = (revit_host.LUMORA_OT_revit_rehost, LUMORA_OT_revit_slide, LUMORA_OT_revit_related, LUMORA_OT_revit_decide, LUMORA_OT_revit_apply)

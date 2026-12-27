@@ -1,8 +1,14 @@
-# Blender 0.146 y Revit 2027 · sincronización local
+# Blender 0.147 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
 
+
+## Revisar varias instancias de una familia
+
+- Activa **Vista previa 3D → Encuadrar todo** para ver las posiciones del conjunto. La pieza actual aparece en naranja intenso y las demás en ámbar. El dibujo temporal usa una muestra de la geometría para los conjuntos grandes. **Solo actual** aísla la vista previa de la pieza enfocada. El panel indica el ID de Revit y el centro de su caja en metros.
+- **Marcar nuevas** selecciona las instancias nuevas del filtro. Pulsa **Aplicar piezas** y confirma la cantidad. La lupa centra la cámara. **Aplicar solo ubicación** actualiza las coordenadas del vínculo sin insertar geometría.
+- En caso de error revisa el código y, si se identifica una pieza, su ID. Puedes desmarcarla y aplicar las demás respetando las dependencias. **Actualizar comparación** vuelve a leer la escena frente al envío recibido y descarta las decisiones afectadas por cambios locales. Para cargar modificaciones posteriores del RVT hace falta otro envío.
 
 ## Envíos parciales y recuperación de piezas
 

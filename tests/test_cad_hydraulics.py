@@ -87,6 +87,67 @@ class SharedSurgeTest(unittest.TestCase):
             balance.calculate(data)
 
 
+    def test_column_separation_collapse_and_resimulated_relief(self):
+        data = self.scenario()
+        data["surge"].update(separation=True, protect=True, duration=.8)
+        data["nodes"][1]["motion"] = dict(delay=.02)
+        wave = balance.calculate(data)["surge"]
+        row, design = wave["rows"][0], wave["protection"]
+        self.assertAlmostEqual(row["low"], wave["vaporBar"])
+        self.assertGreater(row["vaporPeakL"], row["vaporEndL"])
+        self.assertGreater(row["collapses"], 0)
+        self.assertGreater(row["highAt"], .4)
+        self.assertEqual((design["status"], design["kind"]), ("SIZED", "RELIEF"))
+        self.assertGreater(design["dischargeL"], 0)
+        self.assertLessEqual(design["high"], 6)
+        self.assertGreaterEqual(design["low"], 0)
+        self.assertEqual(balance.calculate(data)["surge"], wave)
+        self.assertFalse(wave["shortWindow"])
+        data["surge"]["duration"] = .15
+        self.assertTrue(balance.calculate(data)["surge"]["shortWindow"])
+
+    def test_rotor_trip_tank_and_unachievable_minimum(self):
+        data = self.scenario()
+        data["surge"].update(separation=True, protect=True, duration=.6, minimum=2.5, limit=10)
+        rotor = dict(inertia=.001, rpm=1500, efficiency=80)
+        pump = dict(kind="PUMP", shut=40, head=30, rated=1, motion=dict(delay=.02), rotor=rotor)
+        data["pipes"][0]["deviceA"] = pump
+        wave = balance.calculate(data)["surge"]
+        self.assertEqual(wave["protection"]["kind"], "TANK")
+        self.assertEqual(wave["protection"]["status"], "SIZED")
+        self.assertGreater(wave["protection"]["liters"], 0)
+        rotor["inertia"] = .02
+        heavier = balance.calculate(data)["surge"]
+        self.assertGreater(heavier["rows"][0]["rpmA"], wave["rows"][0]["rpmA"])
+        self.assertEqual(heavier["protection"]["status"], "CLEAR")
+        data["surge"]["minimum"] = 3.5
+        self.assertEqual(balance.calculate(data)["surge"]["protection"]["status"], "PENDING")
+        pump["motion"]["target"] = 50
+        with self.assertRaisesRegex(ValueError, "rotor"):
+            balance.calculate(data)
+
+    def test_air_admission_keeps_mass_until_exhaust(self):
+        tap = balance.transient.Tap(dict(kind="AIR", dn=25, setting=0, liters=0), 2, 101, .01)
+        self.assertLess(tap.flow(-1), 0)
+        self.assertEqual(tap.mass, 0)
+        tap.flow(-1, True)
+        self.assertGreater(tap.volume, 0)
+        for _ in range(100):
+            tap.flow(3, True)
+        self.assertEqual(tap.volume, 0)
+
+    def test_invalid_initial_vapor_and_bad_design_requests(self):
+        data = self.scenario()
+        data["nodes"][1]["motion"] = dict(delay=.01)
+        data["surge"].update(protect=True)
+        with self.assertRaisesRegex(ValueError, "wave"):
+            balance.calculate(data)
+        data["surge"].update(separation=True)
+        data["pipes"][0].update(lengths=[50]+[1]*7+[50], rises=[45]+[0]*7+[-45], coefficients=[0]*9)
+        with self.assertRaisesRegex(ValueError, "initialVapor"):
+            balance.calculate(data)
+
+
 class CrossCheck(unittest.TestCase):
     def test_loop_after_reroute_and_remote_branch(self):
         data = dict(mode="PRESSURE", nodes=[_node("SOURCE", 3), _node("JOINT"), _node("FLOW", 2, 1)],

@@ -1,8 +1,9 @@
-"""Elastic transient cross-check on a metric lumora-water/2 graph."""
+"""Water hammer on a common metric graph, elastic v2 or discrete vapor cavities v3."""
 import math
 
 from . import cad_hydraulics as water
 from .cad_network_surge import Reach, _flow
+from .cad_balance_protection import Tap, candidates
 
 BAR = water.BAR
 num = water._number
@@ -36,6 +37,7 @@ class Control:
         self.motion = event(cfg, duration)
         self.sign = 0
         self.shut = 0.
+        self.rotor = None
         if cfg["kind"] == "PUMP":
             if type(cfg.get("reverse", False)) is not bool:
                 raise ValueError("pump")
@@ -46,7 +48,15 @@ class Control:
             if head >= self.shut:
                 raise ValueError("pump")
             self.r = (self.shut-head)/(.001*rated)**2
-        elif cfg["kind"] == "VALVE":
+            if cfg.get("rotor") is not None:
+                rotor = cfg["rotor"]
+                if not self.motion or self.motion[1:] != (0., 0.):
+                    raise ValueError("rotor")
+                rpm = num(rotor["rpm"], 1, 1e5)
+                inertia = num(rotor["inertia"], 1e-6, 1e7)
+                efficiency = num(rotor["efficiency"], .01, 100)/100
+                self.rotor = rpm, .5*inertia*(rpm*math.pi/30)**2*efficiency
+        elif cfg["kind"] == "VALVE" and cfg.get("rotor") is None:
             # Kv is m³/h of water at 1 bar, with a linear trim.
             kv = num(cfg["kv"], .001, 1e7)
             opening = num(cfg["opening"], .01, 100)
@@ -77,6 +87,12 @@ def controls(data):
             raise ValueError("event")
         motions.append(motion)
     devices = [d for pair in ends for d in pair if d]
+    if config is not None:
+        for key in ("separation", "protect"):
+            if type(config.get(key, False)) is not bool:
+                raise ValueError("wave")
+        if not config.get("separation") and (config.get("protect") or any(d.rotor for d in devices)):
+            raise ValueError("wave")
     if (devices or duration) and data["mode"] != "PRESSURE":
         raise ValueError("pressureOnly")
     if duration and not (any(motions) or any(d.motion for d in devices)):
@@ -100,24 +116,97 @@ def profile(pipe, z0, z1, count):
     return result
 
 
-def _arm(pipe, side, device, time):
-    # Q is positive out of the junction. Hpipe = characteristic + B*Q.
-    c = pipe.left if side == 1 else pipe.right
-    b = pipe.impedance
-    if not device:
-        return c, b, 0., 0, c
-    factor = ratio(device.motion, time)
-    sign = device.sign*side
-    if sign:
-        return c, b, device.r, sign, c-sign*device.shut*factor**2
-    return c, b, device.r/factor**2 if factor > 1e-9 else None, 0, c
+class Arm:
+    """Separate vapor storage on the pipe side of a device and in the junction."""
+    def __init__(self, pipe, side, device, floor):
+        self.pipe, self.side, self.device = pipe, side, device
+        self.b, self.floor = pipe.impedance, floor
+        self.j = 0 if side == 1 else -1
+        self.sign = side*device.sign if device else 0
+        self.speed2 = 1.
+        self.r = self.volume = 0.
+
+    def prepare(self, time):
+        p, d = self.pipe, self.device
+        self.c = self.zero = p.left if self.side == 1 else p.right
+        if d is None:
+            return
+        self.c -= self.b*self.volume/p.step
+        self.zero = self.c
+        factor = ratio(d.motion, time)
+        if self.sign:
+            if d.rotor:
+                # Freeze Q during the step and integrate the shaft energy
+                # equation exactly for H=H0*(rpm/rpm0)^2 - R*Q^2.
+                elapsed = min(p.step, max(0., time-d.motion[0]))
+                q = max(0., d.sign*p.q[self.j])
+                equilibrium = d.r*q*q/d.shut
+                if equilibrium < self.speed2:
+                    decay = water.RHO*water.G*q*d.shut*elapsed/d.rotor[1]
+                    self.speed2 = equilibrium+(self.speed2-equilibrium)*math.exp(-decay)
+            else:
+                self.speed2 = factor*factor
+            self.zero -= self.sign*d.shut*self.speed2
+            self.r = d.r
+        else:
+            self.r = d.r/factor**2 if factor > 1e-9 else None
+
+    def rate(self, h):
+        if self.r is None:
+            return 0.
+        drive = h-self.zero
+        q = 0. if self.sign and self.sign*drive <= 0 else _flow(drive, self.b, self.r)
+        if self.device and self.c+self.b*q < self.floor:
+            drive += self.c-self.floor
+            q = 0. if self.sign and self.sign*drive <= 0 else _flow(drive, 0., self.r)
+        return q
+
+    def apply(self, h):
+        p, j = self.pipe, self.j
+        q = self.rate(h)
+        trial = self.c+self.b*q
+        if self.device:
+            old = self.volume
+            self.volume = max(0., self.floor-trial)*p.step/self.b
+            if old and not self.volume:
+                p.collapses += 1
+            p.h[j] = max(trial, self.floor)
+            q = (p.h[j]-(p.left if self.side == 1 else p.right))/self.b
+        else:
+            p.h[j] = h
+        p.q[j] = p.up[j] = self.side*q
+
+    def rpm(self):
+        if self.device and self.device.rotor:
+            return self.device.rotor[0]*math.sqrt(self.speed2)
+        return None
 
 
-def _rate(h, arm):
-    _, b, r, sign, zero = arm
-    if r is None or sign and (h-zero)*sign <= 0:
-        return 0.
-    return _flow(h-zero, b, r) if r else (h-zero)/b
+def _junction(arms, load, z, floor, prev, stored, tap):
+    def net(h):
+        return sum(a.rate(h) for a in arms)+load*math.sqrt(max(0., h-z))+stored
+    if tap:
+        pressure, void = tap.solve(0., math.inf, floor-z, lambda x: net(z+x))
+        return z+pressure, void
+    if floor > -math.inf and net(floor) > 0:
+        return floor, net(floor)
+    if not load and all(not a.device for a in arms):
+        head = (sum(a.c/a.b for a in arms)-stored)/sum(1/a.b for a in arms)
+        return max(floor, head), 0.
+    free = [a.zero for a in arms if a.r is not None]
+    if load:
+        free.append(z)
+    lo = floor if stored else max(floor, min(free, default=prev))
+    hi = max(lo, max(free, default=prev))
+    for _ in range(50):
+        if hi-lo < 1e-10:
+            break
+        mid = (lo+hi)/2
+        if net(mid) > 0:
+            hi = mid
+        else:
+            lo = mid
+    return (lo+hi)/2, 0.
 
 
 def simulate(data, edges, z, heads, flows, ends, motions):
@@ -130,29 +219,16 @@ def simulate(data, edges, z, heads, flows, ends, motions):
     if air <= vapor:
         raise ValueError("absolute")
     threshold = (vapor-air)/100
+    separate = config.get("separation", False)
+    minimum = num(config.get("minimum", 0), threshold, limit)
+    if minimum >= limit or minimum <= threshold:
+        raise ValueError("wave")
     steps = max(80, math.ceil(12*duration*wave/min(e[4] for e in edges)))
     dt = duration/steps
     cells = [max(1, math.floor(e[4]/(wave*dt)+1e-10)) for e in edges]
-    if steps*(sum(cells)+len(edges)*4) > 2000000:
+    work = steps*(sum(cells)+len(edges)*4)
+    if work > 2000000:
         raise ValueError("resolution")
-    adj = [[] for _ in z]
-    reaches, elevations, initial, peaks = [], [], [], []
-    for i, (a, b, d, rough, length, k) in enumerate(edges):
-        left, right = ends[i]
-        q = flows[i]
-        ha = heads[a] - (left.drop(q) if left else 0)
-        hb = heads[b] + (right.drop(q) if right else 0)
-        p = Reach((a, b, i, d, length, k), ha, hb, q, rough, wave, dt)
-        # Single-phase envelope. Report crossing the vapor threshold rather
-        # than using a clipped pressure as a prediction after separation.
-        p.vapor = [-math.inf]*(p.n+1)
-        p.extra = k*d/length
-        reaches.append(p)
-        elevations.append(profile(data["pipes"][i], z[a], z[b], p.n))
-        initial.append([*p.h, heads[a], heads[b]])
-        peaks.append(dict(high=-math.inf, low=math.inf, rise=0., highAt=0., lowAt=0.))
-        adj[a].append((p, 1, left))
-        adj[b].append((p, -1, right))
     nodes = data["nodes"]
     demands = []
     for i, node in enumerate(nodes):
@@ -162,53 +238,132 @@ def simulate(data, edges, z, heads, flows, ends, motions):
             demands.append(node["value"]*.001/math.sqrt(heads[i]-z[i]))
         else:
             demands.append(0.)
-    current = [heads[i] for i in range(len(z))]
-    for tick in range(steps+1):
-        time = tick*dt
-        if tick:
-            for pipe in reaches:
-                pipe.incoming()
-            for i, connections in enumerate(adj):
-                arms = [_arm(*c, time) for c in connections]
-                load = demands[i]*ratio(motions[i], time)
-                if nodes[i]["kind"] == "SOURCE":
-                    h = heads[i]
-                elif not load and all(not a[2] and a[2] is not None for a in arms):
-                    h = sum(a[0]/a[1] for a in arms)/sum(1/a[1] for a in arms)
+    floors = [v+threshold*BAR if separate else -math.inf for v in z]
+
+    def run(spec=None):
+        adj = [[] for _ in z]
+        reaches, elevations, initial, peaks, ports = [], [], [], [], []
+        tap = tap_node = None
+        for i, (a, b, d, rough, length, k) in enumerate(edges):
+            left, right = ends[i]
+            q = flows[i]
+            ha = heads[a] - (left.drop(q) if left else 0)
+            hb = heads[b] + (right.drop(q) if right else 0)
+            p = Reach((a, b, i, d, length, k), ha, hb, q, rough, wave, dt)
+            levels = profile(data["pipes"][i], z[a], z[b], p.n)
+            p.vapor = [v+threshold*BAR if separate else -math.inf for v in levels]
+            p.extra = k*d/length
+            reaches.append(p)
+            elevations.append([*levels, z[a], z[b]])
+            initial.append([*p.h, heads[a], heads[b]])
+            if separate and any(h <= v+threshold*BAR for h,v in zip(initial[i], elevations[i])):
+                raise ValueError("initialVapor")
+            peaks.append(dict(high=-math.inf, low=math.inf, rise=0., highAt=0., lowAt=0.,
+                              vaporPeakL=0., vaporEndL=0., collapses=0, voidFraction=0.))
+            first, last = Arm(p, 1, left, floors[a]), Arm(p, -1, right, floors[b])
+            adj[a].append(first)
+            adj[b].append(last)
+            ports.append((first,last))
+            if spec and spec["pipe"] == i:
+                j = round(spec["station"]*p.n)
+                tap = Tap(spec, (p.h[j]-levels[j])/BAR, air, dt)
+                if 0 < j < p.n:
+                    p.tap = j, levels[j], tap
                 else:
-                    free = [a[4] for a in arms if a[2] is not None]
-                    if load:
-                        free.append(z[i])
-                    lo = min(free, default=current[i])
-                    hi = max(free, default=current[i])
-                    for _ in range(48):
-                        if hi-lo < 1e-10:
-                            break
-                        h = (lo+hi)/2
-                        imbalance = sum(_rate(h,a) for a in arms)+load*math.sqrt(max(0,h-z[i]))
-                        if imbalance > 0:
-                            hi = h
-                        else:
-                            lo = h
-                    h = (lo+hi)/2
-                current[i] = h
-                for arm, (p, side, _) in zip(arms, connections):
-                    q = _rate(h, arm)
-                    j = 0 if side == 1 else -1
-                    p.h[j] = arm[0]+arm[1]*q
-                    p.q[j] = p.up[j] = side*q
-        for i, p in enumerate(reaches):
-            row = peaks[i]
-            for j, (h, elevation) in enumerate(zip((*p.h,current[p.a],current[p.b]),
-                                                     (*elevations[i],z[p.a],z[p.b]))):
-                pressure = (h-elevation)/BAR
-                if not math.isfinite(pressure) or abs(pressure)>1e8:
-                    raise ValueError("unstable")
-                if pressure > row["high"]+1e-10:
-                    row.update(high=pressure, highAt=time)
-                if pressure < row["low"]-1e-10:
-                    row.update(low=pressure, lowAt=time)
-                row["rise"] = max(row["rise"], (h-initial[i][j])/BAR)
-    return dict(rows=peaks, step=dt, steps=steps, vaporBar=threshold,
-                exceeds=any(r["high"]>limit for r in peaks),
-                cavitation=any(r["low"]<=threshold for r in peaks))
+                    tap_node = a if j == 0 else b
+        current = [heads[i] for i in range(len(z))]
+        pockets = [0.]*len(z)
+        high, low = -math.inf, math.inf
+        sites = [None,None]
+        for tick in range(steps+1):
+            time = tick*dt
+            if tick:
+                for pipe in reaches:
+                    pipe.incoming()
+                for i, connections in enumerate(adj):
+                    for arm in connections:
+                        arm.prepare(time)
+                    load = demands[i]*ratio(motions[i], time)
+                    if nodes[i]["kind"] != "SOURCE":
+                        current[i], void = _junction(connections, load, z[i], floors[i], current[i],
+                                                     pockets[i]/dt, tap if i == tap_node else None)
+                        if pockets[i] and not void:
+                            connections[0].pipe.collapses += 1
+                        pockets[i] = void*dt
+                    for arm in connections:
+                        arm.apply(current[i])
+            for i, p in enumerate(reaches):
+                row = peaks[i]
+                if separate:
+                    volume = max(max(p.volume), *(a.volume for a in ports[i]), pockets[p.a], pockets[p.b])
+                    row["vaporEndL"] = volume*1000
+                    row["vaporPeakL"] = max(row["vaporPeakL"], volume*1000)
+                    row["voidFraction"] = max(row["voidFraction"], volume/p.cell_volume)
+                    row["collapses"] += p.collapses
+                for j, (h, elevation) in enumerate(zip((*p.h,current[p.a],current[p.b]), elevations[i])):
+                    pressure = (h-elevation)/BAR
+                    if not math.isfinite(pressure) or abs(pressure)>1e8:
+                        raise ValueError("unstable")
+                    if pressure > row["high"]+1e-10:
+                        row.update(high=pressure, highAt=time)
+                    if pressure < row["low"]-1e-10:
+                        row.update(low=pressure, lowAt=time)
+                    row["rise"] = max(row["rise"], (h-initial[i][j])/BAR)
+                    if not spec and j <= p.n and (pressure > high+1e-9 or pressure < low-1e-9):
+                        cell = j
+                        if not j and (ends[i][0] or nodes[p.a]["kind"]=="SOURCE"):
+                            cell = 1
+                        if j==p.n and (ends[i][1] or nodes[p.b]["kind"]=="SOURCE"):
+                            cell = p.n-1
+                        site = (i,cell/p.n,(initial[i][cell]-elevations[i][cell])/BAR,data["pipes"][i]["bore"])
+                        if pressure > high+1e-9:
+                            high,sites[0] = pressure,site
+                        if pressure < low-1e-9:
+                            low,sites[1] = pressure,site
+        for row,(a,b) in zip(peaks,ports):
+            row.update(rpmA=a.rpm(), rpmB=b.rpm())
+        result = dict(rows=peaks, step=dt, steps=steps, vaporBar=threshold,
+                      exceeds=any(r["high"]>limit for r in peaks),
+                      cavitation=any(r["low"]<=threshold+(1e-9 if separate else 0) for r in peaks))
+        return result, sites, tap
+
+    result, sites, _ = run()
+    if separate:
+        events = [*motions, *(d.motion for pair in ends for d in pair if d)]
+        last = max(m[0]+m[1] for m in events if m)
+        result["shortWindow"] = duration-last < 2*max(e[4] for e in edges)/wave
+    if not config.get("protect"):
+        return result
+    def excess(r):
+        return max(0., max(p["high"] for p in r["rows"])-limit, minimum-min(p["low"] for p in r["rows"]))
+    over = result["exceeds"]
+    under = any(p["low"] < minimum for p in result["rows"])
+    design = dict(status="PENDING" if over or under else "CLEAR", trials=0)
+    result["protection"] = design
+    if not over and not under:
+        return result
+    locations = []
+    if over:
+        locations.append((*sites[0], True, under and sites[0]==sites[1]))
+    if under and (not over or sites[0]!=sites[1]):
+        locations.append((*sites[1], False, True))
+    best = excess(result)
+    spent = work
+    for spec in candidates(locations, config):
+        spent += work+steps*(250 if spec["kind"] == "TANK" else 20)
+        if spent > 8000000:
+            design["status"] = "BUDGET"
+            break
+        trial, _, tap = run(spec)
+        design["trials"] += 1
+        if tap.empty or tap.volume > 1e-8 or trial["cavitation"]:
+            continue
+        score = excess(trial)
+        if score < best:
+            best = score
+            design.update(**spec, high=max(p["high"] for p in trial["rows"]),
+                          low=min(p["low"] for p in trial["rows"]), peakLps=tap.peak, dischargeL=tap.drain)
+            if not score:
+                design["status"] = "SIZED"
+                break
+    return result

@@ -132,7 +132,8 @@ def check(message):
     from .link import LinkError
     try:
         batch = message["batch"]
-        if batch["format"] not in ("lumora-water/1", "lumora-water/2"):
+        advanced = (batch["network"].get("surge") or {}).get("separation", False)
+        if batch["format"] not in (("lumora-water/3",) if advanced else ("lumora-water/1", "lumora-water/2")):
             raise ValueError("input")
         return calculate(batch["network"])
     except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, AttributeError) as exc:

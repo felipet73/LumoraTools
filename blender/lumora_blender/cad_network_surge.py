@@ -35,6 +35,7 @@ class Reach:
         self.collapses = 0
         self.cell_volume = self.area * length / self.n
         self.step = step
+        self.tap = None
 
     def incoming(self):
         # Foot interpolation stays on the liquid side of each discontinuity.
@@ -58,6 +59,16 @@ class Reach:
             # Vnew = Vold + dt (Qout - Qin), Vnew >= 0, H >= Hv,
             # (H-Hv) Vnew = 0. Consume the remaining void on collapse.
             trial = (p + m - b * self.volume[i] / self.step) / 2
+            if self.tap and self.tap[0] == i:
+                _, z, tap = self.tap
+                pressure, void = tap.solve(trial-z, b/2, self.vapor[i]-z, lambda h: 0.)
+                h[i] = z + pressure
+                self.up[i] = (p-h[i])/b
+                self.q[i] = (h[i]-m)/b
+                if not void and self.volume[i] > 0:
+                    self.collapses += 1
+                self.volume[i] = void*self.step
+                continue
             h[i] = max(trial, self.vapor[i])
             self.up[i] = (p - h[i]) / b
             self.q[i] = (h[i] - m) / b

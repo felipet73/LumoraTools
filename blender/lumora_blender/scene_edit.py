@@ -132,6 +132,8 @@ def capture(message):
     context.view_layer.update()
     token = uuid4().hex
     option = _rebar_option(context, objects)
+    if option and option["kind"] not in ("IfcColumn", "IfcBeam") and not message.get("includeSurfaceRebar"):
+        option = None
     _capture = (token, _state(context, objects), _placement(context), option)
     return {
         "snapshot": token,
@@ -600,21 +602,11 @@ def _rebar_option(ctx, objects):
 
     if len(objects) != 1 or objects[0] != ctx.active_object or objects[0].type != "MESH":
         return None
+    from . import guided_rebar
     obj = objects[0]
     try:
-        part, _ = ui.recognize(obj, ctx)
-        kind = part["kind"]
-        if kind not in ("IfcBeam", "IfcColumn"):
-            return None
-        names = ["cover", "tie", "offset", "start_n", "start_pitch", "pitch", "end_n", "end_pitch"]
-        names += ["faces", "side", "vertical_d"] if kind == "IfcColumn" else ["top", "top_d", "bottom", "bottom_d"]
-        spec = ui.proposal(ctx.scene.lumora_steel)
-        if ui.KEY in obj:
-            spec.update(json.loads(obj[ui.KEY]))
-        return {"kind": kind, "inferred": bool(part.get("inferred")),
-                "size": [round(1000 * (b - a), 2) for a, b in zip(part["lo"], part["hi"])],
-                "values": {k: spec[k] for k in names},
-                "fields": {k: [*ui.FIELDS[k], ui.TIPS[k]] for k in names}}
+        part, _ = ui.recognize(obj, ctx, guided=True)
+        return guided_rebar.describe(ctx, obj, part)
     except (ValueError, KeyError, TypeError, RuntimeError):
         return None
 
@@ -631,11 +623,17 @@ def preview_rebar(message):
     ctx.view_layer.update()
     if _state(ctx, objects) != _capture[1] or _rebar_option(ctx, objects) != _capture[3]:
         raise LinkError("AI_SELECTION_CHANGED")
+    from . import guided_rebar
     values = message.get("values")
     if not isinstance(values, dict) or values.keys() != _capture[3]["values"].keys() or any(
-        type(v) is not int or not ui.FIELDS[k][1] <= v <= ui.FIELDS[k][2] for k, v in values.items()
+        not guided_rebar.valid(k, v) for k, v in values.items()
     ):
         raise LinkError("AI_INVALID_EDITS")
+    from . import native_guide
+    if _capture[3]["kind"] in guided_rebar.SURFACES:
+        return native_guide.from_web(ctx, values)
+    if native_guide.RUN.get("stage"):
+        return {"issue": "Finaliza o cancela la guía de Blender antes de iniciar otra propuesta."}
     obj = objects[0]
     opts = ctx.scene.lumora_steel
     spec = ui.proposal(opts)

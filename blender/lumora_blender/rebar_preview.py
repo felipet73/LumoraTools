@@ -74,7 +74,8 @@ def geometry(cage, basis, scale):
     for role, dia, line in steel.paths(cage, basis):
         if role == "Estribo" and not cage["lifts"]:
             line = [*line, line[0]]
-        color = ORANGE if role == "Estribo" else GREEN if role.startswith(("Amarre", "Arranque")) else BLUE
+        color = (ORANGE if role.startswith(("Estribo", "Alma horizontal", "Y ")) else
+                 GREEN if role.startswith(("Amarre", "Arranque", "Borde vertical")) else BLUE)
         n = len(line) - 1
         a.extend(line[:-1])
         b.extend(line[1:])
@@ -123,7 +124,7 @@ def refresh(ctx, obj):
         LIVE.pop("geometry", None)
         LIVE.pop("error", None)
         try:
-            part, basis = rebar_panel.recognize(obj, ctx)
+            part, basis = rebar_panel.recognize(obj, ctx, guided="draft" in LIVE)
             draft = steel.layout(part, spec)
             LIVE["geometry"] = geometry(draft, basis, scale)
         except (TypeError, KeyError, ValueError, RuntimeError) as exc:

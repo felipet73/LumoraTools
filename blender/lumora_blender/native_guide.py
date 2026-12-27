@@ -10,6 +10,7 @@ from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty, 
 
 from . import bim, rebar_panel as bars, rebar_preview as preview, scene_edit as edit
 from .link import LinkError
+from . import guided_rebar as specs, native_controls as controls
 
 # Do not save questions, account bindings, replies or approvals in the .blend.
 CHANNEL = {}
@@ -22,12 +23,7 @@ ERRORS = {
     "AI_READ_ONLY_SELECTION": "La selección contiene una pieza de solo lectura.",
     "AI_SELECTION_LIMIT": "Selecciona hasta 41 objetos.",
 }
-TIES = ("tie", "offset", "start_n", "start_pitch", "pitch", "end_n", "end_pitch")
-GROUPS = {
-    "IfcColumn": ("cover", "faces", "side", "vertical_d"),
-    "IfcBeam": ("cover", "bottom", "bottom_d", "top", "top_d"),
-}
-TARGETS = {"OBJECT", "SELECT", "MESH", "CLASS", "HOST", "ARM", "DRAW", "MANUAL"}
+TARGETS = {"OBJECT", "SELECT", "MESH", "CLASS", "HOST", "ARM", "DRAW", "MANUAL", *controls.LABELS}
 
 
 def update_preview(_opt, ctx):
@@ -40,17 +36,23 @@ class GuideOptions(bpy.types.PropertyGroup):
     expanded: BoolProperty(name="Guía IA", description="Trabaja paso a paso sobre la selección de Blender",
                            options={"SKIP_SAVE"})
     mode: EnumProperty(items=[
-        ("rebar", "Armar", "Revisar las barras y estribos de una viga o columna"),
+        ("rebar", "Armar", "Revisar barras, estribos o mallas del anfitrión activo"),
         ("draw", "Dibujar", "Crear en el cursor 3D o modificar objetos seleccionados"),
         ("coach", "Ayuda", "Pedir instrucciones sobre las herramientas instaladas"),
     ], options={"SKIP_SAVE"})
     prompt: StringProperty(name="Instrucción", maxlen=2000, options={"SKIP_SAVE"},
                            description="Describe lo que quieres hacer. La consulta se envía al pulsar Pedir a la IA")
     acknowledged: BoolProperty(name="He comprobado este paso", options={"SKIP_SAVE"})
-    for key in dict.fromkeys((*GROUPS["IfcColumn"], *GROUPS["IfcBeam"], *TIES)):
-        label, low, high = bars.FIELDS[key]
-        __annotations__[key] = IntProperty(name=label, description=bars.TIPS[key], min=low, max=high,
-                                           default=bars.steel.DEFAULTS[key], update=update_preview, options={"SKIP_SAVE"})
+    native_target: EnumProperty(name="Control", items=[(k, label, "Localizar en Blender · " + label)
+                                for k, label in controls.LABELS.items()], options={"SKIP_SAVE"})
+    for key in dict.fromkeys(k for groups in specs.STEPS.values() for group in groups for k in group):
+        label, low, high = specs.FIELDS[key]
+        if key in bars.SWITCHES:
+            __annotations__[key] = BoolProperty(name=label, description=specs.TIPS[key], default=bool(specs.DEFAULTS[key]),
+                                                 update=update_preview, options={"SKIP_SAVE"})
+        else:
+            __annotations__[key] = IntProperty(name=label, description=specs.TIPS[key], min=low, max=high,
+                                               default=specs.DEFAULTS[key], update=update_preview, options={"SKIP_SAVE"})
     for i in range(8):
         __annotations__["answer" + str(i)] = StringProperty(maxlen=120, options={"SKIP_SAVE"})
     del key, label, low, high, i
@@ -61,6 +63,7 @@ def options(ctx):
 
 
 def reset(ctx, notice=""):
+    controls.sync(ctx)
     if "draft" in preview.LIVE:
         preview.clear()
     RUN.clear()
@@ -95,6 +98,7 @@ def install(enabled):
     if enabled:
         bpy.types.WindowManager.lumora_guide = PointerProperty(type=GuideOptions, options={"SKIP_SAVE"})
     else:
+        controls.sync(bpy.context)
         CHANNEL.clear()
         RUN.clear()
         del bpy.types.WindowManager.lumora_guide
@@ -138,7 +142,7 @@ def close(message):
 def selected(ctx, host=False):
     objects = edit._selection(ctx, allow_empty=True)
     if host and (len(objects) != 1 or objects[0] != ctx.active_object or objects[0].type != "MESH"):
-        raise ValueError("Selecciona una sola viga o columna rectangular en modo Objeto.")
+        raise ValueError("Selecciona un solo anfitrión rectangular en modo Objeto.")
     return objects
 
 
@@ -155,7 +159,8 @@ def guard(ctx):
         current = edit._rebar_option(ctx, objects)
         if current != RUN["host"] or objects[0].get(bars.KEY) != RUN["saved"]:
             raise LinkError("AI_SELECTION_CHANGED")
-        if bars.recognize(objects[0], ctx) != RUN["shape"]:
+        if (bars.recognize(objects[0], ctx, guided=True) != RUN["shape"]
+                or specs.settings(ctx, objects[0], current["kind"]) != RUN["spec"]):
             raise LinkError("AI_SELECTION_CHANGED")
     return objects
 
@@ -173,20 +178,21 @@ def start(ctx, online):
     data = {}
     if mode == "rebar":
         obj = objects[0]
-        shape = bars.recognize(obj, ctx)
+        shape = bars.recognize(obj, ctx, guided=True)
+        if obj.get(bars.TAG):
+            raise ValueError("Selecciona el anfitrión de hormigón.")
+        spec = specs.settings(ctx, obj, shape[0]["kind"])
         host = edit._rebar_option(ctx, objects)
         if not host:
-            raise ValueError("Usa una columna o viga. Para losas y zapatas abre Estructuras → Hormigón armado.")
+            raise ValueError("Revisa la clase y el armado guardado del anfitrión.")
         if obj.library or len(obj.users_scene) != 1:
             raise ValueError("Usa un anfitrión local de una sola escena.")
-        spec = bars.proposal(ctx.scene.lumora_steel)
-        if bars.KEY in obj:
-            spec.update(json.loads(obj[bars.KEY]))
         data = dict(shape=shape, host=host, saved=obj.get(bars.KEY), spec=spec)
         guide["host"] = {"kind": host["kind"], "size": host["size"],
                          "values": [{"key": k, "value": v} for k, v in host["values"].items()]}
     elif mode == "coach":
         guide["tools"] = edit._tools()
+        guide["nativeControls"] = True
         host = edit._rebar_option(ctx, objects)
         guide["hostKind"] = host["kind"] if host else None
     reset(ctx)
@@ -213,22 +219,45 @@ def arm(ctx, changes):
         key, value = change["key"], change["value"]
         if key not in values or key in seen or type(value) is not int:
             raise LinkError("AI_INVALID_EDITS")
-        _, low, high = bars.FIELDS[key]
-        if not low <= value <= high:
+        if not specs.valid(key, value):
             raise LinkError("AI_INVALID_EDITS")
         seen.add(key)
         values[key] = value
     for k, v in values.items():
-        setattr(opt, k, v)
+        if not specs.valid(k, v):
+            raise ValueError("Revisa el valor de " + specs.FIELDS[k][0])
+        setattr(opt, k, bool(v) if k in bars.SWITCHES else v)
     RUN.update(stage="arm", step=0)
 
 
 def draft(ctx):
     opt = options(ctx)
-    return {**RUN["spec"], **{k: getattr(opt, k) for k in RUN["host"]["values"]}}
+    return {**RUN["spec"], **{specs.name(k): int(getattr(opt, k)) for k in RUN["host"]["values"]}}
+
+
+def from_web(ctx, values):
+    if RUN.get("stage") and not RUN.get("web"):
+        return {"issue": "Finaliza o cancela la guía de Blender antes de iniciar otra propuesta."}
+    reset(ctx)
+    try:
+        start(ctx, False)
+        arm(ctx, [{"key": k, "value": v} for k, v in values.items()])
+        for _ in range(3):
+            advance(ctx)
+        RUN["web"] = True
+        return {"native": True, "bars": RUN["count"], "ties": RUN["ties"], "details": RUN["details"]}
+    except (KeyError, ValueError, RuntimeError, TypeError, LinkError) as exc:
+        issue = explain(exc)
+        reset(ctx, issue)
+        return {"issue": issue}
 
 
 def cage(ctx, spec):
+    if RUN["host"]["kind"] == "IfcWall":
+        if not specs.valid("wall_tie", spec["tie"]):
+            raise ValueError("Elige un diámetro comercial para los cercos.")
+        if spec["spacing"] < 2 * spec["pitch"] or spec["spacing"] % spec["pitch"]:
+            raise ValueError("El paso de alma debe ser múltiplo del paso de cercos y al menos el doble.")
     layout = bars.steel.layout(RUN["shape"][0], spec)
     if bars.count(layout) > 30000:
         raise ValueError("Divide el lote en menos de 30 000 barras.")
@@ -257,11 +286,13 @@ def receive(ctx, reply):
         steps = reply["checkpoints"]
         if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
             raise LinkError("AI_INVALID_EDITS")
-        for item in steps:
-            if item["target"] not in TARGETS:
+        for index, item in enumerate(steps):
+            if (item["target"] not in TARGETS
+                    or (index < len(steps) - 1 and item["target"] in {"DRAW", "ARM"})):
                 raise LinkError("AI_INVALID_EDITS")
             text(item["instruction"], 240)
         RUN.update(stage="coach", checkpoints=steps)
+        controls.sync(ctx, steps[0]["target"])
     elif RUN["mode"] == "rebar":
         arm(ctx, reply["changes"])
     elif "fields" in reply:
@@ -347,6 +378,8 @@ def explain(exc):
 
 
 def check_target(ctx, target):
+    if target in controls.LABELS:
+        return controls.check(ctx, target, options(ctx).acknowledged)
     if ctx.mode != "OBJECT":
         raise ValueError("Cambia a modo Objeto.")
     if target == "MANUAL" and not options(ctx).acknowledged:
@@ -360,7 +393,7 @@ def check_target(ctx, target):
         if target == "CLASS" and bim.current(objects[0])[0] == "IfcBuildingElementProxy":
             raise ValueError("Define una clase en Datos BIM y comprueba de nuevo.")
         if target in {"HOST", "ARM"} and not edit._rebar_option(ctx, objects):
-            raise ValueError("Selecciona una viga o columna rectangular.")
+            raise ValueError("Selecciona una viga, columna, losa, zapata o muro de corte rectangular.")
 
 
 def advance(ctx):
@@ -406,21 +439,16 @@ def advance(ctx):
                 preview.start(ctx, objects[0])
                 preview.LIVE["draft"] = spec
             elif step == 1:
-                # Keep stirrup spacing errors on the next, editable step.
-                part = RUN["shape"][0]
-                x, y, z = [round((b - a) * 1000) for a, b in zip(part["lo"], part["hi"])]
-                col = part["kind"] == "IfcColumn"
-                width, depth = (x, y) if col else (min(x, y), z)
-                bars.steel.bar_rows(col, width, depth, spec, spec["hooked"])
+                specs.check_first(RUN["shape"][0], spec)
             elif step == 2:
                 layout = cage(ctx, spec)
                 preview.start(ctx, objects[0])
                 preview.LIVE["draft"] = spec
                 if not preview.refresh(ctx, objects[0]):
                     issue = preview.LIVE.get("error", "No se pudo dibujar el armado.")
-                    preview.clear()
                     raise ValueError(issue)
-                RUN.update(count=bars.count(layout), ties=len(layout["stations"]), checked=spec)
+                RUN.update(count=bars.count(layout), ties=len(layout["stations"]), checked=spec,
+                           details=specs.details(layout))
                 RUN["stage"] = "review"
         elif stage == "edits":
             model_plan(ctx)
@@ -451,7 +479,7 @@ def summary():
         suffix = " · reemplaza el armado anterior" if RUN["saved"] else ""
         if RUN["host"]["inferred"]:
             suffix += " · asigna " + RUN["host"]["kind"]
-        return f"{RUN['shape'][0]['name']} · {RUN['count']} piezas · {RUN['ties']} estribos{suffix}"
+        return f"{RUN['shape'][0]['name']} · {RUN['count']} piezas{suffix}"
     return f"{len(RUN['operations'])} cambios · {sum(len(g['parts']) for g in RUN['assemblies'])} piezas nuevas"
 
 
@@ -475,6 +503,9 @@ class LUMORA_OT_guide_confirm(bpy.types.Operator):
         from .structural_panel import _line
         if RUN.get("approval") == self.token:
             _line(self.layout, summary(), "QUESTION")
+            if RUN["mode"] == "rebar":
+                for detail in RUN["details"]:
+                    _line(self.layout, detail)
             _line(self.layout, "Se modificará el modelo activo. Puedes deshacer con Ctrl+Z.")
         else:
             self.layout.label(text="Propuesta caducada", icon="ERROR")
@@ -486,21 +517,23 @@ class LUMORA_OT_guide_confirm(bpy.types.Operator):
             target = verify(ctx)
             note = summary()
             if RUN["mode"] == "rebar":
-                opts = ctx.scene.lumora_steel
-                previous = bars.proposal(opts)
-                section = ctx.scene.lumora_struct_view
+                if target.library or not target.users_collection or len(target.users_scene) != 1:
+                    raise ValueError("Usa un anfitrión local de una sola escena.")
+                old = bars.children(target)
+                layout = cage(ctx, RUN["checked"])
+                made = bars.place(target, layout, RUN["shape"][1], ctx.scene.unit_settings.scale_length)
                 try:
-                    ctx.scene.lumora_struct_view = "REBAR"
-                    bars.set_options(opts, RUN["checked"])
-                    preview.start(ctx, target)
-                    if "FINISHED" not in bpy.ops.lumora.steel(action="APPLY"):
-                        raise ValueError("No se pudo crear el armado. Revisa el anfitrión.")
+                    target[bars.KEY] = json.dumps(layout["options"])
+                    if RUN["host"]["inferred"]:
+                        bim.assign_host_class(target, RUN["host"]["kind"])
                 except Exception:
-                    bars.set_options(opts, previous)
-                    ctx.scene.lumora_struct_view = section
-                    preview.start(ctx, target)
-                    preview.LIVE["draft"] = RUN["checked"]
+                    bars.remove(made)
+                    if RUN["saved"] is not None:
+                        target[bars.KEY] = RUN["saved"]
+                    elif bars.KEY in target:
+                        del target[bars.KEY]
                     raise
+                bars.remove(old)
             else:
                 edit.execute_plan(target, RUN["operations"], RUN["assemblies"])
             reset(ctx, "Aplicado · " + note + ". Ctrl+Z para deshacer.")
@@ -518,7 +551,7 @@ class LUMORA_OT_guide_hint(bpy.types.Operator):
     field: StringProperty(options={"SKIP_SAVE"})
 
     def execute(self, ctx):
-        if self.field not in bars.TIPS:
+        if self.field not in specs.TIPS:
             return {"CANCELLED"}
         RUN["hint"] = self.field if RUN.get("hint") != self.field else None
         preview.redraw(ctx)
@@ -530,13 +563,18 @@ class LUMORA_OT_guide_step(bpy.types.Operator):
     bl_label = "Guía IA de Lumora"
     bl_description = "Validar la selección y avanzar por los controles de la propuesta sin aplicar cambios"
     bl_options = {"INTERNAL"}
-    action: EnumProperty(items=[(v, v, "") for v in ("START", "ASK", "NEXT", "BACK", "CANCEL")])
+    action: EnumProperty(items=[(v, v, "") for v in ("START", "ASK", "NEXT", "BACK", "CANCEL", "SHOW")])
 
     def execute(self, ctx):
         RUN.pop("error", None)
         try:
             if self.action == "CANCEL":
                 reset(ctx, "Propuesta descartada.")
+            elif self.action == "SHOW" and not RUN.get("stage"):
+                target = options(ctx).native_target
+                reset(ctx)
+                RUN.update(stage="coach", mode="coach", step=0,
+                           checkpoints=[{"target": target, "instruction": controls.LABELS[target]}])
             elif self.action in ("START", "ASK"):
                 if RUN.get("stage"):
                     raise ValueError("Finaliza o cancela la guía actual.")
@@ -554,12 +592,15 @@ class LUMORA_OT_guide_step(bpy.types.Operator):
                 if RUN["stage"] == "arm" and RUN["step"] == 1 and "draft" in preview.LIVE:
                     preview.clear()
                 RUN.pop("approval", None)
+                RUN.pop("web", None)
                 options(ctx).acknowledged = False
                 RUN["step"] -= 1
             elif RUN.get("stage") in ("arm", "edits", "fields", "coach"):
                 advance(ctx)
             else:
                 return {"CANCELLED"}
+            if RUN.get("stage") == "coach":
+                controls.sync(ctx, RUN["checkpoints"][RUN["step"]]["target"])
             preview.redraw(ctx)
             return {"FINISHED"}
         except (TypeError, KeyError, ValueError, RuntimeError, LinkError) as exc:
@@ -596,25 +637,33 @@ def draw(ui, ctx):
 
     def field(key, label):
         row = box.row(align=True)
-        if key in bars.TIPS:
+        if key in specs.TIPS:
             row.operator("lumora.guide_hint", text="", icon="INFO", depress=True).field = key
         else:
             row.label(text="", icon="TRIA_RIGHT")
         row.alert = bool(RUN.get("error"))
         row.prop(opt, key, text=label)
         if RUN.get("hint") == key:
-            _line(box, bars.TIPS[key], "INFO")
+            _line(box, specs.TIPS[key], "INFO")
 
     if not stage:
         box.prop(opt, "mode", expand=True)
         if RUN.get("notice"):
             _line(box, RUN["notice"], "INFO")
+        if opt.mode == "coach":
+            box.prop(opt, "native_target")
+            button(box, "SHOW", "Resaltar control de Blender", "RESTRICT_SELECT_OFF")
         if ctx.mode != "OBJECT":
             _line(box, "Cambia a modo Objeto para preparar una propuesta.", "INFO")
             box.operator("object.mode_set", text="Cambiar a modo Objeto", depress=True).mode = "OBJECT"
             return
         if opt.mode == "rebar":
-            _line(box, "Selecciona una viga o columna rectangular. Revisa el diseño con el profesional responsable.")
+            _line(box, "Viga, columna, losa, zapata o muro de corte macizo. Armado preliminar sujeto a revisión profesional.")
+            if obj and obj.type == "MESH":
+                if bim.current(obj)[0] == "IfcWall":
+                    box.prop(obj.lumora_frame, "shear_wall", text="Es un muro de corte")
+                elif bim.current(obj)[0] == "IfcBuildingElementProxy":
+                    box.operator("lumora.classify", text="Definir clase BIM", icon="MODIFIER")
             button(box, "START", "Guiar armado local", "MOD_WIREFRAME")
         if connected():
             _line(box, "Sesión de Lumora vinculada", "LINKED")
@@ -645,7 +694,18 @@ def draw(ui, ctx):
             elif stage == "coach":
                 point = RUN["checkpoints"][RUN["step"]]
                 _line(box, f"Paso {RUN['step'] + 1} de {len(RUN['checkpoints'])} · {point['instruction']}")
-                if point["target"] == "MANUAL":
+                target = point["target"]
+                if target in controls.LABELS:
+                    path = {"CURSOR": "Vista → Cursor 3D", "DIMENSIONS": "Elemento → Transformación"}.get(
+                        target, "Propiedades → Objeto" if target in controls.FIELDS else "Cabecera de la vista 3D")
+                    _line(box, path + " · " + controls.LABELS[target], "TRIA_RIGHT")
+                    controls.mirror(box, ctx, target)
+                    if target in controls.FIELDS:
+                        _line(box, "Campo nativo. Si lo editas, el cambio es inmediato.")
+                if (target in ("HOST", "ARM", "CLASS") and obj and obj.type == "MESH"
+                        and bim.current(obj)[0] == "IfcWall"):
+                    box.prop(obj.lumora_frame, "shear_wall", text="Es un muro de corte")
+                if target == "MANUAL" or target in controls.FIELDS:
                     field("acknowledged", "He comprobado este paso")
                 elif point["target"] == "CLASS":
                     box.operator("lumora.classify", icon="MODIFIER", depress=True)
@@ -662,7 +722,9 @@ def draw(ui, ctx):
             elif stage == "review":
                 _line(box, summary(), "CHECKMARK")
                 if RUN["mode"] == "rebar":
-                    _line(box, "Gira e inspecciona las barras azules y estribos naranjas antes de confirmar.")
+                    for detail in RUN["details"]:
+                        _line(box, detail)
+                    _line(box, "Inspecciona el armado en 3D. Propuesta preliminar para revisión profesional.")
                 box.operator("lumora.guide_confirm", text="Revisar y confirmar", icon="CHECKMARK", depress=True)
             if stage != "review":
                 label = "Verificar y continuar"
@@ -684,7 +746,12 @@ def draw(ui, ctx):
 def draw_arm(box, ctx, field, line):
     step = RUN["step"]
     host = RUN["host"]
-    line(box, f"{step+1} / 4 · " + ("Anfitrión", "Barras", "Estribos")[step], "CHECKMARK")
+    kind = host["kind"]
+    labels = (("Bordes y alma", "Cercos y paso") if kind == "IfcWall" else
+              ("Mallas", "Paso y área de acero") if kind in specs.SURFACES else ("Barras", "Estribos"))
+    line(box, f"{step+1} / 4 · " + ("Anfitrión", *labels)[step], "CHECKMARK")
+    if kind == "IfcWall":
+        line(box, "Doble cortina · recubrimiento 40 mm. Para vanos usa Elementos finitos.")
     if step == 0:
         if host["inferred"]:
             line(box, "Clase inferida. Se guardará al confirmar.")
@@ -692,9 +759,13 @@ def draw_arm(box, ctx, field, line):
         return
     opt = options(ctx)
     line(box, "Ajusta las medidas en mm. Pulsa el icono azul para ver la ayuda de cada campo.")
-    for key in GROUPS[host["kind"]] if step == 1 else TIES:
-        label = {"start_pitch": "Paso inicial", "end_pitch": "Paso final"}.get(key, bars.FIELDS[key][0])
+    if step == 2 and kind in ("IfcSlab", "IfcFooting"):
+        line(box, "Áreas en mm²/m. Con malla superior desactivada deja sus áreas en cero.")
+    for key in specs.STEPS[kind][step-1]:
+        label = {"start_pitch": "Paso inicial", "end_pitch": "Paso final"}.get(key, specs.FIELDS[key][0])
         field(key, label)
+        if key in specs.CHOICES:
+            line(box, "Ø mm · " + " / ".join(map(str, specs.CHOICES[key])))
         if getattr(opt, key) != host["values"][key]:
             line(box, f"Anterior · {host['values'][key]}")
     if step == 1 and host["kind"] == "IfcColumn":

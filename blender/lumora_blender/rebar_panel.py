@@ -212,9 +212,13 @@ def shape(obj, ctx):
     ), [c, s]
 
 
-def recognize(obj, ctx):
+def recognize(obj, ctx, *, guided=False):
     """Prefer BIM and names. Only suggest a role for a genuinely anonymous prism."""
     part, basis = shape(obj, ctx)
+    if guided and part["kind"] == "IfcWall":
+        if not obj.lumora_frame.shear_wall:
+            raise ValueError("Confirma que la pieza es un muro de corte antes de armarla.")
+        return part, basis
     if part["kind"] in steel.ROLE:
         return part, basis
     if part["kind"] == "IfcBuildingElementProxy":
@@ -230,6 +234,8 @@ def recognize(obj, ctx):
             raise ValueError("Geometría ambigua. Confirma el tipo en Datos BIM, en especial losas y zapatas.")
         part["inferred"] = True
         return part, basis
+    if guided:
+        raise ValueError("Revisa la clase BIM. Elige una columna, viga, losa, zapata o muro de corte rectangular.")
     raise ValueError("Revisa la clase en Datos BIM. El armado admite columnas, vigas, losas y zapatas rectangulares.")
 
 

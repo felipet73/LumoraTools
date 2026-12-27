@@ -1,10 +1,18 @@
 # LumoraTools
 
-### Blender 0.154 · Guía IA dentro de la vista 3D
+### Blender 0.155 · Controles nativos y armado guiado
 
-- **N → Lumora → Guía IA · paso a paso** muestra la selección actual. En **Armar** selecciona una viga o columna rectangular y pulsa **Guiar armado local** para trabajar sin conexión. Los botones azules indican el siguiente control y los iconos de información explican cada campo.
+- En **N → Lumora → Guía IA → Ayuda** pide una guía o usa **Resaltar control de Blender** sin conexión. Sigue la flecha roja. La guía comprueba modo Objeto, ajuste, gizmos, superposiciones, rayos X y sombreado. Para ubicación, rotación, escala y cursor 3D, verifica los valores y marca la casilla. Los campos nativos editan directamente el objeto o cursor. Cancelar la guía retira la indicación. Para deshacer una edición manual usa Ctrl+Z.
+- Los controles nativos visibles se señalan en la cabecera, Propiedades del objeto o Vista → Cursor 3D. Dimensiones usa el mismo campo en la cabecera porque Blender dibuja el original internamente. Si la versión de Blender no expone el dibujo Python, utiliza el control equivalente del panel Lumora. No se ejecutan nombres de operadores enviados por la IA.
+- En **Armar**, selecciona un prisma rectangular macizo. Para **losa o zapata** define la clase BIM si resulta ambigua, mallas X/Y, cara superior, pasos y áreas en mm²/m. Para **muro de corte** usa IfcWall y marca **Es un muro de corte** tras comprobar su función. Revisa doble cortina, bordes, prolongación inferior y cercos. El recubrimiento del muro es 40 mm. Para muros con vanos o con armado MEF usa **Elementos finitos**.
+- Los borradores de estos tres tipos enviados por el panel web también requieren **Revisar y confirmar → Aplicar al modelo** en Blender. La vista 3D usa las mismas trayectorias que la colocación. Repetir el armado reemplaza los grupos del anfitrión confirmado. Los valores sugeridos requieren revisión técnica.
+- Prueba adicional con `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_guide_surfaces.py`.
+
+### Guía IA dentro de la vista 3D
+
+- **N → Lumora → Guía IA · paso a paso** muestra la selección actual. En **Armar** selecciona el anfitrión rectangular y pulsa **Guiar armado local** para trabajar sin conexión. Los botones azules indican el siguiente control y los iconos de información explican cada campo.
 - Para utilizar el proveedor de IA, abre **Crear y modificar con IA** desde el complemento y pulsa **Conectar guía en Blender** en tu contexto de Lumora. Mantén ese panel abierto o minimizado. Ya en la barra lateral nativa elige **Armar**, **Dibujar** o **Ayuda**, escribe la petición y pulsa **Pedir a la IA**. Al consultar se envían la instrucción, los datos descriptivos de la selección y, según el modo, las herramientas disponibles o las medidas de armado. Las credenciales permanecen en Lumora.
-- **Armar** completa medidas explícitas para su revisión. Ajusta barras y estribos sobre la vista temporal. **Dibujar** permite crear piezas en el cursor o mover, girar, escalar, renombrar, cambiar materiales y biselar la selección. Si faltan datos, corrige las sugerencias en la propia guía. **Ayuda** comprueba modo, selección, clase y anfitrión según el paso. Las tareas sin comprobación automática requieren una revisión manual explícita. Los resaltados pertenecen al panel de Lumora.
+- **Armar** completa medidas explícitas para su revisión. Ajusta barras y estribos sobre la vista temporal. **Dibujar** permite crear piezas en el cursor o mover, girar, escalar, renombrar, cambiar materiales y biselar la selección. Si faltan datos, corrige las sugerencias en la propia guía. **Ayuda** comprueba modo, selección, clase y anfitrión según el paso. Las tareas sin comprobación automática requieren una revisión manual explícita.
 - Antes de cambiar el modelo, revisa cada paso y usa **Revisar y confirmar → Aplicar al modelo**. Se vuelven a validar el contexto y los datos. **Cancelar** descarta el borrador. Los cambios aplicados admiten **Ctrl+Z**. Las verificaciones geométricas no certifican la capacidad estructural.
 - Despliega la API y el panel Tools correspondientes. Para probar el complemento ejecuta `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_native_guide.py` desde el repositorio.
 

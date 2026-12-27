@@ -1,0 +1,103 @@
+{
+  "format": "lumora-plan/1",
+  "drawingId": "e0c2ee08-c80a-42e6-a948-bd7437fb2151",
+  "name": "Planta Lumora",
+  "units": "m",
+  "entities": [
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "A",
+      "points": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          5,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "B",
+      "points": [
+        [
+          0,
+          0.15,
+          0
+        ],
+        [
+          5,
+          0.15,
+          0
+        ]
+      ]
+    },
+    {
+      "kind": "block",
+      "block": "Puerta",
+      "layer": "A-Puertas",
+      "id": "C",
+      "points": [
+        [
+          1.05,
+          0.075,
+          0
+        ]
+      ],
+      "dynamic": true,
+      "distancesM": {
+        "Ancho": 0.9,
+        "Altura": 2.1
+      },
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation": 0
+    },
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "D",
+      "points": [
+        [
+          0,
+          4,
+          0
+        ],
+        [
+          5,
+          4,
+          0
+        ]
+      ]
+    }
+  ],
+  "pairs": [
+    {
+      "a": "A",
+      "b": "B",
+      "points": [
+        [
+          0,
+          0.075,
+          0
+        ],
+        [
+          5,
+          0.075,
+          0
+        ]
+      ],
+      "width": 0.15
+    }
+  ],
+  "skipped": 0
+}

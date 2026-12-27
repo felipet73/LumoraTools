@@ -97,7 +97,7 @@ def _reviewed(item):
     return out
 
 
-def _prepare(message):
+def _prepare(message, *, full_issues=None):
     try:
         raw = message.get("items")
         if not isinstance(raw, list) or not 0 < len(raw) <= 10000:
@@ -115,6 +115,10 @@ def _prepare(message):
         if message.get("cutOpenings", True):
             cad_openings.resolve(items, tolerance, issues)
         links, networks, loose = cad_mep.resolve(items, tolerance, issues) if message.get("connectMep", True) else ([], 0, 0)
+        if full_issues is not None:
+            # Unconnected MEP ports remain editable warnings, as in the inspector.
+            full_issues.update(str(uid).upper() for uid, reason in issues
+                               if reason in {"host", "ambiguous", "overlap", "empty", "span", "crowded"})
         return items, links, cad_live.report(items, links, issues, networks, loose)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise LinkError("CAD_INVALID") from exc
@@ -221,7 +225,17 @@ def _geometry(item, origin, units):
     return position, [v / units for v in verts], faces
 
 
-def build(message):
+def revision(message):
+    from . import cad_revision
+    return cad_revision.handle(message)
+
+
+def build(message, *, _stage=None, _first=False):
+    if _stage is None and not _first and message.get("drawingId"):
+        # Older panels may create a new drawing, never blindly append a revision.
+        from . import cad_revision
+        return cad_revision.first_import(message)
+
     if bpy.context.mode != "OBJECT":
         raise LinkError("CAD_INVALID")
     items, links, report = _prepare(message)
@@ -232,7 +246,7 @@ def build(message):
     created, meshes, materials, collections = [], [], {}, {}
     root = bpy.data.collections.new("CAD · " + title)
     try:
-        batch = uuid4().hex
+        batch = _stage["batch"] if _stage is not None else uuid4().hex
         ports = cad_live.paired_ports(batch, links)
         linked = False
         warnings = dict(report["issues"])
@@ -308,6 +322,10 @@ def build(message):
                 collections[layer] = bpy.data.collections.new(layer)
                 root.children.link(collections[layer])
             collections[layer].objects.link(obj)
+        if _stage is not None:
+            _stage.update(objects=created, root=root, children=list(collections.values()),
+                          materials=list(materials.values()), linked=linked)
+            return report
         bpy.context.scene.collection.children.link(root)
     except Exception as exc:
         for obj in created:

@@ -167,6 +167,8 @@ def _resolve(objects, batch, scene, hydraulic_capture=None):
         if item is None:
             issues.append((uid, "shape"))
             continue
+        if category in cad_openings.OPENINGS and obj.get("CAD.HostId"):
+            item["hostId"] = obj["CAD.HostId"]
         items.append(dict(item, id=uid, name=obj.name, category=category,
                           manufactured=bool(obj.get("CAD.MEP.Part"))))
 

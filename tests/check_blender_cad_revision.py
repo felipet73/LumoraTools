@@ -1,0 +1,125 @@
+"""blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_cad_revision.py"""
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import bpy
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
+from lumora_blender import cad_plan, cad_revision
+from lumora_blender.link import LinkError, LinkServer
+
+
+def refuse(fn):
+    try:
+        fn()
+    except LinkError:
+        return
+    raise AssertionError("Unsafe revision accepted")
+
+
+def plan(revision, *items):
+    return dict(drawingId="drawing-1", name="Plan", revision=revision, items=list(items))
+
+
+def preview(message):
+    result = cad_plan.revision(dict(message, action="preview"))
+    return {r["id"]: r["state"] for r in result["rows"]}
+
+
+def command(message, *handles):
+    token = cad_plan.revision(dict(message, action="preview"))["token"]
+    return dict(message, action="apply", selected=list(handles), token=token)
+
+
+def obj(handle):
+    return next(o for o in bpy.context.scene.objects if o.get("CAD.Handle") == handle)
+
+
+a = dict(id="A", layer="W", category="IfcWall", kind="path", width=.15, height=3.,
+         offset=0., points=[[0, 0, 0], [6, 0, 0]])
+b = dict(a, id="B", points=[[0, 4, 0], [6, 4, 0]])
+c = dict(a, id="C", kind="block", category="IfcDoor", block="Door", points=[[2, 0, 0]],
+         centered=True, width=.9, height=2.1)
+d = dict(a, id="D", points=[[0, 8, 0], [6, 8, 0]])
+first = plan(1, a, b, c)
+assert set(preview(first).values()) == {"create"}
+refuse(lambda: cad_plan.revision(command(first, "C")))
+server = LinkServer("blender", "test", {"cadRevision":cad_plan.revision})
+rpc = dict(first, type="lumora.blender.cadRevision")
+check = server.handle(dict(rpc, id="req-1", action="preview"))
+assert check["ok"], check
+apply_first = dict(rpc, action="apply", token=check["result"]["token"], selected=["A","B","C"])
+assert server.handle(dict(apply_first, id="req-2", level="other"))["error"] == "CAD_STALE"
+created = server.handle(dict(apply_first, id="req-3"))
+assert created["ok"] and created["result"]["created"] == 3, created
+refuse(lambda: cad_plan.build(first))
+assert set(preview(first).values()) == {"same"}, preview(first)
+obj("A").name = "Edited"
+obj("A")["custom"] = 53
+obj("A").data.materials[0] = bpy.data.materials.new("Local finish")
+ident = obj("A").as_pointer()
+obj("B").location.y += 1
+second = plan(2, d, dict(c,points=[[4,0,0]]), dict(b,height=4),a)
+expected={"A":"update","C":"update","B":"conflict","D":"create"}
+assert preview(second)==expected, preview(second)
+refuse(lambda: cad_plan.revision(command(second,"B")))
+old = command(second,"A","C")
+obj("A").location.y += .3
+refuse(lambda: cad_plan.revision(old))
+obj("A").location.y = 0
+assert preview(second)==expected, preview(second)
+# Roll back an interrupted swap before retrying.
+apply = command(second,"A","C","D")
+original = cad_revision._replace
+def fail_once(o, props):
+    if props["CAD.Revision"] == 2 and o["CAD.Handle"] == "A":
+        raise ValueError("test")
+    original(o,props)
+with patch.object(cad_revision,"_replace",fail_once):
+    refuse(lambda:cad_plan.revision(apply))
+assert preview(second)==expected, preview(second)
+result=cad_plan.revision(apply)
+assert result["created"]==1 and result["updated"]==2
+assert obj("A").as_pointer()==ident and obj("A").name=="Edited" and obj("A")["custom"]==53
+assert obj("A").data.materials[0].name=="Local finish"
+assert obj("C").location.x==4 and obj("B").location.y==5
+assert preview(second)==dict(A="same",B="conflict",C="same",D="same"),preview(second)
+refuse(lambda:cad_plan.revision(apply))
+assert all(x=="older" for x in preview(first).values() if x!="absent")
+with tempfile.TemporaryDirectory() as tmp:
+    path=str(Path(tmp)/"test.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path,load_ui=False)
+    assert preview(second)["A"]=="same"
+bpy.data.objects.remove(obj("D"),do_unlink=True)
+assert preview(second)["D"]=="deleted"
+dupe=obj("A").copy()
+bpy.context.scene.collection.objects.link(dupe)
+assert preview(second)["A"]=="duplicate"
+print("PASS CAD revisions, linked openings, stale guards, rollback, persistence and local conflicts")
+
+# Existing imports must opt into a baseline. No geometry is replaced.
+legacy = dict(plan(1,dict(b,id="E")),drawingId="older-dwg")
+cad_plan.build(legacy)
+assert preview(legacy)=={"E":"adopt"},preview(legacy)
+old_mesh = obj("E").data
+obj("E").location.y += 1
+assert preview(legacy)=={"E":"unverified"}
+obj("E").location.y -= 1
+cad_plan.revision(command(legacy,"E"))
+assert obj("E").data == old_mesh and preview(legacy)=={"E":"same"}
+
+replacement = dict(legacy, revision=2, items=[dict(b,id="EE")])
+assert preview(replacement) == {"E":"absent","EE":"identity"},preview(replacement)
+from uuid import uuid4
+def imported(handle):
+    return dict(b,id=str(uuid4()),sourceHandles=[handle],packageId=str(uuid4()),revision=1,storey="Level")
+p,q=imported("A0"),imported("A1")
+package=dict(plan(1,p,q),drawingId="pack")
+assert set(preview(package).values())=={"create"}
+cad_plan.revision(command(package,p["id"].upper(),q["id"].upper()))
+assert set(preview(package).values())=={"same"}
+alias=dict(package,revision=2,items=[dict(b,id="A0")])
+assert preview(alias)["A0"]=="identity"
+print("PASS legacy adoption and shared DWG handles across CAD-BIM formats")

@@ -1,4 +1,4 @@
-# Blender 0.147 y Revit 2027 · sincronización local
+# Blender 0.148 y Revit 2027 · sincronización local
 
 Actualiza ambos complementos y reinicia los programas. En una copia del modelo, abre Blender en **Modo Objeto → N → Lumora → Copiar código**. En Revit elige **Lumora → Enviar a Blender** o **Recibir de Blender** y selecciona las piezas o el modelo visible en 3D. El código temporal da acceso al vínculo local. Cierra el vínculo al terminar.
 Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los datos de familia, comparar identidades IFC y GLB y revisar las integraciones pendientes.
@@ -8,14 +8,18 @@ Consulta la [guía del entorno común de datos](lumora-cde.md) para exportar los
 
 - Activa **Vista previa 3D → Encuadrar todo** para ver las posiciones del conjunto. La pieza actual aparece en naranja intenso y las demás en ámbar. El dibujo temporal usa una muestra de la geometría para los conjuntos grandes. **Solo actual** aísla la vista previa de la pieza enfocada. El panel indica el ID de Revit y el centro de su caja en metros.
 - **Marcar nuevas** selecciona las instancias nuevas del filtro. Pulsa **Aplicar piezas** y confirma la cantidad. La lupa centra la cámara. **Aplicar solo ubicación** actualiza las coordenadas del vínculo sin insertar geometría.
-- En caso de error revisa el código y, si se identifica una pieza, su ID. Puedes desmarcarla y aplicar las demás respetando las dependencias. **Actualizar comparación** vuelve a leer la escena frente al envío recibido y descarta las decisiones afectadas por cambios locales. Para cargar modificaciones posteriores del RVT hace falta otro envío.
+- Si falla una malla, un material o la actualización de una instancia, se aplican las demás piezas independientes. Se conserva el estado anterior de la pieza afectada y de las que dependen de ella, como el muro con sus vanos o un ramal con sus accesorios. Las bajas se aplazan hasta una revisión completa. El resumen muestra totales y ejemplos con su ID y el motivo. El listado completo queda disponible en Revit.
+- Un cambio de escena, escala, historial común o ubicación, o una identidad ambigua, requiere revisar el conjunto. **Actualizar comparación** vuelve a leer la escena frente al envío recibido y descarta las decisiones afectadas por cambios locales. Para cargar modificaciones posteriores del RVT hace falta otro envío.
 
 ## Envíos parciales y recuperación de piezas
 
 1. Si falla la extracción o la validación de una pieza, Revit continúa con las demás. En **N → Lumora → Comparar con Revit**, el aviso **Envío parcial** indica el número de fallos. Las filas ausentes no se marcan para eliminar. Termina la revisión abierta antes de iniciar otro envío.
 2. En Revit, pulsa **Seleccionar pendientes en Revit** o **Ver motivos y elegir piezas**. Corrige el elemento original conservando su identidad. Puedes volver a abrir la lista desde **Enviar a Blender → Ver y seleccionar pendientes en Revit**.
 3. Con la misma escena y el código vigente del vínculo, elige **Enviar a Blender → Reenviar solo pendientes**. Selecciona filas con Ctrl o Mayús, o pulsa **Reenviar todas**. Solo se vuelven a leer esas piezas del RVT. La opción de selección habitual sigue añadiendo anfitriones y ramales.
-4. Blender identifica cada pieza por documento y clave de origen. Una pieza corregida puede ser nueva o actualizar una ya recibida. En modo revisión, recibirla retira su pendiente de exportación y todavía debes aceptar los cambios en Blender. Si descartas la revisión, puedes enviar de nuevo la selección habitual.
+4. Después de **Aplicar piezas**, vuelve a **Enviar a Blender → Ver y seleccionar pendientes en Revit**. La etapa **Aplicar en Blender** distingue estos fallos de los de exportación. Selecciona los originales y corrígelos. Si ves **REVIT_RELATED**, incluye las piezas vinculadas en el mismo reintento. Para **REVIT_STALE**, compara la edición local con la de Revit antes de sustituirla.
+5. Blender identifica cada pieza por documento y clave de origen. Al reenviar se crea la que falte o se actualiza la existente. Una revisión cancelada o una modificación sin marcar mantienen el pendiente. Si ya coinciden puedes pulsar **Confirmar sin cambios**. En envío rápido, las ediciones locales en conflicto se conservan.
+
+Los dos complementos deben estar actualizados y ejecutarse con la misma cuenta local de Windows. El resultado se cruza con el registro del envío en %LOCALAPPDATA%/Lumora/Transfers/Revit-v1. Blender devuelve claves y códigos de resultado. Solo Revit resuelve el UniqueId original para seleccionar las piezas. Si el disco impide entregar el informe, pulsa **Reintentar informe** en Blender antes de cerrar el resumen o iniciar otro envío. Esta acción no vuelve a aplicar el modelo.
 
 Los pendientes se conservan en el equipo y usuario de Revit, separados por documento. Una pieza eliminada y recreada en Revit tiene otra identidad. El reenvío excluye las piezas que ya no existen. Una desconexión se recupera con **Reanudar** y la copia original. Si necesitas incorporar correcciones posteriores, termina o descarta la copia interrumpida primero.
 

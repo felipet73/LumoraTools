@@ -12,6 +12,7 @@ from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
 
 _session = None
+_last_result = None
 LABELS = {"NEW": "Nuevo", "CHANGE": "Modificado", "LOCAL": "Cambio local", "BOTH": "Conflicto",
           "DELETE": "Eliminado en Revit", "DELETE_EDIT": "Revit borró · Blender editó",
           "RESTORE": "Eliminado en Blender", "RESTORE_EDIT": "Blender borró · Revit editó",
@@ -82,6 +83,8 @@ def _classify(obj, stamp, item, base=None):
 class Review:
     omitted = 0
     retry_only = False
+    ticket = None
+    report = None
 
     def __init__(self, file, count, document, *, allow_deletes=False):
         self.scene = bpy.context.scene
@@ -195,13 +198,19 @@ class Review:
         if (exchange.read_site(self.scene, self.document) != self.old_site
                 or link.history.read(self.scene, self.document) != self.entries):
             raise LinkError("REVIT_STALE")
-        if not chosen:
-            if not self.site_changed:
-                raise LinkError("REVIT_EMPTY")
-            exchange.save_site(self.scene, self.document, self.resources.site)
-            return dict(created=0, updated=0)
-        # Re-check the complete decision set before the first mutation.
+        self.report = link.revit_feedback.Report(self.ticket)
+        # Unchanged items can clear a previous failure even though they do not
+        # have an editable checkbox. Never acknowledge unchecked modifications.
         index = self.index()
+        self.report.success.update(r.key for r in self.rows if r.status == "SAME"
+                                   and _stamp(index.resolve(r.key)) == r.snapshot)
+        if not chosen:
+            if self.site_changed:
+                exchange.save_site(self.scene, self.document, self.resources.site)
+            elif not self.ticket or not self.report.success:
+                raise LinkError("REVIT_EMPTY")
+            return self.report.finish(dict(created=0, updated=0))
+        # Re-check the complete decision set before the first mutation.
         required = {key for r in chosen for key in self.graph.get(r.key, ())}
         for row in self.rows:
             if row.key in required and not row.accept:
@@ -224,11 +233,16 @@ class Review:
             obj = index.resolve(row.key)
             if ((obj is None and row.key in occupied) or _stamp(obj) != row.snapshot or
                     _classify(obj, row.snapshot, self.item(row), self.entries.get(row.key)) != row.status):
+                if self.ticket and row.key not in removals:
+                    self.report.failed[row.key] = "REVIT_STALE"
+                    continue
                 error = LinkError("REVIT_STALE")
                 error.piece = row.key
                 raise error
-        return link._publish((self.item(row) for row in chosen if row.key not in removals), self.document,
-                             reviewed=True, resources=self.resources, remove=[index.resolve(key) for key in removals])
+        return link._publish((self.item(row) for row in chosen
+                              if row.key not in removals and row.key not in self.report.failed), self.document,
+                             reviewed=True, resources=self.resources, remove=[index.resolve(key) for key in removals],
+                             report=self.report, dependencies=self.graph)
 
     def refresh(self):
         # Re-read the current scene against the *same* received snapshot.
@@ -237,6 +251,7 @@ class Review:
             raise LinkError("REVIT_SCOPE")
         updated = Review(self.file, len(self.rows), self.document, allow_deletes=self.allow_deletes)
         updated.retry_only, updated.omitted = self.retry_only, self.omitted
+        updated.ticket = self.ticket
         updated.transfer_id = getattr(self, "transfer_id", None)
         if updated.old_site == self.old_site:
             updated.choose([i for i, (old, new) in enumerate(zip(self.rows, updated.rows))
@@ -375,9 +390,16 @@ def redraw():
                 area.tag_redraw()
 
 
-def cancel(*_):
-    global _session
+def cancel(*_, applied=False):
+    global _session, _last_result
+    if _:
+        _last_result = None
     if _session:
+        if not applied and _session.ticket and not _session.ticket.with_suffix(".applied").is_file():
+            try:
+                link.revit_feedback.deliver(_session.ticket, {})
+            except OSError:
+                pass
         if _session.handler:
             bpy.types.SpaceView3D.draw_handler_remove(_session.handler, "WINDOW")
         _session.file.close()
@@ -386,13 +408,14 @@ def cancel(*_):
 
 
 def stage(stream, count, document, *, allow_deletes=False, omitted=0, retry_only=False):
-    global _session
+    global _session, _last_result
     if active():
         raise LinkError("REVIT_REVIEW_BUSY")
     wm = bpy.context.window_manager
     wm.lm_revit_filter, wm.lm_revit_find = "ALL", ""
     wm.lm_revit_overlay = True
     _session = Review(stream, count, document, allow_deletes=allow_deletes and not (omitted or retry_only))
+    _last_result = None
     _session.omitted, _session.retry_only = omitted, retry_only
     redraw()
     return dict(count=count, pending=True, created=0, updated=0, kept=0, conflicts=0, examples=[])
@@ -405,7 +428,19 @@ class LUMORA_OT_revit_decide(bpy.types.Operator):
     index: IntProperty(default=-1)
 
     def execute(self, context):
-        global _session
+        global _session, _last_result
+        if self.action == "dismiss":
+            _last_result = None
+            redraw()
+            return {"FINISHED"}
+        if self.action == "receipt" and _last_result:
+            try:
+                link.revit_feedback.deliver(_last_result["path"], _last_result["retry"])
+                _last_result["retry"] = None
+            except OSError:
+                self.report({"ERROR"}, "No se pudo guardar el informe local de Revit.")
+            redraw()
+            return {"FINISHED"}
         session = _session
         if not session:
             return {"CANCELLED"}
@@ -471,6 +506,8 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
         if _session:
             conflicts = sum(r.accept and r.status in CONFLICTS | {"LOCAL"} for r in _session.rows)
             self.layout.label(text=f"Aplicar {_session.total} piezas de Revit")
+            if _session.total:
+                self.layout.label(text="Si una falla, continuarán los grupos independientes.")
             deleted = sum(r.accept and r.status in DELETIONS for r in _session.rows)
             restored = sum(r.accept and r.status in RESTORES for r in _session.rows)
             if deleted:
@@ -489,6 +526,9 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
             return {"CANCELLED"}
         try:
             result = _session.apply()
+        except OSError:
+            self.report({"ERROR"}, "No se pudo leer o guardar la revisión. Revisa el almacenamiento y vuelve a intentar.")
+            return {"CANCELLED"}
         except (LinkError, SyncError) as exc:
             code = getattr(exc, "review_code", getattr(exc, "code", str(exc)))
             message = {
@@ -521,9 +561,24 @@ class LUMORA_OT_revit_apply(bpy.types.Operator):
             redraw()
             self.report({"ERROR"}, f"{code} · {message}")
             return {"CANCELLED"}
-        cancel()
-        self.report({"INFO"}, f"Nuevos {result['created']} · Actualizados {result['updated']} · Eliminados {result.get('deleted', 0)}")
+        summary = show_result(result, _session.report, _session.rows)
+        cancel(applied=True)
+        self.report({"WARNING"} if _last_result else {"INFO"}, summary)
         return {"FINISHED"}
+
+
+def show_result(result, report, rows=()):
+    global _last_result
+    summary = f"Nuevos {result['created']} · Actualizados {result['updated']} · Eliminados {result.get('deleted', 0)}"
+    issues = report.failed
+    if issues or result.get("feedbackError"):
+        summary += f" · Pendientes {len(issues)}"
+        examples = [(r.number, r.name, issues[r.key]) for r in rows if r.key in issues][:6]
+        _last_result = dict(scene=bpy.context.scene, summary=summary, path=report.path,
+                            retry=report.outcomes() if result.get("feedbackError") else None,
+                            deferred=result.get("deferred"), examples=examples)
+        redraw()
+    return summary
 
 
 def button(layout, text, action, index=-1, icon="NONE", depress=False):
@@ -688,6 +743,26 @@ def draw_native(layout, context):
 def draw(layout, context):
     s = _session
     if not s:
+        result = _last_result
+        if result and result["scene"] == context.scene:
+            box = layout.box()
+            box.label(text="Resultado de Revit", icon="INFO")
+            for part in result["summary"].split(" · "):
+                box.label(text=part)
+            for number, name, code in result["examples"]:
+                box.label(text=f"ID {number} · {name}", icon="ERROR")
+                box.label(text=code)
+            if result["deferred"]:
+                box.label(text=f"Bajas aplazadas · {result['deferred']}")
+            if result["retry"] is not None:
+                box.label(text="Informe sin guardar", icon="ERROR")
+                button(box, "Reintentar informe", "receipt", icon="FILE_REFRESH")
+            elif result["path"] and result["examples"]:
+                box.label(text="En Revit → Enviar a Blender")
+                box.label(text="Ver y seleccionar pendientes en Revit")
+            elif not result["path"]:
+                box.label(text="Actualiza el conector de Revit.")
+            button(box, "Cerrar resumen", "dismiss")
         draw_native(layout, context)
         return
     wm = context.window_manager
@@ -769,9 +844,11 @@ def draw(layout, context):
     if not count and any(r.editable for r in s.rows):
         box.label(text="Marca piezas para importarlas.", icon="INFO")
     action = box.row()
-    action.enabled = (count > 0 or s.site_changed) and s.valid_scene()
+    unchanged = s.ticket and any(r.status == "SAME" for r in s.rows)
+    action.enabled = bool(count or s.site_changed or unchanged) and s.valid_scene()
     label = f"Aplicar piezas · {count} de {len(s.rows)}" if count else (
-        "Aplicar solo ubicación" if s.site_changed else "Ninguna pieza marcada")
+        "Aplicar solo ubicación" if s.site_changed else
+        "Confirmar sin cambios" if unchanged else "Ninguna pieza marcada")
     action.operator("lumora.revit_apply", text=label, icon="CHECKMARK")
     button(box, "Cancelar revisión", "cancel")
 

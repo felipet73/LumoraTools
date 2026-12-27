@@ -66,7 +66,7 @@ def start(ctx, obj):
     redraw(ctx)
 
 
-def geometry(cage, basis, scale):
+def geometry(cage, basis, scale, *, lines=False):
     """Use the same bar paths, closure rules and metric diameters as place()."""
     if count(cage) > 30000:
         raise ValueError("Divide el lote en menos de 30 000 barras")
@@ -89,7 +89,7 @@ def geometry(cage, basis, scale):
     a, b = a[use], b[use]
     colors = np.asarray(colors, dtype=float)[use]
     # For very dense cages, retain every centreline and bound GPU memory.
-    if len(a) > 24000:
+    if lines or len(a) > 24000:
         return "LINES", np.stack((a, b), axis=1).reshape(-1, 3) / scale, colors.repeat(2, axis=0), None
     tangent = (b - a) / length[use, None]
     ref = np.eye(3)[np.argmin(abs(tangent), axis=1)]
@@ -144,17 +144,21 @@ def draw_overlay(ctx):
     data = refresh(ctx, obj)
     if data is None:
         return
+    draw_geometry(LIVE, data)
+
+
+def draw_geometry(cache, data):
     import gpu
     from gpu_extras.batch import batch_for_shader
 
-    if "gpu" not in LIVE:
+    if "gpu" not in cache:
         mode, points, colors, indices = data
         shader = gpu.shader.from_builtin("SMOOTH_COLOR")
         rgba = np.column_stack((colors, np.ones(len(colors))))
         batch = batch_for_shader(shader, mode, {"pos": points.astype("f"), "color": rgba.astype("f")},
                                  indices=indices.astype("i") if indices is not None else None)
-        LIVE["gpu"] = shader, batch
-    shader, batch = LIVE["gpu"]
+        cache["gpu"] = shader, batch
+    shader, batch = cache["gpu"]
     depth, mask = gpu.state.depth_test_get(), gpu.state.depth_mask_get()
     try:
         gpu.state.depth_test_set("NONE")

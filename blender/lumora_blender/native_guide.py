@@ -10,7 +10,7 @@ from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty, 
 
 from . import bim, rebar_panel as bars, rebar_preview as preview, scene_edit as edit
 from .link import LinkError
-from . import guided_rebar as specs, native_controls as controls
+from . import guided_rebar as specs, native_controls as controls, floor_guide
 
 # Do not save questions, account bindings, replies or approvals in the .blend.
 CHANNEL = {}
@@ -37,9 +37,15 @@ class GuideOptions(bpy.types.PropertyGroup):
                            options={"SKIP_SAVE"})
     mode: EnumProperty(items=[
         ("rebar", "Armar", "Revisar barras, estribos o mallas del anfitrión activo"),
+        ("floor", "Planta", "Reconocer anfitriones y revisar el armado por niveles"),
         ("draw", "Dibujar", "Crear en el cursor 3D o modificar objetos seleccionados"),
         ("coach", "Ayuda", "Pedir instrucciones sobre las herramientas instaladas"),
     ], options={"SKIP_SAVE"})
+    floor_selected: BoolProperty(name="Solo selección visible", options={"SKIP_SAVE"})
+    floor_all: BoolProperty(name="Enviar todos los niveles a la IA", options={"SKIP_SAVE"})
+    floor_details: BoolProperty(name="Mostrar parámetros", options={"SKIP_SAVE"})
+    floor_prompt: StringProperty(name="Criterios", description="Anota las medidas de los planos por clase o nivel",
+                                 maxlen=2000, options={"SKIP_SAVE"})
     prompt: StringProperty(name="Instrucción", maxlen=2000, options={"SKIP_SAVE"},
                            description="Describe lo que quieres hacer. La consulta se envía al pulsar Pedir a la IA")
     acknowledged: BoolProperty(name="He comprobado este paso", options={"SKIP_SAVE"})
@@ -79,7 +85,9 @@ def reset(ctx, notice=""):
 @persistent
 def disconnect(*_):
     CHANNEL.clear()
-    if RUN.get("online"):
+    if RUN.get("online") and RUN.get("floor"):
+        floor_guide.stop(bpy.context, "Sesión desconectada. Revisa los borradores recibidos.")
+    elif RUN.get("online"):
         reset(bpy.context, "La sesión cambió. Vuelve a conectar la guía.")
 
 
@@ -127,7 +135,10 @@ def poll(message):
     if RUN.get("stage") != "waiting" or RUN.get("claimed"):
         return {}
     if monotonic() > RUN["until"]:
-        reset(bpy.context, "La consulta caducó. Inténtalo de nuevo.")
+        if RUN.get("floor"):
+            floor_guide.stop(bpy.context, "La consulta caducó. Se conservan las propuestas recibidas.")
+        else:
+            reset(bpy.context, "La consulta caducó. Inténtalo de nuevo.")
         return {}
     RUN["claimed"] = True
     return RUN["request"]
@@ -339,6 +350,8 @@ def reply(message):
             or monotonic() > RUN["until"]):
         raise LinkError("GUIDE_EXPIRED")
     ctx = bpy.context
+    if RUN.get("floor"):
+        return floor_guide.reply(ctx, message)
     try:
         if message.get("error"):
             reset(ctx, "No se obtuvo una propuesta. Consulta el aviso en Lumora y vuelve a intentarlo.")
@@ -568,6 +581,8 @@ class LUMORA_OT_guide_step(bpy.types.Operator):
     def execute(self, ctx):
         RUN.pop("error", None)
         try:
+            if RUN.get("floor"):
+                return {"CANCELLED"}
             if self.action == "CANCEL":
                 reset(ctx, "Propuesta descartada.")
             elif self.action == "SHOW" and not RUN.get("stage"):
@@ -617,6 +632,9 @@ def draw(ui, ctx):
         return
     box = ui.box()
     stage = RUN.get("stage")
+    if RUN.get("floor"):
+        floor_guide.draw(box, ctx, _line)
+        return
     obj = ctx.active_object
     objects = ctx.selected_objects
     if obj and obj.select_get():
@@ -648,6 +666,9 @@ def draw(ui, ctx):
 
     if not stage:
         box.prop(opt, "mode", expand=True)
+        if opt.mode == "floor":
+            floor_guide.draw(box, ctx, _line)
+            return
         if RUN.get("notice"):
             _line(box, RUN["notice"], "INFO")
         if opt.mode == "coach":
@@ -772,4 +793,4 @@ def draw_arm(box, ctx, field, line):
         line(box, f"{2*(opt.faces+opt.side)} barras verticales")
 
 
-CLASSES = (GuideOptions, LUMORA_OT_guide_hint, LUMORA_OT_guide_step, LUMORA_OT_guide_confirm)
+CLASSES = (GuideOptions, *floor_guide.CLASSES, LUMORA_OT_guide_hint, LUMORA_OT_guide_step, LUMORA_OT_guide_confirm)

@@ -396,6 +396,8 @@ def draw_overlay():
     from . import fem_panel
 
     from . import rebar_preview
+    from . import floor_guide
+    floor_guide.overlay(ctx)
     rebar_preview.draw_overlay(ctx)
     resize_panel.draw_overlay(ctx)
     fem_panel.draw_overlay(ctx)

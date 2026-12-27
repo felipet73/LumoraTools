@@ -356,12 +356,12 @@ def children(obj):
     return [o for o in obj.children if o.get(TAG)]
 
 
-def collect(scene, model, skip=(), *, replace_net=False):
+def collect(scene, model, skip=(), *, replace_net=False, only=None):
     """Block stale, edited or partial bundles instead of printing obsolete steel."""
     cages = {}
     scale = scene.unit_settings.scale_length
     groups = {}
-    for item in scene.objects:
+    for item in scene.objects if only is None else only:
         if item.get(TAG) and item not in skip:
             if not item.parent or KEY not in item.parent:
                 raise ValueError("Acero sin anfitrión · " + item.name)

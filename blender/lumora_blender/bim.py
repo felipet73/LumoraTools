@@ -51,7 +51,7 @@ def assign_host_class(obj, category):
     obj[_KEY] = json.dumps(data, ensure_ascii=False, allow_nan=False)
 
 
-def metadata(obj, entity=None):
+def metadata(obj, entity=None, *, fallback=True):
     def text(*keys):
         for key in keys:
             value = obj.get(key)
@@ -70,12 +70,12 @@ def metadata(obj, entity=None):
                 level = storey.Name
         except (ImportError, RuntimeError, AttributeError, TypeError, ValueError):
             pass
-    if not level and obj.users_collection:
+    if fallback and not level and obj.users_collection:
         collection = obj.users_collection[0]
         if collection != bpy.context.scene.collection:
             level = collection.name
     return (override.get("class") or category or ifc_builder.classify(obj.name),
-            override.get("level") or level or "Nivel 0")
+            override.get("level") or level or ("Nivel 0" if fallback else None))
 
 
 def properties(obj):

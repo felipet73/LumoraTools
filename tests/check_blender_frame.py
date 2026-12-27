@@ -131,7 +131,14 @@ for product in ("ETABS", "SAP2000"):
         rows=[dict(id=model["nodes"][0]["id"], case="D", reaction=[0] * 6)],
     )
     assert product in frame_link.compare(dict(msg, json=json.dumps(response)))["summary"][0]
+    ref = dict(response, source="OpenSees simulación")
+    study = frame_link.compare(dict(msg, reference="OpenSees", json=json.dumps(ref)))
+    assert product in study["sources"] and "OpenSees simulación" in study["sources"]
+    assert study["stats"][0]["compared"] == 6 and study["stats"][0]["missing"]
+    assert bpy.ops.lumora.frame_generate(solve=True) == {"FINISHED"}
+    assert ui.solved(ctx)["comparison"]["sources"] == study["sources"]
     for patch, code in [
+        ({"json": json.dumps(ref)}, "CSI_PRODUCT"),
         ({"product": "bad"}, "CSI_PRODUCT"),
         ({"revision": "old"}, "CSI_STALE"),
         ({"json": "[]"}, "CSI_RESULTS"),

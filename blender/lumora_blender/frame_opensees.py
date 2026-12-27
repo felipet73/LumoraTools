@@ -114,31 +114,87 @@ def loading(ops, data, k):
     return active
 
 
+def sections(ops, bar, tag, k, case):
+    """Forces on the positive face, using the independent element end actions.
+
+    Interior OpenSees point loads are quadrature for distributed loads. Recover
+    the section at L/2 by equilibrium with the actual piecewise linear q(x).
+    """
+    end = ops.eleResponse(tag, "localForce")
+    if len(end) != 12 or not all(map(math.isfinite, end)):
+        raise ValueError("OpenSees no devolvió las acciones locales de " + bar["id"])
+    left = [-v for v in end[:6]]
+    mid = left.copy()
+    x = bar["length"] / 2
+    mid[4] += x * left[2]
+    mid[5] -= x * left[1]
+    if k < 5:
+        for a, b, q in bar["intervals"]:
+            if a >= x:
+                break
+            width = min(x, b) - a
+            start = q[0][k]
+            delta = (q[1][k] - start) * width / (b - a)
+            total = width * (start + delta / 2)
+            if bar["axis"] == 2:
+                mid[0] += total
+            else:
+                mid[2] += total
+                mid[4] += (x - a) * total - width**2 * (start / 2 + delta / 3)
+    for station, values in ((0, left), (0.5, mid), (1, list(end[6:]))):
+        yield dict(id=bar["id"], case=case, station=station, values=values)
+
+
+def analyze(ops, data, case):
+    ops.constraints("Lagrange" if data["diaphragms"] else "Plain")
+    ops.numberer("RCM")
+    ops.system("UmfPack")
+    ops.algorithm("Linear")
+    ops.integrator("LoadControl", 1.0)
+    ops.analysis("Static")
+    if ops.analyze(1) != 0:
+        raise RuntimeError("Error de análisis en " + case)
+
+
+def flexibility(ops, data):
+    dofs = data["modal"]["dofs"]
+    if not 0 < len(dofs) <= 48:
+        raise ValueError("Cantidad de cargas unitarias fuera del alcance")
+    columns = []
+    for node, axis in dofs:
+        build(ops, data)
+        ops.timeSeries("Linear", 1)
+        ops.pattern("Plain", 1, 1)
+        vector = [0.0] * 6
+        vector[axis] = 1.0
+        ops.load(node + 1, *vector)
+        analyze(ops, data, "flexibilidad XY")
+        columns.append([ops.nodeDisp(j + 1)[k] for j, k in dofs])
+    return columns
+
+
 def resolve(ops, data):
     if data["format"] != "lumora-frame/1" or data["units"] != "kN,m,rad":
         raise ValueError("Formato incompatible")
-    rows = []
+    rows, forces = [], []
     for k, case in enumerate(data["cases"]):
         build(ops, data)
         if not loading(ops, data, k):
             continue
-        ops.constraints("Lagrange" if data["diaphragms"] else "Plain")
-        ops.numberer("RCM")
-        ops.system("UmfPack")
-        ops.algorithm("Linear")
-        ops.integrator("LoadControl", 1.0)
-        ops.analysis("Static")
-        if ops.analyze(1) != 0:
-            raise RuntimeError("Error de análisis en " + case)
+        analyze(ops, data, case)
         ops.reactions()
         for i, node in enumerate(data["nodes"], 1):
             row = dict(id=node["id"], case=case, displacement=ops.nodeDisp(i))
             if node["support"]:
                 row["reaction"] = ops.nodeReaction(i)
             rows.append(row)
+        for i, bar in enumerate(data["bars"], 1):
+            forces.extend(sections(ops, bar, i, k, case))
+    modal = dict(modal=data["modal"], flexibility=flexibility(ops, data)) if data.get("modal") else {}
     ops.wipe()
     return dict(
-        source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows
+        **modal, source="OpenSees " + ops.version(), units=data["units"], revision=data["revision"], rows=rows,
+        convention="lumora-local-positive/1", sections=forces
     )
 
 

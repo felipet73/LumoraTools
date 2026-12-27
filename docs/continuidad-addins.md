@@ -382,3 +382,11 @@ En **Ensayos de alivio → 5 · Calibración y validación independiente**, usa 
 El complemento aporta los tiempos físicos de propagación en la tubería protegida y la descarga, los tiempos de apertura y cierre y la rampa positiva más corta entre los controles y nudos activos. Señala maniobras instantáneas idealizadas. El panel combina estos datos con el muestreo observado, la geometría de la revisión y el diagnóstico. La malla numérica no cuenta como lecturas adicionales.
 
 Verifica posiciones, acceso, sincronización, ancho de banda, presión admisible y procedimiento con el responsable de la instalación. Las coordenadas son referencias de replanteo del modelo en metros. El plan no acciona equipos ni autoriza ensayos. Conserva las señales auxiliares como respaldo y vuelve a diagnosticar con mediciones reales de la estación revisada.
+
+### ETA-01 · Comparación de referencia · 0.178
+
+La [guía de estructuras](../structures/README.md) explica cómo ejecutar y contrastar un pórtico de un vano y un edificio de dos pisos. Blender conserva las lecturas por motor y revisión. LumoraNet permite importar los dos archivos en la integración de CSI y volver a consultar los pares guardados. Incluye esfuerzos en tres estaciones por barra, desplazamientos, reacciones, derivas, servicio D+L y períodos XY por flexibilidad en modelos pequeños. Las discrepancias y ausencias se revisan en HTML o CSV.
+
+**Evidencia de desarrollo.** Con OpenSees 3.8.0, los dos ejemplos con y sin diafragma rígido suman 13.005 componentes contrastadas dentro de los márgenes de ejemplo. Sin diafragma se verifican además los períodos por solución modal nativa. Las pruebas de la API CSI emplean respuestas simuladas.
+
+**Pendiente de cierre.** Correr los mismos ZIP en ETABS licenciado y registrar versión, modelos, ejes, signos, torsión, cortante, offsets, máscaras de diafragma y estaciones. Revisar las divergencias con un especialista. Extender la homologación a liberaciones, excentricidades, losas y muros discretizados, combinaciones de diseño y correspondencia de formas modales. ETA-02 y TEK-01 siguen en la hoja de ruta.

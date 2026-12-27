@@ -10,6 +10,7 @@ from . import (
     cycle_link,
     member_sync,
     steel_compare,
+    frame_benchmark,
     frame_exchange,
     frame_panel,
     municipal,
@@ -77,6 +78,12 @@ def inspect(message):
         bars=len(model["bars"]),
         warnings=len(model["warnings"]),
     )
+    if "fem" not in model:
+        info["frame"]["stationReview"] = True
+        info["frame"]["periodCount"] = len((model["result"].get("modal") or {}).get("periods", []))
+        study = model.get("comparison", {})
+        if study.get("reports") and study.get("revision") == info["frame"]["revision"]:
+            info["frame"]["comparison"] = review_summary(study)
     if "fem" in model:
         info["frame"]["wallFEM"] = model["fem"]["summary"]
     try:
@@ -188,6 +195,10 @@ def package(message):
     )
 
 
+def review_summary(study):
+    return {key: study[key] for key in ("summary", "sources", "stats")}
+
+
 def compare(message):
     model = current(message)
     text = message.get("json")
@@ -195,13 +206,16 @@ def compare(message):
         raise LinkError("CSI_RESULTS")
     try:
         data = json.loads(text.lstrip("\ufeff"))
-        if data.get("source") != product(message):
+        expected = product(message)
+        if message.get("reference") == "OpenSees":
+            expected = "OpenSees"
+        if frame_benchmark.owner(data.get("source")) != expected:
             raise LinkError("CSI_PRODUCT")
-        comparison = frame_exchange.compare(model, data)
+        comparison = frame_exchange.review(model, data, frame_panel.review_limits(bpy.context))
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
         raise LinkError("CSI_RESULTS") from exc
     frame_panel.save(bpy.context, dict(model, comparison=comparison))
-    return dict(summary=comparison["summary"])
+    return review_summary(comparison)
 
 
 HANDLERS = {

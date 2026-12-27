@@ -4,10 +4,10 @@ import csv
 import io
 import json
 from io import BytesIO
-from math import isfinite
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from . import frame_benchmark as benchmark
 from .frame_geometry import identity
 
 
@@ -37,64 +37,37 @@ def exchange_data(model):
         columnFactor=result["columnFactor"],
         diaphragms=[f["ids"] for f in result["floors"] if result["rigid"] and len(f["ids"]) > 1],
     )
+    if result.get("modal"):
+        data["modal"] = result["modal"]["spec"]
     return data
 
 
+def review(model, incoming, limits=None):
+    return benchmark.register(model, incoming, revision(model), limits)
+
+
 def compare(model, incoming):
-    if not isinstance(incoming, dict) or incoming.get("revision") != revision(model):
-        raise ValueError("La versión o las cargas difieren del cálculo actual")
-    source = incoming.get("source")
-    if not isinstance(source, str) or not 0 < len(source.strip()) <= 80:
-        raise ValueError("Origen desconocido")
-    if incoming.get("units") != "kN,m,rad":
-        raise ValueError("Se requieren kN, m y rad")
-    nodes = {n["id"]: n for n in model["nodes"]}
-    cases = model["result"]["basis"]
-    rows = incoming.get("rows")
-    if not isinstance(rows, list) or not 1 <= len(rows) <= len(nodes) * len(cases):
-        raise ValueError("Cantidad de filas incorrecta")
-    seen = set()
-    differences = []
-    for item in rows:
-        key = item["id"]
-        case = item["case"]
-        if key not in nodes or case not in cases or (key, case) in seen:
-            raise ValueError("Nudo o caso ajeno o repetido")
-        seen.add((key, case))
-        n = nodes[key]
-        if "reaction" not in item and "displacement" not in item:
-            raise ValueError("Faltan resultados")
-        for field, local, labels in (
-            ("displacement", "displacements", ("X", "Y", "Z", "RX", "RY", "RZ")),
-            ("reaction", "reactions", ("Fx", "Fy", "Fz", "Mx", "My", "Mz")),
-        ):
-            if field not in item:
-                continue
-            values = item[field]
-            if local not in n or not isinstance(values, list) or len(values) != 6:
-                raise ValueError("Componentes incorrectos")
-            for i, v in enumerate(values):
-                if type(v) not in (float, int) or not -1e12 < v < 1e12 or not isfinite(v):
-                    raise ValueError("Valor inválido")
-                ref = n[local][i][cases.index(case)]
-                unit = (("m", "rad") if field == "displacement" else ("kN", "kN·m"))[i >= 3]
-                differences.append(
-                    dict(
-                        id=key,
-                        case=case,
-                        field=labels[i],
-                        unit=unit,
-                        local=ref,
-                        external=v,
-                        difference=v - ref,
-                    )
-                )
-    summary = [f"{source} · {len(rows)} resultados de nudo y caso"]
-    for unit in ("m", "rad", "kN", "kN·m"):
-        group = [abs(r["difference"]) for r in differences if r["unit"] == unit]
-        if group:
-            summary.append(f"Diferencia máxima · {max(group):.5g} {unit}")
-    return dict(source=source, count=len(rows), summary=summary, rows=differences)
+    """Flat single-source view for existing scripts."""
+    study = review(model, incoming)
+    rows = [
+        dict(id=key, case=case, kind=kind, station=x, field=field, unit=unit,
+             local=row[0], external=row[1], difference=row[1] - row[0])
+        for case, kind, _, key, x, field, unit, row in benchmark.matrix(model, study)
+        if row[1] is not None
+    ]
+    return dict(source=incoming["source"], count=study["count"], summary=study["summary"], rows=rows)
+
+
+def comparison_csv(model, study):
+    yield ("revision", "caso", "tipo", "id", "x/L", "componente", "unidad", "A", "B",
+           "valor A", "valor B", "B-A", "tolerancia", "estado")
+    sources = [benchmark.owner(s) for s in study["sources"][1:]]
+    sources.insert(0, "Blender")
+    for case, kind, _, key, x, field, unit, row in benchmark.matrix(model, study):
+        for i, j, delta, limit in benchmark.evaluate(row, unit, study["limits"]):
+            status = "PENDIENTE" if delta is None else "REVISAR" if abs(delta) > limit else "DENTRO"
+            yield (study["revision"], case, kind, key, x, field, unit, sources[i], sources[j],
+                   row[i], row[j], delta, limit, status)
 
 
 def _csv(rows):
@@ -122,6 +95,8 @@ def export(model, mode, cages=None):
         if "fem" in model:
             z.writestr("muros-mef.json", encode(model["fem"]))
         z.writestr("frame.json", encode(exchange_data(model)))
+        if model.get("comparison", {}).get("reports"):
+            z.writestr("comparacion.csv", _csv(comparison_csv(model, model["comparison"])))
         z.writestr("analisis.json", export(model, "json"))
         z.writestr("portico.ifc", export(model, "ifc",cages))
         z.writestr("memoria.html", export(model, "html"))
@@ -200,12 +175,22 @@ python frame_csi.py ETABS --resolver
 En Blender abre Pórtico → Comparar resultados externos y elige resultados.json.
 La API debe admitir las llamadas de la versión instalada. Revisa los ejes, perfiles,
 zonas rígidas, cortante, torsión, convenciones de cargas y diafragmas antes de comparar.
-Se contrastan desplazamientos globales y reacciones por caso simple. Las combinaciones
-están en frame.json. No se copian el armado, la malla física ni los resultados al modelo
+Importa después el JSON del otro motor para comparar por pares en la memoria HTML.
+Se contrastan desplazamientos, reacciones, derivas medias sin amplificar y esfuerzos
+locales en x/L = 0, 0.5 y 1 por caso simple y servicio D+L por superposición.
+Hasta 24 nudos libres con masa, ambos scripts incluyen casos unitarios XY para
+calcular hasta seis períodos en Blender por flexibilidad. En CSI los casos LM_FLEX
+son auxiliares y deben excluirse de combinaciones de diseño. Las masas son las del
+modelo de Blender. Comprueba la correspondencia de las formas modales.
+Las tolerancias son de revisión. Un dato ausente queda pendiente. Las combinaciones
+de diseño están en frame.json. El ZIP exportado tras comparar incluye comparacion.csv. No se copian el armado, la malla física ni los resultados al modelo
 de cálculo local. Sección rectangular elástica equivalente, sin diseño automático CSI.
 
 Para cualquier otro programa prepara un JSON con source (texto), revision de frame.json,
 units igual a kN,m,rad y rows (lista). Cada fila contiene id de nudo, case (D, L, Lr, S,
 R, EX, EY, WX, WY), displacement [X,Y,Z,RX,RY,RZ] y/o reaction [Fx,Fy,Fz,Mx,My,Mz] solo en apoyos.
-Usa los ejes del pórtico. Los datos comparados se conservan aparte en el .blend.
+Usa los ejes del pórtico. Para esfuerzos añade convention = lumora-local-positive/1
+y sections con id de barra, case, station (x/L) y values [N,Vy,Vz,T,My,Mz] en la cara
+positiva, en kN y kN·m. Consulta la orientación local en frame_opensees.py.
+Los datos comparados se conservan aparte en el .blend.
 """

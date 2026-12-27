@@ -1,0 +1,265 @@
+"""Static solver comparisons. Missing observations never stand for zero loads."""
+
+from itertools import combinations
+from math import isfinite
+
+# Engineering review thresholds, not code acceptance criteria.
+DEFAULTS = {"percent": 1.0, "m": 1e-5, "rad": 1e-5, "kN": 0.01, "kN·m": 0.01, "ratio": 1e-5, "s": 0.001}
+STATIONS = (0.0, 0.5, 1.0)
+FIELDS = {
+    "displacement": (("X", "Y", "Z", "RX", "RY", "RZ"), ("m", "rad")),
+    "reaction": (("Fx", "Fy", "Fz", "Mx", "My", "Mz"), ("kN", "kN·m")),
+    "section": (("N", "Vy", "Vz", "T", "My", "Mz"), ("kN", "kN·m")),
+    "drift": (("ΔX/h", "ΔY/h"), ("ratio", "ratio")),
+}
+
+
+def owner(source):
+    if not isinstance(source, str) or not 0 < len(source) <= 80 or not source.strip() or not source.isprintable() or source.strip() == "Blender":
+        raise ValueError("Origen desconocido")
+    if source == "OpenSees" or source.startswith("OpenSees "):
+        return "OpenSees"
+    return source if source in ("ETABS", "SAP2000") else "Otro"
+
+
+def _vector(values):
+    if not isinstance(values, list) or len(values) != 6 or any(
+        type(v) not in (float, int) or not -1e12 < v < 1e12 for v in values
+    ):
+        raise ValueError("Se requieren seis componentes numéricas finitas")
+    return values[:]
+
+
+def read(model, packet, revision):
+    if not isinstance(packet, dict) or packet.get("revision") != revision:
+        raise ValueError("La revisión o sus cargas difieren del cálculo actual")
+    if packet.get("units") != "kN,m,rad":
+        raise ValueError("Se requieren kN, m y rad")
+    source = packet.get("source")
+    owner(source)
+    cases = model["result"]["basis"]
+    nodes = {n["id"]: n for n in model["nodes"]}
+    bars = {b["id"] for b in model["bars"]}
+    rows, sections = packet.get("rows"), packet.get("sections", [])
+    if not isinstance(rows, list) or not 1 <= len(rows) <= len(nodes) * len(cases):
+        raise ValueError("Cantidad de filas incorrecta")
+    if not isinstance(sections, list) or len(sections) > 3 * len(bars) * len(cases):
+        raise ValueError("Cantidad de estaciones incorrecta")
+    if sections and packet.get("convention") != "lumora-local-positive/1":
+        raise ValueError("Falta la convención de cara positiva y ejes locales")
+    # Store only verified observations, never imported scripts or other payload fields.
+    seen, observations = set(), []
+    for row in rows:
+        key, case = row["id"], row["case"]
+        if key not in nodes or case not in cases or (key, case) in seen:
+            raise ValueError("Nudo o caso ajeno o repetido")
+        seen.add((key, case))
+        if "reaction" in row and not nodes[key]["support"]:
+            raise ValueError("Reacción en un nudo sin apoyo")
+        if not {"reaction", "displacement"}.intersection(row):
+            raise ValueError("Faltan resultados")
+        for field in ("displacement", "reaction"):
+            if field in row:
+                observations.append([case, field, key, None, _vector(row[field])])
+    seen.clear()
+    for row in sections:
+        key, case, x = row["id"], row["case"], row["station"]
+        if key not in bars or case not in cases or type(x) not in (float, int) or x not in STATIONS:
+            raise ValueError("Revisa la barra, el caso y la estación normalizada")
+        if (key, case, x) in seen:
+            raise ValueError("Estación repetida o discontinua")
+        seen.add((key, case, x))
+        observations.append([case, "section", key, x, _vector(row["values"])])
+    report = dict(source=source, observations=observations, count=len(rows))
+    if "flexibility" in packet:
+        from .frame_solver import periods
+
+        modal = model["result"].get("modal")
+        if not modal or packet.get("modal") != modal["spec"]:
+            raise ValueError("Revisa las masas, los nudos y los ejes de las cargas unitarias")
+        report["periods"] = periods(modal["spec"], packet["flexibility"])
+    return report
+
+
+def active_cases(model):
+    active = set(model["result"].get("active", []))
+    if not active:
+        # Existing .blend files predate the explicit active case list.
+        for n in model["nodes"]:
+            for field in ("displacements", "reactions"):
+                for row in n.get(field, []):
+                    active.update(c for c, x in zip(model["result"]["basis"], row) if x)
+        for bar in model["bars"]:
+            for row in bar["actions"]:
+                active.update(c for c, x in zip(model["result"]["basis"], row) if x)
+    return [c for c in model["result"]["basis"] if c in active]
+
+
+def _section(bar, k, station):
+    # The Blender solver records local end actions. The section at midspan
+    # follows from the right-hand free body with the actual distributed loads.
+    actions = bar["actions"]
+    if station == 0:
+        return [-row[k] for row in actions[:6]]
+    values = [row[k] for row in actions[6:]]
+    if station == 1:
+        return values
+    x = bar["length"] / 2
+    values[4] -= x * values[2]
+    values[5] += x * values[1]
+    if k < 5:
+        for a, b, q in bar["intervals"]:
+            if b <= x:
+                continue
+            length = b - max(a, x)
+            right = q[1][k]
+            left = right + (q[0][k] - right) * length / (b - a)
+            force = length * (left + right) / 2
+            if bar["axis"] == 2:
+                values[0] -= force
+            else:
+                values[2] -= force
+                values[4] += force * (max(a, x) - x) + length**2 * (left + 2 * right) / 6
+    return values
+
+
+def _drifts(model, vectors):
+    # Signed, first-order mean drifts at each level. No R, P-Delta or envelopes.
+    nodes = model["nodes"]
+    base = {n["xyz"][2] for n in nodes if n["support"]}
+    if len(base) != 1:
+        return
+    z0, previous = next(iter(base)), [0.0, 0.0]
+    for index, floor in enumerate(model["result"]["floors"], 1):
+        ids = [nodes[j]["id"] for j in floor["ids"]]
+        height = floor["z"] - z0
+        mean = None
+        if all(("displacement", n, None) in vectors for n in ids):
+            mean = [sum(vectors["displacement", n, None][k] * w
+                        for n, w in zip(ids, floor["shares"])) for k in range(2)]
+        if mean is not None and previous is not None and height > 0:
+            vectors["drift", index, None] = [(x - y) / height for x, y in zip(mean, previous)]
+        z0, previous = floor["z"], mean
+
+
+def _reference(model, case):
+    k = model["result"]["basis"].index(case)
+    vectors = {}
+    for node in model["nodes"]:
+        for field in ("displacement", "reaction"):
+            if field == "displacement" or node["support"]:
+                vectors[field, node["id"], None] = [row[k] for row in node[field + "s"]]
+    for bar in model["bars"]:
+        for x in STATIONS:
+            vectors["section", bar["id"], x] = _section(bar, k, x)
+    return vectors
+
+
+def _service(dead, live):
+    return {key: [x + y for x, y in zip(dead[key], live[key])] for key in dead if key in live}
+
+
+def vectors(model, reports):
+    by_source = []
+    active = active_cases(model)
+    for report in reports:
+        by_case = {}
+        for case, kind, key, x, values in report["observations"]:
+            by_case.setdefault(case, {})[kind, key, x] = values
+        by_source.append(by_case)
+    # Include any additional reported basic cases, without assuming coverage.
+    cases = [c for c in model["result"]["basis"] if c in active or any(c in s for s in by_source)]
+    service = "D" in active and "L" in active
+    dead = None
+    for case in cases:
+        sets = [_reference(model, case)] + [s.get(case, {}) for s in by_source]
+        for group in sets:
+            _drifts(model, group)
+        yield case, sets
+        if case == "D" and service:
+            dead = sets
+        if case == "L" and dead:
+            yield "Servicio D+L", [_service(d, l) for d, l in zip(dead, sets)]
+            dead = None
+
+
+def matrix(model, study):
+    """Stream component rows for the report. Keep only compact observations in Blender."""
+    names = {n["id"]: "N" + str(i) for i, n in enumerate(model["nodes"], 1)}
+    names.update({b["id"]: "B" + str(i) + " · " + b["name"] for i, b in enumerate(model["bars"], 1)})
+    for case, sets in vectors(model, study["reports"]):
+        for key, local in sets[0].items():
+            kind, identifier, station = key
+            name = "Piso " + str(identifier) if kind == "drift" else names[identifier]
+            labels, units = FIELDS[kind]
+            values = [s.get(key) for s in sets]
+            for i, field in enumerate(labels):
+                row = [v[i] if v is not None else None for v in values]
+                unit = units[int(i >= 3)]
+                yield case, kind, name, identifier, station, field, unit, row
+
+    modal = model["result"].get("modal")
+    if modal:
+        results = [modal["periods"]] + [r.get("periods", []) for r in study["reports"]]
+        for i in range(max(map(len, results))):
+            row = [v[i] if i < len(v) else None for v in results]
+            yield "Modal XY", "period", f"Modo {i + 1}", i + 1, None, "T", "s", row
+
+
+def evaluate(row, unit, limits):
+    for i, j in combinations(range(len(row)), 2):
+        a, b = row[i], row[j]
+        if a is None or b is None:
+            yield i, j, None, None
+        else:
+            allowed = limits[unit] + limits["percent"] / 100 * max(abs(a), abs(b))
+            yield i, j, b - a, allowed
+
+
+def register(model, packet, revision, limits=None):
+    if "fem" in model:
+        raise ValueError("La malla de muros no es equivalente al pórtico de barras exportado")
+    latest = read(model, packet, revision)
+    old = model.get("comparison", {})
+    reports = [latest]
+    if old.get("revision") == revision:
+        reports.extend(r for r in old.get("reports", []) if owner(r["source"]) != owner(latest["source"]))
+    return assess(model, reports, revision, limits)
+
+
+def assess(model, reports, revision, limits=None):
+    latest = reports[0]
+    limits = dict(DEFAULTS if limits is None else limits)
+    if limits.keys() != DEFAULTS.keys() or not all(
+        type(v) in (float, int) and isfinite(v) and 0 <= v <= 1e6 for v in limits.values()
+    ):
+        raise ValueError("Tolerancias no válidas")
+    study = dict(revision=revision, reports=reports, count=latest["count"], limits=limits,
+                 sources=["Blender"] + [r["source"] for r in reports])
+    stats = {(i,j):dict(pair=[i,j], compared=0, missing=0, outside=0)
+             for i,j in combinations(range(len(reports) + 1), 2)}
+    for case, kind, name, key, x, field, unit, row in matrix(model, study):
+        for i,j,diff,allowed in evaluate(row, unit, limits):
+            item = stats[i,j]
+            if diff is None:
+                item["missing"] += 1
+                continue
+            item["compared"] += 1
+            if abs(diff) > allowed:
+                item["outside"] += 1
+            score = abs(diff) / allowed if allowed else (1e99 if diff else 0)
+            if score > item.get("score", -1):
+                item.update(score=score, worst=dict(case=case, kind=kind, name=name, id=key, station=x,
+                                                   field=field, unit=unit, delta=diff, limit=allowed))
+    summary = [latest["source"] + " · " + str(latest["count"]) + " resultados de nudo y caso"]
+    for (i,j), item in stats.items():
+        summary.append(f"{study['sources'][i]} ↔ {study['sources'][j]} · {item['compared']} comparados · "
+                       f"{item['outside']} fuera · {item['missing']} sin dato")
+        if item["outside"]:
+            worst = item["worst"]
+            summary.append(f"{worst['name']} · {worst['case']} · {worst['field']} · "
+                           f"Δ {worst['delta']:.5g} {worst['unit']}")
+    if len({n["xyz"][2] for n in model["nodes"] if n["support"]}) != 1:
+        summary.append("Sin derivas medias por falta de una base común")
+    study.update(stats=list(stats.values()), summary=summary)
+    return study

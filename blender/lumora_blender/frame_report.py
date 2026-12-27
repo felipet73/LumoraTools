@@ -6,6 +6,13 @@ from .frame_stability import stories
 
 
 def render(model):
+    study = model.get("comparison", {})
+    if study.get("reports"):
+        from .frame_benchmark import matrix
+
+        detail = {key: study[key] for key in ("revision", "sources", "limits", "summary", "stats")}
+        detail["matrix"] = list(matrix(model, study))
+        model = dict(model, comparison=detail)
     # The data island must remain inert for arbitrary object names and imported labels.
     payload = json.dumps(
         dict(model, stability=stories(model)), ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -27,6 +34,10 @@ strong{font-size:20px;display:block}.layout{display:grid;grid-template-columns:1
 article{color:white;background:#102c40;border:none}article small{color:#bbd6df}
 .row{justify-content:space-between}select,button{padding:8px 12px;color:inherit;background:transparent;font:inherit;font-weight:600;border:1px solid #92acb9;border-radius:8px;max-width:100%;cursor:pointer}
 option{color:#163248;background:white}#diagram{width:100%;display:block;margin:8px 0}line{cursor:pointer}line:hover,line:focus{stroke:#fbb76d}
+#diff tr[data-status="Revisar"]{background:#ffebdc;color:#803400}
+#diff tr[data-status="Pendiente"]{background:#f2f3f6;color:#475569}
+#diff button{padding:2px 6px;border:none;color:#0b655f;text-decoration:underline}
+#reviewFilters nav{margin:10px 0}#reviewFilters button:disabled{opacity:.5;cursor:default}
 #legend{font-size:12px;color:#b2d5dd}aside{padding:10px 14px;border-left:3px solid #d77b26;background:#fff4df;margin:8px 0;overflow-wrap:anywhere}
 .scroll{overflow:auto;max-height:420px}table{font-size:13px;width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 td,th{padding:7px 9px;border-bottom:1px solid #e2eaec}th{background:#ebf4f6;position:sticky;top:0}td:first-child,th:first-child{text-align:left}
@@ -59,12 +70,23 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <section id="levels"><h2>Pisos y respuesta estática</h2><p id="site"></p><div id="stories" class="scroll"></div>
 <h3>P-Delta · estabilidad por piso</h3>
 <p>Deriva media amplificada para sismo. El diseño usa el mayor factor por acción lateral. Los esfuerzos para comparar con otros programas son de primer orden.</p>
-<div id="stability" class="scroll"></div></section>
+<div id="stability" class="scroll"></div><p id="modes"></p></section>
 <section><h2>Barras y tributación</h2><div id="bars" class="scroll"></div>
 <details><summary>Coordenadas de los nudos</summary><div id="joints" class="scroll"></div></details>
 <details><summary>Acciones de losa</summary><div id="slabs" class="scroll"></div></details>
 </section>
-<section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p><div class="scroll" id="diff"></div></section>
+<section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p>
+<div id="reviewFilters" hidden>
+<p id="margin"></p>
+<small>Deriva media de primer orden sin amplificar. Esfuerzos en la cara positiva de la sección. Pulsa una barra para localizarla. El ZIP contiene la tabla completa en comparacion.csv.</small>
+<nav aria-label="Filtros de comparación">
+<select id="pair" aria-label="Motores A y B"></select>
+<select id="load" aria-label="Caso de carga"><option value="">Todos los casos</option></select>
+<select id="kind" aria-label="Magnitud"><option value="">Todas las magnitudes</option></select>
+<select id="status" aria-label="Estado"><option value="">Todos los estados</option><option>Revisar</option><option>Pendiente</option><option>Dentro</option></select>
+</nav>
+<nav><button id="prevDiff">Anterior</button><button id="nextDiff">Siguiente</button><span role="status" id="rangeDiff"></span></nav></div>
+<div class="scroll" id="diff"></div></section>
 <section><h2>Hipótesis y controles</h2><div id="warnings"></div><p id="method"></p>
 <p>Hormigón normal, E = 4700 √f’c en MPa, ν = 0,20. Uniones rígidas, barras de Euler–Bernoulli. Muros de corte equivalentes de Timoshenko con área de cortante 5A/6 e inercia relativa de columnas. Se descuenta el volumen superpuesto y se distribuye el peso de cada pieza a lo largo de su eje. El peso de la zapata queda fuera del pórtico.</p>
 <p>Se evalúan las acciones gravitatorias de NEC-SE-CG y, cuando se indica, el sismo estático equivalente de NEC-SE-DS por sentido independiente. El viento proviene de fuerzas manuales en cabeza de columnas. El cortante basal se reparte por masa tributaria nodal. Las derivas corresponden al promedio ponderado de cada piso. Verificar torsión, extremos, modos, componentes simultáneas, viento, efectos P-Δ, geotecnia, detallado y acciones adicionales.</p>
@@ -124,6 +146,59 @@ $('method').textContent='Inercias relativas · vigas '+fmt(r.beamFactor)+' · co
 m.warnings.forEach(w=>el('aside',$('warnings'),w));
 table('factors',['Caso',...r.basis],Object.entries(r.cases).map(([k,v])=>[k,...v]));
 $('balance').textContent='Residuo máximo de equilibrio · '+Math.max(...r.balance.slice(0,3)).toExponential(2)+' kN · '+Math.max(...r.balance.slice(3)).toExponential(2)+' kN·m';
-if(m.comparison){$('compare').hidden=false;$('summary').textContent=m.comparison.summary.join(' · ');table('diff',['Nudo','Caso','Componente','Unidad','Lumora','Externo','Diferencia'],m.comparison.rows.slice().sort((a,b)=>Math.abs(b.difference)-Math.abs(a.difference)).map(v=>['N'+(1+nodes.findIndex(n=>n.id===v.id)),v.case,v.field,v.unit,fmt(v.local,6),fmt(v.external,6),fmt(v.difference,6)]))}
+$('modes').textContent=r.modal?'Períodos XY en s · '+r.modal.periods.map(t=>fmt(t,5)).join(' / ')+'. Masas sísmicas nodales, flexibilidad lineal. Orden por período decreciente. Revisar formas modales próximas.':'Sin períodos XY de referencia.';
+if(m.comparison?.matrix){
+ const study=m.comparison, {sources,limits,stats,matrix}=study;
+ $('compare').hidden=$('reviewFilters').hidden=false;
+ $('summary').textContent=study.summary.join(' · ');
+ const number=v=>v==null?'—':v!==0&&Math.abs(v)<1e-6?v.toExponential(3):v.toLocaleString('es-EC',{maximumSignificantDigits:7});
+ $('margin').textContent='Tolerancia de revisión = '+number(limits.percent)+' % del mayor valor absoluto + margen según unidad ('+
+  ['m','rad','kN','kN·m','ratio','s'].map(u=>number(limits[u])+' '+u).join(', ')+').';
+ stats.forEach(({pair:[i,j]},k)=>opt('pair',k,sources[i]+' → '+sources[j]));
+ for(const c of new Set(matrix.map(row=>row[0])))opt('load',c,c);
+ for(const [kind,label] of Object.entries({displacement:'Desplazamientos',reaction:'Reacciones',drift:'Derivas',section:'Esfuerzos',period:'Períodos XY'}))opt('kind',kind,label);
+ let page=0, rows=[], pair;
+ const size=100;
+ function display(){
+  const start=page*size, shown=rows.slice(start,start+size);
+  $('prevDiff').disabled=!page;
+  $('nextDiff').disabled=start+size>=rows.length;
+  $('rangeDiff').textContent=rows.length?(start+1)+'–'+(start+shown.length)+' de '+rows.length+' · por prioridad de revisión':'Sin registros para estos filtros';
+  const body=table('diff',['Estado','Elemento','Caso','x/L','Componente','Unidad',...sources,'Δ B−A','Tolerancia'],
+   shown.map(({row:[load,kind,name,id,x,field,unit,values],status,diff,limit})=>
+    [status,name,load,number(x),field,unit,...values.map(number),number(diff),number(limit)]));
+  Array.from(body.rows).forEach((tr,k)=>{
+   const {row:[load,kind,name,id],status}=shown[k];
+   tr.dataset.status=status;
+   if(kind!=='section')return;
+   const cell=tr.cells[1];cell.replaceChildren();
+   el('button',cell,name).onclick=()=>{
+    if(Object.hasOwn(r.cases,load))$('case').value=load;
+    choose(bars.findIndex(b=>b.id===id));$('diagram').scrollIntoView({block:'center'});
+   };
+  });
+ }
+ function filter(){
+  page=0;rows=[];pair=stats[+$('pair').value].pair;
+  const [i,j]=pair;
+  for(const row of matrix){
+   const [load,kind,name,id,x,field,unit,values]=row;
+   if(($('load').value&&$('load').value!==load)||($('kind').value&&$('kind').value!==kind))continue;
+   const a=values[i],b=values[j],missing=a==null||b==null;
+   const diff=missing?null:b-a,limit=missing?null:limits[unit]+limits.percent/100*Math.max(Math.abs(a),Math.abs(b));
+   const status=missing?'Pendiente':Math.abs(diff)>limit?'Revisar':'Dentro';
+   if($('status').value&&$('status').value!==status)continue;
+   const score=missing?1:limit?Math.abs(diff)/limit:diff?Infinity:0;
+   rows.push({row,status,diff,limit,score});
+  }
+  rows.sort((a,b)=>b.score-a.score);
+  display();
+ }
+ for(const key of ['pair','load','kind','status'])$(key).onchange=filter;
+ $('prevDiff').onclick=()=>{page--;display()};
+ $('nextDiff').onclick=()=>{page++;display()};
+ filter();
+}
+if(m.comparison?.rows){$('compare').hidden=false;$('summary').textContent=m.comparison.summary.join(' · ');table('diff',['Nudo','Caso','Componente','Unidad','Lumora','Externo','Diferencia'],m.comparison.rows.slice().sort((a,b)=>Math.abs(b.difference)-Math.abs(a.difference)).map(v=>['N'+(1+nodes.findIndex(n=>n.id===v.id)),v.case,v.field,v.unit,fmt(v.local,6),fmt(v.external,6),fmt(v.difference,6)]))}
 $('member').onchange=()=>choose(+$('member').value);$('floor').onchange=()=>{const i=bars.findIndex(b=>b.axis!==2&&b.start[2]===+$('floor').value);if(i>=0)choose(i);else draw()};$('case').onchange=actions;choose(Math.max(0,bars.findIndex(b=>b.area>0)));
 </script></html>"""

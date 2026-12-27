@@ -15,7 +15,7 @@ from bpy.props import (
 )
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import bim, frame_solver, frame_stability
+from . import bim, frame_benchmark, frame_solver, frame_stability
 from . import frame_geometry as geo
 
 KEY = "_lumora_frame"
@@ -35,7 +35,23 @@ def changed(self, ctx):
     CACHE.pop("valid", None)
 
 
+def review_limits(ctx):
+    o = ctx.scene.lumora_frame
+    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s"), (
+        o.diff_percent, o.diff_mm / 1000, o.diff_mrad / 1000, o.diff_force, o.diff_moment, o.diff_ppm / 1e6,
+        o.diff_ms / 1000,
+    )))
+
+
 class FrameOptions(bpy.types.PropertyGroup):
+    show_limits: BoolProperty(name="Tolerancias de comparación")
+    diff_percent: FloatProperty(name="Relativa · %", min=0, max=100, default=1)
+    diff_mm: FloatProperty(name="Traslación · mm", min=0, precision=4, default=0.01)
+    diff_mrad: FloatProperty(name="Giro · mrad", min=0, precision=4, default=0.01)
+    diff_force: FloatProperty(name="Fuerza · kN", min=0, precision=4, default=0.01)
+    diff_moment: FloatProperty(name="Momento · kN·m", min=0, precision=4, default=0.01)
+    diff_ms: FloatProperty(name="Período · ms", min=0, precision=3, default=1)
+    diff_ppm: FloatProperty(name="Deriva · ppm", min=0, default=10)
     tolerance: FloatProperty(update=changed, name="Tolerancia · mm", min=1, max=100, default=10)
     infer: BoolProperty(
         update=changed, name="Empotrar bases sin zapata", description="Solo en la cota mínima"
@@ -271,8 +287,11 @@ def calculate(ctx, solve):
             model["warnings"].append("Fuera del análisis · " + ", ".join(data["ignored"][i : i + 6]))
     if solve:
         frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"])
-        if "comparison" in previous:
-            model["comparison"] = previous["comparison"]
+        from .frame_exchange import revision
+
+        study = previous.get("comparison", {})
+        if study.get("reports") and study["revision"] == revision(model):
+            model["comparison"] = frame_benchmark.assess(model, study["reports"], revision(model), review_limits(ctx))
     save(ctx, model)
 
 
@@ -349,7 +368,9 @@ class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
             f = Path(self.filepath)
             if f.stat().st_size > 12000000:
                 raise ValueError("Archivo mayor de 12 MB")
-            comparison = frame_exchange.compare(m, json.loads(f.read_text(encoding="utf-8-sig")))
+            comparison = frame_exchange.review(
+                m, json.loads(f.read_text(encoding="utf-8-sig")), review_limits(ctx)
+            )
             save(ctx, dict(m, comparison=comparison))
             return {"FINISHED"}
         except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as exc:
@@ -563,10 +584,23 @@ def draw(ui, ctx):
             ("zip", "ETABS / SAP2000 / OpenSees · ZIP"),
         ):
             ui.operator("lumora.frame_export", text=name, icon="EXPORT").mode = mode
+        if m["result"].get("modal"):
+            _line(ui, "Períodos XY · s · " + " / ".join(f"{t:.4g}" for t in m["result"]["modal"]["periods"]))
+        else:
+            _line(ui, "Sin períodos XY. Requiere recalcular un pórtico de hasta 24 nudos libres sin malla MEF.")
+        ui.prop(opts, "show_limits")
+        if opts.show_limits:
+            box = ui.box()
+            for field in ("percent", "mm", "mrad", "force", "moment", "ppm", "ms"):
+                box.prop(opts, "diff_" + field)
+            _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Se actualiza al importar o recalcular.")
+        _line(ui, "Importa un JSON por motor de la misma revisión. Guarda el .blend para conservarlos.")
         ui.operator("lumora.frame_compare", icon="IMPORT")
         if "comparison" in m:
             for line in m["comparison"]["summary"]:
                 _line(ui, line)
+            if m["comparison"].get("reports"):
+                ui.operator("lumora.frame_export", text="Revisar diferencias · HTML", icon="EXPORT").mode = "html"
 
 
 CLASSES = (

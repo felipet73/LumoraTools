@@ -23,7 +23,7 @@ def call(method, *args):
     return values
 
 
-def build(m, data, program):
+def build(m, data, program, frames=None):
     """All points and loads in building axes. Self-weight is explicit in D."""
     names = []
     sections = {}
@@ -74,6 +74,13 @@ def build(m, data, program):
         bar = call(m.FrameObj.AddByPoint, names[b["i"]], names[b["j"]], "", sections[key], f"LMB{i + 1}")[0]
         if not bar:
             raise ValueError("No se creó la barra " + str(i + 1))
+        if frames is not None:
+            if bar in frames:
+                raise ValueError("Identificador de barra CSI repetido")
+            frames.append(bar)
+            # Explicit zero rigid-zone offsets, default CSI axes and I/M/J output.
+            call(m.FrameObj.SetEndLengthOffset, bar, False, 0.0, 0.0, 0.0)
+            call(m.FrameObj.SetOutputStations, bar, 2, 0.0, 3, False, False)
         for a, c, q in b["intervals"]:
             for k, (v0, v1) in enumerate(zip(*q)):
                 if not v0 and not v1:
@@ -110,11 +117,52 @@ def build(m, data, program):
             if scale and k in patterns:
                 call(m.RespCombo.SetCaseList, combo, 0, patterns[k], scale)
         print(combo, "=", case)
+    if frames is not None and data.get("modal"):
+        dofs = data["modal"]["dofs"]
+        if not 0 < len(dofs) <= 48:
+            raise ValueError("Cantidad de cargas unitarias fuera del alcance")
+        for index, (node, axis) in enumerate(dofs):
+            name = f"LM_FLEX_{index + 1}"
+            call(m.LoadPatterns.Add, name, 8, 0.0, True)
+            vector = [0.0] * 6
+            vector[axis] = 1.0
+            call(m.PointObj.SetLoadForce, names[node], name, vector, True)
     return names, patterns
 
 
-def extract(m, data, program, names, patterns):
-    out = []
+def section_forces(m, bar, name, pattern, case):
+    """Map default CSI axes of newly created positive orthogonal members.
+
+    Beam (1,2,3) = (x,z,-y), column = (x,-z,y). Retain positive-face
+    signs. Don't interpolate across discontinuities or merge split stations.
+    """
+    results = call(m.Results.FrameForce, name, 0, 0, *[[] for _ in range(13)])
+    count, *columns = results
+    if count == 0:
+        return
+    if len(columns) != 13 or any(column is None or len(column) != count for column in columns):
+        raise ValueError("FrameForce incompleto en " + name)
+    matches = {0: [], 0.5: [], 1: []}
+    for obj, distance, _, _, label, step, _, p, v2, v3, t, m2, m3 in zip(*columns):
+        if obj != name or label != pattern or step not in (None, "", "Static"):
+            raise ValueError("Caso o paso incompatible en " + name)
+        x = distance / bar["length"]
+        if not -1e-7 <= x <= 1 + 1e-7:
+            raise ValueError("Estación fuera de la barra " + name)
+        for station in matches:
+            if abs(station - x) <= 1e-7:
+                values = ([p, v3, -v2, t, m3, -m2] if bar["axis"] == 2
+                          else [p, -v3, v2, t, -m3, m2])
+                matches[station].append([float(v) for v in values])
+    for station, options in matches.items():
+        if len(options) == 1:
+            yield dict(id=bar["id"], case=case, station=station, values=options[0])
+
+
+def extract(m, data, program, names, patterns, frames=None):
+    out, forces = [], []
+    if frames is not None and len(frames) != len(data["bars"]):
+        raise ValueError("Faltan barras del modelo CSI")
     for k, case in patterns.items():
         call(m.Results.Setup.DeselectAllCasesAndCombosForOutput)
         call(m.Results.Setup.SetCaseSelectedForOutput, case)
@@ -128,7 +176,30 @@ def extract(m, data, program, names, patterns):
                     raise ValueError(f"Revisa el resultado de {case} en {name}")
                 row[field] = [float(v[0]) for v in result[6:12]]
             out.append(row)
-    return dict(source=program, units="kN,m,rad", revision=data["revision"], rows=out)
+        if frames is not None:
+            for b, name in zip(data["bars"], frames):
+                forces.extend(section_forces(m, b, name, case, data["cases"][k]))
+    report = dict(source=program, units="kN,m,rad", revision=data["revision"], rows=out)
+    if frames is not None:
+        report.update(convention="lumora-local-positive/1", sections=forces)
+        if data.get("modal"):
+            dofs = data["modal"]["dofs"]
+            columns = []
+            for index in range(len(dofs)):
+                case = f"LM_FLEX_{index + 1}"
+                call(m.Results.Setup.DeselectAllCasesAndCombosForOutput)
+                call(m.Results.Setup.SetCaseSelectedForOutput, case)
+                displacements = {}
+                for j, _ in dofs:
+                    if j in displacements:
+                        continue
+                    row = call(m.Results.JointDispl, names[j], 0, 0, *[[] for _ in range(11)])
+                    if row[0] != 1 or row[3][0] != case or row[1][0] != names[j]:
+                        raise ValueError("Respuesta unitaria ambigua en " + case)
+                    displacements[j] = [float(v[0]) for v in row[6:8]]
+                columns.append([displacements[j][k] for j, k in dofs])
+            report.update(modal=data["modal"], flexibility=columns)
+    return report
 
 
 def main():
@@ -151,14 +222,15 @@ def main():
     m = app.SapModel
     call(m.InitializeNewModel, 6)
     call(m.File.NewBlank)
-    names, patterns = build(m, data, args.program)
+    frames = [] if args.resolver else None
+    names, patterns = build(m, data, args.program, frames)
     output = folder / (args.program + "-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     output.mkdir(exist_ok=False)
     call(m.File.Save, str(output / ("Lumora" + suffix)))
     print("Modelo creado en", output)
     if args.resolver:
         call(m.Analyze.RunAnalysis)
-        report = extract(m, data, args.program, names, patterns)
+        report = extract(m, data, args.program, names, patterns, frames)
         (output / "resultados.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
 
 

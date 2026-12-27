@@ -248,6 +248,46 @@ def _solve(K, F, nodes, floors, rigid):
     return U
 
 
+def modal_spec(floors):
+    """In-plane lumped masses in kN·s²/m, ordered like the unit load cases."""
+    dofs, masses = [], []
+    for floor in floors:
+        weight = floor["dead"] + floor["storageWeight"]
+        for j, share in zip(floor["ids"], floor["shares"]):
+            if share <= 0:
+                continue
+            dofs.extend([[j, 0], [j, 1]])
+            masses.extend([weight * share / 9.80665] * 2)
+    if not 0 < len(dofs) <= 48:
+        return None
+    return dict(method="lumora-flex-xy/1", dofs=dofs, masses=masses)
+
+
+def periods(spec, columns):
+    """Eigenvalues of sqrt(M) C sqrt(M) are 1/omega² for flexibility C.
+
+    This eliminates massless coordinates statically. Rigid diaphragm constraints
+    make C semidefinite. Ignore only numerical null modes, never take abs(lambda).
+    """
+    root = np.sqrt(spec["masses"])
+    size = len(root)
+    if (not isinstance(columns, list) or len(columns) != size or
+            any(not isinstance(c, list) or len(c) != size or
+                any(type(v) not in (float, int) or not -1e9 < v < 1e9 for v in c) for c in columns)):
+        raise ValueError("Matriz de flexibilidad incompleta o no finita")
+    matrix = np.array(columns, dtype=float).T * np.outer(root, root)
+    if np.max(abs(matrix - matrix.T)) > 1e-6 * np.max(abs(matrix)):
+        raise ValueError("La flexibilidad no cumple reciprocidad")
+    try:
+        values = np.linalg.eigvalsh((matrix + matrix.T) / 2)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("No se pudo resolver la flexibilidad") from exc
+    cutoff = 1e-10 * values[-1]
+    if not np.isfinite(values).all() or values[-1] <= 0 or values[0] < -cutoff:
+        raise ValueError("Flexibilidad incompatible con una estructura estable")
+    return (2 * math.pi * np.sqrt(values[values > cutoff][::-1][:6])).tolist()
+
+
 def _balance(nodes, F, reaction):
     err = np.zeros((6, len(CASES)))
     scale = np.zeros_like(err)
@@ -371,9 +411,23 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         model["warnings"].append("Sin sismo en el análisis del pórtico")
     elif site.get("irregular") or min(site["plan"], site["elevation"]) < 1:
         model["warnings"].append("Irregularidad · se requiere revisión dinámica y torsional")
-    U = _solve(K, F, nodes, floors, rigid)
+    spec = modal_spec(floors) if not panels else None
+    modal = None
+    if spec:
+        indices = [6 * j + axis for j, axis in spec["dofs"]]
+        probes = np.zeros((len(K), len(indices)))
+        probes[indices, np.arange(len(indices))] = 1.0
+        response = _solve(K, np.column_stack((F, probes)), nodes, floors, rigid)
+        U = response[:, :len(CASES)]
+        try:
+            modal = dict(spec=spec, periods=periods(spec, response[indices, len(CASES):].T.tolist()))
+        except ValueError as exc:
+            model["warnings"].append("Períodos pendientes · " + str(exc))
+    else:
+        U = _solve(K, F, nodes, floors, rigid)
     reactions = K @ U - F
-    cases = combinations([case for i, case in enumerate(CASES) if np.any(F[:, i])])
+    active = [case for i, case in enumerate(CASES) if np.any(F[:, i])]
+    cases = combinations(active)
     for i, node in enumerate(nodes):
         idx = slice(6 * i, 6 * i + 6)
         node["displacements"] = U[idx].tolist()
@@ -404,6 +458,8 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
                 if floor[axis]["drift"] > 0.02:
                     model["warnings"].append(f"Deriva media >2 % · {axis.upper()} · cota {z0:g}")
     model["result"] = dict(
+        active=active,
+        modal=modal,
         basis=list(CASES),
         cases={k: v.tolist() for k, v in cases.items()},
         balance=balance,

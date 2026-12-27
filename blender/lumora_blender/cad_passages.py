@@ -9,6 +9,7 @@ from mathutils.bvhtree import BVHTree
 
 from . import cad_clearance as clearance, cad_plan, cad_route, cad_rebar, bim
 from .link import LinkError
+from . import cad_bypass
 
 Body = namedtuple("Body", "name uid kind")
 HOSTS = {"IfcWall", "IfcBeam", "IfcColumn", "IfcFooting", "IfcSlab", "IfcPile"}
@@ -63,10 +64,17 @@ def _kind(body):
     return bim.metadata(body)[0]
 
 
-def inspect(message, items, links, previous, current, scale, intact):
+def inspect(message, items, links, previous, current, scale, intact, views):
     mode=message.get("mepReview","OFF")
     gap=message.get("mepClearanceMm",25)
     if mode not in ("OFF","CHECK","AUTO") or type(gap) not in (float,int) or not 0<=gap<=1000:
+        raise LinkError("CAD_INVALID")
+    picks=message.get("mepChoices",{})
+    minimum=message.get("mepMinSlope",1)
+    bend=message.get("mepRadiusMm",0)
+    if (type(minimum) not in (float,int) or not 0<=minimum<=20 or type(bend) not in (float,int)
+            or not 0<=bend<=5000 or not isinstance(picks,dict) or
+            any(type(v) is not int or not 0<=v<4 for v in picks.values())):
         raise LinkError("CAD_INVALID")
     runs={o["id"].upper():o for o in items if o["category"] in RUNS and o["kind"]=="path"}
     if not runs or mode=="OFF" and not any(b.get("bypass") for b in previous.values()):
@@ -111,9 +119,12 @@ def inspect(message, items, links, previous, current, scale, intact):
         prior=previous.get(uid,{})
         bypass=prior.get("bypass")
         path=start
-        if bypass and len(start)==2 and math.dist(bypass[-1],Vector(start[-1])-Vector(start[0]))<.00001:
+        relative_axis=[[round(y-x,8) for x,y in zip(start[0],p)] for p in start]
+        if bypass and (prior.get("bypassAxis")==relative_axis or ("bypassAxis" not in prior and
+                len(start)==2 and math.dist(bypass[-1],relative_axis[-1])<.00001)):
             path=[tuple(x+y for x,y in zip(start[0],d)) for d in bypass]
             path[0],path[-1]=start
+        proposed=path
         ignored={bodies[uid],*current.get(uid,())}
         neighbors={s.upper() for s in item.get("neighbors",())}
         # The takeoff itself is allowed, never ignore another intersection
@@ -158,7 +169,21 @@ def inspect(message, items, links, previous, current, scale, intact):
             can_route=(mode=="AUTO" and len(start)==2 and not item.get("routing") and not incomplete
                        and sum(abs(a-b)>.00001 for a,b in zip(*start))==1
                        and all(min(math.dist(p,a) for a in start)<.0001 for p in contacts[uid]))
-            if can_route:
+            advanced=("mepMinSlope" in message or "mepRadiusMm" in message or
+                      abs(start[-1][2]-start[0][2])>.0001 or len(start)>2 or
+                      any(min(math.dist(p,a) for a in start)>.0001 for p in contacts[uid]))
+            if advanced and mode=="AUTO" and not incomplete and message.get("connectMep",True):
+                choices,reason=cad_bypass.options(item,start,contacts[uid],
+                    [world.boxes[o] for o in collision],message,margin,hits)
+                if choices:
+                    choice=picks.get(uid,0)
+                    if choice>=len(choices):
+                        raise LinkError("CAD_STALE")
+                    path,summary=choices[choice]
+                    info.update(status="reroute",choice=choice,alternatives=[s for _,s in choices],**summary)
+                else:
+                    info["reason"]=reason
+            elif can_route and not advanced:
                 pad=max(.12,3*radius)
                 def check(candidate):
                     # Four elbows, straight approaches on both sides, fixed end connectors.
@@ -173,6 +198,8 @@ def inspect(message, items, links, previous, current, scale, intact):
                     path=result
                     info.update(status="reroute",bends=len(path)-2,
                                 extraM=round(cad_route.length(path)-cad_route.length(start),3))
+            views[uid]=(proposed,path if info["status"]=="reroute" else [],
+                        [(world.boxes[o],_kind(o)=="steel") for o in collision],contacts[uid])
             if info["status"]=="reroute":
                 reservations=[r for r in reservations if r[0]!=uid]
         if bypass and path==start:
@@ -181,6 +208,7 @@ def inspect(message, items, links, previous, current, scale, intact):
         if path!=start:
             relative=[[round(y-x,8) for x,y in zip(start[0],p)] for p in path]
             edits[uid]=relative
+            views.setdefault("_axes",{})[uid]=relative_axis
             shape=clearance.sweep(path,width,height)
             if not shape:
                 raise LinkError("CAD_INVALID")
@@ -197,13 +225,14 @@ def inspect(message, items, links, previous, current, scale, intact):
         if uid in edits:
             points=[[a+d for a,d in zip(raw["points"][0],p)] for p in edits[uid]]
             points[0],points[-1]=raw["points"][0],raw["points"][-1]
-            raw=dict(raw,points=points)
+            raw=dict(raw,points=points,routing=None) if raw.get("routing") else dict(raw,points=points)
         revised.append(raw)
     return dict(message,items=revised),diagnostics,dependencies,edits,reservations
 
 
 def _remote_hit(points,world,body,width,height,gap,contacts,reach):
-    for a,b in zip(points,points[1:]):
+    spans=(list(cad_bypass.stations(a,b,contacts)) for a,b in zip(points,points[1:]))
+    for a,b in (pair for span in spans for pair in zip(span,span[1:])):
         length=math.dist(a,b)
         if length<1e-7:
             return True

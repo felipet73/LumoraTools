@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 159, 0),
+    "version": (0, 160, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -490,6 +490,17 @@ class LUMORA_OT_annotation_targets(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class LUMORA_OT_close_route_view(bpy.types.Operator):
+    bl_idname = "lumora.close_route_view"
+    bl_label = "Cerrar vista previa MEP"
+    bl_description = "Oculta el trazado provisional sin aplicar los cambios de AutoCAD"
+
+    def execute(self, context):
+        from . import cad_route_view
+        cad_route_view.clear()
+        return {"FINISHED"}
+
+
 class LUMORA_PT_panel(bpy.types.Panel):
     bl_label = "Lumora"
     bl_idname = "LUMORA_PT_panel"
@@ -552,6 +563,9 @@ class LUMORA_PT_panel(bpy.types.Panel):
             col.operator(scene_preview.LUMORA_OT_close_scene_preview.bl_idname, icon='X')
         if bim_restore.LUMORA_OT_hide_restore_preview.poll(context):
             col.operator(bim_restore.LUMORA_OT_hide_restore_preview.bl_idname, icon='X')
+        from . import cad_route_view
+        if cad_route_view._lines:
+            self.layout.operator(LUMORA_OT_close_route_view.bl_idname, icon="X")
         if bim_compare.active():
             col.operator(bim_compare.LUMORA_OT_close_comparison.bl_idname, icon='X')
         if _server is not None:
@@ -570,6 +584,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
 
 classes = (
     LUMORA_Preferences,
+    LUMORA_OT_close_route_view,
     LUMORA_OT_open,
     LUMORA_OT_open_interior,
     LUMORA_OT_open_ai,
@@ -646,6 +661,8 @@ def register():
 
 
 def unregister():
+    from . import cad_route_view
+    cad_route_view.clear()
     revit_review.install(False)
     native_guide.install(False)
     structural_panel.install(False)

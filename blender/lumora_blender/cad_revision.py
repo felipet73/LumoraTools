@@ -8,6 +8,7 @@ import bpy
 
 from . import cad_live, cad_live_geometry, cad_plan, cad_rebar, cad_joints, cad_passages
 from .link import LinkError
+from . import cad_route_view
 
 
 def _json(data):
@@ -129,8 +130,10 @@ def _review(message):
     def taps(values):
         return sorted((a,b,tuple(round(v,5) for v in p),tuple(round(v,5) for v in q)) for a,b,p,q in values)
 
+    views={}
     message, checks, collisions, bypasses, passages = cad_passages.inspect(
-        message, items, links, previous, current, units, intact)
+        message, items, links, previous, current, units, intact, views)
+    axes=views.pop("_axes",{})
     trouble.update(uid for uid,info in checks.items() if info.get("keep"))
     if bypasses:
         original_taps=taps(links)
@@ -172,6 +175,10 @@ def _review(message):
         next_rows[uid] = dict(source=source, shape=shape, handles=handles, category=item["category"], revision=rev)
         if uid in bypasses:
             next_rows[uid]["bypass"]=bypasses[uid]
+            next_rows[uid]["bypassAxis"]=axes[uid]
+            fitting=checks.get(uid,{}) if checks.get(uid,{}).get("alternatives") else previous.get(uid,{}).get("fittings")
+            if fitting:
+                next_rows[uid]["fittings"]={k:fitting[k] for k in ("series","angle","radiusMm","bends","grade")}
         if uid in joints:
             next_rows[uid]["joint"] = joints[uid]
         if item.get("host"):
@@ -285,16 +292,16 @@ def _review(message):
             if uid in coordinated or uid in moved:
                 results[-1]["coordination"] = "follow" if uid in moved else "joint"
             if uid in checks:
-                results[-1]["inspection"]=checks[uid]
+                results[-1]["inspection"]=dict(checks[uid],preview=uid in views)
             if uid in rebar:
                 results[-1]["rebar"] = rebar[uid]
     # Lumora Link sends a fresh request id for each call, including Apply.
-    options = ("name", "level", "cutOpenings", "connectMep", "autoUpdate", "stretchMep", "toleranceMm", "mepReview", "mepClearanceMm")
-    token = _hash([drawing, rev, original["items"], raw, saved, next_rows, observed, results, origin, units, passages,
+    options = ("name", "level", "cutOpenings", "connectMep", "autoUpdate", "stretchMep", "toleranceMm", "mepReview", "mepClearanceMm", "mepChoices", "mepMinSlope", "mepRadiusMm")
+    token = _hash([drawing, rev, original["items"], raw, saved, next_rows, observed, results, origin, units, passages, views,
                    {k: message.get(k) for k in options}])
-    return dict(token=token, rows=results, revision=rev, passages=len(passages), base=saved.get("revision", 0)), (
+    return dict(token=token, rows=results, revision=rev, routeView=True, passages=len(passages), base=saved.get("revision", 0)), (
         message, current, previous, next_rows, key, units, batch,
-        {uid for uid, state in statuses.items() if state == "adopt"}, rebar, bypasses, passages, checks)
+        {uid for uid, state in statuses.items() if state == "adopt"}, rebar, bypasses, passages, checks,views)
 
 def first_import(message):
     # Compatibility with pre-review panels. Guard against a blind second build.
@@ -337,14 +344,22 @@ def _replace(obj, props):
 
 def handle(message):
     try:
+        if message.get("action")=="hideRoutes":
+            return cad_route_view.clear()
         review, context = _review(message)
         if message.get("action") == "preview":
             return review
         if message.get("token") != review["token"]:
             raise LinkError("CAD_STALE")
+        if message.get("action")=="routeView":
+            uid=message.get("focus")
+            views=context[-1]
+            if uid not in views:
+                raise LinkError("CAD_STALE")
+            return cad_route_view.show(bpy.context.scene,context[5],[views[uid]])
         if message.get("action") == "passages":
             return cad_passages.mark(bpy.context.scene, context[0]["drawingId"],review["revision"],
-                                     context[5],context[-2])
+                                     context[5],context[-3])
         if message.get("action") != "apply":
             raise LinkError("CAD_STALE")
         selection = message.get("selected")
@@ -356,13 +371,15 @@ def handle(message):
                    if r["group"] in groups and r["state"] in ("create", "update", "adopt")}
         if chosen != allowed or len(chosen) != len(selection):
             raise LinkError("CAD_STALE")
-        return _apply(context, chosen)
+        result=_apply(context, chosen)
+        cad_route_view.clear()
+        return result
     except (KeyError, TypeError, AttributeError, ValueError, OverflowError) as exc:
         raise LinkError("CAD_INVALID") from exc
 
 
 def _apply(context, chosen):
-    message, current, previous, next_rows, key, units, prior_batch, adopt, rebar, bypasses, _, checks = context
+    message, current, previous, next_rows, key, units, prior_batch, adopt, rebar, bypasses, _, checks, _ = context
     curves = []
     refits = chosen.intersection(rebar)
     batch = prior_batch or uuid4().hex
@@ -379,6 +396,9 @@ def _apply(context, chosen):
             if uid not in chosen:
                 continue
             candidate["CAD.Revision"] = message["revision"]
+            if fittings:=next_rows[uid].get("fittings"):
+                for name,value in fittings.items():
+                    candidate["CAD.MEP."+name]=value
             if not current[uid]:
                 keep.add(candidate)
                 changed[uid] = candidate

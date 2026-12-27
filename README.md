@@ -1,5 +1,10 @@
 # LumoraTools
 
+### Blender 0.160 · Vista previa 3D de redes sanitarias y ramales
+
+En **Comparar en Blender → Proponer desvíos**, activa las conexiones MEP. Ajusta la pendiente mínima para tuberías que ya tienen caída (1 % inicial, configurable según el diseño) y el radio al eje del proveedor. Con radio 0 se usa la referencia LR si coincide el diámetro exterior, o una estimación 1,5 D. Revisa la alternativa antes de seleccionarla. **Ver en 3D** dibuja el recorrido original en rojo, la propuesta en turquesa, las tomas y envolventes de obstáculos en ámbar y el acero en rosa. Gira y acerca la vista de Blender normalmente. **Cerrar vista previa MEP** retira las guías sin guardar mallas auxiliares.
+
+
 ### Blender 0.159 · Pasos de instalaciones en revisiones de AutoCAD
 
 En **Comparar en Blender**, elige **Detectar interferencias** o **Proponer desvíos** y define la holgura por lado en mm. Revisa las filas MEP y los diámetros, las secciones y los choques con barras. **Marcar pasos en Blender** sustituye las reservas de ese dibujo por contornos auxiliares en la posición propuesta. Una reserva requiere revisión de estructura y de obra antes de perforar. Confirma los desvíos junto con sus dependencias. La comparación no cambia el modelo.

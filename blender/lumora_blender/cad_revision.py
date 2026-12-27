@@ -57,12 +57,23 @@ def _managed(key):
             or key.startswith("CAD."))
 
 
-def _local(obj):
+def _local(obj, legacy=False):
     if obj.type != "MESH":
         return "other"
     # Keep the name, materials, modifiers and unrelated metadata owned by the user.
     # Protect user topology, UVs, placement, levels and edited CAD properties.
     props = {k: str(obj[k]) for k in obj.keys() if _managed(k) and k not in (cad_live.SOURCE, cad_live.ISSUE)}
+    if not legacy:
+        # Calculated readings change when terminal demands change. They are
+        # not local geometry edits. Inputs still invalidate the preview token.
+        props={k:v for k,v in props.items() if not k.startswith("CAD.Hydraulic.")}
+        # Rebuilding a tap from float mesh rings introduces sub-micron noise.
+        if "_lumora_cad_ports" in props:
+            try:
+                props["_lumora_cad_ports"]=_json(sorted((peer,[round(x,5) or 0 for x in xyz])
+                    for peer,xyz in json.loads(props["_lumora_cad_ports"])))
+            except (ValueError,TypeError):
+                pass
     return _hash([cad_live_geometry.signature(obj.data), props,
                   [list(row) for row in obj.matrix_world], obj.data.name if obj.data.library else None])
 
@@ -124,8 +135,15 @@ def _review(message):
     original = message
     message, joints, edges, trouble, moved = cad_joints.coordinate(message, previous, initial)
     items, links, report = cad_plan._prepare(message, full_issues=trouble)
+    def local_stamp(uid,obj):
+        value=_local(obj)
+        prior=previous.get(uid,{}).get("local")
+        if prior and value!=prior and _local(obj,True)==prior:
+            return prior
+        return value
+
     def intact(uid,obj):
-        return previous.get(uid,{}).get("local")==_local(obj) and not _protected(obj)
+        return previous.get(uid,{}).get("local")==local_stamp(uid,obj) and not _protected(obj)
 
     def taps(values):
         return sorted((a,b,tuple(round(v,5) for v in p),tuple(round(v,5) for v in q)) for a,b,p,q in values)
@@ -178,7 +196,7 @@ def _review(message):
             next_rows[uid]["bypassAxis"]=axes[uid]
             fitting=checks.get(uid,{}) if checks.get(uid,{}).get("alternatives") else previous.get(uid,{}).get("fittings")
             if fitting:
-                next_rows[uid]["fittings"]={k:fitting[k] for k in ("series","angle","radiusMm","bends","grade")}
+                next_rows[uid]["fittings"]={k:fitting[k] for k in ("series","angle","radiusMm","bends","grade","elbows","coefficient") if k in fitting}
         if uid in joints:
             next_rows[uid]["joint"] = joints[uid]
         if item.get("host"):
@@ -222,8 +240,10 @@ def _review(message):
     for uid in sorted(set(current) | set(previous) | set(next_rows)):
         base, new, existing = previous.get(uid), next_rows.get(uid), current[uid]
         obj = existing[0] if len(existing) == 1 else None
-        local = _local(obj) if obj else None
-        observed[uid] = (local, len(existing))
+        local = local_stamp(uid,obj) if obj else None
+        observed[uid] = (local, len(existing),
+                         str(obj.get(cad_live.cad_water.CONFIG)) if obj else None,
+                         str(obj.get(cad_live.cad_water.PUMP)) if obj else None)
         if len(existing) > 1:
             state = "duplicate"
         elif not new:
@@ -296,7 +316,7 @@ def _review(message):
             if uid in rebar:
                 results[-1]["rebar"] = rebar[uid]
     # Lumora Link sends a fresh request id for each call, including Apply.
-    options = ("name", "level", "cutOpenings", "connectMep", "autoUpdate", "stretchMep", "toleranceMm", "mepReview", "mepClearanceMm", "mepChoices", "mepMinSlope", "mepRadiusMm")
+    options = ("name", "level", "cutOpenings", "connectMep", "autoUpdate", "stretchMep", "toleranceMm", "mepReview", "mepClearanceMm", "mepChoices", "mepMinSlope", "mepRadiusMm", "mepHydraulics")
     token = _hash([drawing, rev, original["items"], raw, saved, next_rows, observed, results, origin, units, passages, views,
                    {k: message.get(k) for k in options}])
     return dict(token=token, rows=results, revision=rev, routeView=True, passages=len(passages), base=saved.get("revision", 0)), (
@@ -398,7 +418,16 @@ def _apply(context, chosen):
             candidate["CAD.Revision"] = message["revision"]
             if fittings:=next_rows[uid].get("fittings"):
                 for name,value in fittings.items():
-                    candidate["CAD.MEP."+name]=value
+                    candidate["CAD.MEP."+name]=_json(value) if name=="elbows" else value
+                info=checks.get(uid,{})
+                if info.get("alternatives"):
+                    selected=info["alternatives"][info["choice"]]
+                    if "metrics" in selected:
+                        candidate["CAD.MEP.ApprovedEstimate"]=_json(dict(
+                            inputs=message.get("mepHydraulics",{}),metrics=selected["metrics"],
+                            revision=message["revision"]))
+                elif current[uid] and "CAD.MEP.ApprovedEstimate" in current[uid][0]:
+                    candidate["CAD.MEP.ApprovedEstimate"]=current[uid][0]["CAD.MEP.ApprovedEstimate"]
             if not current[uid]:
                 keep.add(candidate)
                 changed[uid] = candidate

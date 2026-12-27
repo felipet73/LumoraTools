@@ -131,7 +131,9 @@ def options(item, start, contacts, boxes, settings, gap, hits):
                 result=start[:k+1]+centre[1:-1]+start[k+1:]
                 if len(result)>2048 or hits(result)!=[]:
                     continue
-                available.append((result,dict(extraM=round(cad_route.length(result)-cad_route.length(start),3),
+                samples=(len(centre)-2)//4
+                elbows=[[k+1+j*samples,k+(j+1)*samples] for j in range(4)]
+                available.append((result,dict(elbows=elbows,extraM=round(cad_route.length(result)-cad_route.length(start),3),
                     bends=4,angle=angle,radiusMm=round(radius*1000,2),series=series,
                     grade=round(grade,3),taps=len(anchors)-2)))
     return sorted(available,key=lambda pair:pair[1]["extraM"])[:4],reason

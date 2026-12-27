@@ -96,10 +96,16 @@ def _graph(members, links, gravity, state=None):
                     nodes.append(p)
         if len(nodes) < 2:
             raise ValueError("geometry")
+        local_k = defaultdict(float)
+        for site, value in item.get("bendK", ()):
+            index = min(range(1,len(nodes)),key=lambda i: dist(nodes[i],site))
+            if dist(nodes[index],site) > 1e-5:
+                raise ValueError("geometry")
+            local_k[index] += _number(value,0,10000)
         for i, p in enumerate(nodes):
             point((uid, i), p)
             if i:
-                edges.append(((uid, i - 1), (uid, i), uid, d, dist(nodes[i - 1], p), 0.0))
+                edges.append(((uid, i - 1), (uid, i), uid, d, dist(nodes[i - 1], p), local_k[i]))
         if state is not None:
             for site in item.get("surgeSites", ()):
                 fraction = dist(path[0], site) / dist(*path)
@@ -387,6 +393,9 @@ def solve(members, links, *, state=None):
                 hi = mid
             else:
                 lo = mid
+        # Normal depth implies friction slope equal to bed slope. Additional
+        # local losses are an energy requirement, not a backwater solution.
+        row["loss"] = row.get("loss", 0.) + fall + k*v*v/(2*G)
         row["velocity"] = max(row["velocity"], v)
         row["fill"] = max(row.get("fill", 0.0), hi * 100)
         if v < c["minSpeed"]:
@@ -394,7 +403,8 @@ def solve(members, links, *, state=None):
         if v > c["maxSpeed"]:
             row["issues"].add("fast")
     for row in result.values():
-        if gravity and "fill" not in row:
-            row.pop("velocity")
+        if gravity and ("fill" not in row or row["issues"] & {"uphill","capacity","vertical","noFlow"}):
+            row.pop("velocity",None)
+            row.pop("loss",None)
         row["issues"] = sorted(row["issues"])
     return result

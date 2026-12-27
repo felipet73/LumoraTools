@@ -33,9 +33,41 @@ def obj(uid):
 one=plan(1,-3)
 send(one,"apply",selected=["A","B","C"],token=send(one)["token"])
 two=plan(2,6)
+from lumora_blender import cad_water
+unconfigured=row(send(two))["inspection"]
+assert unconfigured["baseline"]["issues"]==["missing"] and unconfigured["baseline"]["cost"] is None
+rates=dict(rate=12,price45=4,k45=.4)
+fixed=dict(mode="PRESSURE",bore=50,flow=1.,**rates)
+local=row(send(dict(two,mepHydraulics=fixed)))["inspection"]
+assert abs(local["baseline"]["cost"]-12*math.hypot(10,.2))<1e-5
+variant=local["alternatives"][0]["metrics"]
+assert variant["cost"]>120 and abs(variant["delta"]-variant["cost"]+local["baseline"]["cost"])<1e-7
+assert variant["loss"]>local["baseline"]["loss"] and abs(variant["velocity"]-.509296)<1e-5
+head=row(send(dict(two,mepHydraulics=dict(fixed,mode="HEAD",head=1.))))["inspection"]
+assert head["alternatives"][0]["metrics"]["flow"]<head["baseline"]["flow"]
+assert abs(head["alternatives"][0]["metrics"]["loss"]-1)<1e-6
+assert row(send(dict(two,mepHydraulics=dict(fixed,bore=80))))["inspection"]["baseline"]["issues"]==["bore"]
+config=dict(mode="GRAVITY",bore=50,manning=.013,fill=75,minimumGrade=1,minSpeed=.1,maxSpeed=3)
+obj("A")[cad_water.CONFIG]=json.dumps(dict(config,start=["FLOW",.18],end=["OUTLET",0]))
+obj("B")[cad_water.CONFIG]=json.dumps(dict(config,start=["FLOW",.09]))
+cad_live.sync(scene)
+two["mepHydraulics"]=rates
 first=send(two)
 issue=row(first)["inspection"]
 assert issue["status"]=="reroute" and issue["taps"]==1 and issue["angle"]==45,first
+baseline=issue["baseline"]
+estimate=issue["alternatives"][1]["metrics"]
+assert baseline["network"] and abs(baseline["flow"]-.27)<1e-6,baseline
+assert estimate["capacity"]<baseline["capacity"] and estimate["loss"]>baseline["loss"]
+assert .25<estimate["velocity"]<2 and .2<estimate["loss"]<.4,estimate
+backup=obj("B")[cad_water.CONFIG]
+obj("B")[cad_water.CONFIG]=json.dumps(dict(config,start=["FLOW",.15]))
+try:
+    send(two,"apply",selected=["A","C"],token=first["token"])
+    raise AssertionError("stale hydraulic demand")
+except LinkError:
+    pass
+obj("B")[cad_water.CONFIG]=backup
 assert issue["series"]=="LR DN 50" and issue["radiusMm"]==76 and issue["grade"]>=1,issue
 assert len(issue["alternatives"])==2,issue
 assert row(send(dict(two,mepMinSlope=2)))["inspection"]["status"]=="review"
@@ -58,6 +90,10 @@ except LinkError:
     pass
 assert send(other,"apply",selected=["A","C"],token=second["token"])["rerouted"]==1
 run=obj("A")
+saved=json.loads(run["CAD.MEP.ApprovedEstimate"])
+assert saved["metrics"]["cost"]==estimate["cost"]
+cad_live.sync(scene)
+assert abs(run["CAD.Hydraulic.LossM"]-estimate["loss"])<1e-4,dict(run.items())
 assert run["CAD.MEP.series"]=="LR DN 50"
 assert run["CAD.MEP.Neighbors"]=="B"
 pts=cad_live_geometry.run(run,json.loads(run[cad_live.SOURCE]),.1)["points"]

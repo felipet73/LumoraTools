@@ -1,5 +1,10 @@
 # LumoraTools
 
+### Blender 0.161 · Hidráulica y costos del desvío
+
+En **Comparar en Blender → Proponer desvíos → Hidráulica y costos**, usa la red configurada con Datos hidráulicos y condiciones de borde. También puedes comparar un tramo con caudal o carga disponible definidos, o por gravedad. Indica el diámetro interior y los precios instalados en USD por metro recto y por codo. Antes de aceptar, compara cada opción con el eje original, la capacidad sanitaria y los avisos. Los precios sin definir se muestran pendientes. Ver [alcance y supuestos](docs/continuidad-addins.md#fase-2--hidráulica-y-costos-0161).
+
+
 ### Blender 0.160 · Vista previa 3D de redes sanitarias y ramales
 
 En **Comparar en Blender → Proponer desvíos**, activa las conexiones MEP. Ajusta la pendiente mínima para tuberías que ya tienen caída (1 % inicial, configurable según el diseño) y el radio al eje del proveedor. Con radio 0 se usa la referencia LR si coincide el diámetro exterior, o una estimación 1,5 D. Revisa la alternativa antes de seleccionarla. **Ver en 3D** dibuja el recorrido original en rojo, la propuesta en turquesa, las tomas y envolventes de obstáculos en ámbar y el acero en rosa. Gira y acerca la vista de Blender normalmente. **Cerrar vista previa MEP** retira las guías sin guardar mallas auxiliares.

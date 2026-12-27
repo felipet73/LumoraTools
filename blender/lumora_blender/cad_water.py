@@ -114,6 +114,10 @@ def evaluate(items, links, refs, scale, capture=None):
                         raise ValueError("geometry")
                     item["widthMm"] = cad_clearance.profile(obj, scale)[0] * 1000
                     item["water"] = json.loads(obj[CONFIG]) if CONFIG in obj else None
+                    if "CAD.MEP.elbows" in obj:
+                        from .cad_route_water import bends
+                        item["bendK"]=bends(item["points"],dict(elbows=json.loads(obj["CAD.MEP.elbows"]),
+                                                              coefficient=obj["CAD.MEP.coefficient"]))
                 else:
                     item["k"] = obj.get("CAD.MEP.K")
                     if item["category"] == "IfcPump":
@@ -122,7 +126,7 @@ def evaluate(items, links, refs, scale, capture=None):
             results = cad_hydraulics.solve(members, connections)
             if capture is not None or any(TRANSIENT in refs[key][0] for key in members):
                 # Invalidate every member if a remote branch, curve, K, or load changes.
-                fields = ("category", "points", "ports", "water", "widthMm", "k", "pump")
+                fields = ("category", "points", "ports", "water", "widthMm", "k", "pump", "bendK")
                 inputs = {key: [item.get(field) for field in fields] for key, item in members.items()}
                 stamp = hashlib.sha256(json.dumps([inputs, connections], sort_keys=True).encode()).hexdigest()
                 for key in members:
@@ -134,7 +138,7 @@ def evaluate(items, links, refs, scale, capture=None):
             results = {uid: dict(issues=[code]) for uid in members}
         for uid, row in results.items():
             item = members[uid]
-            if "flow" in row and item.get("water") and item["water"]["mode"] == "PRESSURE":
+            if "flow" in row and not item.get("bendK") and item.get("water") and item["water"]["mode"] == "PRESSURE":
                 p = item["points"]
                 if any(
                     math.dist(a, b) + math.dist(b, c) - math.dist(a, c) > 1e-5

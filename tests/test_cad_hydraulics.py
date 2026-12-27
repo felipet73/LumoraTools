@@ -20,6 +20,44 @@ def run(a, b, **options):
 
 
 class HydraulicsTest(unittest.TestCase):
+    def test_embedded_elbow_uses_the_flow_on_its_side_of_the_tee(self):
+        a,tap,p,b,c=(0,0,0),(5,0,0),(6,0,0),(10,0,0),(5,5,0)
+        main=run(a,b,start=["SOURCE",3],end=["FLOW",1])
+        main.update(points=[a,p,b],bendK=[(p,.8)])
+        rows=hydro.solve({"A":main,"B":run(tap,c,end=["FLOW",2])},[("A","B",tap,tap)])
+        expected=hydro.loss(.003,.05,5,.0000015,0)+hydro.loss(.001,.05,5,.0000015,.8)
+        self.assertAlmostEqual(rows["A"]["loss"],expected,10)
+
+    def test_alternative_rebalances_a_parallel_network_without_editing_inputs(self):
+        compare=import_module("water_addon.cad_route_water")
+        a,b=(0,0,0),(10,0,0)
+        items={"A":run(a,b,start=["SOURCE",3],end=["FLOW",2]),"B":run(a,b)}
+        links=[("A","B",a,a),("A","B",b,b)]
+        base=compare.measure("A",[a,b],None,compare.inputs({}),items,links)
+        choice=compare.measure("A",[a,(4,0,0),(5,1,0),(6,0,0),b],
+            dict(elbows=[[1,3]],angle=45,coefficient=.8),compare.inputs(dict(rate=10,price45=3)),items,links)
+        self.assertAlmostEqual(base["flow"],1)
+        self.assertLess(choice["flow"],base["flow"])
+        self.assertGreater(choice["loss"],base["loss"])
+        self.assertAlmostEqual(choice["cost"],83)
+        self.assertIsNone(base["cost"])
+        self.assertEqual(items["A"]["points"],[a,b])
+        self.assertNotIn("bendK",items["A"])
+
+    def test_sanitary_capacity_is_not_a_demand_and_unknown_prices_are_not_zero(self):
+        compare=import_module("water_addon.cad_route_water")
+        a,b=(0,0,2),(10,0,1.8)
+        settings=compare.inputs(dict(mode="GRAVITY",bore=50,flow=10,rate=0))
+        row=compare.measure("A",[a,b],None,settings,{"A":run(a,b)},[])
+        self.assertIn("capacity",row["issues"])
+        self.assertLess(row["capacity"],row["flow"])
+        self.assertNotIn("loss",row)
+        self.assertNotIn("velocity",row)
+        self.assertEqual(row["cost"],0)
+        for params in [dict(k45=-1),dict(rate=float("inf")),dict(flow=True),dict(mode="DUCT")]:
+            with self.assertRaises(ValueError):
+                compare.inputs(params)
+
     def test_reference_laminar_and_fitting(self):
         # Hagen–Poiseuille, independent of any friction-factor approximation.
         q, d = 0.000001, 0.05

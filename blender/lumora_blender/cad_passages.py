@@ -9,7 +9,7 @@ from mathutils.bvhtree import BVHTree
 
 from . import cad_clearance as clearance, cad_plan, cad_route, cad_rebar, bim
 from .link import LinkError
-from . import cad_bypass
+from . import cad_bypass, cad_route_water
 
 Body = namedtuple("Body", "name uid kind")
 HOSTS = {"IfcWall", "IfcBeam", "IfcColumn", "IfcFooting", "IfcSlab", "IfcPile"}
@@ -69,6 +69,8 @@ def inspect(message, items, links, previous, current, scale, intact, views):
     gap=message.get("mepClearanceMm",25)
     if mode not in ("OFF","CHECK","AUTO") or type(gap) not in (float,int) or not 0<=gap<=1000:
         raise LinkError("CAD_INVALID")
+    hydraulic=cad_route_water.inputs(message.get("mepHydraulics",{}))
+    paths,tests={},{}
     picks=message.get("mepChoices",{})
     minimum=message.get("mepMinSlope",1)
     bend=message.get("mepRadiusMm",0)
@@ -125,6 +127,8 @@ def inspect(message, items, links, previous, current, scale, intact, views):
             path=[tuple(x+y for x,y in zip(start[0],d)) for d in bypass]
             path[0],path[-1]=start
         proposed=path
+        prior_parts=prior.get("fittings") if path!=start else None
+        paths[uid]=(path,prior_parts)
         ignored={bodies[uid],*current.get(uid,())}
         neighbors={s.upper() for s in item.get("neighbors",())}
         # The takeoff itself is allowed, never ignore another intersection
@@ -179,7 +183,11 @@ def inspect(message, items, links, previous, current, scale, intact, views):
                     choice=picks.get(uid,0)
                     if choice>=len(choices):
                         raise LinkError("CAD_STALE")
+                    for _,option in choices:
+                        option["coefficient"]=hydraulic["k"+str(option["angle"])]
                     path,summary=choices[choice]
+                    paths[uid]=(path,summary)
+                    tests[uid]=(proposed,prior_parts,choices)
                     info.update(status="reroute",choice=choice,alternatives=[s for _,s in choices],**summary)
                 else:
                     info["reason"]=reason
@@ -217,6 +225,7 @@ def inspect(message, items, links, previous, current, scale, intact, views):
         if info:
             diagnostics[uid]=info
 
+    cad_route_water.compare(items,links,current,origin,paths,tests,hydraulic,diagnostics)
     if not edits:
         return message,diagnostics,dependencies,edits,reservations
     revised=[]

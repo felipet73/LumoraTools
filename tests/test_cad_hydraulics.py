@@ -19,6 +19,72 @@ def run(a, b, **options):
     return dict(category="IfcPipeSegment", points=[a, b], widthMm=60, kind="path", water=water)
 
 
+balance = import_module("water_addon.cad_balance")
+
+
+def _edge(a, b, rise=0):
+    return dict(a=a, b=b, bore=50, roughness=.0015, lengths=[10], rises=[rise],
+                coefficients=[0], rate=12, manning=.013, fill=75)
+
+
+def _node(kind, value=0, z=0):
+    return dict(kind=kind, value=value, z=z)
+
+
+class CrossCheck(unittest.TestCase):
+    def test_loop_after_reroute_and_remote_branch(self):
+        data = dict(mode="PRESSURE", nodes=[_node("SOURCE", 3), _node("JOINT"), _node("FLOW", 2, 1)],
+                    pipes=[_edge(0, 1), _edge(0, 1), _edge(1, 2, 1)])
+        base = balance.calculate(data)
+        self.assertAlmostEqual(base["pipes"][0]["flow"], 1)
+        self.assertAlmostEqual(base["pipes"][2]["flow"], 2)
+        self.assertAlmostEqual(base["cost"], 360)
+        self.assertAlmostEqual(base["minBar"], 3 - (1+hydro.loss(.001,.05,10,1.5e-6,0)
+            + hydro.loss(.002,.05,10,1.5e-6,0))/hydro.BAR)
+        data["pipes"][0].update(lengths=[3,.15,1,.15,4,.15,1,.15,3], rises=[0]*9,
+                                coefficients=[0,.75,0,.75,0,.75,0,.75,0], elbow=8)
+        after = balance.calculate(data)
+        self.assertLess(after["pipes"][0]["flow"], 1)
+        self.assertGreater(after["pipes"][1]["flow"], 1)
+        self.assertAlmostEqual(after["pipes"][0]["loss"],after["pipes"][1]["loss"],5)
+        self.assertAlmostEqual(after["pipes"][2]["flow"], 2)
+        self.assertLess(after["bars"][2],base["bars"][2])
+        self.assertAlmostEqual(after["cost"], 416)
+        self.assertLess(after["residual"], 1e-5)
+        data["pipes"][0]["elbow"] = None
+        self.assertIsNone(balance.calculate(data)["cost"])
+
+    def test_two_supplies_signed_flow(self):
+        data = dict(mode="PRESSURE", nodes=[_node("SOURCE", 3), _node("FLOW", 2), _node("SOURCE", 3)],
+                    pipes=[_edge(0, 1), _edge(1, 2)])
+        result = balance.calculate(data)
+        self.assertAlmostEqual(result["pipes"][0]["flow"],1,5)
+        self.assertAlmostEqual(result["pipes"][1]["flow"],-1,5)
+
+    def test_sanitary_tee(self):
+        data = dict(mode="GRAVITY", nodes=[_node("FLOW",.18,.4), _node("JOINT",0,.2),
+                    _node("FLOW",.09,.4), _node("OUTLET")],
+                    pipes=[_edge(0,1,-.2),_edge(2,1,-.2),_edge(3,1,.2)])
+        r = balance.calculate(data)
+        self.assertIsNone(r["minBar"])
+        self.assertAlmostEqual(r["pipes"][2]["flow"],-.27)
+        self.assertGreater(r["pipes"][2]["capacity"],.27)
+        self.assertAlmostEqual(r["pipes"][2]["loss"],.2)
+        data["nodes"][2]["value"] = 100
+        self.assertEqual(balance.calculate(data)["pipes"][2]["issue"],"capacity")
+
+    def test_network_must_be_complete(self):
+        data = dict(mode="PRESSURE", nodes=[_node("SOURCE",3), _node("JOINT")],pipes=[_edge(0,1)])
+        with self.assertRaisesRegex(ValueError,"open"):
+            balance.calculate(data)
+        data["pipes"][0]["lengths"]=[float("nan")]
+        with self.assertRaisesRegex(ValueError,"input"):
+            balance.calculate(data)
+        data["pipes"]=[_edge(0,-1)]
+        with self.assertRaisesRegex(ValueError,"ports"):
+            balance.calculate(data)
+
+
 class HydraulicsTest(unittest.TestCase):
     def test_embedded_elbow_uses_the_flow_on_its_side_of_the_tee(self):
         a,tap,p,b,c=(0,0,0),(5,0,0),(6,0,0),(10,0,0),(5,5,0)

@@ -1,5 +1,9 @@
 # LumoraTools
 
+### Blender 0.162 · Contrastar el equilibrio de red con Revit
+
+En Blender abre el vínculo Lumora y copia el código. En la revisión 3D de Revit entra en **Equilibrio de red**, configura los extremos y elige **Comparar con Blender**. También puedes guardar el escenario y abrirlo desde el panel de planos de AutoCAD en Blender. La comprobación calcula el mismo grafo en ambos motores sin alterar la escena. [Alcance](docs/continuidad-addins.md#equilibrio-de-red-con-revit-0162).
+
 ### Blender 0.161 · Hidráulica y costos del desvío
 
 En **Comparar en Blender → Proponer desvíos → Hidráulica y costos**, usa la red configurada con Datos hidráulicos y condiciones de borde. También puedes comparar un tramo con caudal o carga disponible definidos, o por gravedad. Indica el diámetro interior y los precios instalados en USD por metro recto y por codo. Antes de aceptar, compara cada opción con el eje original, la capacidad sanitaria y los avisos. Los precios sin definir se muestran pendientes. Ver [alcance y supuestos](docs/continuidad-addins.md#fase-2--hidráulica-y-costos-0161).

@@ -138,7 +138,7 @@ def _resolve(objects, batch, scene, hydraulic_capture=None):
     scale = scene.unit_settings.scale_length or 1.
     refs, items, issues = {}, [], []
     # Use stable identities through renaming, duplication and undo. CAD.Handle
-    # remains the original DWG handle, even for a Shift+D copy.
+    # stays stable across revisions. Xref objects also store the original DWG handles.
     for obj in sorted(objects, key=lambda o: getattr(o, "session_uid", 0)):
         data = json.loads(obj[SOURCE])
         uid = data["id"]
@@ -167,6 +167,8 @@ def _resolve(objects, batch, scene, hydraulic_capture=None):
         if item is None:
             issues.append((uid, "shape"))
             continue
+        if obj.get("CAD.Xref.Instance"):
+            item["xrefScope"] = obj["CAD.Xref.Instance"]
         if category in cad_openings.OPENINGS and obj.get("CAD.HostId"):
             item["hostId"] = obj["CAD.HostId"]
         items.append(dict(item, id=uid, name=obj.name, category=category,

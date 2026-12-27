@@ -123,3 +123,34 @@ assert set(preview(package).values())=={"same"}
 alias=dict(package,revision=2,items=[dict(b,id="A0")])
 assert preview(alias)["A0"]=="identity"
 print("PASS legacy adoption and shared DWG handles across CAD-BIM formats")
+
+# Same source handles in two insertions. Their walls coincide intentionally.
+# The repeated reference must not steal the other opening or its history.
+def instance(scope, wall, door, x):
+    ref = dict(instance=scope, name="ARQ")
+    return [dict(a, id=wall, xref=dict(ref, handle="A"), xrefHandles=["A","B"]),
+            dict(c, id=door, xref=dict(ref, handle="C"), points=[[x,0,0]], dynamic=True,
+                 parameters={"Visibilidad":"Puerta"})]
+
+
+def repeated(rev, x):
+    return dict(plan(rev, *instance("1A/1B", "FA", "FB", x),
+                     *instance("2A/1B", "FC", "FD", 4)), drawingId="xref-test")
+
+
+multi = repeated(1, 2)
+assert set(preview(multi).values()) == {"create"}, preview(multi)
+cad_plan.revision(command(multi, "FA", "FB", "FC", "FD"))
+assert obj("FA")["CAD.Xref.Handles"] == "A, B"
+assert obj("FB")["CAD.Xref.Instance"] == "1A/1B"
+pointers = {k:obj(k).as_pointer() for k in ("FA", "FB", "FC", "FD")}
+obj("FD").location.x += .25
+updated = repeated(2, 3)
+assert preview(updated) == {"FA":"update","FB":"update","FC":"same","FD":"local"}, preview(updated)
+cad_plan.revision(command(updated, "FA", "FB"))
+assert obj("FB").location.x == 3 and obj("FD").location.x == 4.25
+assert all(obj(k).as_pointer() == ptr for k,ptr in pointers.items())
+assert set(preview(updated).values()) == {"same", "local"}
+assert preview(dict(updated, items=updated["items"][:2]))["FC"] == "absent"
+refuse(lambda: preview(repeated(3, 3) | {"items":instance("../X", "FA", "FB", 3)}))
+print("PASS repeated xref, separate hosts, local edits, unloaded reference and stable instances")

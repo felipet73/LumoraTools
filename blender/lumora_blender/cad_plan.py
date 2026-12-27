@@ -1,5 +1,6 @@
 """Turn reviewed metric CAD evidence into editable meshes. No DWG or script execution."""
 import math
+import re
 from uuid import uuid4
 import unicodedata
 
@@ -107,6 +108,18 @@ def _reviewed(item):
                block=_label(item.get("block", "")), dynamic=bool(item.get("dynamic")),
                centered=bool(item.get("centered")), ports=[_point(p) for p in ports],
                system=_label(item.get("system", "")))
+    if item.get("xref") is not None:
+        ref = item["xref"]
+        if not isinstance(ref, dict) or item.get("packageId"):
+            raise LinkError("CAD_INVALID")
+        scope = _label(ref["instance"])
+        handles = item.get("xrefHandles", [ref["handle"]])
+        if (not re.fullmatch(r"[0-9A-F]{1,16}(?:/[0-9A-F]{1,16}){0,7}", scope)
+                or not isinstance(handles, list) or not 1 <= len(handles) <= 30
+                or any(not re.fullmatch("[0-9A-F]{1,16}", _label(h)) for h in handles)
+                or len(set(handles)) != len(handles) or handles[0] != ref["handle"]):
+            raise LinkError("CAD_INVALID")
+        out.update(xrefScope=scope, xrefName=_label(ref["name"]), xrefHandles=", ".join(handles))
     if item.get("packageId"):
         # Keep the reviewed CAD-BIM identity separate from the DWG handles.
         from uuid import UUID
@@ -322,6 +335,10 @@ def build(message, *, _stage=None, _first=False):
                 obj["CAD.Revision"] = item["revision"]
                 if item.get("hostId"):
                     obj["CAD.HostId"] = item["hostId"]
+            if item.get("xrefScope"):
+                obj["CAD.Xref.Instance"] = item["xrefScope"]
+                obj["CAD.Xref.Name"] = item["xrefName"]
+                obj["CAD.Xref.Handles"] = item["xrefHandles"]
             obj["CAD.Dynamic"] = bool(item.get("dynamic"))
             obj["CAD.OriginM"] = ", ".join(str(v) for v in origin)
             if "domain" in item or category in cad_openings.OPENINGS | {"IfcWall"}:

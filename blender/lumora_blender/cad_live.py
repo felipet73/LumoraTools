@@ -400,6 +400,7 @@ def install(enabled):
 class LUMORA_OT_cad_refresh(bpy.types.Operator):
     bl_idname = "lumora.cad_refresh"
     bl_label = "Recalcular uniones"
+    bl_description = "Actualiza los encuentros de las piezas procedentes de AutoCAD después de editar el modelo"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -522,6 +523,7 @@ class LUMORA_OT_cad_route(bpy.types.Operator):
 class LUMORA_OT_cad_clashes(bpy.types.Operator):
     bl_idname = "lumora.cad_clashes"
     bl_label = "Seleccionar interferencias"
+    bl_description = "Selecciona las piezas con interferencias detectadas para inspeccionarlas en la vista 3D"
     bl_options = {"UNDO"}
 
     def execute(self, context):

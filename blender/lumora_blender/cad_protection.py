@@ -449,6 +449,7 @@ class LUMORA_OT_guard_size(bpy.types.Operator):
 class LUMORA_OT_guard_place(bpy.types.Operator):
     bl_idname = "lumora.guard_place"
     bl_label = "Crear equipos y derivaciones"
+    bl_description = "Modela las protecciones hidráulicas dimensionadas con sus derivaciones en la red"
     bl_options = {"REGISTER", "UNDO"}
 
     accept: bpy.props.BoolProperty(name="Crear como propuesta con alertas pendientes")
@@ -508,6 +509,7 @@ class LUMORA_OT_guard_place(bpy.types.Operator):
 class LUMORA_OT_guard_remove(bpy.types.Operator):
     bl_idname = "lumora.guard_remove"
     bl_label = "Retirar protecciones generadas"
+    bl_description = "Elimina los equipos de protección generados por Lumora. Revisa la red antes de recalcular"
     bl_options = {"REGISTER", "UNDO"}
 
     def invoke(self, ctx, event):

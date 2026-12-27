@@ -286,6 +286,7 @@ def lift_stops(text):
 class LUMORA_OT_interaction(bpy.types.Operator):
     bl_idname = "lumora.bim_interaction"
     bl_label = "Interacción en Modelos BIM"
+    bl_description = "Configura el comportamiento de la pieza seleccionada durante el recorrido del modelo"
     bl_options = {"REGISTER", "UNDO"}
 
     kind: EnumProperty(name="Recorrido", items=_INTERACTIONS, options={"SKIP_SAVE"})

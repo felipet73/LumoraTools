@@ -380,6 +380,7 @@ def size_text(row, kind):
 class LUMORA_OT_floor_edit(bpy.types.Operator):
     bl_idname = "lumora.struct_floor"
     bl_label = "Añadir nivel estructural"
+    bl_description = "Agrega un nivel al esquema del edificio para definir su altura y cargas"
     bl_options = {"UNDO"}
     remove: bpy.props.IntProperty(default=-1, options={"SKIP_SAVE"})
 
@@ -398,6 +399,7 @@ class LUMORA_OT_floor_edit(bpy.types.Operator):
 class LUMORA_OT_seismic(bpy.types.Operator):
     bl_idname = "lumora.struct_seismic"
     bl_label = "Calcular sismo X/Y"
+    bl_description = "Revisa ubicación, suelo, niveles y sistema resistente antes de evaluar las dos direcciones"
     bl_options = {"UNDO"}
 
     def execute(self, ctx):
@@ -419,6 +421,7 @@ class LUMORA_OT_seismic(bpy.types.Operator):
 class LUMORA_OT_member_calc(bpy.types.Operator):
     bl_idname = "lumora.struct_member"
     bl_label = "Calcular y predimensionar"
+    bl_description = "Calcula la pieza activa con las dimensiones, cargas y materiales especificados"
     bl_options = {"UNDO"}
     batch: BoolProperty(default=False, options={"SKIP_SAVE"})
 
@@ -465,6 +468,7 @@ def hints(obj):
 class LUMORA_OT_cad_loads(bpy.types.Operator):
     bl_idname = "lumora.struct_tags"
     bl_label = "Tomar valores de AutoCAD"
+    bl_description = "Revisa los valores detectados en la pieza procedente de AutoCAD antes de incorporarlos al cálculo"
     bl_options = {"UNDO"}
 
     def invoke(self, ctx, event):
@@ -508,6 +512,7 @@ def report_data(scene, objects):
 class LUMORA_OT_struct_report(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.struct_report"
     bl_label = "Guardar memoria de cálculo"
+    bl_description = "Exporta el cálculo de la pieza con sus hipótesis y resultados para revisión"
     filename_ext = ".json"
     filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
 
@@ -526,6 +531,7 @@ class LUMORA_OT_struct_report(bpy.types.Operator, ExportHelper):
 class LUMORA_OT_struct_html(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.struct_html"
     bl_label = "Guardar memoria visual"
+    bl_description = "Genera una memoria visual del cálculo para consultarla en el navegador"
     filename_ext = ".html"
     filter_glob: StringProperty(default="*.html", options={"HIDDEN"})
 

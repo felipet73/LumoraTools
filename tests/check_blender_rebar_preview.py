@@ -42,7 +42,8 @@ capture = scene_edit.capture({})
 assert capture["rebar"]["kind"] == "IfcColumn"
 assert capture["rebar"]["fields"]["tie"][1:3] == [4, 32]
 assert any(t["label"] == "Armar elemento seleccionado" and t["tip"] for t in capture["tools"])
-assert len(capture["tools"]) > 30
+assert all(tool["tip"] for tool in capture["tools"]), [t for t in capture["tools"] if not t["tip"]]
+assert 30 < len(capture["tools"]) <= 128
 print("Tools", len(capture["tools"]), max(len(t["tip"]) for t in capture["tools"]))
 values = dict(capture["rebar"]["values"], vertical_d=16)
 def reject(payload):

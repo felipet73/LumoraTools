@@ -121,6 +121,7 @@ def pile_options(props, project):
 class LUMORA_OT_pile_option(bpy.types.Operator):
     bl_idname = "lumora.pile_option"
     bl_label = "Alternativa geotécnica de pilote"
+    bl_description = "Indica diámetro y capacidades documentadas en el estudio geotécnico para evaluar otra alternativa"
     bl_options = {"UNDO"}
     index: bpy.props.IntProperty(default=-1)
 
@@ -489,6 +490,7 @@ def preview(ctx, r):
 class LUMORA_OT_space_steel(bpy.types.Operator):
     bl_idname = "lumora.space_steel"
     bl_label = "Acero espacial · NEC / AISC"
+    bl_description = "Selecciona perfiles de acero y comprueba ejes, apoyos, cargas y uniones antes del cálculo espacial"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(a, a, "") for a in ("EXAMPLE", "BRACED", "CALCULATE", "PREVIEW", "CLEAR")],
@@ -537,6 +539,7 @@ class LUMORA_OT_space_steel(bpy.types.Operator):
 class LUMORA_OT_space_pdf(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.space_pdf"
     bl_label = "Memoria de acero 3D"
+    bl_description = "Guarda los resultados del análisis espacial de acero para su revisión profesional"
     filename_ext = ".pdf"
     filter_glob: bpy.props.StringProperty(default="*.pdf", options={"HIDDEN"})
 
@@ -1424,6 +1427,7 @@ def draw(ui, ctx):
 class LUMORA_OT_cycles_template(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.cycles_template"
     bl_label = "Plantilla de ensayos cíclicos"
+    bl_description = "Genera un archivo de ejemplo para completar con los ensayos reales del proyecto"
     include_records: bpy.props.BoolProperty(name="Incluir registros del detalle vigente", default=False)
     filename_ext = ".json"
 
@@ -1450,6 +1454,7 @@ class LUMORA_OT_cycles_template(bpy.types.Operator, ExportHelper):
 class LUMORA_OT_cycles_load(bpy.types.Operator, ImportHelper):
     bl_idname = "lumora.cycles_load"
     bl_label = "Cargar ensayos y demanda"
+    bl_description = "Carga el historial de demanda y los ensayos del fabricante para revisar los anclajes"
     bl_options = {"UNDO"}
     filename_ext = ".json"
     filter_glob: bpy.props.StringProperty(default="*.json", options={"HIDDEN"})
@@ -1487,6 +1492,7 @@ class LUMORA_OT_cycles_load(bpy.types.Operator, ImportHelper):
 class LUMORA_OT_cycles_clear(bpy.types.Operator):
     bl_idname = "lumora.cycles_clear"
     bl_label = "Quitar ensayos de la escena"
+    bl_description = "Retira de la escena los datos de ensayos. Conserva el archivo de origen"
     bl_options = {"UNDO"}
 
     def invoke(self, ctx, event):

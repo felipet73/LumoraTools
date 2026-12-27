@@ -424,6 +424,7 @@ def stage(stream, count, document, *, allow_deletes=False, omitted=0, retry_only
 class LUMORA_OT_revit_decide(bpy.types.Operator):
     bl_idname = "lumora.revit_decide"
     bl_label = "Revisar cambios de Revit"
+    bl_description = "Elige entre usar la revisión de Revit y conservar la versión de Blender antes de aplicar"
     action: StringProperty()
     index: IntProperty(default=-1)
 
@@ -496,6 +497,7 @@ class LUMORA_OT_revit_decide(bpy.types.Operator):
 class LUMORA_OT_revit_apply(bpy.types.Operator):
     bl_idname = "lumora.revit_apply"
     bl_label = "Aplicar revisiones marcadas"
+    bl_description = "Aplica las decisiones marcadas en la comparación. Revisa las bajas y la ubicación antes de confirmar"
     bl_options = {"REGISTER", "UNDO"}
 
     def invoke(self, context, event):

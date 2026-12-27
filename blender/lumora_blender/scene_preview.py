@@ -182,6 +182,7 @@ def inspect(message):
 class LUMORA_OT_close_scene_preview(bpy.types.Operator):
     bl_idname = "lumora.close_scene_preview"
     bl_label = "Cerrar vista previa de LumoraScene"
+    bl_description = "Cierra la comparación de LumoraScene sin aplicar el resultado combinado"
 
     def execute(self, context):
         if _session:

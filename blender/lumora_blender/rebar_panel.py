@@ -449,6 +449,7 @@ def member_demand(obj, ctx, opts):
 class LUMORA_OT_steel(bpy.types.Operator):
     bl_idname = "lumora.steel"
     bl_label = "Armadura del anfitrión"
+    bl_description = "Revisa la propuesta de armado del anfitrión activo antes de aplicarla o retirar el armado anterior"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(s, s, "") for s in ("APPLY", "READ", "REMOVE", "REBUILD", "FOCUS", "DEMAND")]

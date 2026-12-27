@@ -20,6 +20,7 @@ def settings(o):
 class LUMORA_OT_wall_fem(bpy.types.Operator):
     bl_idname = "lumora.wall_fem"
     bl_label = "Analizar muros por elementos finitos"
+    bl_description = "Revisa los muros, vanos y vínculos del pórtico antes de calcular la malla de elementos finitos"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(s, s, "") for s in ("RUN", "ADD", "CLEAR", "DROP")], options={"SKIP_SAVE"}
@@ -322,6 +323,7 @@ def current(ctx, plan):
 class LUMORA_OT_fem_steel(bpy.types.Operator):
     bl_idname = "lumora.fem_steel"
     bl_label = "Predimensionar muros con esfuerzos MEF"
+    bl_description = "Usa los esfuerzos de la malla calculada para proponer el armado del muro antes de confirmarlo"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(s, s, "") for s in ("PREVIEW", "APPLY", "CANCEL")], options={"SKIP_SAVE"}

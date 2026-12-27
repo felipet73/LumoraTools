@@ -482,6 +482,7 @@ def draw(box, obj):
 class LUMORA_OT_cad_set_k(bpy.types.Operator):
     bl_idname = "lumora.cad_set_k"
     bl_label = "Definir pérdida local K"
+    bl_description = "Introduce el coeficiente de pérdida localizada del accesorio seleccionado para recalcular la red"
     bl_options = {"REGISTER", "UNDO"}
     k: bpy.props.FloatProperty(name="Coeficiente K", min=0, max=10000, precision=4)
 
@@ -506,6 +507,7 @@ class LUMORA_OT_cad_set_k(bpy.types.Operator):
 class LUMORA_OT_cad_pump(bpy.types.Operator):
     bl_idname = "lumora.cad_pump"
     bl_label = "Curva de la bomba"
+    bl_description = "Asigna los pares de caudal y altura de la curva del fabricante a la bomba seleccionada"
     bl_options = {"REGISTER", "UNDO"}
     rated: bpy.props.FloatProperty(name="Caudal nominal (L/s)", default=2, min=0.001, max=1e6)
     head: bpy.props.FloatProperty(name="Altura nominal (m)", default=20, min=0.01, max=10000)

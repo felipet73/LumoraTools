@@ -77,6 +77,7 @@ def add(opts, data):
 class LUMORA_OT_gad_edit(bpy.types.Operator):
     bl_idname = "lumora.gad_edit"
     bl_label = "Editar requisitos"
+    bl_description = "Revisa y adapta los requisitos del expediente a las exigencias del municipio"
     bl_options = {"UNDO"}
     action: EnumProperty(items=[(k, k, "") for k in ("NEW", "DELETE", "ADD", "REMOVE")])
     index: IntProperty()
@@ -111,6 +112,7 @@ class LUMORA_OT_gad_edit(bpy.types.Operator):
 class LUMORA_OT_gad_load(bpy.types.Operator, ImportHelper):
     bl_idname = "lumora.gad_load"
     bl_label = "Importar perfil municipal"
+    bl_description = "Carga un perfil de requisitos para preparar el expediente municipal"
     bl_options = {"UNDO"}
     filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
 
@@ -130,6 +132,7 @@ class LUMORA_OT_gad_load(bpy.types.Operator, ImportHelper):
 class LUMORA_OT_gad_export(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.gad_export"
     bl_label = "Exportar expediente o perfil"
+    bl_description = "Elige el expediente o el perfil de requisitos y la ubicación donde guardar la exportación"
     profile_only: bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
 
     @property

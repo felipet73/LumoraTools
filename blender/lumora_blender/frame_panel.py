@@ -279,6 +279,7 @@ def calculate(ctx, solve):
 class LUMORA_OT_frame_generate(bpy.types.Operator):
     bl_idname = "lumora.frame_generate"
     bl_label = "Generar modelo analítico"
+    bl_description = "Reconoce nudos, barras y apoyos a partir de los elementos clasificados del edificio"
     bl_options = {"UNDO"}
     solve: BoolProperty(default=False, options={"SKIP_SAVE"})
 
@@ -308,6 +309,7 @@ def solved(ctx):
 class LUMORA_OT_frame_export(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.frame_export"
     bl_label = "Exportar análisis"
+    bl_description = "Guarda el modelo analítico calculado para intercambiarlo o comparar sus resultados"
     mode: EnumProperty(
         items=[(n, n, "") for n in ("html", "json", "ifc", "zip")], options={"HIDDEN", "SKIP_SAVE"}
     )
@@ -335,6 +337,7 @@ class LUMORA_OT_frame_export(bpy.types.Operator, ExportHelper):
 class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
     bl_idname = "lumora.frame_compare"
     bl_label = "Comparar resultados externos"
+    bl_description = "Contrasta los resultados externos con el cálculo del pórtico. Revisa unidades y correspondencia de barras"
     bl_options = {"UNDO"}
     filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
 

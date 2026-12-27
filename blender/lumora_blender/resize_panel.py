@@ -437,6 +437,7 @@ def focus(ctx, record):
 class LUMORA_OT_steel_resize(bpy.types.Operator):
     bl_idname = "lumora.steel_resize"
     bl_label = "Redimensionar pórtico"
+    bl_description = "Tras calcular el pórtico, configura límites e iteraciones y compara la propuesta de secciones y armado"
     bl_options = {"UNDO"}
     index: bpy.props.IntProperty(default=0, min=0, max=2, options={"SKIP_SAVE"})
     action: bpy.props.EnumProperty(

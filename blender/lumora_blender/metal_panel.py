@@ -119,6 +119,7 @@ def camera(ctx, index):
 class LUMORA_OT_metal(bpy.types.Operator):
     bl_idname = "lumora.metal"
     bl_label = "Elementos de acero estructural"
+    bl_description = "Elige un perfil o una unión y configura sus dimensiones para crear el detalle en la escena"
     bl_options = {"UNDO"}
     view: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
 

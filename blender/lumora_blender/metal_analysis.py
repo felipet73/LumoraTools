@@ -291,6 +291,7 @@ def studio(ctx, state):
 class LUMORA_OT_metal_frame(bpy.types.Operator):
     bl_idname = "lumora.metal_frame"
     bl_label = "Prediseño de acero estructural"
+    bl_description = "Selecciona vigas y columnas de perfil I y revisa sus cargas, apoyos y estabilidad"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(k, k, "") for k in ("EXAMPLE", "CALCULATE", "SIZE", "APPLY", "DETAIL", "CLEAR")],
@@ -331,6 +332,7 @@ class LUMORA_OT_metal_frame(bpy.types.Operator):
 class LUMORA_OT_metal_pdf(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.metal_pdf"
     bl_label = "Memoria de acero"
+    bl_description = "Guarda la memoria de resultados del prediseño de perfiles de acero"
     filename_ext = ".pdf"
     filter_glob: bpy.props.StringProperty(default="*.pdf", options={"HIDDEN"})
 

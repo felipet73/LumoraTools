@@ -459,6 +459,7 @@ def preview(ctx, r, reinforced=False):
 class LUMORA_OT_layout(bpy.types.Operator):
     bl_idname = "lumora.support_layout"
     bl_label = "Geometría de cimentación"
+    bl_description = "Define la disposición del pedestal, llaves, anclajes y pilotes del apoyo"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[
@@ -596,6 +597,7 @@ def parse(text):
 class LUMORA_OT_layout_edit(bpy.types.Operator):
     bl_idname = "lumora.edit_support_layout"
     bl_label = "Editar geometría en milímetros"
+    bl_description = "Edita las dimensiones y posiciones del apoyo en mm antes de volver a comprobar interferencias"
     bl_options = {"UNDO"}
     support: bpy.props.StringProperty()
     size: bpy.props.FloatVectorProperty(size=2, name="Pedestal X, Y")
@@ -740,6 +742,7 @@ def attach(scene, raw, pid=None):
 class LUMORA_OT_cap_proof(bpy.types.Operator, ImportHelper):
     bl_idname = "lumora.import_cap_proof"
     bl_label = "Importar y recalcular expediente"
+    bl_description = "Carga un expediente de cimentación y vuelve a calcular el caso con sus datos"
     filename_ext = ".json"
     filter_glob: bpy.props.StringProperty(default="*.json", options={"HIDDEN"})
 
@@ -759,6 +762,7 @@ class LUMORA_OT_cap_proof(bpy.types.Operator, ImportHelper):
 class LUMORA_OT_layout_export(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.export_support_layout"
     bl_label = "Recalcular y exportar estudio"
+    bl_description = "Recalcula la disposición del apoyo y guarda el estudio para revisión"
     blank: bpy.props.BoolProperty(default=False, options={"HIDDEN"})
     dossier: bpy.props.BoolProperty(default=False, options={"HIDDEN"})
     filename_ext = ".json"

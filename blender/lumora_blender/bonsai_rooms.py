@@ -188,7 +188,10 @@ class LUMORA_OT_room_costs(bpy.types.Operator):
     bl_label="Comparar costos por departamento"
     bl_description="Lee el corte de Presupuestos sin modificar cantidades ni escribir costos en el IFC"
     filepath: StringProperty(options={"HIDDEN"})
-    search: StringProperty(name="Buscar departamento")
+    search: StringProperty(name="Buscar")
+    grouping: bpy.props.EnumProperty(name="Ver", items=[
+        ("department","Departamento",""), ("room","Habitación",""),
+        ("line","Rubro",""), ("detail","Habitación y rubro","")])
     page: bpy.props.IntProperty(name="Página",min=1,default=1)
 
     def invoke(self,context,event):
@@ -197,8 +200,8 @@ class LUMORA_OT_room_costs(bpy.types.Operator):
             if path.stat().st_size>8388608:
                 raise ValueError("Máximo 8 MB")
             self.doc=json.loads(path.read_text(encoding="utf-8-sig"))
-            self.groups=department_costs.summarize(self.doc)
-            return context.window_manager.invoke_props_dialog(self,width=570)
+            self.groupings={k:department_costs.summarize(self.doc,k) for k in ("department","room","line","detail")}
+            return context.window_manager.invoke_props_dialog(self,width=680)
         except Exception as exc:
             self.report({"WARNING"},str(exc))
             return {"CANCELLED"}
@@ -212,15 +215,18 @@ class LUMORA_OT_room_costs(bpy.types.Operator):
         bar=ui.row()
         bar.prop(self,"search")
         bar.prop(self,"page")
-        matches=[r for r in self.groups if self.search.casefold() in (r["unit"] or "Sin asignar").casefold()]
+        ui.prop(self,"grouping",expand=True)
+        matches=[r for r in self.groupings[self.grouping] if self.search.casefold() in (r["unit"] or "Sin asignar").casefold()]
         pages=max(1,(len(matches)+5)//6)
         page=min(pages,self.page)
-        ui.label(text=f"{len(matches)} departamentos · Página {page} de {pages}")
+        ui.label(text=f"{len(matches)} grupos · Página {page} de {pages}")
         for r in matches[(page-1)*6:page*6]:
             box=ui.box()
             box.label(text=f"{r['unit'] or 'Sin asignar'} · Presupuesto {money(r['budget'])} · Real {money(r['actual'])} · Δ {money(r['delta'])}")
             box.label(text=f"Materiales APU {money(r['materials'])} · Usados en obra {money(r['stock'])}")
-        ui.label(text="Real requiere Bodega y otros costos documentados. No se modifica el IFC.")
+            if r["labor"] is not None:
+                box.label(text=f"Mano de obra {money(r['labor'])} · Equipos {money(r['equipment'])} · Gastos {money(r['expense'])}")
+        ui.label(text="Si faltan respaldos, revisa el corte en Lumora. El IFC se conserva intacto.")
 
     def execute(self,context):
         return {"FINISHED"}

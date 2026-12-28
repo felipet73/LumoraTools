@@ -24,3 +24,21 @@ class RoomCostTests(unittest.TestCase):
             doc={**self.doc,"rows":[self.doc["rows"][0],dict(self.doc["rows"][1],**edit)]}
             with self.assertRaises(ValueError):
                 costs.summarize(doc)
+
+    def test_components_are_not_additive_to_other_and_rooms_reconcile(self):
+        row = self.doc["rows"][0]
+        row.update(laborCents=2800, equipmentCents=1300, expenseCents=-100, line="Muro")
+        part = dict(row, roomId="2D9iPeEI18nQVN$DBZ2v_3", room="Sala")
+        row["rooms"] = [part]
+        for by in ("department", "line", "room", "detail"):
+            a, b = costs.summarize(self.doc, by)
+            self.assertEqual((9500, 2800, 1300, -100), (a["actual"], a["labor"], a["equipment"], a["expense"]))
+            self.assertIsNone(b["actual"])
+        for field in ("expenseCents", "otherCents", "budgetCents"):
+            part[field] += 1
+            with self.assertRaises(ValueError):
+                costs.summarize(self.doc)
+            part[field] -= 1
+        row["rooms"].append(part)
+        with self.assertRaises(ValueError):
+            costs.summarize(self.doc)

@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.212 · Costos por habitación y rubro
+
+En **Costos de Presupuestos · JSON**, cambia entre departamento, habitación, rubro y detalle para contrastar el presupuesto con Bodega, mano de obra, equipos y gastos del corte.
+
 ### Blender 0.211 · Comparación con Presupuestos
 
 Desde Habitaciones y departamentos abre **Costos de Presupuestos · JSON** para consultar el corte de Lumora por departamento. El informe es de solo lectura.

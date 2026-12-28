@@ -350,20 +350,30 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     target.lm_bonsai_choose = True
     target.lm_bonsai_family = "  Perfil B "
     target.lm_bonsai_type = "250 × 450"
+    target.lm_bonsai_source = "LIBRARY"
+    target.lm_bonsai_code = "  COL-25 "
     choice = pull()
     hint = choice["bonsai"]
+    assert hint["familySource"] == "LIBRARY" and hint["catalogCode"] == "COL-25"
+    v16, = link._export(dict(type=bonsai_return.V16, selected=True), "reverse", streaming=True)
+    assert "catalogCode" not in v16["bonsai"] and "familySource" not in v16["bonsai"]
     assert hint["targetClass"] == "IfcMember" and hint["preferredFamily"] == "Perfil B"
     assert hint["preferredType"] == "250 × 450" and len(hint["typeRequest"]) == 64
     old, = link._export(dict(type=bonsai_return.V15, selected=True), "reverse", streaming=True)
     assert "bonsai" not in old
     target.lm_bonsai_type = "300 × 450"
-    hint.update(assignedFamily="Perfil B", assignedType="B-250")
+    hint.update(assignedFamily="Perfil B", assignedType="B-250", assignedSource="Lumora · COL-25 · v3")
     commit(choice, "v3-type")
     assert pull()["bonsai"]["preferredType"] == "300 × 450"
     state = json.loads(target[bridge.bonsai_sync.KEY])
+    assert state["assignedSource"] == "Lumora · COL-25 · v3"
     assert state["assignedType"] == "B-250" and state["assignedFamily"] == "Perfil B"
     target.lm_bonsai_type = "250 × 450"
     assert "bonsai" not in pull()
+    target.lm_bonsai_source = "TEMPLATE"
+    changed_source = pull()["bonsai"]
+    assert changed_source["typeRequest"] != hint["typeRequest"]
+    assert changed_source["familySource"] == "TEMPLATE" and "catalogCode" not in changed_source
     target.lm_bonsai_choose = False
     target.lm_bonsai_choose = True
     assert pull()["bonsai"]["typeRequest"] != hint["typeRequest"]
@@ -371,6 +381,7 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     target.data.vertices[0].co.x += .1
     changed = pull()["bonsai"]
     assert changed["shape"] and "move" not in changed
+    assert changed["familySource"] == "AUTO" and "catalogCode" not in changed
     assert changed["targetClass"] == "IfcMember" and changed["nativeId"] == "replacement-01"
     # An actual modifier stack is evaluated without applying it on the source.
     mod = target.modifiers.new("Ensayo","SOLIDIFY")

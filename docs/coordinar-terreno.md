@@ -22,6 +22,14 @@ Lumora identifica la pieza por documento de Revit e identificador de elemento y 
 
 La geometría se actualiza para cuerpos simples creados y controlados desde 0.193. Las asignaciones manuales o anteriores, los tipos compartidos y los cuerpos editados o complejos pueden requerir revisión. Revisa los conflictos en Blender antes de aceptar una sustitución de geometría. Las eliminaciones del modelo IFC requieren revisión manual. Si solo se reabre el IFC, se reservan las identidades ya vinculadas. Recupera el .blend original para continuar la sincronización completa.
 
+### Biblioteca y plantillas
+
+Instala los dos complementos de la entrega 0.197. En Revit abre el panel LumoraNet, inicia sesión y comprueba la empresa y el proyecto activos. La búsqueda de Interiorismo utiliza el contexto personal o de empresa de ese panel. Solo se consideran familias con RFA propias, gratuitas o ya adquiridas. No se realizan compras.
+
+1. En una pieza de Bonsai vinculada activa **N → Lumora → Revisar familia y tipo en Revit**. Si falta el destino en el RVT, el modo automático busca primero en la biblioteca y después en plantillas. Puedes limitar los orígenes a biblioteca, plantilla o proyecto. Los tipos existentes siguen disponibles. Para precisar la búsqueda de biblioteca introduce el código o SKU exacto.
+2. En Revit usa **Recibir de Blender → Solo nativos y familias**. Comprueba la procedencia en **Familia y tipo**. Una coincidencia única se propone automáticamente. Elige si hay varias, revisa y confirma las piezas. Para plantillas, prepara una base con geometría, alojamiento y conectores reales según la [guía de Revit](https://github.com/felipet73/LumoraRevitAPI/blob/codex/revit-propiedades-bonsai-192/docs/Blender-Bonsai.md).
+3. Tras el acuse, revisa **Última asignación en Revit** en Blender. Guarda el RVT y el .blend y vuelve a enviar desde Revit para refrescar las relaciones. Un cambio de origen o código durante el envío sigue pendiente para la siguiente revisión.
+
 ### Familia y tipo de Revit
 
 Actualiza ambos complementos a la entrega 0.196 y prueba primero en una copia del RVT. Al reconstruir una pieza, el nombre de tipo asignado en el IFC ayuda a elegir entre los candidatos del proyecto.

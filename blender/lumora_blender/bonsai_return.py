@@ -6,7 +6,8 @@ from .link import LinkError
 
 LEGACY = "lumora.blender.revitTransfer14"
 V15 = "lumora.blender.revitTransfer15"
-ACTION = "lumora.blender.revitTransfer16"
+V16 = "lumora.blender.revitTransfer16"
+ACTION = "lumora.blender.revitTransfer17"
 
 
 def scalar(v):
@@ -121,19 +122,23 @@ def _dependencies(entity, document, change, problems):
         change["peerKeys"] = sorted({k for other in peers if (k := key(other))})
 
 
-def _preferred(obj, entity, state):
+def _preferred(obj, entity, state, source, code):
     # A hint can only narrow the default selection. Never send a path or a Revit element ID.
     if obj.lm_bonsai_choose:
         family = obj.lm_bonsai_family.strip()
         name = obj.lm_bonsai_type.strip()
-        request = link.fingerprint([entity.GlobalId, family, name, obj.get("_lumora_type_request")])
+        values = [entity.GlobalId, family, name, obj.get("_lumora_type_request")]
+        # Keep already acknowledged v16 defaults stable.
+        if source != "AUTO" or code:
+            values.extend([source, code])
+        request = link.fingerprint(values)
         return family, name, request if request != state.get("typeRequest") else None
     from ifcopenshell.util.element import get_type
     assigned = get_type(entity)
     return "", ((assigned.Name or "").strip()[:255] if assigned else ""), None
 
 
-def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False):
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -182,7 +187,9 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
     if reconstruct:
         if state.get("nativeId"):
             change["nativeId"] = state["nativeId"]
-        family, name, request = _preferred(obj, entity, state) if choose_type else ("", "", None)
+        source = obj.lm_bonsai_source if sources and obj.lm_bonsai_choose else "AUTO"
+        code = obj.lm_bonsai_code.strip() if sources and obj.lm_bonsai_choose and source in {"AUTO", "LIBRARY"} else ""
+        family, name, request = _preferred(obj, entity, state, source, code) if choose_type else ("", "", None)
         if request:
             change["typeRequest"] = request
             if change.get("move") or (change.get("level") and not geometry and not change.get("category")):
@@ -192,6 +199,10 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
                 change["preferredFamily"] = family
             if name:
                 change["preferredType"] = name
+            if sources:
+                change["familySource"] = source
+                if code:
+                    change["catalogCode"] = code
             change["targetClass"] = entity.is_a()
             _dependencies(entity, document, change, problems)
     if not (geometry or fields or change.get("typeRequest") or change.get("category") or change.get("level") or problems or piece.get("customParameters")):
@@ -219,6 +230,10 @@ def receipt(obj, document, key, row):
         if not all(isinstance(s, str) and 0 < len(s) <= 1024 and "\0" not in s for s in labels):
             raise LinkError("REVIT_STALE")
         state["assignedFamily"], state["assignedType"] = labels
+        origin = delta.get("assignedSource")
+        if origin is not None and (not isinstance(origin, str) or len(origin)>512 or not origin.isprintable()):
+            raise LinkError("REVIT_STALE")
+        state["assignedSource"] = origin
         if delta.get("typeRequest"):
             state["typeRequest"] = delta["typeRequest"]
     if delta.get("nativeId"):

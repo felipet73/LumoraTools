@@ -66,3 +66,36 @@ assert socket["domain"]=="DomainPiping" and abs(socket["width"]-.05)<1e-7
 assert np.allclose(socket["point"],[13,.6,2])
 assert np.allclose(socket["normal"],[0,0,1])
 print("PASS · local profile recognition, IFC wall, true IFC pipe port, units and missing diameter")
+
+def stepped(layers):
+    # A single watertight shell with triangulated shoulders.
+    points, sides = [], []
+    for z, x0, x1, y0, y1 in layers:
+        o=len(points)
+        points += [[x0,y0,z],[x1,y0,z],[x1,y1,z],[x0,y1,z]]
+        if not o:
+            sides += [[0,2,1],[0,3,2]]
+            continue
+        for i in range(4):
+            j = (i+1)%4
+            sides += [[o-4+i,o-4+j,o+j],[o-4+i,o+j,o+i]]
+    sides += [[o,o+1,o+2],[o,o+2,o+3]]
+    return dict(vertices=points,faces=sides)
+
+terrace=stepped([(0,-2,2,-2,2),(1,-2,2,-2,2),(1,-1,1,-1,1),(3,-1,1,-1,1)])
+assert not design.design(obj,door,terrace,f,1)
+hint=design.design(obj,door,terrace,f,1,adaptive=True)
+assert hint["adaptive"] and hint["shape"]=="STACK" and hint["bands"]==2
+assert hint["votes"]>=3
+loft=stepped([(0,0,4,0,2),(3,1,3,0,1)])
+assert design.complex_profile(**loft)["shape"]=="LOFT"
+assert design.complex_profile(**stepped([(0,0,4,0,2),(3,1,2,0,1)])) is None
+assert design.complex_profile(**wedge) is None
+assert design.complex_profile(**stepped([(i*.001,0,1,0,1) for i in range(34)])) is None
+split=dict(vertices=[terrace["vertices"][i] for face in terrace["faces"] for i in face],
+           faces=[[3*i,3*i+1,3*i+2] for i in range(len(terrace["faces"]))])
+assert design.complex_profile(**split)==design.complex_profile(**terrace)
+obj.lm_bonsai_scale_ports=False
+assert design.design(obj,valve,box,f,1,adaptive=True)["scalePorts"] is False
+assert "scalePorts" not in design.design(obj,valve,box,f,1)
+print("PASS · stepped profiles, eccentric loft, welded vertices, wedge rejection and port-size policy")

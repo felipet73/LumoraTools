@@ -8,7 +8,8 @@ LEGACY = "lumora.blender.revitTransfer14"
 V15 = "lumora.blender.revitTransfer15"
 V16 = "lumora.blender.revitTransfer16"
 V17 = "lumora.blender.revitTransfer17"
-ACTION = "lumora.blender.revitTransfer18"
+V18 = "lumora.blender.revitTransfer18"
+ACTION = "lumora.blender.revitTransfer19"
 
 
 def scalar(v):
@@ -149,7 +150,7 @@ def _preferred(obj, entity, state, source, code):
     return "", ((assigned.Name or "").strip()[:255] if assigned else ""), None
 
 
-def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False):
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -221,13 +222,14 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
             if generate and source in {"AUTO","GENERATE"}:
                 from .bonsai_design import design
                 try:
-                    proposal = design(obj, entity, piece, f, scale)
+                    proposal = design(obj, entity, piece, f, scale, adaptive=adaptive)
                 except Exception:
                     proposal = None
                 if proposal:
                     change["design"] = proposal
                 elif source == "GENERATE":
-                    problems.append("La IA necesita un sólido extruido vertical con contornos verificables")
+                    problems.append("Revisa los contornos y las secciones del sólido" if adaptive else
+                                    "Actualiza Revit a 0.199 para perfiles complejos")
             _dependencies(entity, document, change, problems, obj, scale, f)
     if not (geometry or fields or change.get("typeRequest") or change.get("category") or change.get("level") or problems or piece.get("customParameters")):
         return

@@ -40,6 +40,9 @@ def install(enable):
                    ("LIBRARY", "Biblioteca de Lumora", "Busca familias RFA que puedes usar con tu sesión de Revit"),
                    ("TEMPLATE", "Plantilla local", "Usa las bases configuradas en el equipo con Revit"),
                    ("PROJECT", "Solo proyecto", "Usa los tipos y bases del RVT actual")))
+        bpy.types.Object.lm_bonsai_scale_ports = BoolProperty(
+            name="Escalar puertos libres", default=True, update=_new_type_request,
+            description="Adapta la sección de los puertos de familias nuevas a las dimensiones de su cara. Los puertos ya conectados mantienen su tamaño")
         bpy.types.Object.lm_bonsai_code = StringProperty(
             name="Código o SKU", maxlen=120, description="Identificador opcional de la familia en la Biblioteca de Lumora")
         bpy.types.Object.lm_bonsai_family = StringProperty(
@@ -52,6 +55,7 @@ def install(enable):
     else:
         del bpy.types.Object.lm_bonsai_choose
         del bpy.types.Object.lm_bonsai_source
+        del bpy.types.Object.lm_bonsai_scale_ports
         del bpy.types.Object.lm_bonsai_code
         del bpy.types.Object.lm_bonsai_family
         del bpy.types.Object.lm_bonsai_type
@@ -535,7 +539,9 @@ def draw(ui, context):
                 box.prop(obj, "lm_bonsai_type")
                 box.prop(obj, "lm_bonsai_source")
                 if obj.lm_bonsai_source in {"AUTO", "GENERATE"}:
-                    box.label(text="IA local · Revisar en Revit", icon="INFO")
+                    box.label(text="IA local · Perfiles y vanos", icon="INFO")
+                    if entity.is_a("IfcDistributionElement"):
+                        box.prop(obj, "lm_bonsai_scale_ports")
                 if obj.lm_bonsai_source in {"AUTO", "LIBRARY"}:
                     box.prop(obj, "lm_bonsai_code")
             try:

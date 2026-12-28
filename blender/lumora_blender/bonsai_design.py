@@ -75,6 +75,11 @@ def classify(vertices, faces):
         v = min(adj[v] - seen, default=v)
     if len(ring)==3 or len(seen) != len(adj):
         return dict(shape="PROFILE", votes=0)  # triangles and nested contours
+    return _vote(ring)
+
+
+def _vote(ring):
+    import numpy as np
     p = np.asarray(ring)
     edges = np.roll(p,-1,axis=0) - p
     x, y = edges[np.linalg.norm(edges,axis=1).argmax()]
@@ -89,6 +94,91 @@ def classify(vertices, faces):
     votes = [label for _, label in ranking]
     label = max(votes, key=votes.count)
     return dict(shape=label if votes.count(label)>=3 else "PROFILE", votes=votes.count(label))
+
+
+def _section(triangles, z):
+    """Intersect a section strictly between vertex elevations. Parallel
+    segments on opposite sides of a triangle diagonal must form one edge."""
+    import numpy as np
+    sides = triangles[(triangles[:,:,2].min(1)<z) & (triangles[:,:,2].max(1)>z)]
+    if not 3 <= len(sides) <= 4096:
+        return None
+    adj = {}
+    for tri in sides:
+        edge = []
+        for i in range(3):
+            a, b = tri[i-1], tri[i]
+            if (a[2]>z) != (b[2]>z):
+                point = a[:2]+(b[:2]-a[:2])*((z-a[2])/(b[2]-a[2]))
+                edge.append(tuple(np.round(point, 7)))
+        a, b = edge
+        adj.setdefault(a,set()).add(b)
+        adj.setdefault(b,set()).add(a)
+    if any(len(v)!=2 for v in adj.values()):
+        return None
+    unseen, loops = set(adj), []
+    while unseen:
+        first = p = min(unseen)
+        ring = []
+        while p in unseen:
+            unseen.remove(p)
+            ring.append(p)
+            p = min(adj[p] & unseen, default=first)
+        if first not in adj[ring[-1]]:
+            return None
+        # Keep corners, drop only collinear triangulation points.
+        pts = np.asarray(ring)
+        a, b = pts-np.roll(pts,1,axis=0), np.roll(pts,-1,axis=0)-pts
+        keep = abs(a[:,0]*b[:,1]-a[:,1]*b[:,0]) > 2e-7*(np.linalg.norm(a,axis=1)+np.linalg.norm(b,axis=1))
+        if keep.sum()<3:
+            return None
+        loops.append(pts[keep])
+    return loops
+
+
+def complex_profile(vertices, faces):
+    """Propose layers or a homothetic transition. Revit recomputes all sections."""
+    import numpy as np
+    if not 4 <= len(faces) <= 100000 or not 4 <= len(vertices) <= 300000:
+        return None
+    points = np.asarray(vertices, dtype=float)
+    if not np.isfinite(points).all():
+        return None
+    levels = np.unique(np.round(points[:,2], 6))
+    if not 2<=len(levels)<=33 or np.diff(levels).min()<.003:
+        return None
+    tri = points[np.asarray(faces)]
+    normals = np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])
+    sides = np.ptp(tri[:,:,2],axis=1)>1e-6
+    sloping = np.any(abs(normals[sides,2]) > 1e-6*np.linalg.norm(normals[sides],axis=1))
+    if sloping:
+        if len(levels)!=2:
+            return None
+        # Reject wedges and twists. The paired contours must have the same
+        # normalized vertices, up to translation and one positive scale.
+        caps=[]
+        for z in levels:
+            p = np.unique(np.round(points[abs(points[:,2]-z)<1e-6,:2], 6),axis=0)
+            if not 3<=len(p)<=128 or np.ptp(p,axis=0).min()<.003:
+                return None
+            caps.append((p-p.mean(axis=0))/np.ptp(p,axis=0).max())
+        if caps[0].shape!=caps[1].shape or not np.allclose(caps[0],caps[1],atol=2e-5,rtol=0):
+            return None
+    votes=[]
+    count=0
+    for lo, hi in zip(levels,levels[1:]):
+        loops = _section(tri,(lo+hi)*.5)
+        if not loops or sloping and len(loops)!=1:
+            return None
+        for ring in loops:
+            count+=len(ring)
+            if count>512:
+                return None
+            verdict = _vote(ring)
+            if not verdict:
+                return None
+            votes.append(verdict["votes"])
+    return dict(shape="LOFT" if sloping else "STACK", votes=min(votes), bands=len(levels)-1)
 
 
 def _frame(obj, entity, scale, unit):
@@ -159,11 +249,16 @@ def _sizes(port, unit):
     raise ValueError("Unsupported connector")
 
 
-def design(obj, entity, piece, f, scale):
+def design(obj, entity, piece, f, scale, adaptive=False):
     from ifcopenshell.util.unit import calculate_unit_scale
     result = classify(piece["vertices"], piece["faces"])
+    if not result and adaptive:
+        result = complex_profile(piece["vertices"], piece["faces"])
     if not result:
         return None
+    if adaptive:
+        result["adaptive"] = True
+        result["scalePorts"] = bool(getattr(obj, "lm_bonsai_scale_ports", True))
     result.update(ports=[], incomplete=False)
     if not entity.is_a("IfcDistributionElement"):
         return result

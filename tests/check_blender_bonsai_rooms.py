@@ -25,5 +25,53 @@ store.rollback(None)
 assert not f.by_type("IfcSpace")
 store.commit(None)
 assert len(rooms.send(dict(action="read"))["rooms"])==2
+import ifcopenshell, ifcopenshell.validate
+import ifcopenshell.api.root as root
+import ifcopenshell.api.pset as pset
+from lumora_blender import room_ifc
+for schema in ("IFC4","IFC4X3"):
+    f=test_rooms.project(schema)
+    packet=test_rooms.example()
+    packet["rooms"][1].update(size=[3,4,2.8],unit="B")
+    def commit(p):
+        check=rooms.send(dict(package=p))
+        assert rooms.send(dict(package=p,confirm=check["token"]))["applied"]
+    commit(packet)
+    a,b=f.by_type("IfcSpace")
+    door=root.create_entity(f,ifc_class="IfcDoor")
+    door.OverallWidth,door.OverallHeight=1000.,2000.
+    wall=root.create_entity(f,ifc_class="IfcWall")
+    slab=root.create_entity(f,ifc_class="IfcSlab")
+    pipe=root.create_entity(f,ifc_class="IfcPipeSegment")
+    for obj in (wall,slab,pipe):
+        props=pset.add_pset(f,product=obj,name="Lumora_Costos")
+        pset.edit_pset(f,pset=props,properties={"CostoTotalUSD":100.01})
+    for space in [a,b]:
+        for obj in [door,door,slab,wall,wall]:
+            f.createIfcRelSpaceBoundary(ifcopenshell.guid.new(),None,None,None,space,obj,None,"PHYSICAL","INTERNAL")
+        f.createIfcRelReferencedInSpatialStructure(ifcopenshell.guid.new(),None,None,None,[pipe],space)
+    report=rooms.send(dict(action="measure"))
+    result=report["takeoff"]
+    assert len(result["shared"])==3 and len(result["allocations"])==6
+    assert round(sum(r["cost"] for r in result["allocations"]),2)==300.03
+    first=result["finishes"][0]
+    assert (first["floor"],first["ceiling"],first["walls"],first["base"])==(20,20,48.4,17),first
+    net=pset.add_qto(f,product=a,name="Qto_SpaceBaseQuantities")
+    pset.edit_qto(f,qto=net,properties={"NetWallArea":46.7})
+    report=rooms.send(dict(action="measure"))
+    assert report["takeoff"]["finishes"][0]["walls"]==46.7
+    commit(report)
+    f=ifcopenshell.file.from_string(f.to_string())
+    log=ifcopenshell.validate.json_logger()
+    ifcopenshell.validate.validate(f,log)
+    assert not log.statements,log.statements[:1]
+    assert room_ifc.saved(f)==report["takeoff"]
+    assert rooms.send(dict(action="measure"))==report
+    assert not rooms.send(dict(package=report)).get("measured")
+    report["rooms"][1]["unit"]="A"
+    commit(report)
+    assert len(room_ifc.saved(f)["allocations"])==3
+    print("PASS",schema,"net areas, door once per face, shared assets and idempotent reassignment")
+
 addon.unregister()
 print("PASS IfcSpace · IfcZone · preview and undo")

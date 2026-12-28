@@ -8,7 +8,7 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import bonsai_tracking, room_data, scene, room_takeoff, room_ifc
+from . import bonsai_tracking, room_data, scene, room_takeoff, room_ifc, department_costs
 
 
 class Edit:
@@ -183,9 +183,52 @@ class LUMORA_OT_rooms_out(bpy.types.Operator,ExportHelper):
             return {"CANCELLED"}
 
 
+class LUMORA_OT_room_costs(bpy.types.Operator):
+    bl_idname="lumora.room_costs"
+    bl_label="Comparar costos por departamento"
+    bl_description="Lee el corte de Presupuestos sin modificar cantidades ni escribir costos en el IFC"
+    filepath: StringProperty(options={"HIDDEN"})
+    search: StringProperty(name="Buscar departamento")
+    page: bpy.props.IntProperty(name="Página",min=1,default=1)
+
+    def invoke(self,context,event):
+        try:
+            path=Path(self.filepath)
+            if path.stat().st_size>8388608:
+                raise ValueError("Máximo 8 MB")
+            self.doc=json.loads(path.read_text(encoding="utf-8-sig"))
+            self.groups=department_costs.summarize(self.doc)
+            return context.window_manager.invoke_props_dialog(self,width=570)
+        except Exception as exc:
+            self.report({"WARNING"},str(exc))
+            return {"CANCELLED"}
+
+    def draw(self,context):
+        def money(value):
+            return "Pendiente" if value is None else f"{value/100:,.2f}"
+        ui=self.layout
+        ui.label(text=f"{self.doc.get('budgetName','')} · v{self.doc.get('version')} · {self.doc.get('through') or 'Sin corte'}")
+        ui.label(text="USD · Corte de Lumora. Los consumos se prorratean por medición.",icon="INFO")
+        bar=ui.row()
+        bar.prop(self,"search")
+        bar.prop(self,"page")
+        matches=[r for r in self.groups if self.search.casefold() in (r["unit"] or "Sin asignar").casefold()]
+        pages=max(1,(len(matches)+5)//6)
+        page=min(pages,self.page)
+        ui.label(text=f"{len(matches)} departamentos · Página {page} de {pages}")
+        for r in matches[(page-1)*6:page*6]:
+            box=ui.box()
+            box.label(text=f"{r['unit'] or 'Sin asignar'} · Presupuesto {money(r['budget'])} · Real {money(r['actual'])} · Δ {money(r['delta'])}")
+            box.label(text=f"Materiales APU {money(r['materials'])} · Usados en obra {money(r['stock'])}")
+        ui.label(text="Real requiere Bodega y otros costos documentados. No se modifica el IFC.")
+
+    def execute(self,context):
+        return {"FINISHED"}
+
+
 class LUMORA_OT_rooms_in(bpy.types.Operator,ImportHelper):
     bl_idname="lumora.rooms_in"
-    bl_label="Importar habitaciones"
+    bl_label="Importar habitaciones o consultar costos"
     filename_ext=".json"
     filter_glob: StringProperty(default="*.json",options={"HIDDEN"})
 
@@ -194,6 +237,8 @@ class LUMORA_OT_rooms_in(bpy.types.Operator,ImportHelper):
             if Path(self.filepath).stat().st_size>8388608:
                 raise ValueError("Máximo 8 MB")
             packet=json.loads(Path(self.filepath).read_text(encoding="utf-8-sig"))
+            if packet.get("format")==department_costs.FORMAT:
+                return bpy.ops.lumora.room_costs("INVOKE_DEFAULT",filepath=self.filepath)
             result=send(dict(package=packet))
             if not result["count"] and "measured" not in result:
                 self.report({"INFO"},"Sin cambios")
@@ -361,9 +406,10 @@ def draw(ui,context):
         box.operator("lumora.room_share",text="Repartir selección",icon="GROUP")
         box.operator("lumora.room_takeoff",text="Cuantificar y repartir",icon="DRIVER_DISTANCE")
         box.operator("lumora.room_takeoff_csv",icon="EXPORT")
+        box.operator("lumora.rooms_in",text="Costos de Presupuestos · JSON",icon="FILE_FOLDER")
         line=box.row(align=True)
         line.operator("lumora.rooms_in",text="Importar")
         line.operator("lumora.rooms_out",text="Exportar")
 
 
-CLASSES=(LUMORA_OT_room_share,LUMORA_OT_takeoff,LUMORA_OT_takeoff_csv,LUMORA_OT_room,LUMORA_OT_rooms_in,LUMORA_OT_rooms_out,LUMORA_OT_rooms_confirm)
+CLASSES=(LUMORA_OT_room_costs,LUMORA_OT_room_share,LUMORA_OT_takeoff,LUMORA_OT_takeoff_csv,LUMORA_OT_room,LUMORA_OT_rooms_in,LUMORA_OT_rooms_out,LUMORA_OT_rooms_confirm)

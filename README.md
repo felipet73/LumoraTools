@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.211 · Comparación con Presupuestos
+
+Desde Habitaciones y departamentos abre **Costos de Presupuestos · JSON** para consultar el corte de Lumora por departamento. El informe es de solo lectura.
+
 ### Blender 0.210 · Acabados y costos por departamento
 
 En **Habitaciones y departamentos** mide piso, cielo, paredes y rodapié, reparte muros, losas e instalaciones por área o por partes iguales y exporta el detalle. [Guía de medición](docs/coordinar-terreno.md#acabados-y-costos-compartidos).

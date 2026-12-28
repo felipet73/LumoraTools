@@ -336,9 +336,21 @@ def _sizes(port, unit):
     raise ValueError("Unsupported connector")
 
 
-def design(obj, entity, piece, f, scale, adaptive=False, spatial=False):
+def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False):
     from ifcopenshell.util.unit import calculate_unit_scale
-    result = classify(piece["vertices"], piece["faces"])
+    mode = getattr(obj,"lm_bonsai_surface","AUTO") if getattr(obj,"lm_bonsai_choose",False) else "AUTO"
+    result = None
+    if continuous and adaptive and mode!="MESH":
+        from .bonsai_continuous import recognize, opening
+        result=recognize(piece["vertices"],piece["faces"],mode=="AUTO")
+        if result:
+            result["toleranceMM"]=round(float(getattr(obj,"lm_bonsai_fit_mm",10)),2)
+            if mode=="SMOOTH" and entity.is_a() in {"IfcDoor","IfcWindow"} and getattr(obj,"lm_bonsai_cut",""):
+                result["cut"]=opening(obj.lm_bonsai_cut,scale)
+        elif mode=="SMOOTH":
+            return None
+    if not result:
+        result = classify(piece["vertices"], piece["faces"])
     if not result and adaptive:
         result = complex_profile(piece["vertices"], piece["faces"])
     if not result and adaptive and spatial:

@@ -132,3 +132,33 @@ assert design.spatial_profile(**wedge) is None
 assert design.spatial_profile(**shaped([(0,1,1,0),(1,1,1,.03)],65)) is None
 assert design.design(obj,door,loft,f,1,adaptive=True,spatial=True)["shape"]=="LOFT"
 print("PASS · curvature, twist, winding, split vertices, protocol 19 and invalid topology")
+
+from lumora_blender.bonsai_continuous import recognize, opening
+inclined=shaped([(0,1,1,0),(1,.75,.75,.09),(2,1,.8,.18)],16)
+for point in inclined['vertices']:
+    point[2] += point[0]*(.08+.05*point[2])
+smooth=recognize(**inclined)
+assert smooth and len(smooth["sections"])==3 and smooth["shape"]=="SMOOTH",smooth
+assert all(len(r)==16 for r in smooth["sections"])
+assert not recognize(**twisted)
+assert not recognize(inclined["vertices"],inclined["faces"][:-1])
+seams=[inclined["vertices"][i] for t in inclined["faces"] for i in t]
+assert recognize(seams,np.arange(len(seams)).reshape(-1,3))["bands"]==2
+assert recognize(inclined["vertices"],[t[::-1] for t in inclined["faces"]])["bands"]==2
+obj.lm_bonsai_choose=True
+obj.lm_bonsai_surface="SMOOTH"
+obj.lm_bonsai_fit_mm=8.5
+wire=bpy.data.meshes.new("Vano")
+wire.from_pydata([(math.cos(i*math.pi/8),0,math.sin(i*math.pi/8)) for i in range(16)],
+                 [(i,(i+1)%16) for i in range(16)],[])
+curve=bpy.data.objects.new("Vano",wire)
+bpy.context.scene.collection.objects.link(curve)
+curve.location.x=1
+bpy.context.view_layer.update()
+obj.lm_bonsai_cut=curve.name
+out=design.design(obj,door,inclined,f,1,True,True,True)
+assert out["toleranceMM"]==8.5 and len(out["cut"])==16 and out["cut"][0]==[2.,0.,0.]
+assert design.design(obj,door,inclined,f,1,True,True) is None
+obj.lm_bonsai_surface="MESH"
+assert design.design(obj,door,curved,f,1,True,True,True)["shape"]=="CURVED"
+print("PASS · inclined sections, smooth request, free opening and compatibility")

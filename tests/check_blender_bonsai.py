@@ -393,6 +393,8 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     solid = pull()
     assert solid["bonsai"]["modified"] and "issue" not in solid["bonsai"]
     assert len(solid["faces"]) > 2 and len(target.data.polygons) == 2
+    legacy20, = link._export(dict(type=bonsai_return.V20, selected=True), "reverse", streaming=True)
+    assert "sections" not in legacy20["bonsai"]["design"]
     legacy19, = link._export(dict(type=bonsai_return.V19, selected=True), "reverse", streaming=True)
     assert legacy19["bonsai"]["design"]["adaptive"] and "mapped" not in legacy19["bonsai"]["design"]
     legacy18, = link._export(dict(type=bonsai_return.V18, selected=True), "reverse", streaming=True)

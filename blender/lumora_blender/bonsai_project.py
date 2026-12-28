@@ -5,7 +5,7 @@ import json
 from time import monotonic
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 
 from . import bonsai_sync, bim, bim_parameters, ifc_builder, ifc_identity, revit_ifc_data, revit_link, revit_review, scene
 
@@ -40,6 +40,18 @@ def install(enable):
                    ("LIBRARY", "Biblioteca de Lumora", "Busca familias RFA que puedes usar con tu sesión de Revit"),
                    ("TEMPLATE", "Plantilla local", "Usa las bases configuradas en el equipo con Revit"),
                    ("PROJECT", "Solo proyecto", "Usa los tipos y bases del RVT actual")))
+        bpy.types.Object.lm_bonsai_surface = EnumProperty(
+            name="Superficie", default="AUTO", update=_new_type_request,
+            description="Reconstrucción del cuerpo en la familia de Revit",
+            items=(("AUTO","Detectar con IA","Propone curvas para perfiles redondeados y conserva otras aristas"),
+                   ("SMOOTH","Continua","Ajusta curvas a secciones planas, incluso inclinadas. Requiere revisión en Revit"),
+                   ("MESH","Mantener facetas","Conserva el método por tramos y diagonales de la malla")))
+        bpy.types.Object.lm_bonsai_fit_mm = FloatProperty(
+            name="Tolerancia (mm)",default=10,min=.1,max=100,precision=1,update=_new_type_request,
+            description="Máxima desviación admitida en las muestras de verificación del sólido en Revit")
+        bpy.types.Object.lm_bonsai_cut = StringProperty(
+            name="Perfil del vano",update=_new_type_request,
+            description="Curva o malla cerrada de 6 a 64 puntos en el plano del muro. Vacío usa la sección de la pieza")
         bpy.types.Object.lm_bonsai_scale_ports = BoolProperty(
             name="Escalar puertos libres", default=True, update=_new_type_request,
             description="Adapta la sección de los puertos de familias nuevas a las dimensiones de su cara. Los puertos ya conectados mantienen su tamaño")
@@ -55,6 +67,9 @@ def install(enable):
     else:
         del bpy.types.Object.lm_bonsai_choose
         del bpy.types.Object.lm_bonsai_source
+        del bpy.types.Object.lm_bonsai_surface
+        del bpy.types.Object.lm_bonsai_fit_mm
+        del bpy.types.Object.lm_bonsai_cut
         del bpy.types.Object.lm_bonsai_scale_ports
         del bpy.types.Object.lm_bonsai_code
         del bpy.types.Object.lm_bonsai_family
@@ -539,7 +554,12 @@ def draw(ui, context):
                 box.prop(obj, "lm_bonsai_type")
                 box.prop(obj, "lm_bonsai_source")
                 if obj.lm_bonsai_source in {"AUTO", "GENERATE"}:
-                    box.label(text="IA local · Curvatura y torsión", icon="INFO")
+                    box.prop(obj, "lm_bonsai_surface")
+                    if obj.lm_bonsai_surface!="MESH":
+                        box.prop(obj, "lm_bonsai_fit_mm")
+                    if obj.lm_bonsai_surface=="SMOOTH" and entity.is_a() in {"IfcDoor","IfcWindow"}:
+                        box.prop_search(obj,"lm_bonsai_cut",context.scene,"objects")
+                        box.label(text="Vacío usa la sección",icon="INFO")
                     if entity.is_a("IfcDistributionElement"):
                         box.prop(obj, "lm_bonsai_scale_ports")
                 if obj.lm_bonsai_source in {"AUTO", "LIBRARY"}:

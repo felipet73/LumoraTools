@@ -24,15 +24,25 @@ La geometría se actualiza para cuerpos simples creados y controlados desde 0.19
 
 ### Generación paramétrica local
 
-Usa los dos complementos 0.200. En **N → Lumora → Revisar familia y tipo en Revit** el modo automático busca primero en el proyecto, la Biblioteca y las plantillas. **Generar con IA** pide la propuesta directamente. Al recibir en **Solo nativos y familias**, comprueba la categoría, medidas, anfitrión y puertos antes de aprobar. Una referencia comercial sin coincidencia requiere elegir expresamente una alternativa.
+Usa los dos complementos 0.201. En **N → Lumora → Revisar familia y tipo en Revit** el modo automático busca primero en el proyecto, la Biblioteca y las plantillas. **Generar con IA** pide la propuesta directamente. Al recibir en **Solo nativos y familias**, comprueba la categoría, medidas, anfitrión y puertos antes de aprobar. Una referencia comercial sin coincidencia requiere elegir expresamente una alternativa.
 
 El clasificador local compara el contorno con ejemplos sintéticos mediante cinco vecinos próximos. Propone sección rectangular, redondeada o poligonal. Para cuerpos de varias alturas analiza los cortes horizontales entre elevaciones consecutivas. Puede proponer hasta 32 tramos escalonados con contornos interiores o una transición entre dos perfiles equivalentes a distinta escala y con desplazamiento lateral. Las secciones deben pertenecer a un sólido cerrado, sin torsión y con un máximo de 512 vértices de contorno. Para las superficies con doble curvatura o torsión se analiza además la conectividad de la malla. Revit comprueba el sólido y conserva el perfil facetado de las piezas redondeadas. La propuesta se limita a las formas y categorías compatibles. Los parámetros disponibles dependen del perfil y de la plantilla instalada. No certifica un producto ni sus prestaciones.
 
 - Para generar un muro faltante usa la relación IFC de relleno del vano y un IfcWall recto con geometría y posición. Se envía el cuerpo sin descontar vanos para que Revit aloje la pieza. No se extrapola el muro desde la puerta.
 - Para equipos conserva las conexiones nativas. Si faltan puertos, define IfcDistributionPort con posición local, orientación y PredefinedType PIPE o DUCT. Indica NominalDiameter o Diameter en unidades del proyecto, o Width y Height para ductos rectangulares. Usa el centro de la cara plana de conexión. Un puerto sin tamaño comprobable queda pendiente. Evita unidades específicas por propiedad distintas de la unidad lineal del archivo.
-- La inferencia se ejecuta en el equipo. El intercambio 20 envía datos geométricos, sin programas ejecutables. La generación requiere una plantilla de Revit adecuada y confirmación. Comprueba el resultado en una copia antes de usarlo en producción.
+- La inferencia se ejecuta en el equipo. El intercambio 21 envía datos geométricos, sin programas ejecutables. La generación requiere una plantilla de Revit adecuada y confirmación. Comprueba el resultado en una copia antes de usarlo en producción.
+
+### Superficies continuas y vanos libres
+
+1. Selecciona una pieza vinculada al RVT. En **N → Lumora → Revisar familia y tipo en Revit** selecciona **Generar con IA** y elige **Superficie**. El modo automático propone la reconstrucción continua en perfiles que el clasificador reconoce como redondeados a partir de 12 puntos. Usa **Continua** para contornos personalizados o **Mantener facetas** para conservar aristas.
+2. Prepara un sólido cerrado con dos tapas planas y una sola frontera por sección. Las secciones pueden estar inclinadas entre sí. Se admiten entre 2 y 33 secciones de 6 a 64 puntos, con la misma cantidad de puntos en cada una y 512 puntos de contorno en total. Conserva la conexión entre puntos de tramos vecinos y evita tapas de área nula, cruces, subdivisiones internas o ramificaciones. La inferencia trabaja sobre la geometría evaluada, sin aplicar modificadores.
+3. En **Tolerancia (mm)** indica la separación máxima aceptada en las muestras de control. El valor inicial es 10 mm. Una malla no determina de manera única la superficie original. La familia se ajusta a las muestras, sin recuperar necesariamente los nudos originales del CAD.
+4. Para una puerta o ventana elige **Continua** y, opcionalmente, en **Perfil del vano** selecciona una curva o malla de un único lazo cerrado en el plano vertical del muro, con 6 a 64 puntos evaluados. Evita biseles, rellenos y contornos interiores. Al dejarlo vacío se utiliza la sección de la pieza orientada al muro. El perfil debe caber en el muro. Para un equipo MEP, coloca los puertos en el centro de las tapas planas y declara orientación y medidas.
+5. Revisa en Revit la propuesta y sus medidas antes de confirmar. En el proyecto, Lumora para Revit regenera la forma continua al editar sus dimensiones. Mantén el complemento activo. Verifica el corte, la superficie y las conexiones en una copia del archivo. Si el ajuste falla corrige el contorno o las secciones antes de solicitar otra propuesta.
 
 ### Doble curvatura y transiciones con giro
+
+Estas indicaciones se aplican al modo **Mantener facetas**.
 
 1. Prepara un cuerpo cerrado de una sola pieza en Bonsai. Los perfiles deben ser horizontales, tener una sola frontera por altura y dos tapas planas. Sirven, por ejemplo, un cuerpo de revolución con cintura y un adaptador rectangular con la boca superior girada. Conserva las diagonales entre secciones consecutivas al triangular.
 2. Activa **Revisar familia y tipo en Revit** y elige **Generar con IA**. La IA local compara los contornos con ejemplos. La geometría determina los cambios de sección y de giro. En un equipo con puertos IFC, indica la posición y las medidas sobre caras exteriores planas.
@@ -50,7 +60,7 @@ Para actualizar una familia anterior solicita **Generar con IA** de nuevo y conf
 
 ### Biblioteca y plantillas
 
-Instala los dos complementos de la entrega 0.200. En Revit abre el panel LumoraNet, inicia sesión y comprueba la empresa y el proyecto activos. La búsqueda de Interiorismo utiliza el contexto personal o de empresa de ese panel. Solo se consideran familias con RFA propias, gratuitas o ya adquiridas. No se realizan compras.
+Instala los dos complementos de la entrega 0.201. En Revit abre el panel LumoraNet, inicia sesión y comprueba la empresa y el proyecto activos. La búsqueda de Interiorismo utiliza el contexto personal o de empresa de ese panel. Solo se consideran familias con RFA propias, gratuitas o ya adquiridas. No se realizan compras.
 
 1. En una pieza de Bonsai vinculada activa **N → Lumora → Revisar familia y tipo en Revit**. Si falta el destino en el RVT, el modo automático busca primero en la biblioteca y después en plantillas. Puedes limitar los orígenes a biblioteca, plantilla o proyecto. Los tipos existentes siguen disponibles. Para precisar la búsqueda de biblioteca introduce el código o SKU exacto.
 2. En Revit usa **Recibir de Blender → Solo nativos y familias**. Comprueba la procedencia en **Familia y tipo**. Una coincidencia única se propone automáticamente. Elige si hay varias, revisa y confirma las piezas. Para plantillas, prepara una base con geometría, alojamiento y conectores reales según la [guía de Revit](https://github.com/felipet73/LumoraRevitAPI/blob/codex/revit-propiedades-bonsai-192/docs/Blender-Bonsai.md).

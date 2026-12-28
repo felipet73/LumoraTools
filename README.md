@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.201 · Superficies continuas de Bonsai
+
+En **N → Lumora → Revisar familia y tipo en Revit → Generar con IA** puedes ajustar curvas a secciones inclinadas, definir el perfil de un vano y configurar una tolerancia de ajuste. Requiere el [complemento Revit actualizado](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Alcance y pasos de prueba](docs/coordinar-terreno.md#superficies-continuas-y-vanos-libres).
+
 ### Blender 0.200 · Doble curvatura y transiciones con giro
 
 Usa **N → Lumora → Revisar familia y tipo en Revit → Generar con IA**. El análisis local reconoce sólidos con secciones horizontales que cambian de tamaño, forma o giro. El [receptor de Revit 2027.3](https://github.com/felipet73/LumoraRevitAPI/pull/33) reconstruye las conexiones entre perfiles desde las caras trianguladas. [Alcance y pruebas](docs/coordinar-terreno.md#doble-curvatura-y-transiciones-con-giro).

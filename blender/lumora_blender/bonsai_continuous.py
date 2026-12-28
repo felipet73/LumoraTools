@@ -138,3 +138,47 @@ def recognize(vertices, faces, automatic=True):
     if len(rings)<2 or used|last!=set(range(len(t))):
         return None
     return dict(shape="SMOOTH",votes=min(votes),bands=len(rings)-1,sections=rings)
+
+
+def template_hint(vertices, sections):
+    """Classify ring frames for template search. Never send a local file name.
+
+    Transport the first normal by the shortest rotation between stations.
+    This separates a change of slope from an in-plane spin and removes
+    translation, scale, mesh numbering and the choice of the initial seam.
+    """
+    import numpy as np
+    from itertools import product
+
+    xyz = np.asarray(vertices, dtype=float)
+    previous = None
+    tilt = twist = bend = 0.
+    for section in sections:
+        q = xyz[section]
+        q = q - q.mean(0)
+        n = np.cross(q, np.roll(q, -1, axis=0)).sum(0)
+        norm = np.linalg.norm(n)
+        if not np.isfinite(norm) or norm < 1e-12:
+            raise ValueError("Sección sin área")
+        n /= norm
+        tilt = max(tilt, np.sqrt(max(0., 1.-np.max(abs(n))**2)))
+        if previous is not None:
+            old, normal = previous
+            dot = float(normal @ n)
+            if dot <= 0:
+                raise ValueError("Secciones invertidas")
+            axis = np.cross(normal, n)
+            bend += np.linalg.norm(axis)
+            moved = old + np.cross(axis, old) + np.cross(axis, np.cross(axis, old))/(1.+dot)
+            # Best rotation on the new plane, using all corresponding radii.
+            twist += abs(np.arctan2(np.cross(moved, q).sum(0) @ n, (moved*q).sum()))
+        previous = q, n
+
+    # Five nearest synthetic examples, with a band for numerical noise.
+    values = (0., .002, .005, .03, .08, .25, .6, 1.)
+    signature = min(1., max(tilt, bend)), min(1., twist)
+    samples = sorted(((signature[0]-a)**2+(signature[1]-b)**2,
+                      ("AXIAL", "TWISTED", "TILTED", "BOTH")[2*(a>.01)+(b>.01)])
+                     for a, b in product(values, repeat=2))
+    votes = [tag for _, tag in samples[:5]]
+    return max(votes, key=votes.count)

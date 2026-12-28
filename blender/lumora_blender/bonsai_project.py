@@ -48,7 +48,7 @@ def install(enable):
                    ("MESH","Mantener facetas","Conserva el método por tramos y diagonales de la malla")))
         bpy.types.Object.lm_bonsai_native = BoolProperty(
             name="Familia nativa de Revit",default=True,update=_new_type_request,
-            description="Guarda cotas y fórmulas en la familia. Si Revit no admite el perfil, la propuesta quedará pendiente. Desactiva para regenerar con Lumora")
+            description="Elige una plantilla o prepara una base desde las instaladas en Revit. Guarda cotas y fórmulas en la familia. Si Revit no admite el perfil, la propuesta quedará pendiente. Desactiva para regenerar con Lumora")
         bpy.types.Object.lm_bonsai_fit_mm = FloatProperty(
             name="Tolerancia (mm)",default=10,min=.1,max=100,precision=1,update=_new_type_request,
             description="Máxima desviación admitida en las muestras de verificación del sólido en Revit")
@@ -563,7 +563,13 @@ def draw(ui, context):
                         box.prop(obj, "lm_bonsai_native")
                         if obj.lm_bonsai_native:
                             box.label(text="Editar sin Lumora",icon="CHECKMARK")
-                            box.label(text="Revit probará las cotas")
+                            box.label(text="Plantilla automática · IA",icon="FILE_BLEND")
+                            if entity.is_a() in {"IfcDoor","IfcWindow"}:
+                                box.label(text="Vano en muro")
+                            elif entity.is_a("IfcDistributionElement"):
+                                box.label(text="Base con puertos MEP")
+                            else:
+                                box.label(text="Por nivel o adaptativa")
                         else:
                             box.label(text="Requiere Lumora al editar",icon="ERROR")
                         box.prop(obj, "lm_bonsai_fit_mm")

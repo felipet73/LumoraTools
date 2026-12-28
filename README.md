@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.203 · Plantillas automáticas para perfiles inclinados y con giro
+
+En **Generar con IA → Superficie → Continua** deja activada **Familia nativa de Revit**. El análisis local distingue inclinación y giro. El [complemento Revit 0.203](https://github.com/felipet73/LumoraRevitAPI/pull/33) prueba bases compatibles y muestra la elegida antes de aplicar. [Alcance y configuración](docs/coordinar-terreno.md#plantillas-automáticas-en-revit).
+
 ### Blender 0.202 · Familias curvas nativas para Revit
 
 **Familia nativa de Revit** queda activa por defecto para superficies continuas. El [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) ensaya los parámetros, el vano y los puertos antes de ofrecer la familia. Una vez creada la RFA nativa puedes cambiar sus medidas sin Lumora. [Alcance y pruebas](docs/coordinar-terreno.md#superficies-continuas-y-vanos-libres).

@@ -168,3 +168,27 @@ obj.lm_bonsai_surface="MESH"
 assert design.design(obj,door,curved,f,1,True,True,True)["shape"]=="CURVED"
 assert "native" not in design.design(obj,door,curved,f,1,True,True,True)
 print("PASS · native and assisted smooth families, free cut and compatibility")
+
+from lumora_blender.bonsai_continuous import template_hint
+def sample(tilt, turn):
+    points = []
+    for j in range(4):
+        for i in range(24):
+            angle=i*math.tau/24
+            x,y=math.cos(angle),.6*math.sin(angle)
+            theta=turn*j/3
+            x,y=x*math.cos(theta)-y*math.sin(theta),y*math.cos(theta)+x*math.sin(theta)
+            points.append([4+x*math.cos(tilt),y-2,1+j+x*math.sin(tilt)])
+    return points
+indices=[list(range(i,i+24)) for i in range(0,96,24)]
+for tilt,spin,kind in [(0,0,"AXIAL"),(.22,0,"TILTED"),(0,.55,"TWISTED"),(.22,-.42,"BOTH")]:
+    points=sample(tilt,spin)
+    assert template_hint(points,indices)==kind
+    assert template_hint(points,[r[::-1] for r in indices[::-1]])==kind
+assert "templateHint" not in out and "templateHint" not in assisted
+obj.lm_bonsai_surface="SMOOTH"
+r=design.design(obj,door,inclined,f,1,True,True,True,True)
+assert r["templateHint"]=="BOTH" and r["native"] and len(r["cut"])==16
+obj.lm_bonsai_native=False
+assert "templateHint" not in design.design(obj,door,inclined,f,1,True,True,True,True)
+print("PASS · template hints for tilt, twist, combined geometry and legacy transport")

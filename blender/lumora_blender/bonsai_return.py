@@ -12,7 +12,8 @@ V18 = "lumora.blender.revitTransfer18"
 V19 = "lumora.blender.revitTransfer19"
 V20 = "lumora.blender.revitTransfer20"
 V21 = "lumora.blender.revitTransfer21"
-ACTION = "lumora.blender.revitTransfer22"
+V22 = "lumora.blender.revitTransfer22"
+ACTION = "lumora.blender.revitTransfer23"
 
 
 def scalar(v):
@@ -153,7 +154,7 @@ def _preferred(obj, entity, state, source, code):
     return "", ((assigned.Name or "").strip()[:255] if assigned else ""), None
 
 
-def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False, spatial=False, continuous=False, native=False):
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False, spatial=False, continuous=False, native=False, templates=False):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -225,7 +226,7 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
             if generate and source in {"AUTO","GENERATE"}:
                 from .bonsai_design import design
                 try:
-                    proposal = design(obj, entity, piece, f, scale, adaptive=adaptive, spatial=spatial, continuous=continuous)
+                    proposal = design(obj, entity, piece, f, scale, adaptive=adaptive, spatial=spatial, continuous=continuous, templates=templates)
                 except Exception:
                     proposal = None
                 forced = getattr(obj,"lm_bonsai_surface","AUTO")=="SMOOTH" and obj.lm_bonsai_choose

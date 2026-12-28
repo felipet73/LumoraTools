@@ -336,7 +336,7 @@ def _sizes(port, unit):
     raise ValueError("Unsupported connector")
 
 
-def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False):
+def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False, templates=False):
     from ifcopenshell.util.unit import calculate_unit_scale
     mode = getattr(obj,"lm_bonsai_surface","AUTO") if getattr(obj,"lm_bonsai_choose",False) else "AUTO"
     result = None
@@ -345,6 +345,9 @@ def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuo
         result=recognize(piece["vertices"],piece["faces"],mode=="AUTO")
         if result:
             result["native"]=not getattr(obj,"lm_bonsai_choose",False) or bool(getattr(obj,"lm_bonsai_native",True))
+            if templates and result["native"]:
+                from .bonsai_continuous import template_hint
+                result["templateHint"] = template_hint(piece["vertices"], result["sections"])
             result["toleranceMM"]=round(float(getattr(obj,"lm_bonsai_fit_mm",10)),2)
             if mode=="SMOOTH" and entity.is_a() in {"IfcDoor","IfcWindow"} and getattr(obj,"lm_bonsai_cut",""):
                 result["cut"]=opening(obj.lm_bonsai_cut,scale)

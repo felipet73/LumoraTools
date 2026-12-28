@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.200 · Doble curvatura y transiciones con giro
+
+Usa **N → Lumora → Revisar familia y tipo en Revit → Generar con IA**. El análisis local reconoce sólidos con secciones horizontales que cambian de tamaño, forma o giro. El [receptor de Revit 2027.3](https://github.com/felipet73/LumoraRevitAPI/pull/33) reconstruye las conexiones entre perfiles desde las caras trianguladas. [Alcance y pruebas](docs/coordinar-terreno.md#doble-curvatura-y-transiciones-con-giro).
+
 ### Blender 0.199 · Familias con varias secciones
 
 La IA local analiza cuerpos escalonados, huecos y transiciones entre perfiles. Usa **N → Lumora → Revisar familia y tipo en Revit → Generar con IA** y el [receptor de Revit actualizado](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Ajustes de vanos, anfitriones y puertos](docs/coordinar-terreno.md#ajustes-al-cambiar-de-tamaño).

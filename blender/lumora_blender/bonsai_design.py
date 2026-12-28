@@ -181,6 +181,93 @@ def complex_profile(vertices, faces):
     return dict(shape="LOFT" if sloping else "STACK", votes=min(votes), bands=len(levels)-1)
 
 
+
+def _twist(lower, upper):
+    """Angle of the best cyclic, uniform fit. A label never decides how to
+    connect the rings. Only the triangle edges in the original IFC do that."""
+    import numpy as np
+    if len(lower) != len(upper):
+        return 0.
+    a, b = (r-r.mean(axis=0) for r in (lower, upper))
+    a = a[:,0] + 1j*a[:,1]
+    b = b[:,0] + 1j*b[:,1]
+    fits = [np.vdot(a, np.roll(b, i)) for i in range(len(a))]
+    # Circular and square sections have several equivalent alignments.
+    best = max(abs(v) for v in fits)
+    return min(abs(float(np.angle(v))) for v in fits if abs(v) >= best*(1.-1e-6))
+
+
+def spatial_profile(vertices, faces):
+    """Find one closed contour per elevation, welded across UV/material seams.
+    The payload contains only a proposal, never a replacement triangulation."""
+    import numpy as np
+    if not 8 <= len(faces) <= 100000 or not 6 <= len(vertices) <= 300000:
+        return None
+    p = np.asarray(vertices, dtype=float)
+    triangles = np.asarray(faces)
+    if (p.shape != (len(vertices),3) or not np.isfinite(p).all() or
+            triangles.shape != (len(faces),3) or triangles.dtype.kind not in 'iu' or
+            triangles.min()<0 or triangles.max()>=len(p)):
+        return None
+    points, ids = np.unique(np.round(p,6), axis=0, return_inverse=True)
+    levels, indices = np.unique(points[:,2], return_inverse=True)
+    if not 2 <= len(levels) <= 33 or np.diff(levels).min()<.003-1e-8:
+        return None
+    rings = [{} for _ in levels]
+    edges, caps = set(), set()
+    sides = [0]*(len(levels)-1)
+    for tri in ids.reshape(-1)[triangles].tolist():
+        z = [int(indices[i]) for i in tri]
+        lo, hi = min(z), max(z)
+        if len(set(tri)) != 3 or hi-lo > 1:
+            return None
+        for k, j in enumerate(tri):
+            edge = tri[k-1], j
+            if edge in edges:
+                return None
+            edges.add(edge)
+            if lo != hi and z[k-1] == z[k]:
+                rings[z[k]].setdefault(edge[0], set()).add(j)
+                rings[z[k]].setdefault(j, set()).add(edge[0])
+        if lo == hi:
+            caps.add(lo)
+        else:
+            sides[lo] += 1
+    if (caps != {0,len(levels)-1} or any((j,i) not in edges for i,j in edges)
+            or sum(map(len,rings))>512):
+        return None
+    votes, profiles = [], []
+    for i, adj in enumerate(rings):
+        if not 3<=len(adj)<=64 or any(len(n)!=2 for n in adj.values()):
+            return None
+        if i and sides[i-1]!=len(adj)+len(rings[i-1]):
+            return None
+        start = node = min(adj)
+        order = []
+        while node not in order:
+            order.append(node)
+            node = min(adj[node]-set(order), default=start)
+        if len(order)!=len(adj) or start not in adj[order[-1]]:
+            return None
+        ring = points[order,:2]
+        a = ring-ring[0]
+        signed = np.sum(a[:,0]*np.roll(a[:,1],-1)-a[:,1]*np.roll(a[:,0],-1))
+        if abs(signed)<2e-6 or np.min(np.linalg.norm(np.roll(a,1,axis=0)-a,axis=1))<.003:
+            return None
+        if signed<0:
+            ring = ring[::-1]
+        label = _vote(ring)
+        if not label:
+            return None
+        votes.append(label["votes"])
+        profiles.append(ring)
+    turn = max(_twist(a,b) for a,b in zip(profiles,profiles[1:]))
+    if len(levels)==2 and turn<1e-4:
+        return None
+    return dict(shape="TWIST" if turn>=1e-4 else "CURVED", votes=min(votes),
+                bands=len(levels)-1, mapped=True)
+
+
 def _frame(obj, entity, scale, unit):
     import numpy as np
     from ifcopenshell.util.placement import get_local_placement
@@ -249,11 +336,13 @@ def _sizes(port, unit):
     raise ValueError("Unsupported connector")
 
 
-def design(obj, entity, piece, f, scale, adaptive=False):
+def design(obj, entity, piece, f, scale, adaptive=False, spatial=False):
     from ifcopenshell.util.unit import calculate_unit_scale
     result = classify(piece["vertices"], piece["faces"])
     if not result and adaptive:
         result = complex_profile(piece["vertices"], piece["faces"])
+    if not result and adaptive and spatial:
+        result = spatial_profile(piece["vertices"], piece["faces"])
     if not result:
         return None
     if adaptive:

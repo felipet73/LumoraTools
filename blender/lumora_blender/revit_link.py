@@ -926,7 +926,8 @@ def _rgb(material):
 def _export(message, document="", streaming=False):
     ctx = bpy.context
     from . import bonsai_return, bonsai_sync, scene as scene_api
-    adaptive = message.get("type") == bonsai_return.ACTION
+    spatial = message.get("type") == bonsai_return.ACTION
+    adaptive = spatial or message.get("type") == bonsai_return.V19
     generate = adaptive or message.get("type") == bonsai_return.V18
     sources = generate or message.get("type") == bonsai_return.V17
     choose_type = sources or message.get("type") == bonsai_return.V16
@@ -1108,7 +1109,7 @@ def _export(message, document="", streaming=False):
                     resources.families.export(piece, ctx.scene, document)
             piece.update(stamp=value, scope=anchor)
             if returning:
-                bonsai_return.attach(obj, entity, f, project, piece, document, scale, reconstruct, choose_type, sources, generate, adaptive)
+                bonsai_return.attach(obj, entity, f, project, piece, document, scale, reconstruct, choose_type, sources, generate, adaptive, spatial)
         count += 1
         if streaming:
             _validate(dict(format=FORMAT, units="m", elements=[piece]), single=True)

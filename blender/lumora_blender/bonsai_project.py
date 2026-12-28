@@ -539,7 +539,7 @@ def draw(ui, context):
                 box.prop(obj, "lm_bonsai_type")
                 box.prop(obj, "lm_bonsai_source")
                 if obj.lm_bonsai_source in {"AUTO", "GENERATE"}:
-                    box.label(text="IA local · Perfiles y vanos", icon="INFO")
+                    box.label(text="IA local · Curvatura y torsión", icon="INFO")
                     if entity.is_a("IfcDistributionElement"):
                         box.prop(obj, "lm_bonsai_scale_ports")
                 if obj.lm_bonsai_source in {"AUTO", "LIBRARY"}:

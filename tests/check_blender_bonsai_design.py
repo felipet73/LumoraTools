@@ -99,3 +99,36 @@ obj.lm_bonsai_scale_ports=False
 assert design.design(obj,valve,box,f,1,adaptive=True)["scalePorts"] is False
 assert "scalePorts" not in design.design(obj,valve,box,f,1)
 print("PASS · stepped profiles, eccentric loft, welded vertices, wedge rejection and port-size policy")
+
+def shaped(stations, n=8):
+    v,t=[],[]
+    for z,rx,ry,turn in stations:
+        offset = len(v)
+        for i in range(n):
+            theta = i*math.tau/n
+            x,y = rx*math.cos(theta), ry*math.sin(theta)
+            v.append([x*math.cos(turn)-y*math.sin(turn),x*math.sin(turn)+y*math.cos(turn),z])
+        if offset:
+            for i in range(n):
+                a=offset+i
+                b=offset+(i+1)%n
+                t.extend([[a-n,b-n,b],[a-n,b,a]])
+    for i in range(1,n-1):
+        t.extend([[0,i+1,i],[offset,offset+i,offset+i+1]])
+    return dict(vertices=v,faces=t)
+
+twisted=shaped([(0,1,.6,0),(2,.8,.4,.35)],4)
+curved=shaped([(0,1,.8,0),(.65,.65,.5,0),(1.3,.7,.6,0),(2,1,.8,0)])
+for part, shape, count in ((twisted,"TWIST",1),(curved,"CURVED",3)):
+    hint=design.design(obj,door,part,f,1,adaptive=True,spatial=True)
+    assert hint and hint["shape"]==shape and hint["mapped"] and hint["bands"]==count, hint
+    assert design.design(obj,door,part,f,1,adaptive=True) is None
+    assert design.spatial_profile(part["vertices"],part["faces"][:-1]) is None
+    assert design.spatial_profile(part["vertices"],[q[::-1] for q in part["faces"]])["shape"]==shape
+    assert design.spatial_profile(part["vertices"],part["faces"]+part["faces"][:1]) is None
+    split=[part["vertices"][i] for face in part["faces"] for i in face]
+    assert design.spatial_profile(split,np.arange(len(split)).reshape(-1,3))["shape"]==shape
+assert design.spatial_profile(**wedge) is None
+assert design.spatial_profile(**shaped([(0,1,1,0),(1,1,1,.03)],65)) is None
+assert design.design(obj,door,loft,f,1,adaptive=True,spatial=True)["shape"]=="LOFT"
+print("PASS · curvature, twist, winding, split vertices, protocol 19 and invalid topology")

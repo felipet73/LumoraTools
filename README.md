@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.188 · Transferencia en apoyos y muros
+
+En **Estructuras → Pórtico → Analizar sensibilidad de cortes → Acoplar láminas y sólidos**, usa **Optimizar apoyos y muros** para comparar la sensibilidad y los saltos de fuerza antes y después del ajuste. [Procedimiento, hipótesis y controles previos al armado](structures/README.md#fase-3--transferencia-en-apoyos-y-muros--0188).
+
 ### Blender 0.187 · Acoplar láminas y sólidos
 
 En **Estructuras → Pórtico → Analizar sensibilidad de cortes**, revisa el equilibrio de fuerzas y momentos, la continuidad del desplazamiento y el efecto del corte en el sólido. La franja de transición se visualiza en Blender y los resultados se consultan en Lumora. [Uso, tolerancias y límites](structures/README.md#fase-3--acoplamiento-local-de-láminas-y-sólidos--0187).

@@ -460,3 +460,7 @@ Ninguna de las nueve zonas resultó independiente de la posición del corte dent
 ### ETA-01 · Unión local de láminas, barras y sólidos · 0.187
 
 [Guía del cálculo acoplado](../structures/README.md#fase-3--acoplamiento-local-de-láminas-y-sólidos--0187). Dentro del perímetro fijo, el núcleo sólido y la franja exterior comparten el equilibrio y las deformaciones compatibles. En Lumora y en el CSV se distinguen residuos, ajuste de desplazamiento, sensibilidad entre cortes y fuerzas de cara. La verificación local requiere reproducir los tres márgenes y comprobar la geometría real antes del armado. El vínculo global con ETABS y OpenSees permanece independiente.
+
+### ETA-01 · Transmisión en apoyos y esquinas de muro · 0.188
+
+[Ensayo de transición y lectura de resultados](../structures/README.md#fase-3--transferencia-en-apoyos-y-muros--0188). Se conservan el estudio de referencia y las comprobaciones de equilibrio, compatibilidad y sensibilidad. El operador permite ensayar el encuentro de piso completo, la excentricidad y el cortante de las barras y capas finas a cada lado de la interfaz. Contrastar las hipótesis con secciones levantadas, uniones reales y un cálculo sólido independiente. Mantener pendientes los anfitriones sin convergencia o sin respaldo de obra.

@@ -48,6 +48,13 @@ def step(m, boundary, zone, margin, divisions, limit):
             lo=mesh["points"].min(axis=0).tolist(),
             hi=mesh["points"].max(axis=0).tolist(),
         )
+    if zone.get("transition"):
+        z = host["lo"][2] if host["kind"] == "IfcSlab" else zone["bounds"][2]
+        line = mesh["lines"][2]
+        index = int(np.argmin(abs(line - z)))
+        if not 0 < index < len(line) - 1 or abs(line[index] - z) > 1e-8:
+            raise ValueError("No se pudo localizar la cara de transmisión")
+        stats["layersMm"] = (1000 * np.diff(line[index-1:index+2])).round(5).tolist()
     areas = boxes[:, 2] * boxes[:, 3]
     if "polygons" in mesh:
         polys = mesh["polygons"]
@@ -426,9 +433,16 @@ def verify(m, settings, progress):
     blocked = set()
     for z in targets:
         z.pop("coupledMargins", None)
+        z.pop("transition", None)
         if span:
             if settings.get("coupled"):
                 z["coupledMargins"] = margins
+                if settings.get("transition") and (
+                    z["kind"] == "support" or any(
+                        p["name"] == z["name"] and p["kind"] == "IfcWall" for p in m["parts"]
+                    )
+                ):
+                    z["transition"] = True
             z.update(cutTest=True, radiusMm=radius, transferKN=floor)
             detail = sweep(m, z, margins, levels, limit, boundary, advance, source)
         else:
@@ -451,6 +465,8 @@ def verify(m, settings, progress):
         study["solid"].update(
             margins=margins,
             coupled=bool(settings.get("coupled")),
+            transition=bool(settings.get("coupled") and settings.get("transition")),
+            transitions=sum(bool(z.get("transition")) for z in targets),
             radiusMm=radius,
             source=source,
             transferKN=floor,

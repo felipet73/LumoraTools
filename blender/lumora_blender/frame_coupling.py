@@ -81,7 +81,7 @@ def _lines(outer, domains, members, h):
         )
 
 
-def _element(m, b, p, axes, size, mid):
+def _element(m, b, p, axes, size, mid, transition=False, band_limits=None):
     name = p["name"]
     dx = size[axes[0]]
     if len(axes) == 2:
@@ -109,7 +109,21 @@ def _element(m, b, p, axes, size, mid):
     # physical beam ends that stop short of their analytical axes.
     q = sum(e["length"] * (e["weight"] + (e["extra"] if d != 2 else 0)) for e in bars) / p["size"][d]
     bar = dict(bars[0], length=dx, weight=q if p["lo"][d] <= mid[d] <= p["hi"][d] else 0, extra=0)
-    k, T = frame_solver.stiffness(bar, m["input"]["column" if d == 2 else "beam"])
+    bar["transverseShear"] = transition
+    factor = m["input"]["column" if d == 2 else "beam"]
+    if transition and band_limits is not None:
+        from .frame_transition import bending_factor
+
+        factor = bending_factor(factor, d, mid, *band_limits)
+    k, T = frame_solver.stiffness(bar, factor)
+    if transition:
+        from .frame_transition import section_offset
+
+        # Conjugate map for stiffness and distributed loads at the physical
+        # centroid. Leave the analytical line (and its shared DOFs) in place.
+        arm = np.eye(6)
+        arm[:3] = trace(section_offset(p, mid))
+        T = T @ np.kron(np.eye(2), arm)
     f = T.T @ frame_solver.equivalent(bar, {})[0]
     if d == 2 and abs(mid[2] + dx / 2 - p["hi"][2]) < EPS:
         _top(f.reshape(2, 6, 9)[1:], p, 1)
@@ -194,7 +208,10 @@ def _geometry(m, b, grid, zone, preview=False):
                 raise ValueError("Demasiados nudos en la franja exterior")
             cells[name].append(ids)
             if not preview:
-                k, f = _element(m, b, p, axes, (pair[1] - pair[0]).round(10), mid)
+                k, f = _element(
+                    m, b, p, axes, (pair[1] - pair[0]).round(10), mid,
+                    zone.get("transition", False), (inner, outer)
+                )
                 elements.append(((np.array(ids)[:, None] * 6 + np.arange(6)).ravel(), k, f))
             counts[len(axes) - 1] += 1
     if not edges or not counts[1]:

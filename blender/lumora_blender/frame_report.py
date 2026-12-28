@@ -308,6 +308,11 @@ if(m.shells?.length){
       $('cutsStatus').textContent='Radio de vanos '+fmt(z.radiusMm,2)+' mm · '+(f.source||'Hipótesis sin respaldo de obra')+
         (e?' · Cambio respecto a arista recta '+fmt(e.error*100,2)+' % en '+e.field+' · '+e.case:'')+
         '. Las variaciones son normalizadas. Umbral de fuerzas integradas '+fmt(f.transferKN,3)+' kN.';
+      if(d.transition){
+        const show=x=>fmt(x.cut*100,2)+' % entre cortes y '+fmt(x.jumpKN,3)+' kN de salto de cara';
+        $('cutsStatus').textContent+=' Transición en apoyos y muros. '+(d.transition.previous?'Antes '+show(d.transition.previous)+'. ':'')+
+          'Ahora '+show(d.transition.current)+'. Máximos en los tres cortes.';
+      }
       const rate=x=>x?fmt(x.error*100,2)+' %':'—';
       table('cutTests',['Márgenes (e)','Divisiones','Medias','Bandas','Control','Componente','Caso','Fuerzas de cara'],
         d.sensitivity.map(x=>[x.start+' → '+x.end,x.divisions,rate(x.mean),rate(x.gauge),rate(x.control),x.control.field,x.control.case,rate(x.transfer)]));
@@ -315,9 +320,9 @@ if(m.shells?.length){
         const rows=[d,...d.cuts].flatMap(c=>c.history.flatMap(r=>{
           const x=r.coupling;
           return x?[[c.margin,r.divisions,x.shells,x.bars,x.slaves,x.masters,
-            ...[x.gapMm,x.forceKN,x.momentKNm,x.workKNm].map(n=>n.toExponential(2)),fmt(x.correctionMm,5)]]:[];
+            ...[x.gapMm,x.forceKN,x.momentKNm,x.workKNm].map(n=>n.toExponential(2)),fmt(x.correctionMm,5),...(r.layersMm||[null,null]).map(v=>v==null?'—':fmt(v,3))]]:[];
         }));
-        table('coupledTest',['Margen','Divisiones','Láminas','Barras','Nudos HEX8 unidos','Nudos maestros','Salto (mm)','Residuo (kN)','Residuo (kN·m)','Trabajo virtual (kN·m)','Ajuste (mm)'],rows);
+        table('coupledTest',['Margen','Divisiones','Láminas','Barras','Nudos HEX8 unidos','Nudos maestros','Salto (mm)','Residuo (kN)','Residuo (kN·m)','Trabajo virtual (kN·m)','Ajuste (mm)','Capa inferior (mm)','Capa superior (mm)'],rows);
       }
       table('facesTest',['Margen','Área de control (m²)','Cara (m²)','Caso de N','N (kN)','V (kN)','Salto máx. (kN)','Motivo'],
         [d,...d.cuts].map(c=>{const r=c.history.at(-1),face=r?.interface;

@@ -69,6 +69,8 @@ class FrameOptions(bpy.types.PropertyGroup):
         description="Compara tres distancias en las mismas zonas e integra fuerzas en las caras de transmisión")
     solid_coupled: BoolProperty(name="Acoplar láminas y sólidos",default=True,
         description="Resuelve fuerzas, giros y desplazamientos en conjunto. Solo el perímetro exterior sigue al edificio")
+    solid_transition: BoolProperty(name="Optimizar apoyos y muros",default=True,
+        description="Ensayo elástico local con sección bruta junto al sólido y rigidez de proyecto al exterior. Incluye excentricidad, cortante y dos capas finas")
     solid_span: FloatProperty(name="Aumento total · espesores",default=.75,min=.2,max=2,
         description="Se estudian el margen inicial, el intermedio y el final, con un máximo de tres espesores")
     solid_radius: FloatProperty(name="Radio de vanos · mm",default=0,min=0,max=1000,
@@ -451,7 +453,8 @@ class LUMORA_OT_frame_solids(bpy.types.Operator):
             settings = dict(margin=opts.solid_margin, divisions=opts.solid_divisions)
             if opts.solid_sweep:
                 settings.update(cutSpan=round(opts.solid_span,5),radiusMm=round(opts.solid_radius,4),
-                                source=opts.solid_source,transferKN=opts.solid_force,coupled=opts.solid_coupled)
+                                source=opts.solid_source,transferKN=opts.solid_force,coupled=opts.solid_coupled,
+                                transition=opts.solid_transition)
             wm.progress_begin(0, 2 * study["limit"])
             try:
                 result = frame_refine.solve(previous, progress=wm.progress_update, solid=settings)
@@ -868,6 +871,8 @@ def draw(ui, ctx):
                     local.prop(opts, "solid_sweep")
                     if opts.solid_sweep:
                         local.prop(opts,"solid_coupled")
+                        if opts.solid_coupled:
+                            local.prop(opts,"solid_transition")
                         local.prop(opts,"solid_span")
                         local.prop(opts,"solid_radius")
                         local.prop(opts,"solid_force")
@@ -907,6 +912,12 @@ def draw(ui, ctx):
                         if detail.get("worstCut"):
                             e=detail["worstCut"]
                             _line(box,f"Cortes {e['start']:g} a {e['end']:g} · {e['field']} {e['case']} · {100*e['error']:.2f} %")
+                        if detail.get("transition"):
+                            _line(box,"Transmisión · máximos de los tres cortes")
+                            for key,label in (("previous","Antes"),("current","Ahora")):
+                                metric=detail["transition"].get(key)
+                                if metric:
+                                    _line(box,f"{label} · variación {100*metric['cut']:.2f} % · salto {metric['jumpKN']:.3f} kN")
                         displayed=detail
                         if detail.get("cuts"):
                             from .frame_solid import variant
@@ -917,6 +928,9 @@ def draw(ui, ctx):
                                 _line(box,"Sin redondeo de referencia. Se muestra el margen inicial.")
                             _line(box,f"Margen {cfg['margin']:g} · radio de vanos {selected['radiusMm']:g} mm")
                         if displayed["history"]:
+                            layers=displayed["history"][-1].get("layersMm")
+                            if layers:
+                                _line(box,f"Capas bajo y sobre la cara · {layers[0]:.2f} / {layers[1]:.2f} mm")
                             cp=displayed["history"][-1].get("coupling")
                             if cp:
                                 _line(box,"Violeta · franja exterior. Naranja · borde impuesto.")

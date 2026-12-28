@@ -39,6 +39,10 @@ def parts_in(m, zone, margin, fit=False):
     domain += np.outer([-1, 1], np.eye(3)[w] * 2 * t + margin * t)
     lo, hi = np.round(domain, 8)
     if fit:
+        if zone.get("transition"):
+            from . import frame_transition
+
+            frame_transition.protect(m["parts"], host, zone, lo, hi)
         # Take a complete section of every crossing member. Leave some
         # material beyond the junction, not a prescribed face at the joint.
         for _ in range(len(m["parts"]) + 1):
@@ -120,6 +124,10 @@ def mesh(m, zone, margin, divisions, limit, *, radius=0, surfaces=False):
         # Resolve small radii even at the first mesh. Limit the aspect
         # ratio across the shortest arc interval (r/4).
         step = min(step, 3 * radius * np.sqrt(2 / divisions))
+    if surfaces and zone.get("transition"):
+        from . import frame_transition
+
+        frame_transition.layers(host, axes, zone, arcs, radius, extra, step, domain, parts)
     lines = _grid(domain, parts, zone, axes, step, limit, extra)
     grid = np.stack(np.meshgrid(*lines, indexing="ij"), axis=-1)
     centers = ((grid[1:, 1:, 1:] + grid[:-1, :-1, :-1]) / 2).reshape(-1, 3)

@@ -205,7 +205,8 @@ def cuts_csv(model):
            "transferencia_pct","media_pct","bandas_pct","extremos_y_media_pct","equilibrio","residuo","motivo",
            "laminas","barras","nudos_exteriores","nudos_maestros","nudos_hex8_en_corte",
            "compatibilidad_mm","desequilibrio_kN","desequilibrio_kNm","trabajo_virtual_kNm","ajuste_mm",
-           "ext_x_min","ext_y_min","ext_z_min","ext_x_max","ext_y_max","ext_z_max"]
+           "ext_x_min","ext_y_min","ext_z_min","ext_x_max","ext_y_max","ext_z_max",
+           "capa_inferior_mm","capa_superior_mm"]
     for z in study["zones"]:
         d=z.get("solid")
         if not d or "cuts" not in d: continue
@@ -223,7 +224,8 @@ def cuts_csv(model):
                        r.get("balance",""),r.get("residual",""),safe(group["reason"]),
                        *[cp.get(k,"") for k in ("shells","bars","remote","masters","slaves","gapMm",
                                               "forceKN","momentKNm","workKNm","correctionMm")],
-                       *[v for pt in cp.get("outer",[[""]*3]*2) for v in pt]]
+                       *[v for pt in cp.get("outer",[[""]*3]*2) for v in pt],
+                       *r.get("layersMm",["",""])]
 
 
 def sensitivity_csv(model):

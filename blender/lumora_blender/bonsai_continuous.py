@@ -40,7 +40,6 @@ def opening(source, scale):
 
 def recognize(vertices, faces, automatic=True):
     import numpy as np
-    from .bonsai_design import _vote
     if not 20<=len(faces)<=4096 or not 12<=len(vertices)<=12288:
         return None
     xyz, tri = np.asarray(vertices,dtype=float), np.asarray(faces)
@@ -90,10 +89,27 @@ def recognize(vertices, faces, automatic=True):
         loop=_cycle(boundary)
         if loop:
             caps.append((loop,group))
-    if len(caps)!=2 or len(caps[0][0])!=len(caps[1][0]):
-        return None
+    # Straight generators can also produce long planar side strips. A cap
+    # must meet one complete band, and its opposite must be uniquely reachable.
+    caps=[(ring,group) for ring,group in caps
+          if len(set().union(*(touching[i] for i in ring))-group)==2*len(ring)]
     caps.sort(key=lambda cap:tuple(p[cap[0]].mean(0)[::-1]))
-    (ring,used),(end,last)=caps
+    matches=[]
+    for index,(ring,group) in enumerate(caps):
+        ends={frozenset(other):last for other,last in caps[index+1:] if len(other)==len(ring)}
+        if not ends:
+            continue
+        match=_trace_sections(p,t,raw,edge,touching,automatic,ring,set(group),ends)
+        if match:
+            if matches:
+                return None
+            matches.append(match)
+    return matches[0] if matches else None
+
+
+def _trace_sections(p,t,raw,edge,touching,automatic,ring,used,ends):
+    import numpy as np
+    from .bonsai_design import _vote
     count=len(ring)
     if automatic and count<12:
         return None
@@ -112,10 +128,11 @@ def recognize(vertices, faces, automatic=True):
             return None
         votes.append(label["votes"])
         rings.append([int(raw[i]) for i in ring])
-        if set(ring)==set(end):
+        last=ends.get(frozenset(ring))
+        if last:
             break
         sides=set().union(*(touching[a] for a in ring))-used
-        if len(sides)!=2*count or last & sides:
+        if len(sides)!=2*count:
             return None
         used |= sides
         # Walk the entire band, independent of which diagonal was used.
@@ -135,7 +152,7 @@ def recognize(vertices, faces, automatic=True):
         if not options:
             return None
         ring=min(options)[1]
-    if len(rings)<2 or used|last!=set(range(len(t))):
+    if len(rings)<2 or used & last or used|last!=set(range(len(t))):
         return None
     return dict(shape="SMOOTH",votes=min(votes),bands=len(rings)-1,sections=rings)
 

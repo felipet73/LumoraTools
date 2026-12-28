@@ -212,3 +212,11 @@ assert nonparallel(points,indices)
 assert nonparallel(points,[s[::-1] for s in indices[::-1]])
 assert not nonparallel([[0,0,1]]*96,indices)
 print("PASS · adaptive angles, parallel ends, protected opening and v23 compatibility")
+
+# A planar side extending through three stations is not another end cap.
+frame=shaped([(0,1,1,0),(.14,1,1,0),(.28,1,1,0)],32)
+for v in frame["vertices"]:
+    v[2]*=1-.14*v[0]
+proposal=recognize(**frame,automatic=False)
+assert proposal and proposal["bands"]==2 and nonparallel(frame["vertices"],proposal["sections"])
+print("PASS · inclined opening with coplanar side strips")

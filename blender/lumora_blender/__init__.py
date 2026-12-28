@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 190, 0),
+    "version": (0, 190, 1),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -39,6 +39,8 @@ def _web_url() -> str:
 
 
 def _drain():
+    if revit_review.applying():
+        return 0.1
     revit_link.expire()
     _queue.drain()
     return 0.1 if _server is not None else None
@@ -516,6 +518,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
     def draw(self, context):
         native_guide.draw(self.layout, context)
         revit_review.draw(self.layout, context)
+        if revit_review.applying():
+            return
         col = self.layout.column(align=True)
         if web_pane.executable():
             col.operator(LUMORA_OT_open.bl_idname, text="Lumora en Blender", icon="WINDOW")

@@ -281,23 +281,37 @@ def _prepare_mesh(item, scale, meshes):
     return mesh, origin, clean.get("faceFinishes"), stats
 
 
-def _publish(items, document, *, reviewed=False, resources=None, remove=(), report=None, dependencies=None,
-             retry=None, detail_pass=0):
+def _finish(steps):
+    # Background Blender and the synchronous transport use the same transaction.
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def _publish(items, document, **options):
+    return _finish(_publish_steps(items, document, **options))
+
+
+def _publish_steps(items, document, *, reviewed=False, resources=None, remove=(), report=None, dependencies=None,
+                   piece_count=0, retry=None, detail_pass=0):
     from . import revit_review
     ingest = resources is None
     if ingest:
         exchange.read_site(bpy.context.scene, document)
     resources = resources or exchange.Resources()
     ctx = bpy.context
+    scene = ctx.scene
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
-    scale = ctx.scene.unit_settings.scale_length or 1
-    index = SourceIndex(ctx.scene.objects, document, IDENTITY, DOCUMENT)
-    target = next((c for c in ctx.scene.collection.children
+    scale = scene.unit_settings.scale_length or 1
+    index = SourceIndex(scene.objects, document, IDENTITY, DOCUMENT)
+    target = next((c for c in scene.collection.children
                    if c.get(DOCUMENT) == document and not c.library), None)
-    entries = history.read(ctx.scene, document)
+    entries = history.read(scene, document)
     site_key = exchange.site_key(document)
-    old_site = ctx.scene.get(site_key)
+    old_site = scene.get(site_key)
     occupied = history.present(document)
     detached = []
     meshes, materials, created, changes, touched, undo = [], {}, [], {}, [], []
@@ -334,8 +348,10 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
         return False
 
     try:
-        for it in items:
+        for n, it in enumerate(items):
             key_id = it["id"]
+            if reviewed:
+                yield "mesh", n, piece_count, key_id
             if ingest:
                 resources.ingest(it)
             try:
@@ -476,7 +492,9 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
             target = bpy.data.collections.new("Revit · Lumora")
             made_collection = True
             target[DOCUMENT] = document
-            ctx.scene.collection.children.link(target)
+            # Keep a new collection off the active dependency graph until the
+            # final commit. Redrawing thousands of partially linked objects
+            # on each timer event can dwarf the actual mesh work.
 
         def install(obj, mesh, position, attrs, incoming_name):
             old_keys = set(json.loads(obj.get(FIELDS, "[]")))
@@ -505,6 +523,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
 
         remaining = set(changes)
         committed = set()
+        processed = 0
         for start in changes:
             if start not in remaining:
                 continue
@@ -515,6 +534,9 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
             if not group.intersection(skip):
                 try:
                     for key in sorted(group):
+                        if reviewed:
+                            yield "install", processed, len(changes), key
+                        processed += 1
                         obj, mesh, *args = changes[key]
                         fresh = obj.data == mesh
                         record = install(obj, mesh, *args)
@@ -531,6 +553,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                     entries.update(records)
                     committed.update(group)
                     continue
+            processed = len(changes) - len(remaining)
             for key in group:
                 failed.setdefault(key, "REVIT_RELATED")
 
@@ -568,22 +591,29 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
             remove = ()
         if report:
             report.success.update(committed)
-        for obj in remove:
+        for n, obj in enumerate(remove):
+            if reviewed:
+                yield "remove", n, len(remove), obj[IDENTITY]
             collection, = obj.users_collection
             collection.objects.unlink(obj)
             detached.append((collection, obj))
             entries.pop(obj[IDENTITY], None)
+        if reviewed:
+            yield "save", 0, 1, None
+        # No more suspension points once the history and the reply can be published.
+        if made_collection:
+            scene.collection.children.link(target)
         ctx.view_layer.update()
         if resources.site and (committed or not failed):
-            exchange.save_site(ctx.scene, document, resources.site)
+            exchange.save_site(scene, document, resources.site)
         if committed or not failed or kept:
-            resources.families.save(ctx.scene, document, entries, lambda: history.save(ctx.scene, document, entries))
-    except Exception:
-        if ctx.scene.get(site_key) != old_site:
+            resources.families.save(scene, document, entries, lambda: history.save(scene, document, entries))
+    except (Exception, GeneratorExit):
+        if scene.get(site_key) != old_site:
             if old_site is None:
-                del ctx.scene[site_key]
+                del scene[site_key]
             else:
-                ctx.scene[site_key] = old_site
+                scene[site_key] = old_site
         for collection, obj in detached:
             collection.objects.link(obj)
         restore(undo)
@@ -638,8 +668,8 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
             # Creating a retry offer is optional. Never roll back an already
             # committed application if an unrelated local anchor is ambiguous.
             try:
-                revit_retessellate.offer(report, document, scene_scope(ctx.scene),
-                    ctx.scene.get(site_key), resources.site, entries, graph, retry_inputs, index,
+                revit_retessellate.offer(report, document, scene_scope(scene),
+                    scene.get(site_key), resources.site, entries, graph, retry_inputs, index,
                     revit_review._stamp, retry, detail_pass)
             except (LinkError, SyncError, ReferenceError, RuntimeError, ValueError):
                 revit_retessellate.clear()

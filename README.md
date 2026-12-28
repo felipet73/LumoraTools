@@ -2,6 +2,12 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.190.1 · Progreso al aplicar revisiones de Revit
+
+En **N → Lumora → Comparar con Revit**, marca las piezas y confirma **Aplicar piezas**. En la vista 3D y el panel verás la etapa, el porcentaje de esa etapa, la cantidad procesada, el ID actual y el tiempo transcurrido. La barra vuelve a empezar al cambiar de etapa. Blender cede el control entre tandas. Una malla compleja o el guardado final pueden tardar. **Esc** durante el procesamiento revierte la aplicación y conserva las decisiones para reintentar antes de guardar el historial.
+
+El total examinado por Revit puede incluir elementos propios de una vista o sin geometría exportable. Compara los **registros recibidos** con el envío confirmado por Revit, incluidas las bajas. El resumen separa los marcados, las exclusiones y las fallidas comunicadas por Revit. Las mallas reparadas ya se incluyen en las piezas aplicadas. El modo sin interfaz y el envío directo sin revisión conservan el procesamiento síncrono.
+
 ### Blender 0.190 · Encuentro completo 3D y contraste de borde
 
 En **Estructuras → Pórtico**, importa los resultados de la misma revisión y activa **Encuentro completo 3D y contraste de borde** dentro de la sección conjunta. Se resuelve la unión de hormigón con muro o columna y se vuelve a calcular con los desplazamientos y giros del motor externo. El **Expediente local ZIP** conserva las comprobaciones de borde sin duplicar las matrices de comparación global. [Uso y límites del cálculo](structures/README.md#encuentro-completo-3d-y-contraste-de-borde).

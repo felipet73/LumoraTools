@@ -84,6 +84,10 @@ class Preview:
             self.document(budget, False)
         if data.get("schedule"):
             self.document(data["schedule"], True)
+        warehouse=None
+        if data.get("warehouse") is not None:
+            from .bonsai_consumption import build
+            warehouse=build(self,data)
         if not self.manifests:
             raise ValueError("Elige un presupuesto o una planificación")
         self.reconcile()
@@ -94,6 +98,8 @@ class Preview:
                             conflicts=len(self.conflicts), details=self.conflicts[:5],
                             removed=sum(x.is_a("IfcObject") for x in self.stale.values()),
                             token=digest([self.prefix, data, self.before, self.resolved]))
+        if warehouse is not None:
+            self.summary["warehouse"]=warehouse
 
     def guid(self, *key):
         from ifcopenshell.guid import compress
@@ -261,6 +267,12 @@ class Preview:
                     self.root("IfcRelSequence", [pred["activityId"],row["id"]], TimeLag=lag,
                               RelatingProcess=nodes[pred["activityId"]], RelatedProcess=nodes[row["id"]],
                               SequenceType=SEQUENCE[pred["type"]])
+        if plan:
+            self.tasks=nodes
+            self.schedule=header
+        self.declare(doc,declared)
+
+    def declare(self,doc,declared):
         index = {x.GlobalId:[key, fingerprint(x)] for x,key in self.current.values()}
         manifest = self.root("IfcRelDeclares", "index", Name="Lumora · seguimiento",
                              Description=dump(dict(version=doc["version"], source=self.doc, declared=sorted(x.GlobalId for x in declared), index=index)),

@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.208 · Consumo real de Bodega
+
+En **Seguimiento**, abre la planificación de la obra y selecciona el modelo. Compara los recursos presupuestados y programados con el uso confirmado por rubro, tarea y elemento. Revisa y distribuye consumos compartidos antes de actualizar el IFC. [Guía de Bodega](docs/coordinar-terreno.md#consumo-real-de-bodega).
+
 ### Blender 0.207 · Seguimiento en Bonsai y medidas nativas
 
 Desde **Lumora en Blender → Seguimiento**, revisa y lleva presupuestos, APU, recursos, tareas y avance al IFC de Bonsai. En el retorno a Revit se puede exigir una familia anidada con dimensiones editables sin el complemento. [Guía y límites](docs/coordinar-terreno.md#seguimiento-desde-lumora).

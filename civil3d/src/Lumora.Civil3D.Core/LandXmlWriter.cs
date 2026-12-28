@@ -10,8 +10,19 @@ public static class LandXmlWriter
 
     public static string Write(DrawingData drawing, DateTime now)
     {
-        var metric = !drawing.Units.Contains("pie", StringComparison.OrdinalIgnoreCase)
-            && !drawing.Units.Contains("foot", StringComparison.OrdinalIgnoreCase);
+        // Preserve international feet. Convert all other supported drawings
+        // to metres, including the stationing and the area metadata.
+        var (metric, factor) = drawing.Units.Trim().ToLowerInvariant() switch
+        {
+            "m" or "meter" or "meters" => (true, 1d),
+            "mm" or "millimeters" => (true, 0.001),
+            "cm" or "centimeters" => (true, 0.01),
+            "kilometers" or "km" => (true, 1000d),
+            "pulgadas" or "inches" or "in" => (true, 0.0254),
+            "pie" or "pies" or "ft" or "foot" or "feet" => (false, 1d),
+            "ussurveyfeet" or "ussurveyfoot" => (true, 1200d / 3937),
+            _ => throw new InvalidDataException("CIVIL_UNITS"),
+        };
         var settings = new XmlWriterSettings { Indent = true, Encoding = new System.Text.UTF8Encoding(false) };
         using var stream = new MemoryStream();
         using (var w = XmlWriter.Create(stream, settings))
@@ -42,6 +53,16 @@ public static class LandXmlWriter
             w.WriteEndElement();
             w.WriteStartElement("Project", Ns);
             w.WriteAttributeString("name", Path.GetFileNameWithoutExtension(drawing.Document));
+            if (!string.IsNullOrWhiteSpace(drawing.DrawingId))
+            {
+                w.WriteStartElement("Feature", Ns);
+                w.WriteAttributeString("code", "Lumora");
+                w.WriteStartElement("Property", Ns);
+                w.WriteAttributeString("label", "drawingId");
+                w.WriteAttributeString("value", drawing.DrawingId);
+                w.WriteEndElement();
+                w.WriteEndElement();
+            }
             w.WriteEndElement();
             w.WriteStartElement("Application", Ns);
             w.WriteAttributeString("name", "Lumora para Civil 3D");
@@ -53,13 +74,13 @@ public static class LandXmlWriter
             if (tins.Count > 0)
             {
                 w.WriteStartElement("Surfaces", Ns);
-                foreach (var s in tins) WriteSurface(w, s);
+                foreach (var s in tins) WriteSurface(w, s, factor);
                 w.WriteEndElement();
             }
             if (drawing.Alignments.Count > 0)
             {
                 w.WriteStartElement("Alignments", Ns);
-                foreach (var a in drawing.Alignments.Where(a => a.Points.Count >= 2)) WriteAlignment(w, a);
+                foreach (var a in drawing.Alignments.Where(a => a.Points.Count >= 2)) WriteAlignment(w, a, factor);
                 w.WriteEndElement();
             }
             w.WriteEndElement();
@@ -70,7 +91,7 @@ public static class LandXmlWriter
 
     private static string N(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
-    private static void WriteSurface(XmlWriter w, SurfaceData s)
+    private static void WriteSurface(XmlWriter w, SurfaceData s, double f)
     {
         var ids = new Dictionary<Point3, int>();
         var faces = new List<(int, int, int)>();
@@ -83,19 +104,20 @@ public static class LandXmlWriter
 
         w.WriteStartElement("Surface", Ns);
         w.WriteAttributeString("name", s.Name);
+        if (!string.IsNullOrWhiteSpace(s.Handle)) w.WriteAttributeString("oID", s.Handle);
         w.WriteStartElement("Definition", Ns);
         w.WriteAttributeString("surfType", "TIN");
-        if (s.Area2d is { } a2) w.WriteAttributeString("area2DSurf", N(a2));
-        if (s.Area3d is { } a3) w.WriteAttributeString("area3DSurf", N(a3));
-        if (s.MinElevation is { } zmin) w.WriteAttributeString("elevMin", N(zmin));
-        if (s.MaxElevation is { } zmax) w.WriteAttributeString("elevMax", N(zmax));
+        if (s.Area2d is { } a2) w.WriteAttributeString("area2DSurf", N(a2 * f * f));
+        if (s.Area3d is { } a3) w.WriteAttributeString("area3DSurf", N(a3 * f * f));
+        if (s.MinElevation is { } zmin) w.WriteAttributeString("elevMin", N(zmin * f));
+        if (s.MaxElevation is { } zmax) w.WriteAttributeString("elevMax", N(zmax * f));
         w.WriteStartElement("Pnts", Ns);
         foreach (var (p, id) in ids)
         {
             w.WriteStartElement("P", Ns);
             w.WriteAttributeString("id", id.ToString(CultureInfo.InvariantCulture));
             // LandXML points are "northing easting elevation".
-            w.WriteString($"{N(p.Y)} {N(p.X)} {N(p.Z)}");
+            w.WriteString($"{N(p.Y * f)} {N(p.X * f)} {N(p.Z * f)}");
             w.WriteEndElement();
         }
         w.WriteEndElement();
@@ -107,22 +129,22 @@ public static class LandXmlWriter
         w.WriteEndElement();
     }
 
-    private static void WriteAlignment(XmlWriter w, AlignmentData a)
+    private static void WriteAlignment(XmlWriter w, AlignmentData a, double f)
     {
         w.WriteStartElement("Alignment", Ns);
         w.WriteAttributeString("name", a.Name);
-        w.WriteAttributeString("length", N(a.Length));
-        w.WriteAttributeString("staStart", N(a.StartStation));
+        w.WriteAttributeString("length", N(a.Length * f));
+        w.WriteAttributeString("staStart", N(a.StartStation * f));
         w.WriteStartElement("CoordGeom", Ns);
         for (var i = 1; i < a.Points.Count; i++)
         {
             var p = a.Points[i - 1];
             var q = a.Points[i];
             w.WriteStartElement("Line", Ns);
-            w.WriteAttributeString("staStart", N(p.Station));
-            w.WriteAttributeString("length", N(q.Station - p.Station));
-            w.WriteElementString("Start", Ns, $"{N(p.Y)} {N(p.X)}");
-            w.WriteElementString("End", Ns, $"{N(q.Y)} {N(q.X)}");
+            w.WriteAttributeString("staStart", N(p.Station * f));
+            w.WriteAttributeString("length", N((q.Station - p.Station) * f));
+            w.WriteElementString("Start", Ns, $"{N(p.Y * f)} {N(p.X * f)}");
+            w.WriteElementString("End", Ns, $"{N(q.Y * f)} {N(q.X * f)}");
             w.WriteEndElement();
         }
         w.WriteEndElement();

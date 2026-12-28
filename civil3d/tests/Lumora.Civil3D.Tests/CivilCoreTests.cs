@@ -69,6 +69,22 @@ public class CivilCoreTests
     public void FormatsStations(double station, string text) => Assert.Equal(text, CivilProtocol.Station(station));
 
     [Fact]
+    public void MillimetreDrawingKeepsSourceAndScalesAreasAndStations()
+    {
+        var data = Sample();
+        data = data with { Units = "mm", DrawingId = "source", Surfaces = [data.Surfaces[0] with { Handle = "A1" }] };
+        var doc = XDocument.Parse(LandXmlWriter.Write(data, DateTime.UnixEpoch));
+        XNamespace ns = doc.Root!.Name.Namespace;
+        Assert.Equal("source", doc.Descendants(ns + "Property").Single().Attribute("value")!.Value);
+        Assert.Equal("A1", doc.Descendants(ns + "Surface").Single().Attribute("oID")!.Value);
+        Assert.Equal("0 0.01 0.002", doc.Descendants(ns + "P").ElementAt(1).Value);
+        Assert.Equal("0.0001", doc.Descendants(ns + "Definition").Single().Attribute("area2DSurf")!.Value);
+        Assert.Equal("9800 500", doc.Descendants(ns + "Start").First().Value);
+        Assert.Equal("0.62525", doc.Descendants(ns + "Line").Last().Attribute("staStart")!.Value);
+        Assert.Throws<InvalidDataException>(() => LandXmlWriter.Write(data with { Units = "Undefined" }, DateTime.UnixEpoch));
+    }
+
+    [Fact]
     public void WritesLandXml()
     {
         var xml = LandXmlWriter.Write(Sample(), new DateTime(2026, 5, 1, 9, 30, 0));

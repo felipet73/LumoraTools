@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LandXML version="1.2" date="1970-01-01" time="00:00:00" xmlns="http://www.landxml.org/schema/LandXML-1.2">
+  <Units>
+    <Metric linearUnit="meter" areaUnit="squareMeter" volumeUnit="cubicMeter" angularUnit="decimal degrees" directionUnit="decimal degrees" />
+  </Units>
+  <Project name="Edificio">
+    <Feature code="Lumora">
+      <Property label="drawingId" value="8a886604-ad35-4be8-9e98-064491082672" />
+    </Feature>
+  </Project>
+  <Application name="Lumora para Civil 3D" manufacturer="Lumora" version="0.1.0" />
+  <Surfaces>
+    <Surface name="Terreno natural" oID="A1">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">9978117.65 785327.1 2809.1</P>
+          <P id="2">9978123.65 785327.1 2809.7</P>
+          <P id="3">9978117.65 785321.1 2809.1</P>
+          <P id="4">9978123.65 785321.1 2809.7</P>
+          <P id="5">9978117.65 785315.1 2809.1</P>
+          <P id="6">9978123.65 785315.1 2809.7</P>
+          <P id="7">9978117.65 785309.1 2809.1</P>
+          <P id="8">9978123.65 785309.1 2809.7</P>
+          <P id="9">9978129.65 785327.1 2810.3</P>
+          <P id="10">9978129.65 785321.1 2810.3</P>
+          <P id="11">9978129.65 785315.1 2810.3</P>
+          <P id="12">9978129.65 785309.1 2810.3</P>
+          <P id="13">9978135.65 785327.1 2810.9</P>
+          <P id="14">9978135.65 785321.1 2810.9</P>
+          <P id="15">9978135.65 785315.1 2810.9</P>
+          <P id="16">9978135.65 785309.1 2810.9</P>
+        </Pnts>
+        <Faces>
+          <F>1 2 3</F>
+          <F>2 4 3</F>
+          <F>3 4 5</F>
+          <F>4 6 5</F>
+          <F>5 6 7</F>
+          <F>6 8 7</F>
+          <F>2 9 4</F>
+          <F>9 10 4</F>
+          <F>6 11 8</F>
+          <F>11 12 8</F>
+          <F>9 13 10</F>
+          <F>13 14 10</F>
+          <F>10 14 11</F>
+          <F>14 15 11</F>
+          <F>11 15 12</F>
+          <F>15 16 12</F>
+        </Faces>
+      </Definition>
+    </Surface>
+    <Surface name="Plataforma" oID="B2">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">9978117.65 785327.1 2810</P>
+          <P id="2">9978123.65 785327.1 2810</P>
+          <P id="3">9978117.65 785321.1 2810</P>
+          <P id="4">9978123.65 785321.1 2810</P>
+          <P id="5">9978117.65 785315.1 2810</P>
+          <P id="6">9978123.65 785315.1 2810</P>
+          <P id="7">9978117.65 785309.1 2810</P>
+          <P id="8">9978123.65 785309.1 2810</P>
+          <P id="9">9978129.65 785327.1 2810</P>
+          <P id="10">9978129.65 785321.1 2810</P>
+          <P id="11">9978129.65 785315.1 2810</P>
+          <P id="12">9978129.65 785309.1 2810</P>
+          <P id="13">9978135.65 785327.1 2810</P>
+          <P id="14">9978135.65 785321.1 2810</P>
+          <P id="15">9978135.65 785315.1 2810</P>
+          <P id="16">9978135.65 785309.1 2810</P>
+        </Pnts>
+        <Faces>
+          <F>1 2 3</F>
+          <F>2 4 3</F>
+          <F>3 4 5</F>
+          <F>4 6 5</F>
+          <F>5 6 7</F>
+          <F>6 8 7</F>
+          <F>2 9 4</F>
+          <F>9 10 4</F>
+          <F>6 11 8</F>
+          <F>11 12 8</F>
+          <F>9 13 10</F>
+          <F>13 14 10</F>
+          <F>10 14 11</F>
+          <F>14 15 11</F>
+          <F>11 15 12</F>
+          <F>15 16 12</F>
+        </Faces>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>

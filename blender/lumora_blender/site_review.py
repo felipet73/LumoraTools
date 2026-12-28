@@ -1,0 +1,257 @@
+"""Coordinate Civil TINs and CAD face sets with existing Revit and plan geometry."""
+from array import array
+from hashlib import sha256
+import json
+from xml.etree.ElementTree import ParseError
+
+import bpy
+from mathutils import Vector
+
+from . import model_files, revit_exchange, revit_link, revit_review, site_dxf
+from .link import LinkError
+from .site_geometry import MAX_BYTES, earthwork, landxml, local, require, triple
+
+SOURCE = "_lumora_site_link"
+PART = "_lumora_site_part"
+
+
+def _dump(value):
+    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def _digest(value):
+    return sha256(_dump(value).encode()).hexdigest()
+
+
+def _label(value, limit=240):
+    require(isinstance(value, str) and 0 < len(value.strip()) <= limit and "\0" not in value)
+    return value.strip()
+
+
+def _sites(scene):
+    documents = sorted({o[revit_link.DOCUMENT] for o in scene.objects if o.get(revit_link.DOCUMENT)})
+    for document in documents:
+        site = revit_exchange.read_site(scene, document)
+        if site:
+            yield document, site
+
+
+def _stamp(obj):
+    if (obj.type != "MESH" or obj.library or obj.override_library or obj.data.library
+            or obj.data.users != 1 or obj.parent or obj.modifiers or obj.constraints
+            or obj.data.animation_data or any(not k.startswith("Lumora.") for k in obj.data.keys())
+            or obj.animation_data or obj.data.shape_keys or obj.vertex_groups or obj.data.uv_layers
+            or obj.data.color_attributes or len(obj.data.materials) > 1 or len(obj.users_scene) != 1
+            or any(not a.is_internal and a.name not in {"position", "sharp_face"} for a in obj.data.attributes)):
+        return None
+    mesh = obj.data
+    h = sha256(_dump([[*v] for v in obj.matrix_basis]).encode())
+    for items, prop, width, code in ((mesh.vertices, "co", 3, "f"), (mesh.loops, "vertex_index", 1, "i"),
+                                     (mesh.polygons, "loop_total", 1, "i"), (mesh.edges, "vertices", 2, "i")):
+        data = array(code, [0]) * (len(items)*width)
+        items.foreach_get(prop, data)
+        h.update(data)
+    smooth = array("b", [0]) * len(mesh.polygons)
+    mesh.polygons.foreach_get("use_smooth", smooth)
+    h.update(smooth)
+    return h.hexdigest()
+
+
+def _sources(scene):
+    for key in scene.keys():
+        if key.startswith("_lm_terrain_"):
+            try:
+                d = json.loads(scene[key])
+                yield dict(key=key, source=d["source"], kind=d["kind"], drawing=d["drawing"],
+                           frame=d["frame"], revision=d["revision"])
+            except (ValueError, KeyError, TypeError):
+                continue
+
+
+def _frame(message, scene, info):
+    document = _label(message.get("frame"))
+    if document == "local":
+        site = dict(origin=[0.,0.,0.], x=[1.,0.], y=[0.,1.], epsg=0)
+    elif document == "origin":
+        origin = triple(message["origin"])
+        site = dict(origin=list(origin), x=[1.,0.], y=[0.,1.], epsg=info["epsg"])
+    else:
+        site = dict(_sites(scene)).get(document)
+        require(site, "SITE_FRAME")
+    require(not (site["epsg"] > 0 and info["epsg"] and site["epsg"] != info["epsg"]), "SITE_CRS")
+    return dict(document=document, **{k: site[k] for k in ("origin", "x", "y", "epsg")})
+
+
+def _measure(parts, message):
+    ids = message.get("compare")
+    if not ids:
+        return None
+    require(isinstance(ids, list) and len(ids) == 2 and ids[0] != ids[1])
+    try:
+        return earthwork(parts[ids[0]], parts[ids[1]])
+    except ValueError:
+        return {"warning": "SITE_DOMAIN"}
+
+
+def _inspect(scene, message):
+    name = _label(message["name"])
+    source = _label(message["source"], 120)
+    revision = message["revision"]
+    require(type(revision) is int and 0 < revision <= 2147483647)
+    require(isinstance(message["base64"], str) and len(message["base64"]) <= 4*((MAX_BYTES+2)//3), "SITE_LIMIT")
+    raw = model_files.decode(message["base64"])
+    kind = "dxf" if name.lower().endswith(".dxf") else "tin"
+    require(kind == "dxf" or name.lower().endswith((".xml", ".landxml")))
+    items, info = site_dxf.read(raw, message.get("unit")) if kind == "dxf" else landxml(raw)
+    require(len(items) <= 2000, "SITE_LIMIT")
+    parts = {item.key: item for item in items}
+    frame = _frame(message, scene, info)
+    scale = scene.unit_settings.scale_length
+    namespace = _digest([kind, source.casefold()])
+    ledger = "_lm_terrain_" + namespace[:32]
+    history = json.loads(scene.get(ledger, "{}"))
+    if info["drawing"]:
+        require(not any(s["drawing"] == info["drawing"] and s["key"] != ledger for s in _sources(scene)), "SITE_ID")
+    file_hash = sha256(raw).hexdigest()
+    version = _digest([file_hash, frame, info["unit"], scale])
+    require(not history or history["frame"] == frame and history["scale"] == scale, "SITE_FRAME")
+    require(not history or not history["drawing"] or history["drawing"] == info["drawing"], "SITE_ID")
+    require(not history or revision > history["revision"] or
+            revision == history["revision"] and version == history["version"], "SITE_REVISION")
+    prior = history.get("parts", {})
+    objects = {}
+    for obj in scene.objects:
+        if obj.get(SOURCE) == namespace:
+            key = obj.get(PART)
+            require(key and key not in objects and key in prior, "SITE_ID")
+            objects[key] = obj
+    rows, snapshots = [], {}
+    for key, item in parts.items():
+        obj = objects.get(key)
+        baseline = prior.get(key)
+        remote = _digest([item.name, item.points, item.faces])
+        stamp = _stamp(obj) if obj else None
+        safe = baseline and obj and stamp and baseline["stamp"] == stamp
+        if not baseline:
+            state = "create"
+        elif not obj:
+            state = "deletedLocal"
+        elif baseline["remote"] == remote:
+            state = "same" if safe else "local"
+        else:
+            state = "update" if safe else "conflict"
+        snapshots[key] = dict(stamp=stamp, remote=remote, name=item.name)
+        row = dict(key=key, name=item.name, state=state, **item.measure())
+        item.points = [local(frame, p) for p in item.points]
+        require(all(max(map(abs, p)) <= 100000 for p in item.points), "SITE_DISTANCE")
+        # Bounded XY linework in the same metric frame as the existing scene.
+        stride = max(1, len(item.faces) // max(1, 1500 // len(items)))
+        row["outline"] = [[[round(item.points[i][j], 4) for j in range(2)] for i in face]
+                          for face in item.faces[::stride]]
+        rows.append(row)
+    for key in sorted(prior.keys()-parts.keys()):
+        rows.append(dict(key=key, name=prior[key]["name"], state="absent"))
+    # Local scene session, content and placements must still match the preview.
+    token = _digest([scene.as_pointer(), namespace, revision, version, name, history, snapshots, rows])
+    context = []
+    for obj in scene.objects:
+        if obj.type == "MESH" and (obj.get(revit_link.DOCUMENT) or obj.get("CAD.Handle") or obj.get(SOURCE)):
+            if obj.get(revit_link.DOCUMENT) and frame["document"] not in ("local", "origin", obj[revit_link.DOCUMENT]):
+                continue
+            corners = [(obj.matrix_world @ Vector(v))*scale for v in obj.bound_box]
+            xs, ys = [v.x for v in corners], [v.y for v in corners]
+            context.append([min(xs), min(ys), max(xs), max(ys)])
+            if len(context) == 1000:
+                break
+    result = dict(rows=rows, token=token, info=info, frame=frame, revision=revision, source=source, context=context,
+                  earthwork=_measure(parts, message), fileHash=file_hash,
+                  revit=sum(bool(o.get(revit_link.DOCUMENT)) for o in scene.objects),
+                  plan=sum(bool(o.get("CAD.Handle")) for o in scene.objects))
+    record = dict(source=source, kind=kind, revision=revision, version=version, name=name, fileHash=file_hash, scale=scale,
+                  drawing=info["drawing"], frame=frame, parts=prior)
+    return result, (namespace, ledger, record, parts, objects, snapshots)
+
+
+def _apply(scene, message, result, data):
+    namespace, ledger, record, parts, objects, snapshots = data
+    require(result["token"] == message.get("token"), "SITE_STALE")
+    selected = message["selected"]
+    allowed = {r["key"] for r in result["rows"] if r["state"] in ("create", "update")}
+    require(isinstance(selected, list) and selected and len(set(selected)) == len(selected)
+            and set(selected) <= allowed, "SITE_STALE")
+    scale = record["scale"]
+    meshes, created, swaps = [], [], []
+    collection = next((c for c in scene.collection.children if c.get(SOURCE) == namespace and not c.library), None)
+    new_collection = collection is None
+    try:
+        if new_collection:
+            collection = bpy.data.collections.new("Lumora · " + result["source"])
+            collection[SOURCE] = namespace
+            scene.collection.children.link(collection)
+        for key in selected:
+            part = parts[key]
+            obj = objects.get(key)
+            mesh = bpy.data.meshes.new(part.name)
+            meshes.append(mesh)
+            base = part.points[0]
+            mesh.from_pydata([tuple((p[i]-base[i])/scale for i in range(3)) for p in part.points], [], part.faces)
+            require(not mesh.validate(), "SITE_INVALID")
+            mesh.update()
+            if obj is None:
+                obj = bpy.data.objects.new(part.name, mesh)
+                created.append(obj)
+                objects[key] = obj
+                obj[SOURCE], obj[PART] = namespace, key
+                obj["ifc_class"] = "IfcGeographicElement" if part.terrain else "IfcBuildingElementProxy"
+                obj["Lumora.Origen"] = result["source"]
+                obj["Lumora.Elemento"] = key
+                obj.color = (.28, .52, .25, 1.) if part.terrain else (.34, .56, .76, 1.)
+                collection.objects.link(obj)
+            else:
+                swaps.append((obj, obj.data, obj.location.copy()))
+                for material in obj.data.materials:
+                    mesh.materials.append(material)
+                obj.data = mesh
+            obj.location = tuple(v/scale for v in base)
+            mesh["Lumora.Revision"] = record["revision"]
+            mesh["Lumora.Archivo"] = record["name"]
+            mesh["Lumora.Huella"] = record["fileHash"]
+            mesh["Lumora.Marco"] = _dump(record["frame"])
+        bpy.context.view_layer.update()
+        for key in selected:
+            obj = objects[key]
+            stamp = _stamp(obj)
+            require(stamp, "SITE_INVALID")
+            record["parts"][key] = dict(snapshots[key], stamp=stamp, revision=record["revision"])
+        scene[ledger] = _dump(record)
+    except Exception:
+        for obj, mesh, position in reversed(swaps):
+            obj.data, obj.location = mesh, position
+        discard = [*created, *meshes]
+        if new_collection and collection:
+            discard.append(collection)
+        if discard:
+            bpy.data.batch_remove(ids=discard)
+        raise
+    unused = [mesh for _, mesh, _ in swaps if not mesh.users]
+    if unused:
+        bpy.data.batch_remove(ids=unused)
+    if not bpy.app.background and bpy.ops.ed.undo_push.poll():
+        bpy.ops.ed.undo_push(message="Lumora · Coordinar terreno y CAD 3D")
+    return dict(created=len(created), updated=len(swaps), preserved=len(result["rows"])-len(selected))
+
+
+def review(message):
+    scene = bpy.context.scene
+    if revit_review.active() or bpy.context.mode != "OBJECT":
+        raise LinkError("SITE_BUSY")
+    action = message.get("action")
+    if action == "frames":
+        return {"sources": list(_sources(scene)), "frames": [dict(id=k, name=s["location"] or s["name"], epsg=s["epsg"], origin=s["origin"])
+                           for k,s in _sites(scene)]}
+    try:
+        require(action in ("preview", "apply"))
+        result, data = _inspect(scene, message)
+        return result if action == "preview" else _apply(scene, message, result, data)
+    except (ValueError, TypeError, IndexError, KeyError, ParseError, OverflowError) as exc:
+        raise LinkError(str(exc) if str(exc).startswith("SITE_") else "SITE_INVALID") from exc

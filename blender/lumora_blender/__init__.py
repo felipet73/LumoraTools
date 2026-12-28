@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 190, 1),
+    "version": (0, 191, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -18,7 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
 from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
-from . import bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
+from . import site_review, bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -65,6 +65,7 @@ def start_link() -> LinkServer:
                 "revitTransfer12": revit_link.transfer, "revitTransfer13": revit_link.transfer,
                 "revitRetriangulate": revit_link.transfer,
                 "bimParameters": bim_parameters.sync,
+                "siteReview": site_review.review,
                 "revitHistory": revit_link.history.control,
                 "waterBalance": cad_balance.check,
                 "waterTrial": cad_water_trial.check,
@@ -192,6 +193,7 @@ class LUMORA_OT_open(bpy.types.Operator):
     bl_idname = "lumora.open"
     bl_label = "Abrir Lumora"
     bl_description = "Abre LumoraNet vinculado con esta sesión de Blender"
+    site: BoolProperty(default=False, options={"SKIP_SAVE"})
     scenes: BoolProperty(default=False, options={"SKIP_SAVE"})
     docs_open: BoolProperty(default=False, options={"SKIP_SAVE"})
     docs: BoolProperty(default=False, options={"SKIP_SAVE"})
@@ -208,6 +210,8 @@ class LUMORA_OT_open(bpy.types.Operator):
                 url = url.replace("#", "?view=docs#", 1)
             elif self.autodesk:
                 url = url.replace("#", "?view=autodesk#", 1)
+            elif self.site:
+                url = url.replace("#", "?view=site#", 1)
             elif self.scenes:
                 url = url.replace("#", "?view=scenes#", 1)
             location = _open_web(context, url, "Lumora", self.external)
@@ -534,6 +538,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
                 col.label(text="Panel integrado no instalado", icon="INFO")
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
+        col.operator(LUMORA_OT_open.bl_idname, text="Terreno y CAD 3D", icon="WORLD").site = True
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk · SVF2", icon="EXPORT").autodesk = True
         col.operator(LUMORA_OT_open.bl_idname, text="Abrir IFC de Autodesk Docs", icon="IMPORT").docs_open = True
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk Docs", icon="FILE_FOLDER").docs = True

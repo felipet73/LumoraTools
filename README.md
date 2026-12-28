@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.191 · Terreno y CAD 3D
+
+En **N → Lumora → Terreno y CAD 3D**, compara el LandXML de Civil 3D o el DXF ASCII con caras 3D desde Archivos o desde tu equipo. Selecciona el marco de Revit si el dibujo está en coordenadas compartidas. Revisa la planta y aplica únicamente las piezas marcadas. [Piloto de dos revisiones, cantidades y límites](docs/coordinar-terreno.md).
+
 ### Blender 0.190.1 · Progreso al aplicar revisiones de Revit
 
 En **N → Lumora → Comparar con Revit**, marca las piezas y confirma **Aplicar piezas**. En la vista 3D y el panel verás la etapa, el porcentaje de esa etapa, la cantidad procesada, el ID actual y el tiempo transcurrido. La barra vuelve a empezar al cambiar de etapa. Blender cede el control entre tandas. Una malla compleja o el guardado final pueden tardar. **Esc** durante el procesamiento revierte la aplicación y conserva las decisiones para reintentar antes de guardar el historial.

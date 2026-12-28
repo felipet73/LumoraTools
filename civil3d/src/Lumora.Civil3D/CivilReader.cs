@@ -33,7 +33,7 @@ internal static class CivilReader
             foreach (var id in Ids(Call(civil, "GetAlignmentIds")))
                 alignments.Add(ReadAlignment(tr.GetObject(id, OpenMode.ForRead), withGeometry));
             foreach (var id in Ids(Call(civil, "GetSurfaceIds")))
-                surfaces.Add(ReadSurface(tr.GetObject(id, OpenMode.ForRead), withGeometry));
+                surfaces.Add(ReadSurface(tr.GetObject(id, OpenMode.ForRead), withGeometry) with { Handle = id.Handle.ToString() });
             tr.Commit();
         }
         return new DrawingData(
@@ -41,7 +41,7 @@ internal static class CivilReader
             "Civil 3D " + Acad.Version,
             UnitsName(db.Insunits),
             alignments,
-            surfaces);
+            surfaces) { DrawingId = db.FingerprintGuid.ToString() };
     }
 
     private static AlignmentData ReadAlignment(object a, bool withGeometry)
@@ -87,15 +87,19 @@ internal static class CivilReader
             fill = Num(Get(volume, "UnadjustedFillVolume"));
         }
         var triangles = new List<(Point3, Point3, Point3)>();
-        if (withGeometry && kind == "TinSurface" && Call(s, "GetTriangles", false) is IEnumerable all)
+        if (withGeometry && kind == "TinSurface")
         {
+            if (Call(s, "GetTriangles", false) is not IEnumerable all)
+                throw new CivilException("CIVIL_TIN_INVALID");
             foreach (var t in all)
             {
                 var a = P(Get(Get(t, "Vertex1"), "Location"));
                 var b = P(Get(Get(t, "Vertex2"), "Location"));
                 var c = P(Get(Get(t, "Vertex3"), "Location"));
-                if (a is { } pa && b is { } pb && c is { } pc) triangles.Add((pa, pb, pc));
-                if (triangles.Count >= MaxTriangles) break;
+                if (triangles.Count >= MaxTriangles) throw new CivilException("CIVIL_TIN_LIMIT");
+                if (a is not { } pa || b is not { } pb || c is not { } pc)
+                    throw new CivilException("CIVIL_TIN_INVALID");
+                triangles.Add((pa, pb, pc));
             }
         }
         return new SurfaceData(

@@ -209,7 +209,12 @@ def cuts_csv(model):
            "capa_inferior_mm","capa_superior_mm","solape_descontado_m3","nudos_cara","caso_equilibrado",
            "Fx_eq_kN","Fy_eq_kN","Fz_eq_kN","Mx_eq_kNm","My_eq_kNm","Mz_eq_kNm","cx_m","cy_m","cz_m",
            "media_XZ_kPa","media_YZ_kPa","media_ZZ_kPa","pico","pico_kPa","caso_pico","px_m","py_m","pz_m",
-           "residuo_cara_kN","residuo_ajuste_kN","carga_nodal_cara_kN","correccion_max_kN","variacion_equilibrada_pct"]
+           "residuo_cara_kN","residuo_ajuste_kN","carga_nodal_cara_kN","correccion_max_kN","variacion_equilibrada_pct",
+           "miembros_3d","volumen_union_m3","volumen_solape_m3","hex8_compartidos",
+           "fuente_borde","revision_borde","casos_activos","combinaciones_borde","borde_dentro",
+           "motivo_borde","delta_mm","delta_rad","delta_nucleo_mm","borde_pct","nucleo_pct",
+           "delta_transferencia_pct","componente_borde","combinacion_borde","borde_x_m","borde_y_m","borde_z_m",
+           "fuerza_borde","combinacion_fuerza","original_kN","alternativa_kN"]
     for z in study["zones"]:
         d=z.get("solid")
         if not d or "cuts" not in d: continue
@@ -219,6 +224,9 @@ def cuts_csv(model):
                 face=r.get("interface") or {}
                 cp=r.get("coupling",{})
                 eq=r.get("equilibrated",{})
+                v=r.get("junction",{})
+                b=r.get("border",{})
+                a=b.get("transfer",{})
                 yield [rev,safe(z["name"]),z["label"],safe(config["source"]) or "Hipótesis",
                        group.get("margin",d["margin"]),0 if group is d.get("sharp") else z["radiusMm"],
                        r.get("arcs",0),*[r.get(k,"") for k in ("divisions","nodes","cells","area")],
@@ -234,7 +242,14 @@ def cuts_csv(model):
                        *[v for k in ("forceKN","momentKNm","centerM","meanKPa") for v in eq.get(k,[""]*3)],
                        eq.get("component",""),eq.get("peakKPa",""),eq.get("peakCase",""),*eq.get("pointM",[""]*3),
                        *[eq.get(k,"") for k in ("residualKN","fitKN","nodalLoadKN","correctionKN")],
-                       100*r["balancedTransfer"]["error"] if r.get("balancedTransfer") else ""]
+                       100*r["balancedTransfer"]["error"] if r.get("balancedTransfer") else "",
+                       safe(" + ".join(v.get("members",[]))),*[v.get(k,"") for k in ("unionM3","overlapM3","sharedCells")],
+                       safe(b.get("source","")),b.get("revision","")," ".join(b.get("active",[])),
+                       b.get("cases",""),b.get("passed",""),safe(b.get("reason","")),
+                       *[b.get(k,"") for k in ("deltaMm","deltaRad","coreMm")],
+                       *[100*b[k] if k in b else "" for k in ("boundaryError","coreError")],
+                       100*a["error"] if a else "",b.get("component",""),b.get("case",""),
+                       *b.get("pointM",[""]*3),*[a.get(k,"") for k in ("field","case","before","after")]]
 
 
 def sensitivity_csv(model):
@@ -267,6 +282,17 @@ def _write_csv(archive, name, rows):
 
 
 def export(model, mode, cages=None):
+    if mode == "junctions":
+        # Keep the per-mesh boundary replay and global reference without
+        # duplicating millions of global comparison rows in the HTML.
+        if not model["result"].get("refinement", {}).get("solid", {}).get("volume"):
+            raise ValueError("Calcula primero los encuentros volumétricos")
+        model = dict(model)
+        study = model.pop("comparison", {})
+        model["junctionReview"] = {
+            k: study[k] for k in ("revision", "sources", "summary", "stats", "limits") if k in study
+        }
+        mode = "zip"
     if mode == "ifc":
         from .frame_ifc import snapshot
 
@@ -359,7 +385,12 @@ def export(model, mode, cages=None):
         )
         for filename in ("frame_csi.py", "frame_opensees.py", "frame_interfaces.py"):
             z.write(Path(__file__).with_name(filename), filename)
-        z.writestr("LEEME.txt", README.encode("utf-8-sig"))
+        note = ""
+        if "junctionReview" in model:
+            note = ("Expediente local de encuentros · Ver las columnas de borde en cortes.csv.\n"
+                    "Las matrices globales de comparación se conservan en el .blend y el ZIP completo.\n"
+                    + "\n".join(model["junctionReview"].get("summary", [])) + "\n\n")
+        z.writestr("LEEME.txt", (note+README).encode("utf-8-sig"))
     return out.getvalue()
 
 

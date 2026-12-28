@@ -86,7 +86,7 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <div id="contacts" class="scroll"></div><p id="refMessage"></p><div class="scroll" id="refChanges"></div>
 <div id="solidStudy" hidden><h3>Submodelo sólido · HEX8</h3>
 <p id="solidStatus"></p><p id="cutsStatus"></p>
-<div class="scroll" id="cutTests"></div><div class="scroll" id="coupledTest"></div><div class="scroll" id="balancedTest"></div><div class="scroll" id="facesTest"></div><div id="solidSteps" class="scroll"></div>
+<div class="scroll" id="cutTests"></div><div class="scroll" id="coupledTest"></div><div class="scroll" id="junctionTest"></div><div class="scroll" id="balancedTest"></div><div class="scroll" id="facesTest"></div><div id="solidSteps" class="scroll"></div>
 <small>Uso de la tolerancia por control. Las medias y las bandas de ancho máximo igual al espesor
 complementan la revisión de los máximos y mínimos de cada sección. El contraste de láminas
 con otro motor no valida los sólidos.</small></div>
@@ -302,7 +302,7 @@ if(m.shells?.length){
     $('solidStatus').textContent='Sólido · '+Math.min(2,d.passes)+'/2 pasos completos · margen '+fmt(ref.solid.margin,2)+' espesores. '+
       (d.reason||'')+(d.prism?' Vértices UV (m) · '+d.prism.map(p=>p.map(n=>fmt(n,4)).join(' / ')).join(' · '):d.marker?' Sección crítica en U '+fmt(d.marker[0],3)+' m y V '+fmt(d.marker[1],3)+' m.':'');
     $('cutsStatus').textContent='';
-    $('balancedTest').replaceChildren();$('coupledTest').replaceChildren();$('cutTests').replaceChildren();$('facesTest').replaceChildren();
+    $('junctionTest').replaceChildren();$('balancedTest').replaceChildren();$('coupledTest').replaceChildren();$('cutTests').replaceChildren();$('facesTest').replaceChildren();
     if(d.cuts){
       const f=ref.solid, e=d.radiusEffect?.control;
       $('cutsStatus').textContent='Radio de vanos '+fmt(z.radiusMm,2)+' mm · '+(f.source||'Hipótesis sin respaldo de obra')+
@@ -323,6 +323,18 @@ if(m.shells?.length){
             ...[x.gapMm,x.forceKN,x.momentKNm,x.workKNm].map(n=>n.toExponential(2)),fmt(x.correctionMm,5),...(r.layersMm||[null,null]).map(v=>v==null?'—':fmt(v,3))]]:[];
         }));
         table('coupledTest',['Margen','Divisiones','Láminas','Barras','Nudos HEX8 unidos','Nudos maestros','Salto (mm)','Residuo (kN)','Residuo (kN·m)','Trabajo virtual (kN·m)','Ajuste (mm)','Capa inferior (mm)','Capa superior (mm)'],rows);
+      }
+      const junctions=[d,...d.cuts,...(d.sharp?[d.sharp]:[])].flatMap(c=>c.history.filter(r=>r.junction).map(r=>{
+        const v=r.junction,b=r.border,delta=x=>x==null?'—':x.toExponential(3);
+        return [c===d.sharp?'Arista recta':c.margin,r.divisions,v.members.join(' + '),fmt(v.unionM3,4),
+          fmt(v.overlapM3,4),b.source||'—',b.cases??'—',b.nodes??'—',b.passed?'Dentro':b.reason,
+          b.component||'—',b.case||'—',delta(b.deltaMm),delta(b.deltaRad),delta(b.coreMm),
+          b.transfer?delta(100*b.transfer.error):'—'];
+      }));
+      if(junctions.length){
+        $('cutsStatus').textContent+=' El borde se comprueba con otra solución global sobre la misma rigidez local. La convergencia del sólido se evalúa por separado.';
+        table('junctionTest',['Margen','Divisiones','Piezas del núcleo','Unión (m³)','Solape (m³)','Borde externo','Combinaciones',
+          'Nudos','Contraste de borde','Componente','Caso','Δ mm','Δ rad','Δ núcleo mm','Δ fuerza equilibrada (%)'],junctions);
       }
       const balanced=[d,...d.cuts].flatMap(c=>c.history.filter(r=>r.equilibrated).map(r=>{
         const q=r.equilibrated,xyz=values=>values.map(x=>fmt(x,3)).join(' / ');

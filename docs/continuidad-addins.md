@@ -468,3 +468,7 @@ Ninguna de las nueve zonas resultó independiente de la posición del corte dent
 ### ETA-01 · Sección conjunta y tensiones equilibradas · 0.189
 
 [Repetir y auditar el ensayo](../structures/README.md#fase-3--sección-conjunta-y-tensiones-equilibradas--0189). Se ensaya la sección neta de la viga en la franja, con ala representada por la lámina. Se contrastan las fuerzas extrapoladas y recuperadas por equilibrio nodal. Antes de cerrar la fase se necesitan la verificación independiente del detalle y la convergencia de las bandas, picos y tracciones. Continúa el plan de intercambio con ETABS, OpenSees y los demás complementos.
+
+### ETA-01 · Encuentro completo y condiciones de borde · 0.190
+
+Se amplía el sólido alrededor del encuentro real, incluyendo el caso de columna de esquina. [Procedimiento, hipótesis y controles](../structures/README.md#encuentro-completo-3d-y-contraste-de-borde). El contraste vuelve a imponer los movimientos de la revisión externa y estudia su efecto en las fuerzas de cara. Los resultados locales conservan su propio criterio de estabilidad. En el edificio de referencia deben seguir revisándose tres apoyos y dos esquinas. Antes de dimensionar, contrastar las tensiones por cara y su dependencia de la discretización, verificar el detalle real y comprobar la rigidez del encuentro con un modelo de referencia independiente.

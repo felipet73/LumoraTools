@@ -42,7 +42,7 @@ def layers(host, axes, zone, arcs, radius, extra, step, domain, parts):
         for j, d in enumerate(axes[:2]):
             extra[d].update(np.round(point[j] - sign[j] * radius * np.arange(1, 4) / 4, 10))
     z = host["lo"][2] if host["kind"] == "IfcSlab" else zone["bounds"][2]
-    h = round(step / 9, 10)
+    h = round(step / (5 if zone.get("volume") else 9), 10)
     from .frame_surface import cutouts
 
     edges = {x[2] for x in domain} | extra[2]
@@ -104,7 +104,8 @@ def compare(previous, current):
     if not new.get("transition"):
         return
     comparable = (
-        (new.get("joint") and old.get("transition") and not old.get("joint"))
+        (new.get("volume") and old.get("joint") and not old.get("volume"))
+        or (not new.get("volume") and new.get("joint") and old.get("transition") and not old.get("joint"))
         or (not new.get("joint") and not old.get("transition"))
     ) and all(
         old.get(key) == new.get(key)

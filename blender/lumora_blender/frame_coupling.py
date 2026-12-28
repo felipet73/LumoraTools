@@ -320,6 +320,10 @@ def band(m, b, grid, zone):
                 for d in (0, 1):
                     F[j, d, 5 + d] += w * b.quake[i, d]
             seismic[i] = False
+    if zone.get("volume") and hasattr(b, "external"):
+        from . import frame_border
+
+        frame_border.trace(b, members, edges, xyz, fixed, grid)
     if seismic.any():
         raise ValueError("Inercia sin transferir en la franja exterior")
     if not ties or set(ties) != set().union(*grid["cuts"].values()):
@@ -422,6 +426,14 @@ def solve(m, b, grid, zone, loads, locked, prescribed):
         dofs = offset + j * 6 + np.arange(6)
         free[dofs] = False
         lift[dofs] = val
+    if "otherTrace" in grid:
+        # Identical loads and local stiffness. Only the displacement/rotation
+        # field imposed on the remote perimeter changes in the second solve.
+        alternate = np.zeros_like(lift)
+        for j, value in grid["otherTrace"].items():
+            alternate[offset + 6*j:offset + 6*j + 6] = value
+        lift = np.hstack([lift, alternate])
+        rhs = np.hstack([rhs, rhs])
     coords = np.vstack([grid.get("nominal", points), np.repeat(xyz, 2, axis=0)])
     state = lift + mixed.solve(
         rhs - mixed @ lift,
@@ -433,6 +445,12 @@ def solve(m, b, grid, zone, loads, locked, prescribed):
     )
     for i, (ids, H) in maps.items():
         state[i * 3 : i * 3 + 3] = H @ state[ids]
+    if "otherTrace" in grid:
+        from . import frame_border
+
+        state, replay = np.hsplit(state, 2)
+        grid["replay"] = replay[:offset].reshape(loads.shape)
+        frame_border.check(m, grid, xyz, fixed, state[:offset].reshape(loads.shape), grid["replay"])
     U = state[:offset].reshape(loads.shape)
     q = state[offset:].reshape(F.shape)
     R = (solid @ state[:offset]).reshape(loads.shape) - loads

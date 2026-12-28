@@ -43,6 +43,10 @@ def parts_in(m, zone, margin, fit=False):
             from . import frame_transition
 
             frame_transition.protect(m["parts"], host, zone, lo, hi)
+        if zone.get("volume"):
+            from .frame_volume import extend
+
+            extend(m["parts"], host, zone, lo, hi, margin)
         # Take a complete section of every crossing member. Leave some
         # material beyond the junction, not a prescribed face at the joint.
         for _ in range(len(m["parts"]) + 1):
@@ -81,7 +85,7 @@ def parts_in(m, zone, margin, fit=False):
     return host, (u, v, w), (lo, hi), parts
 
 
-def _grid(domain, parts, zone, axes, step, limit, extra=None):
+def _grid(domain, parts, zone, axes, step, limit, extra=None, focus=None, maximum=None):
     lo, hi = domain
     edges = [{x, y} for x, y in zip(lo, hi)]
     for axis, bounds in zip(axes[:2], np.array(zone["bounds"]).reshape(2, 2)):
@@ -97,11 +101,17 @@ def _grid(domain, parts, zone, axes, step, limit, extra=None):
         for edge, values in zip(edges, extra):
             edge.update(values)
     lines = []
-    for edge in edges:
+    for d, edge in enumerate(edges):
         grid = sorted(edge)
         line = [grid[0]]
         for a, b in zip(grid, grid[1:]):
-            n = int(np.ceil((b - a) / step - 1e-8))
+            rate = 1
+            if focus is not None:
+                low, high = focus[d]
+                if b <= low + EPS or a >= high - EPS:
+                    rate = 2.25
+            size = min(step * rate, maximum) if maximum else step * rate
+            n = int(np.ceil((b - a) / size - 1e-8))
             if n > limit or n < 1:
                 raise ValueError("Revisa las dimensiones del sólido")
             line.extend(np.linspace(a, b, n + 1)[1:])
@@ -128,7 +138,15 @@ def mesh(m, zone, margin, divisions, limit, *, radius=0, surfaces=False):
         from . import frame_transition
 
         frame_transition.layers(host, axes, zone, arcs, radius, extra, step, domain, parts)
-    lines = _grid(domain, parts, zone, axes, step, limit, extra)
+    focus = None
+    if zone.get("volume"):
+        from .frame_volume import spacing, planes
+
+        focus = spacing(host, zone, axes)
+        planes(extra, domain, host, axes, zone, step, parts)
+    # The shortest arc interval spans r/4. Retain the 12:1 aspect guard.
+    maximum = 3 * radius if arcs and focus is not None else None
+    lines = _grid(domain, parts, zone, axes, step, limit, extra, focus, maximum)
     grid = np.stack(np.meshgrid(*lines, indexing="ij"), axis=-1)
     centers = ((grid[1:, 1:, 1:] + grid[:-1, :-1, :-1]) / 2).reshape(-1, 3)
     occupied = np.zeros(len(centers), dtype=bool)

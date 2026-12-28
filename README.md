@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.190 · Encuentro completo 3D y contraste de borde
+
+En **Estructuras → Pórtico**, importa los resultados de la misma revisión y activa **Encuentro completo 3D y contraste de borde** dentro de la sección conjunta. Se resuelve la unión de hormigón con muro o columna y se vuelve a calcular con los desplazamientos y giros del motor externo. El **Expediente local ZIP** conserva las comprobaciones de borde sin duplicar las matrices de comparación global. [Uso y límites del cálculo](structures/README.md#encuentro-completo-3d-y-contraste-de-borde).
+
 ### Blender 0.189 · Sección conjunta losa–viga
 
 En **Estructuras → Pórtico**, activa el acoplamiento y **Optimizar apoyos y muros**. La opción **Sección losa–viga y tensiones equilibradas** descuenta el hormigón común de la rigidez de las vigas y comprueba la transferencia mediante las reacciones de ambos lados de cada cara. [Procedimiento y límites](structures/README.md#fase-3--sección-conjunta-y-tensiones-equilibradas--0189).

@@ -51,6 +51,17 @@ def step(m, boundary, zone, margin, divisions, limit):
             stats["equilibrated"], mesh["balanced"] = frame_equilibrated.recover(
                 mesh, pairs, U, recovery, factors, loads
             )
+        if zone.get("volume"):
+            from . import frame_border, frame_volume
+
+            stats["junction"] = frame_volume.describe(mesh)
+            if "replay" in mesh:
+                _, alternate = frame_equilibrated.recover(
+                    mesh, pairs, mesh.pop("replay"), recovery, factors, loads
+                )
+                frame_border.finish(mesh, factors, m["result"]["refinement"]["percent"]/100,
+                                    zone["transferKN"], alternate)
+            stats["border"] = mesh.get("border", dict(passed=False, reason="Sin comparación de borde"))
         mesh["force"] = transferred
         stats.update(
             interface=face,
@@ -405,6 +416,12 @@ def sweep(m, z, margins, levels, limit, boundary, advance, source):
                 messages.append(str(exc))
         else:
             messages.append("Falta el contraste con arista recta")
+    if z.get("volume"):
+        checks = [row["border"] for c in details for row in c["history"]]
+        first["borderVerified"] = bool(len(checks) == len(levels)+6 and all(r["passed"] for r in checks))
+        if not first["borderVerified"]:
+            messages.extend(r["reason"] for r in checks if not r["passed"])
+            messages.append("Verificación de borde pendiente")
     if not source:
         messages.append("Hipótesis pendiente de detalle de obra")
     first["reason"] = " · ".join(dict.fromkeys(x for x in [first["reason"], *messages] if x))
@@ -451,6 +468,7 @@ def verify(m, settings, progress):
         z.pop("coupledMargins", None)
         z.pop("transition", None)
         z.pop("joint", None)
+        z.pop("volume", None)
         if span:
             if settings.get("coupled"):
                 z["coupledMargins"] = margins
@@ -462,6 +480,12 @@ def verify(m, settings, progress):
                     z["transition"] = True
                     if settings.get("joint") and z["kind"] in ("corner","support"):
                         z["joint"] = True
+                        if settings.get("volume"):
+                            from . import frame_border
+
+                            z["volume"] = True
+                            if not hasattr(boundary, "external"):
+                                boundary.external = frame_border.reference(m)
             z.update(cutTest=True, radiusMm=radius, transferKN=floor)
             detail = sweep(m, z, margins, levels, limit, boundary, advance, source)
         else:
@@ -486,6 +510,8 @@ def verify(m, settings, progress):
             coupled=bool(settings.get("coupled")),
             transition=bool(settings.get("coupled") and settings.get("transition")),
             transitions=sum(bool(z.get("transition")) for z in targets),
+            volume=any(z.get("volume") for z in targets),
+            borders=sum(z["solid"].get("borderVerified", False) for z in targets),
             joint=any(z.get("joint") for z in targets),
             radiusMm=radius,
             source=source,

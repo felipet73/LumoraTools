@@ -1,6 +1,8 @@
 # Plan de los complementos de Lumora
 
-**Actualización 0.189 · Fase 3 en curso.** La próxima prueba transversal une el terreno de Civil 3D, una estructura de AutoCAD 3D y una planta DWG con el mismo edificio en Revit y Blender. Los tres intercambios tienen pruebas independientes. [Historial, versiones y límites de cada entrega](continuidad-addins.md).
+**Actualización 0.190 · Fase 3 en curso.** La próxima prueba transversal une el terreno de Civil 3D, una estructura de AutoCAD 3D y una planta DWG con el mismo edificio en Revit y Blender. Los tres intercambios tienen pruebas independientes. [Historial, versiones y límites de cada entrega](continuidad-addins.md).
+
+En la fase 3 ya se pueden ensayar los encuentros volumétricos y contrastar el borde con OpenSees, ETABS o SAP2000. Siguen pendientes la validación de las tensiones locales, las dimensiones reales de obra y el cotejo con una formulación 3D independiente. [Alcance de 0.190](../structures/README.md#encuentro-completo-3d-y-contraste-de-borde).
 
 ## Prioridades
 

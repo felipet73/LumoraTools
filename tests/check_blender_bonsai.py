@@ -99,5 +99,150 @@ try:
 finally:
     revit_review.cancel()
 assert len(f.by_type("IfcSlab"))==2
+
+# Drive the actual post-commit queue and registered operator. The headless
+# driver has no event loop, so fire the registered timer explicitly.
+from unittest.mock import patch
+from lumora_blender import bonsai_sync
+from ifcopenshell.util.placement import get_local_placement
+
+
+class Store:
+    current_transaction = None
+
+    def begin_transaction(self, op):
+        self.current_transaction = op
+
+    def add_transaction_operation(self, op, **callbacks):
+        assert self.current_transaction == op
+
+    def end_transaction(self, op):
+        assert self.current_transaction == op
+        self.current_transaction = None
+
+
+store = Store()
+imports = {"bonsai.tool": tool, "bonsai.bim.ifc": SimpleNamespace(IfcStore=store),
+           "bonsai.bim.handler": SimpleNamespace(refresh_ui_data=lambda: None)}
+
+
+def flush():
+    assert bridge.queued() and bpy.app.timers.is_registered(bridge.start_pending)
+    bpy.app.timers.unregister(bridge.start_pending)
+    bridge.start_pending()
+    assert not bridge.running() and not bridge.queued() and not f.transaction and not store.current_transaction
+    assert bridge.REPORT in bpy.context.scene, bpy.context.scene.get(bridge.NOTICE)
+    report = json.loads(bpy.context.scene[bridge.REPORT])
+    print(report)
+    assert report["done"] == report["total"] == 1
+    return report
+
+
+def review(*items):
+    raw = b"".join((json.dumps(i)+"\n").encode() for i in items)
+    revit_review.stage(io.BytesIO(raw),len(items),"auto")
+    return revit_review._session
+
+
+with patch.object(bridge, "import_module", imports.__getitem__):
+    assert bpy.context.scene.lm_revit_bonsai
+    incoming = dict(piece, id="revit-auto", name="Automático")
+    other = dict(piece, id="revit-rejected", name="Descartada")
+    session = review(incoming, other)
+    assert not bridge.queued()
+    session.choose([0], True)
+    assert bpy.ops.lumora.revit_apply() == {"FINISHED"}
+    assert flush()["created"] == 1
+    assert not bpy.data.objects.get("Descartada")
+    obj = bpy.data.objects["Automático"]
+    product = Ifc.get_entity(obj)
+    guid = product.GlobalId
+    assert product.is_a("IfcSlab") and get_container(product).Name == data["level"]
+    assert get_pset(product,"Revit_Tipo")["Sección"] == "Tipo A"
+
+    # Change a quantity and delete a parameter locally, with unrelated remote changes.
+    qto = f.by_id(get_pset(product,"Qto_Revit")["id"])
+    api.pset.edit_qto(f,qto=qto,properties={"Area": 8.75})
+    props = f.by_id(get_pset(product,"Revit_Instancia")["id"])
+    api.pset.edit_pset(f,pset=props,properties={"Sección":None})
+    changed = dict(new_data, quantities={"Area":6., "Volume":2., "Length":5.},
+                   type=[dict(row, display="Tipo B")])
+    second = dict(incoming, revitData=changed, category="IfcBeam", revision="v2",
+                  vertices=[[0,0,6],[5,0,6],[5,1,6],[0,1,6]])
+    assert link._publish([second], "auto")["updated"] == 1
+    report = flush()
+    assert report["existing"] == 1 and len(report["issues"]) == 1
+    product = Ifc.get_entity(obj)
+    assert product.GlobalId == guid and product.is_a("IfcBeam"), report
+    assert get_container(product).Name == "Segundo piso"
+    assert get_pset(product,"Qto_Revit")["Volume"] == 2.
+    assert get_pset(product,"Qto_Revit")["Length"] == 5000.
+    assert get_pset(product,"Qto_Revit")["Area"] == 8.75
+    assert get_pset(product,"Revit_Tipo")["Sección"] == "Tipo B"
+    assert "Sección" not in get_pset(product,"Revit_Instancia")
+    assert get_pset(product,"Revit_Instancia")["Marca adicional"] == "Revisión"
+    assert Ifc.get_entity(obj.data) == product.Representation.Representations[0]
+    assert abs(get_local_placement(product.ObjectPlacement)[2,3] - 6000) < 1e-4
+    assert get_pset(product,"Qto_LumoraCantidades")["GrossSurfaceArea"] == 5.
+    assert link._publish([second], "auto")["kept"] == 1 and not bridge.queued()
+
+    # Type fields can change even with the same Revit instance version.
+    local = api.root.create_entity(f, ifc_class="IfcBuildingStorey", name="Piso local")
+    api.spatial.assign_container(f, products=[product], relating_structure=local)
+    third = dict(second,revitData=dict(changed,level="Tercero", type=[dict(row,display="Tipo C")],
+                                      quantities={"Area":7.,"Length":7.}))
+    session = review(third)
+    assert session.rows[0].status == "CHANGE", session.rows
+    session.choose([0],True)
+    assert bpy.ops.lumora.revit_apply() == {"FINISHED"}
+    report = flush()
+    assert "nivel de Bonsai" in str(report["issues"])
+    assert get_container(product) == local and product.GlobalId == guid
+    assert get_pset(product,"Revit_Tipo")["Sección"] == "Tipo C"
+    measured = get_pset(product,"Qto_Revit")
+    assert "Volume" not in measured and measured["Area"] == 8.75 and measured["Length"] == 7000.
+    assert len(f.by_type("IfcElement")) == 3
+    assert not any(e.Name=="Tercero" for e in f.by_type("IfcBuildingStorey"))
+    assert json.loads(obj[bonsai_sync.KEY])["guid"] == guid
+    assert review(third).rows[0].status == "SAME"
+    revit_review.cancel()
+    obj.location.z += 1.
+    assert link._publish([dict(third, revision="v3")],"auto")["conflicts"] == 1
+    assert not bridge.queued()
+    # An older manually linked 0.192 object has a source marker, but no per-field baseline.
+    old = objects[0]
+    old_id = old[link.IDENTITY]
+    del old[bonsai_sync.KEY]
+    source = Ifc.get_entity(old)
+    before = source.GlobalId
+    api.pset.edit_qto(f,qto=f.by_id(get_pset(source,"Qto_Revit")["id"]),properties={"Length":9000.})
+    assert link._publish([dict(piece,id=old_id,revision="v2",revitData=changed)],"demo")["updated"] == 1
+    assert flush()["existing"] == 1
+    assert Ifc.get_entity(old).GlobalId == before
+    assert get_pset(source,"Qto_Revit")["Length"] == 9000.
+    assert get_pset(source,"Qto_Revit")["Volume"] == 2.
+    assert get_pset(source,"Revit_Tipo")["Sección"] == "Tipo B"
+    # Recover a missing object mapping only by project, GUID and both source keys.
+    del registry[obj]
+    job = bridge.Conversion(bpy.context, tool, f, [obj])
+    job.step(bpy.context)
+    assert job.existing == 1 and job.created == 0 and Ifc.get_entity(obj) == product
+    assert len(f.by_type("IfcElement")) == 3
+    # A bare IFC already owns the key. Losing .blend history cannot create a second occurrence.
+    assert "revit-auto" in bonsai_sync.occupied("auto")
+    assert "revit-auto" not in bonsai_sync.occupied("demo")
+    bpy.context.scene.lm_revit_bonsai = False
+    link._publish([other], "auto")
+    assert not bridge.queued() and not Ifc.get_entity(bpy.data.objects["Descartada"])
+    bpy.context.scene.lm_revit_bonsai = True
+    assert link._publish([other],"auto")["kept"] == 1
+    assert flush()["created"] == 1
+    assert len(f.by_type("IfcElement")) == 4
+    # Saving and re-reading the IFC must keep a single occurrence and the local area.
+    reloaded = ifcopenshell.file.from_string(f.to_string())
+    assert len(reloaded.by_type("IfcElement")) == 4
+    assert reloaded.by_guid(guid).is_a("IfcBeam")
+    assert get_pset(reloaded.by_guid(guid), "Qto_Revit")["Area"] == 8.75
+
 addon.unregister()
-print("PASS · IFC4 · cantidades nativas, nivel, asignación manual y repetición")
+print("PASS · IFC4 · automático, revisión parcial, sin duplicados y conflictos locales")

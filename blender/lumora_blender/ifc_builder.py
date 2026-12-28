@@ -297,6 +297,46 @@ def merge_bonsai(source, objects, changes=None):
     return append_meshes(f, items, body or contexts[0], storeys)
 
 
+def mesh_body(f, o, body, local, styles, images):
+    """Build a detached body so an IFC revision can replace just the old representation."""
+    from . import ifc_texture
+    api = _api().api
+    groups = visual_groups(o)
+    vertices, faces = [], []
+    for _, _, _, group, _ in groups:
+        # Compact the vertices of each material instead of duplicating a
+        # complete high-poly mesh for every slot.
+        mapping = {}
+        faces.append([[mapping.setdefault(i, len(mapping)) for i in face] for face in group])
+        vertices.append([local[i] for i in mapping])
+    # IfcOpenShell converts the vertices of one call to a rectangular
+    # numpy array. Material groups may have different vertex counts.
+    reps = []
+    for v, g, (_, _, image, _, coords) in zip(vertices, faces, groups):
+        if not image:
+            reps.append(api.geometry.add_mesh_representation(f, context=body, vertices=[v], faces=[g]))
+            continue
+        import ifcopenshell.util.unit
+        unit = ifcopenshell.util.unit.calculate_unit_scale(f)
+        points = f.createIfcCartesianPointList3D([[float(x / unit) for x in point] for point in v])
+        part = f.createIfcTriangulatedFaceSet(points, None, bool(o["closed"] and len(groups) == 1),
+                                              [[i + 1 for i in face] for face in g], None)
+        reps.append(f.createIfcShapeRepresentation(body, "Body", "Tessellation", [part]))
+        if image not in images:
+            images[image] = f.createIfcImageTexture(image.repeat, image.repeat, "DIFFUSE", None, None, image.uri())
+        uv, indices = ifc_texture.uv_index(coords)
+        f.createIfcIndexedTriangleTextureMap([images[image]], part, f.createIfcTextureVertexList(uv), indices)
+    rep = reps[0]
+    if len(reps) > 1:
+        rep.Items = [part for group in reps for part in group.Items]
+        for group in reps[1:]:
+            f.remove(group)
+    for part, (name, color, image, _, _) in zip(rep.Items, groups):
+        if color:
+            _style(f, styles, part, name, color, images.get(image))
+    return rep
+
+
 def append_meshes(f, items, body, storeys, *, live=None):
     import numpy as np
     from . import cad_ports, ifc_texture, ifc_identity
@@ -343,40 +383,8 @@ def append_meshes(f, items, body, storeys, *, live=None):
         api.geometry.edit_object_placement(f, product=element, matrix=matrix)
         if o.get("cad_ports"):
             products.append((o, element, element.ObjectPlacement, origin))
-        groups = visual_groups(o)
-        vertices, faces = [], []
-        for _, _, _, group, _ in groups:
-            # Compact the vertices of each material instead of duplicating a
-            # complete high-poly mesh for every slot.
-            mapping = {}
-            faces.append([[mapping.setdefault(i, len(mapping)) for i in face] for face in group])
-            vertices.append([local[i] for i in mapping])
-        # IfcOpenShell converts the vertices of one call to a rectangular
-        # numpy array. Material groups may have different vertex counts.
-        reps = []
-        for v, g, (_, _, image, _, coords) in zip(vertices, faces, groups):
-            if not image:
-                reps.append(api.geometry.add_mesh_representation(f, context=body, vertices=[v], faces=[g]))
-                continue
-            import ifcopenshell.util.unit
-            unit = ifcopenshell.util.unit.calculate_unit_scale(f)
-            points = f.createIfcCartesianPointList3D([[float(x / unit) for x in point] for point in v])
-            part = f.createIfcTriangulatedFaceSet(points, None, bool(o["closed"] and len(groups) == 1),
-                                                  [[i + 1 for i in face] for face in g], None)
-            reps.append(f.createIfcShapeRepresentation(body, "Body", "Tessellation", [part]))
-            if image not in images:
-                images[image] = f.createIfcImageTexture(image.repeat, image.repeat, "DIFFUSE", None, None, image.uri())
-            uv, indices = ifc_texture.uv_index(coords)
-            f.createIfcIndexedTriangleTextureMap([images[image]], part, f.createIfcTextureVertexList(uv), indices)
-        rep = reps[0]
-        if len(reps) > 1:
-            rep.Items = [part for group in reps for part in group.Items]
-            for group in reps[1:]:
-                f.remove(group)
+        rep = mesh_body(f, o, body, local, styles, images)
         api.geometry.assign_representation(f, product=element, representation=rep)
-        for part, (name, color, image, _, _) in zip(rep.Items, groups):
-            if color:
-                _style(f, styles, part, name, color, images.get(image))
 
         if o.get("material"):
             mat = materials.get(o["material"])

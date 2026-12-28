@@ -298,7 +298,7 @@ def _publish(items, document, **options):
 
 def _publish_steps(items, document, *, reviewed=False, resources=None, remove=(), report=None, dependencies=None,
                    piece_count=0, retry=None, detail_pass=0):
-    from . import revit_review
+    from . import revit_review, bonsai_sync
     ingest = resources is None
     if ingest:
         exchange.read_site(bpy.context.scene, document)
@@ -314,7 +314,7 @@ def _publish_steps(items, document, *, reviewed=False, resources=None, remove=()
     entries = history.read(scene, document)
     site_key = exchange.site_key(document)
     old_site = scene.get(site_key)
-    occupied = history.present(document)
+    occupied = set() if reviewed else history.present(document) | bonsai_sync.occupied(document)
     detached = []
     meshes, materials, created, changes, touched, undo = [], {}, [], {}, [], []
     conflicts, kept, previous = [], 0, []
@@ -505,6 +505,9 @@ def _publish_steps(items, document, *, reviewed=False, resources=None, remove=()
             if reviewed and bim.edits(obj):
                 old_keys.add(bim._KEY)
             if obj.data != mesh:
+                if getattr(scene, "lm_revit_bonsai", False) and (prior := bonsai_sync.migrate(obj)):
+                    # The rollback record must cover the migration as well.
+                    attrs[bonsai_sync.KEY] = prior
                 keys = old_keys | set(attrs) | {LOCAL, SHAPE}
                 undo.append((obj, obj.data, obj.location.copy(), obj.rotation_euler.copy(), obj.scale.copy(),
                              {k: obj.get(k) for k in keys}, obj.name))
@@ -663,6 +666,14 @@ def _publish_steps(items, document, *, reviewed=False, resources=None, remove=()
     # the shared history commit. The remote fingerprint remains the original.
     repaired = {k: stats for k, stats in repairs.items() if k in committed}
     result["repaired"] = len(repaired)
+    # A Bonsai failure must never turn a committed import into a failed Revit send.
+    from . import bonsai_project
+    try:
+        pending_ifc = {o[IDENTITY] for o in touched if not o.get(bonsai_sync.KEY)}
+        bonsai_project.on_commit(scene, document, committed | pending_ifc)
+    except Exception:
+        import traceback
+        traceback.print_exc()
     if report:
         report.repaired = repaired
         if report.path:

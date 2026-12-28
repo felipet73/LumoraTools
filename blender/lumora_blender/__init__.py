@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 192, 0),
+    "version": (0, 193, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -39,7 +39,7 @@ def _web_url() -> str:
 
 
 def _drain():
-    if revit_review.applying() or bonsai_project.running():
+    if revit_review.applying() or bonsai_project.running() or bonsai_project.queued():
         return 0.1
     revit_link.expire()
     _queue.drain()
@@ -672,6 +672,7 @@ def register():
         handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    bonsai_project.install(True)
     revit_review.install(True)
     structural_panel.install(True)
     native_guide.install(True)
@@ -684,6 +685,7 @@ def unregister():
     bonsai_project.stop()
     from . import cad_route_view
     cad_route_view.clear()
+    bonsai_project.install(False)
     revit_review.install(False)
     native_guide.install(False)
     structural_panel.install(False)

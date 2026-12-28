@@ -7,10 +7,81 @@ from time import monotonic
 import bpy
 from bpy.props import BoolProperty
 
-from . import bim, bim_parameters, ifc_builder, ifc_identity, revit_ifc_data, revit_link, revit_review, scene
+from . import bonsai_sync, bim, bim_parameters, ifc_builder, ifc_identity, revit_ifc_data, revit_link, revit_review, scene
 
 _job = None
 REPORT = "_lumora_bonsai_report"
+
+
+NOTICE = "_lumora_bonsai_notice"
+_pending = None
+
+
+def queued():
+    return _pending is not None
+
+
+def install(enable):
+    if enable:
+        bpy.types.Scene.lm_revit_bonsai = BoolProperty(
+            name="Vincular a Bonsai al aplicar Revit", default=True,
+            description="Sincroniza las piezas aceptadas con el IFC activo o crea un proyecto si Bonsai está activo")
+    else:
+        del bpy.types.Scene.lm_revit_bonsai
+
+
+def notify(owner, text):
+    if REPORT in owner:
+        del owner[REPORT]
+    owner[NOTICE] = text
+    revit_review.redraw()
+
+
+def on_commit(owner, document, keys):
+    """Queue committed occurrences, never selections, previews, failed groups or deletions."""
+    global _pending
+    if not keys or not getattr(owner, "lm_revit_bonsai", False):
+        return
+    try:
+        tool = import_module("bonsai.tool")
+        f = tool.Ifc.get()
+        if _pending is None:
+            bpy.app.timers.register(start_pending, first_interval=.05)
+            _pending = (owner, f, set())
+        if _pending[:2] != (owner, f):
+            raise ValueError("Cambió el proyecto activo")
+        _pending[2].update((document, key) for key in keys)
+        notify(owner, f'Pendientes de vincular · {len(_pending[2])}')
+    except Exception as exc:
+        reason = "Activa Bonsai para vincular" if isinstance(exc, ImportError) else str(exc)
+        notify(owner, f"{reason} · {len(keys)} piezas")
+
+
+def start_pending():
+    global _pending
+    if not _pending:
+        return
+    if running() or revit_review.applying():
+        return .1
+    owner, f, keys = _pending
+    try:
+        if not owner.lm_revit_bonsai or revit_review.active():
+            raise ValueError("Vinculación automática pausada")
+        if import_module("bonsai.tool").Ifc.get() is not f:
+            raise ValueError("Cambió el IFC activo")
+        window = next(w for w in bpy.context.window_manager.windows if w.scene == owner)
+        area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
+        region = next(r for r in area.regions if r.type == "WINDOW")
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            if not bpy.ops.lumora.bonsai_project.poll():
+                raise ValueError("Activa el modo Objeto")
+            result = bpy.ops.lumora.bonsai_project("EXEC_DEFAULT", automatic=True)
+            if "RUNNING_MODAL" not in result and "FINISHED" not in result:
+                raise ValueError("Vinculación pendiente")
+    except Exception as exc:
+        notify(owner, f"{str(exc).strip() or 'Abre una vista 3D'} · {len(keys)} piezas")
+    finally:
+        _pending = None
 
 
 def running():
@@ -31,6 +102,7 @@ class Conversion:
         if f.schema not in {"IFC4", "IFC4X3"} or len(f.by_type("IfcProject")) != 1:
             raise ValueError("Abre un único proyecto IFC4 o IFC4X3 en Bonsai")
         self.scene, self.tool, self.f = context.scene, tool, f
+        self.project = f.by_type("IfcProject")[0].GlobalId
         self.move = move
         self.review = revit_review._session
         self.rows = {r.key: r for r in self.review.rows} if self.review else {}
@@ -108,6 +180,7 @@ class Conversion:
         if self.counts[source(obj)] != 1 or obj.library or not obj.is_editable:
             raise ValueError("Copia con ID repetido o de solo lectura")
         doc, identity = source(obj)
+        prior = bonsai_sync.migrate(obj)
         if self.review:
             row = self.rows[identity]
             if doc != self.review.document or not row.snapshot or row.snapshot[0] != obj.as_pointer():
@@ -116,7 +189,6 @@ class Conversion:
             data = incoming.get("revitData")
             if not data or incoming.get("deleted") or not revit_ifc_data.valid(data):
                 raise ValueError("No hay ficha actual de Revit. Actualiza el complemento emisor")
-            obj[revit_ifc_data.KEY] = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         else:
             data = revit_ifc_data.read(obj)
         self.legacy += not bool(data)
@@ -126,33 +198,58 @@ class Conversion:
         name = name if name and name not in {"—","-"} else "Sin nivel de Revit"
         sync = dict(bim_parameters.metadata(obj), Elemento=identity)
         entity = self.tool.Ifc.get_entity(obj)
+        if entity is None and obj.get(bonsai_sync.KEY):
+            # A lost Blender registry entry is recoverable only with both identities.
+            from ifcopenshell.util.element import get_pset
+            guid = json.loads(obj[bonsai_sync.KEY]).get("guid")
+            if guid in self.cache["reserved"]:
+                known = self.f.by_guid(guid)
+                owner = get_pset(known, "Lumora_Sync", should_inherit=False) or {}
+                if (known.is_a("IfcElement") and not self.tool.Ifc.get_object(known)
+                        and owner.get("Documento") == doc and owner.get("Elemento") == identity):
+                    bonsai_sync.load(obj, self.project, known, sync)
+                    self.tool.Ifc.link(known, obj)
+                    entity = known
         if entity is not None and (not entity.is_a("IfcElement") or self.tool.Ifc.get_object(entity) != obj):
             raise ValueError("El vínculo actual pertenece a otro elemento")
         elevation = data.get("elevationM")
         if elevation is None:
             elevation = self.fallback.get(name, 0.0)
         problems = []
+        state = bonsai_sync.load(obj, self.project, entity, sync)
+        if prior:
+            state = json.loads(prior)
+        if self.review:
+            obj[revit_ifc_data.KEY] = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         if entity is not None:
-            # A manual class assignment already has a representation and identity.
-            # Complement missing data without rebuilding it or its typed properties.
             current = get_container(entity)
+            level_owned = "level" in state and state["level"] == bonsai_sync.storey(current)
             if any(getattr(entity, attr, ()) for attr in ("Decomposes", "Nests", "VoidsElements")):
                 if current is None or current.Name != name:
                     problems.append("Nivel dependiente del anfitrión")
-            elif current is None or (self.move and current.is_a("IfcBuildingStorey") and current.Name != name):
+            elif (current is None and (not state or self.move)
+                  or current is not None and current.is_a("IfcBuildingStorey") and current.Name != name
+                  and (self.move or level_owned)):
                 level = self.level(name, elevation)
                 self.api.spatial.assign_container(self.f, products=[entity], relating_structure=level)
                 self.place_in_tree(obj, level, current)
-            elif current.Name != name:
+                state["level"] = bonsai_sync.storey(level)
+            elif current is None or current.Name != name:
                 problems.append("Se conserva el nivel de Bonsai")
             item = dict(properties=bim.properties(obj), storey=name, sync=sync, revit_data=data)
-            count, conflict = revit_ifc_data.fill(self.f, entity, item, existing=True)
+            if not self.review:
+                original_class = entity.is_a()
+                entity = bonsai_sync.reclassify(self, entity, category, state, problems)
+                if entity.is_a() != original_class:
+                    self.tool.Ifc.link(entity, obj)
+                bonsai_sync.refresh_body(self, context, obj, entity, state, item, problems)
+            local = []
+            count, conflict = revit_ifc_data.fill(self.f, entity, item, existing=True,
+                                                  baseline=state.setdefault("fields", {}), problems=local)
             self.existing += 1
             self.added += count
             if conflict:
-                problems.append(f"{conflict} valores locales conservados")
-            if not entity.Representation:
-                problems.append("Revisa la representación IFC")
+                problems.append(f"{conflict} valores locales conservados · " + ", ".join(local))
         else:
             guid = obj.get(ifc_identity.KEY) or ifc_identity.source_id(obj) or ifc_identity.derived(doc, identity)
             if not ifc_identity.valid(guid) or guid in self.cache["reserved"]:
@@ -183,8 +280,16 @@ class Conversion:
                 self.tool.Geometry.record_object_materials(obj)
             if self.tool.Ifc.get_entity(obj) != entity or self.tool.Ifc.get_object(entity) != obj:
                 raise ValueError("Bonsai no confirmó el vínculo")
+            state = bonsai_sync.remember(self, obj, entity, level, item)
             self.created += 1
             self.place_in_tree(obj, level)
+        assigned = get_container(entity)
+        if (assigned and assigned.Name == name and data.get("elevationM") is not None
+                and getattr(assigned, "Elevation", None) is not None
+                and abs(assigned.Elevation*self.unit - elevation) > .001):
+            problems.append("Revisa la cota del nivel compartido")
+        obj[bonsai_sync.KEY] = bonsai_sync.encode(state, self.project, entity, sync)
+        obj[bonsai_sync.PROJECT] = self.project
         obj[ifc_identity.KEY] = entity.GlobalId
         self.generic += entity.is_a("IfcBuildingElementProxy")
         if data.get("omitted"):
@@ -209,8 +314,14 @@ class Conversion:
                     issues=self.issues)
 
 
+@bpy.app.handlers.persistent
 def stop(*_, status="Interrumpido"):
-    global _job
+    global _job, _pending
+    if _pending and not _job:
+        notify(_pending[0], "Vinculación pausada · vuelve a vincular")
+        if bpy.app.timers.is_registered(start_pending):
+            bpy.app.timers.unregister(start_pending)
+        _pending = None
     job, _job = _job, None
     if not job:
         return
@@ -237,6 +348,7 @@ class LUMORA_OT_bonsai_project(bpy.types.Operator):
     bl_label = "Vincular Revit a Bonsai"
     bl_description = "Crea entidades IFC y completa las propiedades de las ya asignadas. Incluye piezas ocultas"
     bl_options = {"UNDO", "BLOCKING"}
+    automatic: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
     selection: BoolProperty(name="Solo selección", default=False, options={"SKIP_SAVE"})
     move: BoolProperty(name="Usar niveles de Revit en piezas ya clasificadas", default=False, options={"SKIP_SAVE"})
 
@@ -264,16 +376,32 @@ class LUMORA_OT_bonsai_project(bpy.types.Operator):
             tool = import_module("bonsai.tool")
             store = import_module("bonsai.bim.ifc").IfcStore
             objects = candidates(context.selected_objects if self.selection else context.scene.objects)
-            if review := revit_review._session:
+            if getattr(self, "automatic", False):
+                if not _pending or _pending[0] != context.scene or _pending[1] is not tool.Ifc.get() or revit_review.active():
+                    raise ValueError("La importación ya no está activa")
+                objects = [o for o in objects if source(o) in _pending[2]]
+                if len(objects) != len(_pending[2]) or {source(o) for o in objects} != _pending[2]:
+                    raise ValueError("Revisa los identificadores repetidos o ausentes")
+            elif review := revit_review._session:
                 keys = {r.key for r in review.rows if r.snapshot and r.status not in revit_review.DELETIONS}
                 objects = [o for o in objects if source(o)[0] == review.document and source(o)[1] in keys]
             if not objects:
                 raise ValueError("No hay mallas recibidas de Revit en este alcance")
-            if not tool.Ifc.get():
+            documents = {source(o)[0] for o in objects}
+            linked = {o[bonsai_sync.PROJECT] for o in candidates(context.scene.objects)
+                      if o.get(bonsai_sync.PROJECT) and source(o)[0] in documents}
+            active = tool.Ifc.get()
+            if linked and (not active or linked != {p.GlobalId for p in active.by_type("IfcProject")}):
+                raise ValueError("Abre el IFC original del vínculo de Revit")
+            if not active:
+                if getattr(tool.Blender, "is_default_scene", lambda: False)():
+                    raise ValueError("Crea primero el proyecto en Bonsai para conservar los objetos iniciales")
                 scale = context.scene.unit_settings.scale_length
-                if "FINISHED" not in bpy.ops.bim.create_project():
-                    raise ValueError("Crea primero un proyecto IFC4 en Bonsai")
-                context.scene.unit_settings.scale_length = scale
+                try:
+                    if "FINISHED" not in bpy.ops.bim.create_project():
+                        raise ValueError("Crea primero un proyecto IFC4 en Bonsai")
+                finally:
+                    context.scene.unit_settings.scale_length = scale
             f = tool.Ifc.get()
             if not f or f.transaction is not None or store.current_transaction:
                 raise ValueError("Finaliza la edición del IFC antes de vincular")
@@ -288,6 +416,8 @@ class LUMORA_OT_bonsai_project(bpy.types.Operator):
                 store.end_transaction(self)
                 raise
             _job = self._job = job
+            if NOTICE in context.scene:
+                del context.scene[NOTICE]
             if hasattr(tool.Blender, "get_bim_props"):
                 props = tool.Blender.get_bim_props()
                 if hasattr(props, "is_dirty"):
@@ -296,6 +426,11 @@ class LUMORA_OT_bonsai_project(bpy.types.Operator):
             # Create this step before the first level or product is linked.
             store.add_transaction_operation(self, rollback=lambda _: True, commit=lambda _: True)
             job.wm.progress_begin(0, len(objects))
+            if bpy.app.background:
+                for _ in objects:
+                    job.step(context)
+                stop(status="Finalizado con avisos" if job.issues else "Finalizado")
+                return {"FINISHED"}
             job.timer = job.wm.event_timer_add(.04, window=context.window)
             if job.wm.modal_handler_add(self) is False:
                 raise RuntimeError("No se pudo iniciar el progreso de Blender")
@@ -353,6 +488,9 @@ def draw(ui, context):
         box.label(text=_job.current)
         box.label(text=f"Avisos {len(_job.issues)} · Esc para detener")
         return
+    box.prop(context.scene, "lm_revit_bonsai")
+    if context.scene.get(NOTICE):
+        box.label(text=context.scene[NOTICE], icon="INFO")
     button = "Solo datos Revit → Bonsai" if revit_review.active() else "Vincular Revit a Bonsai"
     box.operator(LUMORA_OT_bonsai_project.bl_idname, text=button, icon="LINKED")
     obj = context.active_object
@@ -365,7 +503,7 @@ def draw(ui, context):
     r = json.loads(context.scene[REPORT])
     box.label(text=f'{r["status"]} · {r["done"]} / {r["total"]}')
     box.label(text=f'Nuevos {r["created"]} · Existentes {r["existing"]}')
-    box.label(text=f'Campos añadidos a existentes · {r["added"]}')
+    box.label(text=f'Campos actualizados · {r["added"]}')
     box.label(text=f'Con cantidades de Revit · {r["measured"]}')
     if r["legacy"]:
         box.label(text=f'Sin ficha de Revit · {r["legacy"]}', icon="INFO")
@@ -376,7 +514,8 @@ def draw(ui, context):
         box.operator(LUMORA_OT_bonsai_issues.bl_idname, text=f'Seleccionar avisos · {len(r["issues"])}')
         for name, msg in r["issues"][:3]:
             box.label(text=name, icon="ERROR")
-            box.label(text=msg)
+            for line in msg.split(" · "):
+                box.label(text=line)
     box.label(text="Guarda el IFC en Bonsai y el .blend.")
 
 

@@ -1,4 +1,4 @@
-# Sólidos de AutoCAD, terreno y Revit · 0.192
+# Sólidos de AutoCAD, terreno y Revit · 0.193
 
 ## AutoCAD y Civil 3D 2027
 
@@ -9,18 +9,28 @@
 
 Los archivos Pilares-R1 y Pilares-R2 son ejemplos sintéticos generados con el serializador .NET. Contienen tres sólidos de 0,36 m³, dos instancias de la misma referencia (una reflejada) y una referencia pendiente. La prueba de Blender simula el acuse del receptor y comprueba 12 identificadores únicos y un cambio local. Queda validar el facetado de DWG y la recepción de RVT reales en Windows. Límites por archivo de 32 MB, 250.000 triángulos y 2.000 piezas.
 
-## De Revit a un proyecto abierto de Bonsai
+## Sincronización de Revit con Bonsai
 
-Instala [el emisor de Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/33) y activa Bonsai. Abre o crea un proyecto IFC4 con contexto Model / Body. Guarda copia del .blend y del IFC. Usa una ubicación sin desplazamiento local adicional en Bonsai.
+1. Instala [el complemento de Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/33) y activa Bonsai y Lumora en Blender. Abre el IFC correspondiente si ya existe. Se admite un proyecto IFC4 o IFC4X3 con contexto Model / Body. Si aún no hay proyecto, Lumora solicita su creación a Bonsai con la configuración activa. Revisa el origen del proyecto si Bonsai usa un desplazamiento local.
+2. Comprueba **N → Lumora → Vincular a Bonsai al aplicar Revit**. La opción viene activada y se guarda en la escena. Envía las piezas y aplica la revisión. Al terminar la importación comienza otro indicador de progreso para Bonsai. En un envío directo se inicia después de guardar los cambios de Blender. Las vistas previas, los grupos fallidos, las bajas y los cambios rechazados quedan fuera. Si falta Bonsai, la importación en Blender se conserva.
+3. Selecciona una pieza para ver la clase y el ID activo. En Bonsai revisa el piso, **Lumora_Revit**, **Revit_Instancia**, **Revit_Tipo**, **Lumora_Propiedades** y **Qto_Revit**. Este último contiene las medidas disponibles de Revit convertidas a las unidades del IFC. **Qto_LumoraCantidades** contiene estimaciones de la malla. Evita sumar ambas fuentes.
+4. Guarda el IFC desde Bonsai y guarda también el **.blend**. El primero mantiene las entidades y el segundo conserva la base para comparar por campo. Usa el mismo par de archivos en la siguiente revisión. La exportación **Crear IFC** genera una salida independiente.
 
-- **Primera carga.** Aplica la revisión de Revit. En modo Objeto, pulsa **N → Lumora → Vincular Revit a Bonsai**. Confirma todas las mallas de Revit o solo la selección. Si falta un proyecto el operador llama al creador de Bonsai. El indicador muestra piezas procesadas y avisos. Esc conserva lo realizado. Repetir completa lo pendiente.
-- **Ya asignaste la clase.** Se conserva la entidad IFC, su clase, representación y valores. Si Bonsai la asignó al piso equivocado, activa **Usar niveles de Revit en piezas ya clasificadas**. Sin esta opción se conservan los niveles existentes. Para niveles nuevos se usa la elevación del proyecto de Revit cuando está disponible. En cargas antiguas se estima a partir de las piezas.
-- **Ya tenías el .blend.** Reenvía desde Revit. Con la comparación abierta pulsa **Solo datos Revit → Bonsai**. Se leen las fichas de piezas existentes del mismo documento, sin aplicar geometría ni bajas. Puedes cancelar la revisión geométrica después. Evita reemplazar una malla editada directamente en Bonsai. La sincronización automática de su representación editada queda pendiente.
-- **Verificación.** Selecciona una pieza. El panel identifica la entidad activa y su número. Busca Revit_Instancia, Revit_Tipo, Lumora_Revit, Lumora_Propiedades y Qto_Revit en las propiedades y cantidades de Bonsai. Guarda el IFC desde Bonsai y el .blend por separado. El botón Crear IFC genera una exportación independiente.
+### Qué cambia en una revisión
 
-La ficha contiene los parámetros con valor legibles por la API, incluidos los compartidos y de solo lectura. Se conserva su representación de pantalla y en Blender también la información interna de unidad, identificador y valor. Puede incluir información privada. Los tipos se documentan en la ocurrencia sin alterar tipos compartidos. Los valores diferentes ya existentes se avisan y se conservan. Las medidas nativas disponibles (longitud, área, volumen, altura de muro, diámetro y longitud de armadura) se convierten a las unidades del proyecto IFC. Qto_LumoraCantidades corresponde al cálculo geométrico. Evita sumar ambas fuentes. Una pieza genérica, un parámetro inaccesible, una malla con modificadores, una clase ambigua o un vínculo ocupado requieren revisión. No se reconstruyen fórmulas de tablas ni parámetros sin valor.
+Lumora identifica la pieza por documento de Revit e identificador de elemento y comprueba el proyecto y el GlobalId del IFC. Compara cada dato con el último que escribió. Actualiza los que siguen intactos, conserva los modificados o eliminados localmente y avisa de las diferencias. Los conjuntos compartidos permanecen protegidos. Los campos de origen que desaparecen de una ficha completa se retiran solo si seguían intactos. Las fichas incompletas mantienen los datos ausentes. Un cambio de piso actualiza la relación espacial y el árbol de Bonsai si la asignación era de Lumora. Una cota diferente en un piso compartido genera un aviso.
 
-La prueba `tests/check_blender_bonsai.py` usa Blender e IfcOpenShell y simula el registro de objetos de Bonsai. Sigue pendiente un ensayo en la interfaz completa de Bonsai con un proyecto real.
+La geometría se actualiza para cuerpos simples creados y controlados desde 0.193. Las asignaciones manuales o anteriores, los tipos compartidos y los cuerpos editados o complejos pueden requerir revisión. Revisa los conflictos en Blender antes de aceptar una sustitución de geometría. Las eliminaciones del modelo IFC requieren revisión manual. Si solo se reabre el IFC, se reservan las identidades ya vinculadas. Recupera el .blend original para continuar la sincronización completa.
+
+### Importaciones anteriores y recuperación
+
+- Con un .blend ya importado usa **Vincular Revit a Bonsai**. Permite limitar a la selección y corregir pisos con **Usar niveles de Revit en piezas ya clasificadas**. Esc detiene la vinculación y conserva el trabajo realizado. Repite el comando para terminar.
+- Si faltan fichas, reenvía las piezas desde el emisor actualizado. Durante la comparación usa **Solo datos Revit → Bonsai** para completar las existentes sin sustituir mallas. Se puede cancelar después la revisión geométrica.
+- **Seleccionar avisos** ubica los casos que requieren atención, por ejemplo una identidad duplicada, un dato local o una clase genérica. Los niveles sin elevación conocida se estiman con las mallas. Para crear pisos debe existir un solo edificio identificable.
+
+La ficha contiene los parámetros con valor legibles por la API, incluidos los compartidos y de solo lectura. Blender conserva también su identificador, unidad y valor interno. Puede incluir información privada. Los valores de tipo se documentan en la ocurrencia. No se reconstruyen fórmulas de tablas ni parámetros sin valor.
+
+Las pruebas de `tests/check_blender_bonsai.py` utilizan Blender e IfcOpenShell con un registro simulado de Bonsai. `tests/test_bonsai_sync.py` comprueba la protección de campos, las fichas incompletas y la repetición en CI. Falta validar la interfaz completa de Bonsai con un RVT real.
 
 ## Piloto LandXML y DXF de la versión 0.191
 

@@ -6,7 +6,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from mathutils import Vector
 
-from . import revit_exchange as exchange, revit_rfa
+from . import revit_exchange as exchange, revit_rfa, bonsai_sync
 from . import revit_link as link, revit_relations as rel, revit_host, revit_branches, revit_openings, revit_preview
 from .connector_sync import SourceIndex, SyncError
 from .link import LinkError
@@ -63,6 +63,9 @@ def _classify(obj, stamp, item, base=None):
     if base and base.get("stamp"):
         local = link.fingerprint([obj.name, stamp[2]]) != base["stamp"]
         remote = base["revision"] != item.get("revision")
+        # Family type and project metadata can change without a new instance version.
+        if not remote and item.get("revitData"):
+            remote = link.revit_ifc_data.read(obj) != item["revitData"]
     else:
         local = stamp[2] != obj.get(link.LOCAL) or bool(base and base["name"] != obj.name)
         remote = stamp[1] != link.fingerprint(item)
@@ -108,7 +111,7 @@ class Review:
         self.problem = self.failed = None
         self.show_site = False
         index = self.index()
-        occupied = link.history.present(document)
+        occupied = link.history.present(document) | bonsai_sync.occupied(document)
         scope = link.scene_scope(self.scene)
         offset = 0
         try:
@@ -207,12 +210,15 @@ class Review:
         # Unchanged items can clear a previous failure even though they do not
         # have an editable checkbox. Never acknowledge unchecked modifications.
         index = self.index()
+        pending_ifc = set()
         required = {key for r in chosen for key in self.graph.get(r.key, ())}
         for n, row in enumerate(self.rows):
             yield "check", n, len(self.rows), row.key
             same = row.status == "SAME" and _stamp(index.resolve(row.key)) == row.snapshot
             if same:
                 self.report.success.add(row.key)
+                if not index.resolve(row.key).get(bonsai_sync.KEY):
+                    pending_ifc.add(row.key)
             elif row.key in required and not row.accept:
                 raise LinkError("REVIT_RELATED")
         if not chosen:
@@ -220,9 +226,11 @@ class Review:
                 exchange.save_site(self.scene, self.document, self.resources.site)
             elif not self.ticket or not self.report.success:
                 raise LinkError("REVIT_EMPTY")
+            from . import bonsai_project
+            bonsai_project.on_commit(self.scene, self.document, pending_ifc)
             return self.report.finish(dict(created=0, updated=0))
         # Re-check the complete decision set before the first mutation.
-        occupied = link.history.present(self.document)
+        occupied = link.history.present(self.document) | bonsai_sync.occupied(self.document)
         removals = {row.key for row in chosen if row.status in DELETIONS}
         if removals:
             # A surviving host, opening or MEP branch must not retain a
@@ -249,10 +257,13 @@ class Review:
                 error.piece = row.key
                 raise error
         changes = [r for r in chosen if r.key not in removals and r.key not in self.report.failed]
-        return (yield from link._publish_steps(
+        result = yield from link._publish_steps(
             (self.item(r) for r in changes), self.document, reviewed=True, piece_count=len(changes),
             resources=self.resources, remove=[index.resolve(key) for key in removals],
-            report=self.report, dependencies=self.graph))
+            report=self.report, dependencies=self.graph)
+        from . import bonsai_project
+        bonsai_project.on_commit(self.scene, self.document, pending_ifc)
+        return result
 
     def refresh(self):
         # Re-read the current scene against the *same* received snapshot.

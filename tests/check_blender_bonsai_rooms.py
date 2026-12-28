@@ -61,6 +61,7 @@ for schema in ("IFC4","IFC4X3"):
     report=rooms.send(dict(action="measure"))
     assert report["takeoff"]["finishes"][0]["walls"]==46.7
     commit(report)
+    net_id=net.id()
     f=ifcopenshell.file.from_string(f.to_string())
     log=ifcopenshell.validate.json_logger()
     ifcopenshell.validate.validate(f,log)
@@ -71,6 +72,15 @@ for schema in ("IFC4","IFC4X3"):
     report["rooms"][1]["unit"]="A"
     commit(report)
     assert len(room_ifc.saved(f)["allocations"])==3
+    # Persist one edited measure, without freezing the other measurements.
+    report["takeoff"]["finishes"][0].update(base=16.2,overrides=["base"])
+    commit(report)
+    pset.edit_qto(f,qto=f.by_id(net_id),properties={"NetWallArea":45.8})
+    updated=rooms.send(dict(action="measure"))["takeoff"]["finishes"][0]
+    assert (updated["base"],updated["walls"])==(16.2,45.8)
+    report["takeoff"]["finishes"][0].pop("overrides")
+    commit(report)
+    assert rooms.send(dict(action="measure"))["takeoff"]["finishes"][0]["base"]==17
     print("PASS",schema,"net areas, door once per face, shared assets and idempotent reassignment")
 
 addon.unregister()

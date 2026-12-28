@@ -120,8 +120,20 @@ def packet(file):
                 elements[obj.GlobalId]=obj
         measured=measure(space,length,area,doors)
         prior=known.get(space.GlobalId)
-        if prior and all(measured[k] is None for k in calc.FIELDS):
-            measured=prior
+        if prior:
+            if all(measured[k] is None for k in calc.FIELDS):
+                measured=prior
+            else:
+                for key in calc.FIELDS:
+                    if measured[key] is None and prior.get(key) is not None:
+                        measured[key]=prior[key]
+                        if "Cuadro" not in measured["method"]:
+                            measured["method"]+=" · Cuadro"
+                if prior.get("overrides"):
+                    for key in prior["overrides"]:
+                        measured[key]=prior[key]
+                    measured["overrides"]=prior["overrides"]
+                    measured["method"]+=" · Revisión manual"
         finishes.append(measured)
     for gid,obj in elements.items():
         q=qtos(obj,length,area)

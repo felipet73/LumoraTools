@@ -45,9 +45,14 @@ def calculate(rooms, data):
         if gid in amounts or gid not in by_id:
             raise ValueError("Acabados duplicados o sin habitación")
         values = {k: scaled(r[k]) if r.get(k) is not None else None for k in FIELDS}
+        edits = r.get("overrides", [])
+        if not isinstance(edits,list) or not all(key in FIELDS for key in edits):
+            raise ValueError("Revisa las medidas corregidas de la habitación")
         amounts[gid] = values
         finishes.append(dict(id=gid,method=str(r.get("method") or "Cuadro")[:160],
                              **{k:v/1000 if v is not None else None for k,v in values.items()}))
+        if edits:
+            finishes[-1]["overrides"] = [key for key in FIELDS if key in edits]
     seen = set()
     for item in data["shared"]:
         gid, basis = item["id"], item["basis"]

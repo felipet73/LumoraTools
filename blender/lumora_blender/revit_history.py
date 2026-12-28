@@ -465,6 +465,8 @@ def control(message):
     occupied = present(document)
     index = link.SourceIndex(scene.objects, document, link.IDENTITY, link.DOCUMENT)
     families = revit_rfa.Pack()
+    from . import bonsai_return, bonsai_sync
+    confirmations = []
     seen = set()
     for row in rows:
         require(isinstance(row, dict))
@@ -482,8 +484,20 @@ def control(message):
             require(not previous or row.get("before") == previous)
             obj = index.resolve(key)
             require(obj is not None)
+            if confirmation := bonsai_return.receipt(obj, document, key, row):
+                # Only a committed shape matching the exact outgoing snapshot
+                # may advance the geometry baseline for the next forward update.
+                local = link._local_state(obj) if row["bonsai"].get("shape") else None
+                if local and link.fingerprint([obj.name, local]) != row["stamp"]:
+                    local = None
+                confirmations.append((obj, confirmation, local))
             entries[key] = record(obj, row["revision"], row["stamp"],
                                   native=row.get("native"), document=document, key=key)
     if op == "commit":
         families.save(scene, document, entries, lambda: save(scene, document, entries))
+        for obj, confirmation, local in confirmations:
+            obj[bonsai_sync.KEY] = confirmation
+            if local:
+                obj[link.LOCAL] = local
+                obj[link.SHAPE] = link._local_state(obj, shape_only=True) or ""
     return {"count": len(rows)}

@@ -1,4 +1,4 @@
-# Sólidos de AutoCAD, terreno y Revit · 0.193
+# Sólidos de AutoCAD, terreno y Revit · 0.194
 
 ## AutoCAD y Civil 3D 2027
 
@@ -21,6 +21,17 @@ Los archivos Pilares-R1 y Pilares-R2 son ejemplos sintéticos generados con el s
 Lumora identifica la pieza por documento de Revit e identificador de elemento y comprueba el proyecto y el GlobalId del IFC. Compara cada dato con el último que escribió. Actualiza los que siguen intactos, conserva los modificados o eliminados localmente y avisa de las diferencias. Los conjuntos compartidos permanecen protegidos. Los campos de origen que desaparecen de una ficha completa se retiran solo si seguían intactos. Las fichas incompletas mantienen los datos ausentes. Un cambio de piso actualiza la relación espacial y el árbol de Bonsai si la asignación era de Lumora. Una cota diferente en un piso compartido genera un aviso.
 
 La geometría se actualiza para cuerpos simples creados y controlados desde 0.193. Las asignaciones manuales o anteriores, los tipos compartidos y los cuerpos editados o complejos pueden requerir revisión. Revisa los conflictos en Blender antes de aceptar una sustitución de geometría. Las eliminaciones del modelo IFC requieren revisión manual. Si solo se reabre el IFC, se reservan las identidades ya vinculadas. Recupera el .blend original para continuar la sincronización completa.
+
+### Devolver ediciones de Bonsai a Revit
+
+1. Actualiza los dos complementos. Abre el .blend con el historial de Lumora y su IFC en Bonsai. Verifica que corresponden al RVT de origen. Para probar, elige una pieza importada y vinculada automáticamente, con su ficha de Revit.
+2. Confirma las ediciones en Bonsai. Usa la clase IFC de la ocurrencia, su relación con la planta y los valores de **Revit_Instancia** y **Revit_Tipo**. Incluye las unidades que usarías en Revit. Para nuevos parámetros de instancia utiliza **Lumora_Propiedades**. El cálculo de cantidades sigue en Revit. Guarda ambos archivos y vuelve al modo Objeto.
+3. Selecciona las piezas en Blender. En Revit abre **Lumora → Recibir de Blender**, elige la selección y **Solo nativos y familias**. Verifica desplazamiento, nivel, clase y valores antes de aprobar. Las ediciones de tipo se aplican sobre un tipo derivado para proteger las demás instancias.
+4. Al terminar guarda el RVT y el .blend con el acuse de la revisión. Repite la lectura para comprobar que no hay cambios pendientes. Vuelve a enviar desde Revit para refrescar la ficha y las cantidades. Si falta el acuse o hay conflicto, compara con el original antes de aplicar otra revisión.
+
+Se lee la geometría que muestra Blender. Actualiza la representación en Bonsai tras cambios externos al IFC. Para cuerpos vinculados desde 0.194 se distinguen traslados y cambios de forma. Los cambios de forma requieren una operación paramétrica admitida. La clase se guarda en la clasificación de exportación IFC editable de Revit, manteniendo la categoría y familia originales. Las reasignaciones de nivel requieren un desfase editable y una planta inequívoca o una nueva con cota. Se mantiene la altura física salvo desplazamiento explícito.
+
+Las referencias, campos de solo lectura, restricciones incompatibles y revisiones simultáneas de Revit requieren revisión. No se importan conjuntos de propiedades arbitrarios ni se deduce una baja al borrar un campo. Un IFC aislado carece del historial necesario. Valida primero en una copia de trabajo con las familias y unidades del proyecto.
 
 ### Importaciones anteriores y recuperación
 

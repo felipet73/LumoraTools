@@ -925,6 +925,13 @@ def _rgb(material):
 
 def _export(message, document="", streaming=False):
     ctx = bpy.context
+    from . import bonsai_return, bonsai_sync, scene as scene_api
+    returning = message.get("type") == bonsai_return.ACTION
+    tool, f = scene_api._bonsai_file() if returning else (None, None)
+    projects = f.by_type("IfcProject") if f else []
+    project = projects[0].GlobalId if len(projects) == 1 else None
+    if returning:
+        message = dict(message, type=history.ACTION)
     tracking = message.get("type") in history.TRACKED
     portable = tracking or message.get("type") == "lumora.blender.revitTransfer2"
     entries = history.read(ctx.scene, document) if tracking else {}
@@ -996,15 +1003,18 @@ def _export(message, document="", streaming=False):
         finally:
             if not base_wall:
                 evaluated.to_mesh_clear()
+        entity = bonsai_return.source(tool, f, obj, document) if returning else None
         identity = obj.get(IDENTITY)
         if not isinstance(identity, (str, type(None))) or (scope, identity) in ambiguous:
             raise LinkError("REVIT_DUPLICATE")
         if not identity or owners.get((scope, identity)) != obj:
+            if returning and obj.get(bonsai_sync.KEY):
+                raise LinkError("REVIT_DUPLICATE")
             if obj.library:
                 raise LinkError("REVIT_DUPLICATE")
             identity = "blend-" + uuid4().hex
             obj[IDENTITY] = identity
-        category, level = bim.metadata(obj)
+        category, level = bim.metadata(obj, entity if not scope else None)
         color = _rgb(obj.active_material)
         props = {
             k: str(v)[:512]
@@ -1092,6 +1102,8 @@ def _export(message, document="", streaming=False):
                 else:
                     resources.families.export(piece, ctx.scene, document)
             piece.update(stamp=value, scope=anchor)
+            if returning:
+                bonsai_return.attach(obj, entity, f, project, piece, document, scale)
         count += 1
         if streaming:
             _validate(dict(format=FORMAT, units="m", elements=[piece]), single=True)

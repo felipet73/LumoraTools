@@ -281,5 +281,73 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     assert all(Ifc.get_entity(o).GlobalId == guids[o[link.IDENTITY]]
                for o in bridge.candidates(bpy.context.scene.objects) if o[link.DOCUMENT] == "multi")
 
+    # Native return reads live IFC data even when a property is the only change.
+    from lumora_blender import bonsai_return, revit_history
+    from ifcopenshell.api.root import reassign_class
+    editable = dict(row, readOnly=False)
+    outgoing = dict(piece, id="revit-return", name="Retorno",
+                    revitData=dict(data, ifcClass="IfcBeam", instance=[editable,dict(row,id="99")],
+                                   type=[dict(editable, name="Tipo")]))
+    assert link._publish([outgoing], "reverse")["created"] == 1
+    assert flush()["created"] == 1
+    target = bpy.data.objects["Retorno"]
+    product = Ifc.get_entity(target)
+    assert product.is_a("IfcBeam")
+    bpy.ops.object.select_all(action="DESELECT")
+    target.select_set(True)
+
+    def pull():
+        bpy.context.view_layer.update()
+        packet, = link._export(dict(type=bonsai_return.ACTION, selected=True), "reverse", streaming=True)
+        return packet
+
+    def edit(group, key, value):
+        props = f.by_id(get_pset(product,group)["id"])
+        api.pset.edit_pset(f,pset=props,properties={key:value})
+
+    first = pull()
+    assert not first["edited"] and "bonsai" not in first
+    edit("Revit_Instancia", "Sección", "609,6 mm")
+    field, = pull()["bonsai"]["fields"]
+    assert field["id"] == "41" and field["raw"] == "1"
+    edit("Revit_Tipo", "Tipo", "914,4 mm")
+    edit("Lumora_Propiedades", "Inspección", "Lista")
+    api.spatial.assign_container(f, products=[product], relating_structure=local)
+    product = reassign_class(f, product=product, ifc_class="IfcMember")
+    Ifc.link(product, target)
+    target.location.x += .5
+    result = pull()
+    delta = result["bonsai"]
+    assert delta["category"] == "IfcMember" and delta["level"] == "Piso local"
+    assert delta["move"] == [.5,0.,0.] and "issue" not in delta, delta
+    assert [v["scope"] for v in delta["fields"]] == ["instance","type"]
+    assert result["customParameters"][0]["value"] == "Lista"
+    # A late edit belongs to the next submission, even if the first receipt is delayed.
+    edit("Revit_Instancia", "Sección", "1219,2 mm")
+    delta["fields"][0]["raw"] = "2"
+    delta["fields"][1]["raw"] = "3"
+
+    def commit(packet, revision):
+        ack = dict(id=packet["id"], before=packet["revision"], revision=revision,
+                   stamp=packet["stamp"], bonsai=packet["bonsai"], bonsaiCustom=packet.get("customParameters"))
+        revit_history.control(dict(format=link.FORMAT, batch=dict(document="reverse", scope=packet["scope"],
+                                                                 op="commit", rows=[ack])))
+
+    commit(result, "v2")
+    later = pull()
+    field, = later["bonsai"]["fields"]
+    assert later["revision"] == "v2" and field["value"] == "1219,2 mm" and field["raw"] == "2"
+    assert not set(later["bonsai"]).intersection({"move","level","category","shape"})
+    assert "customParameters" not in later
+    commit(later, "v3")
+    final = pull()
+    assert final["revision"] == "v3" and not final["edited"] and "bonsai" not in final
+    target.data.vertices[0].co.x += .1
+    changed = pull()["bonsai"]
+    assert changed["shape"] and "move" not in changed
+    edit("Revit_Instancia","Sección · 99","25 mm")
+    assert "solo lectura" in pull()["bonsai"]["issue"]
+    assert len(f.by_type("IfcElement")) == size+5
+
 addon.unregister()
 print("PASS · IFC4 · automático, revisión parcial, sin duplicados y conflictos locales")

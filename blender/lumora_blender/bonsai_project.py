@@ -194,6 +194,8 @@ class Conversion:
         self.legacy += not bool(data)
         self.measured += bool(data.get("quantities"))
         category, name = bim.metadata(obj)
+        if not bim.edits(obj).get("class") and data.get("ifcClass") in ifc_builder.IFC_CLASSES:
+            category = data["ifcClass"]
         name = bim.edits(obj).get("level") or data.get("level") or name
         name = name if name and name not in {"—","-"} else "Sin nivel de Revit"
         sync = dict(bim_parameters.metadata(obj), Elemento=identity)
@@ -261,7 +263,7 @@ class Conversion:
             if not collected:
                 raise ValueError("Malla sin caras")
             item = ifc_builder.describe(collected)[0]
-            item.update(ifcGlobalId=guid, storey=name, sync=sync)
+            item.update(ifcGlobalId=guid, storey=name, sync=sync, ifc_class=ifc_builder.classify(obj.name, category))
             level = self.level(name, elevation)
             self.cache.update(origin=tuple(v*self.scale for v in obj.matrix_world.translation), product=None)
             try:

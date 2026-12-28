@@ -17,6 +17,8 @@ def valid(data):
 
     if not isinstance(data, dict) or (data.get("level") is not None and not text(data["level"])):
         return False
+    if data.get("ifcClass") is not None and not text(data["ifcClass"]):
+        return False
     if data.get("elevationM") is not None and not number(data["elevationM"]):
         return False
     if type(data.get("omitted")) != int or data["omitted"] < 0:

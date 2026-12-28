@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.194 · Devolver ediciones de Bonsai a Revit
+
+Con el IFC activo, confirma las ediciones en Bonsai y selecciona las piezas vinculadas. En Revit usa **Lumora → Recibir de Blender → Solo nativos y familias**. Revisa las diferencias antes de aplicar. [Flujo de trabajo y límites](docs/coordinar-terreno.md#devolver-ediciones-de-bonsai-a-revit).
+
 ### Blender 0.193 · Revit y Bonsai, AutoCAD y Civil 3D
 
 Con Bonsai activo, **N → Lumora → Vincular a Bonsai al aplicar Revit** viene activado por escena. Aplica la revisión para vincular automáticamente las piezas aceptadas y actualizar su clase, planta, propiedades y cantidades. Las diferencias con datos locales aparecen en **Seleccionar avisos**. Para completar una importación anterior usa **Vincular Revit a Bonsai**. En AutoCAD 2027, **LUMORASOLIDOS** extrae mallas de sólidos y referencias cargadas. [Instalación, pruebas, cantidades y límites](docs/coordinar-terreno.md).

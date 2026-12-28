@@ -81,6 +81,13 @@ def mesh_fields(item):
                                   Cerrado=bool(item["closed"]))}
 
 
+def frame(obj, scale):
+    """Compare geometry separately from displacement, with the scene scale in metres."""
+    digest = revit_link.relations.mesh_digest(obj.data)
+    digest.update(str([[v*scale for v in row] for row in obj.matrix_world.to_3x3()]).encode())
+    return digest.hexdigest(), [v*scale for v in obj.matrix_world.translation]
+
+
 def shape(obj):
     digest = revit_link.relations.mesh_digest(obj.data)
     digest.update(str([list(row) for row in obj.matrix_world]).encode())
@@ -115,7 +122,8 @@ def body_stamp(f, product):
 def remember(job, obj, entity, level, item):
     fields = revit_ifc_data.groups(job.f, item, existing=True)
     fields.update(mesh_fields(item))
-    return dict(fields=fields, category=entity.is_a(), level=storey(level), name=entity.Name,
+    mesh, origin = frame(obj, job.scale)
+    return dict(fields=fields, mesh=mesh, origin=origin, category=entity.is_a(), level=storey(level), name=entity.Name,
                 shape=shape(obj), body=body_stamp(job.f, entity))
 
 
@@ -170,6 +178,7 @@ def refresh_body(job, context, obj, entity, state, item, problems):
         api.geometry.remove_representation(f, representation=current)
         current = body
         state.update(body=body_stamp(f, entity), shape=stamp)
+        state["mesh"], state["origin"] = frame(obj, job.scale)
         item["mesh_groups"] = mesh_fields(incoming)
     if entity.Name == state.get("name"):
         entity.Name = state["name"] = obj.name[:255]

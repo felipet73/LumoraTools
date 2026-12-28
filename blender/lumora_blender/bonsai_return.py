@@ -7,7 +7,8 @@ from .link import LinkError
 LEGACY = "lumora.blender.revitTransfer14"
 V15 = "lumora.blender.revitTransfer15"
 V16 = "lumora.blender.revitTransfer16"
-ACTION = "lumora.blender.revitTransfer17"
+V17 = "lumora.blender.revitTransfer17"
+ACTION = "lumora.blender.revitTransfer18"
 
 
 def scalar(v):
@@ -88,7 +89,7 @@ def _properties(obj, entity, state, piece, problems):
     return result, from_ifc
 
 
-def _dependencies(entity, document, change, problems):
+def _dependencies(entity, document, change, problems, obj=None, scale=1., f=None):
     """IFC edges supplement the Revit graph. Never guess a neighbour by proximity."""
     from ifcopenshell.util.element import get_pset
 
@@ -102,7 +103,17 @@ def _dependencies(entity, document, change, problems):
     hosts = [void.RelatingBuildingElement for fill in getattr(entity, "FillsVoids", ())
              for void in fill.RelatingOpeningElement.VoidsElements]
     if len(hosts) == 1:
-        change["hostKey"] = key(hosts[0])
+        host = hosts[0]
+        sync = get_pset(host, "Lumora_Sync", should_inherit=False) or {}
+        if (not sync and change.get("design") and entity.is_a() in {"IfcDoor","IfcWindow"}):
+            from .bonsai_design import host_wall
+            from ifcopenshell.util.unit import calculate_unit_scale
+            try:
+                change["design"]["wall"] = host_wall(obj, entity, host, scale, calculate_unit_scale(f))
+            except Exception:
+                problems.append("Revisa el muro IFC. Se necesita un muro recto con cuerpo y posición comprobables")
+        else:
+            change["hostKey"] = key(host)
     elif len(hosts) > 1 or getattr(entity, "FillsVoids", ()):
         problems.append("No se puede determinar el anfitrión IFC")
     peers = [r.RelatedElement for r in getattr(entity, "ConnectedTo", ())]
@@ -138,7 +149,7 @@ def _preferred(obj, entity, state, source, code):
     return "", ((assigned.Name or "").strip()[:255] if assigned else ""), None
 
 
-def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False):
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -188,6 +199,9 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
         if state.get("nativeId"):
             change["nativeId"] = state["nativeId"]
         source = obj.lm_bonsai_source if sources and obj.lm_bonsai_choose else "AUTO"
+        if source == "GENERATE" and not generate:
+            problems.append("Actualiza Revit a 0.198 para generar familias")
+            source = "PROJECT"
         code = obj.lm_bonsai_code.strip() if sources and obj.lm_bonsai_choose and source in {"AUTO", "LIBRARY"} else ""
         family, name, request = _preferred(obj, entity, state, source, code) if choose_type else ("", "", None)
         if request:
@@ -204,7 +218,17 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
                 if code:
                     change["catalogCode"] = code
             change["targetClass"] = entity.is_a()
-            _dependencies(entity, document, change, problems)
+            if generate and source in {"AUTO","GENERATE"}:
+                from .bonsai_design import design
+                try:
+                    proposal = design(obj, entity, piece, f, scale)
+                except Exception:
+                    proposal = None
+                if proposal:
+                    change["design"] = proposal
+                elif source == "GENERATE":
+                    problems.append("La IA necesita un sólido extruido vertical con contornos verificables")
+            _dependencies(entity, document, change, problems, obj, scale, f)
     if not (geometry or fields or change.get("typeRequest") or change.get("category") or change.get("level") or problems or piece.get("customParameters")):
         return
     if problems:

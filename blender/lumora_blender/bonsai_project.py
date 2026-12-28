@@ -35,7 +35,8 @@ def install(enable):
         bpy.types.Object.lm_bonsai_source = EnumProperty(
             name="Si falta en Revit", default="AUTO",
             description="Origen para completar la selección de familia y tipo en Revit",
-            items=(("AUTO", "Biblioteca y plantilla", "Busca en Lumora y luego en las plantillas locales"),
+            items=(("AUTO", "Biblioteca, plantilla e IA", "Busca en Lumora y en las plantillas antes de generar desde la geometría"),
+                   ("GENERATE", "Generar con IA", "Propone una familia paramétrica local a partir de la malla y las relaciones IFC. Requiere confirmación en Revit"),
                    ("LIBRARY", "Biblioteca de Lumora", "Busca familias RFA que puedes usar con tu sesión de Revit"),
                    ("TEMPLATE", "Plantilla local", "Usa las bases configuradas en el equipo con Revit"),
                    ("PROJECT", "Solo proyecto", "Usa los tipos y bases del RVT actual")))
@@ -533,6 +534,8 @@ def draw(ui, context):
                 box.prop(obj, "lm_bonsai_family")
                 box.prop(obj, "lm_bonsai_type")
                 box.prop(obj, "lm_bonsai_source")
+                if obj.lm_bonsai_source in {"AUTO", "GENERATE"}:
+                    box.label(text="IA local · Revisar en Revit", icon="INFO")
                 if obj.lm_bonsai_source in {"AUTO", "LIBRARY"}:
                     box.prop(obj, "lm_bonsai_code")
             try:

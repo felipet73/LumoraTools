@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.198 · Generar familias con IA local
+
+En **N → Lumora → Revisar familia y tipo en Revit** deja la búsqueda automática o usa **Generar con IA**. Instala también [Revit 2027.3 actualizado](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Geometría, anfitriones y puertos](docs/coordinar-terreno.md#generación-paramétrica-local).
+
 ### Blender 0.197 · Biblioteca de Familias y plantillas
 
 Si falta una familia en el RVT, el [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) busca archivos RFA autorizados en la Biblioteca de Lumora y prueba bases locales. En **N → Lumora → Revisar familia y tipo en Revit** puedes indicar el origen y el código o SKU. [Preparación y límites](docs/coordinar-terreno.md#biblioteca-y-plantillas).

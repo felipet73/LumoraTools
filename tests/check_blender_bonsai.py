@@ -370,6 +370,10 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     assert state["assignedType"] == "B-250" and state["assignedFamily"] == "Perfil B"
     target.lm_bonsai_type = "250 × 450"
     assert "bonsai" not in pull()
+    target.lm_bonsai_source = "GENERATE"
+    assert pull()["bonsai"]["familySource"] == "GENERATE"
+    previous, = link._export(dict(type=bonsai_return.V17, selected=True), "reverse", streaming=True)
+    assert "0.198" in previous["bonsai"]["issue"] and "design" not in previous["bonsai"]
     target.lm_bonsai_source = "TEMPLATE"
     changed_source = pull()["bonsai"]
     assert changed_source["typeRequest"] != hint["typeRequest"]

@@ -22,9 +22,19 @@ Lumora identifica la pieza por documento de Revit e identificador de elemento y 
 
 La geometría se actualiza para cuerpos simples creados y controlados desde 0.193. Las asignaciones manuales o anteriores, los tipos compartidos y los cuerpos editados o complejos pueden requerir revisión. Revisa los conflictos en Blender antes de aceptar una sustitución de geometría. Las eliminaciones del modelo IFC requieren revisión manual. Si solo se reabre el IFC, se reservan las identidades ya vinculadas. Recupera el .blend original para continuar la sincronización completa.
 
+### Generación paramétrica local
+
+Usa los dos complementos 0.198. En **N → Lumora → Revisar familia y tipo en Revit** el modo automático busca primero en el proyecto, la Biblioteca y las plantillas. **Generar con IA** pide la propuesta directamente. Al recibir en **Solo nativos y familias**, comprueba la categoría, medidas, anfitrión y puertos antes de aprobar. Una referencia comercial sin coincidencia requiere elegir expresamente una alternativa.
+
+El clasificador local compara el contorno con ejemplos sintéticos mediante cinco vecinos próximos. Propone sección rectangular, redondeada o poligonal. Funciona con mallas extruidas verticalmente, incluso con giro en planta. Revit comprueba el sólido y conserva el perfil facetado de las piezas redondeadas. La propuesta se limita a las formas y categorías compatibles. Los parámetros disponibles dependen del perfil y de la plantilla instalada. No certifica un producto ni sus prestaciones.
+
+- Para generar un muro faltante usa la relación IFC de relleno del vano y un IfcWall recto con geometría y posición. Se envía el cuerpo sin descontar vanos para que Revit aloje la pieza. No se extrapola el muro desde la puerta.
+- Para equipos conserva las conexiones nativas. Si faltan puertos, define IfcDistributionPort con posición local, orientación y PredefinedType PIPE o DUCT. Indica NominalDiameter o Diameter en unidades del proyecto, o Width y Height para ductos rectangulares. Usa el centro de la cara plana de conexión. Un puerto sin tamaño comprobable queda pendiente. Evita unidades específicas por propiedad distintas de la unidad lineal del archivo.
+- La inferencia se ejecuta en el equipo. El intercambio 18 envía datos geométricos, sin programas ejecutables. La generación requiere una plantilla de Revit adecuada y confirmación. Comprueba el resultado en una copia antes de usarlo en producción.
+
 ### Biblioteca y plantillas
 
-Instala los dos complementos de la entrega 0.197. En Revit abre el panel LumoraNet, inicia sesión y comprueba la empresa y el proyecto activos. La búsqueda de Interiorismo utiliza el contexto personal o de empresa de ese panel. Solo se consideran familias con RFA propias, gratuitas o ya adquiridas. No se realizan compras.
+Instala los dos complementos de la entrega 0.198. En Revit abre el panel LumoraNet, inicia sesión y comprueba la empresa y el proyecto activos. La búsqueda de Interiorismo utiliza el contexto personal o de empresa de ese panel. Solo se consideran familias con RFA propias, gratuitas o ya adquiridas. No se realizan compras.
 
 1. En una pieza de Bonsai vinculada activa **N → Lumora → Revisar familia y tipo en Revit**. Si falta el destino en el RVT, el modo automático busca primero en la biblioteca y después en plantillas. Puedes limitar los orígenes a biblioteca, plantilla o proyecto. Los tipos existentes siguen disponibles. Para precisar la búsqueda de biblioteca introduce el código o SKU exacto.
 2. En Revit usa **Recibir de Blender → Solo nativos y familias**. Comprueba la procedencia en **Familia y tipo**. Una coincidencia única se propone automáticamente. Elige si hay varias, revisa y confirma las piezas. Para plantillas, prepara una base con geometría, alojamiento y conectores reales según la [guía de Revit](https://github.com/felipet73/LumoraRevitAPI/blob/codex/revit-propiedades-bonsai-192/docs/Blender-Bonsai.md).

@@ -1,0 +1,64 @@
+"""Run with Blender and IfcOpenShell, no remote service or Bonsai UI required."""
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import math
+import bpy
+from mathutils import Matrix
+import numpy as np
+import ifcopenshell.api
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"blender"))
+from lumora_blender import bonsai_design as design, ifc_builder
+
+api = ifc_builder._api().api
+f = api.project.create_file(version="IFC4")
+project = api.root.create_entity(f, ifc_class="IfcProject")
+api.unit.assign_unit(f)
+model = api.context.add_context(f, context_type="Model")
+body = api.context.add_context(f,context_type="Model", context_identifier="Body",
+                               target_view="MODEL_VIEW",parent=model)
+wall = api.root.create_entity(f,ifc_class="IfcWall")
+door = api.root.create_entity(f,ifc_class="IfcDoor")
+r = api.geometry.add_wall_representation(f,context=body,length=5.,height=3.,thickness=.2)
+api.geometry.assign_representation(f,product=wall,representation=r)
+api.geometry.edit_object_placement(f,product=wall,matrix=np.eye(4))
+at = np.eye(4)
+at[:3,3] = [2,.1,0]
+api.geometry.edit_object_placement(f,product=door,matrix=at)
+obj = SimpleNamespace(matrix_world=Matrix.Translation((12.,.1,0.)))
+run = design.host_wall(obj,door,wall,1,.001)
+assert np.allclose(run["start"],[10,.1,0]) and np.allclose(run["end"],[15,.1,0]),run
+assert abs(run["height"]-3)<1e-6 and abs(run["thickness"]-.2)<1e-6
+assert run["guid"] == wall.GlobalId
+
+def prism(ring):
+    n = len(ring)
+    faces = []
+    for k in range(n):
+        j = (k+1)%n
+        faces.extend([[k,j,j+n],[k,j+n,k+n]])
+    return dict(vertices=[[x,y,z] for z in (0,2) for x,y in ring],faces=faces)
+
+box = prism([(0,0),(2,0),(2,1),(0,1)])
+assert design.classify(**box)["shape"]=="BOX"
+assert design.classify(**prism([(0,0),(2,2),(1,3),(-1,1)]))["shape"]=="BOX"
+assert design.classify(**prism([(0,0),(1,0),(1,.3),(.3,.3),(.3,1),(0,1)]))["shape"]=="PROFILE"
+assert design.classify(**prism([(math.cos(i*math.pi/8),math.sin(i*math.pi/8)) for i in range(16)]))["shape"]=="ROUND"
+assert design.classify([[0,0,1]],[]) is None
+
+valve=api.root.create_entity(f,ifc_class="IfcValve")
+api.geometry.edit_object_placement(f,product=valve,matrix=np.eye(4))
+from ifcopenshell.api.system import add_port
+port=add_port(f,element=valve)
+port.PredefinedType="PIPE"
+at[:3,3]=[1,.5,2]
+api.geometry.edit_object_placement(f,product=port,matrix=at)
+assert design.design(obj,valve,box,f,1)["incomplete"]
+pset=api.pset.add_pset(f,product=port,name="Pset_DistributionPortTypePipe")
+api.pset.edit_pset(f,pset=pset,properties={"NominalDiameter":50.})
+hint=design.design(obj,valve,box,f,1)
+socket,=hint["ports"]
+assert socket["domain"]=="DomainPiping" and abs(socket["width"]-.05)<1e-7
+assert np.allclose(socket["point"],[13,.6,2])
+assert np.allclose(socket["normal"],[0,0,1])
+print("PASS · local profile recognition, IFC wall, true IFC pipe port, units and missing diameter")

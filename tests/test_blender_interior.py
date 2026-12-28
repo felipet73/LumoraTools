@@ -66,6 +66,13 @@ class InteriorPlanTest(unittest.TestCase):
         self.assertEqual(plan.render_settings({}, ["CYCLES"])["engine"], "CYCLES")
         self.assertEqual(plan.render_settings({"settings": {"engine": "X"}}, ["BLENDER_WORKBENCH", "CYCLES"])["engine"], "CYCLES")
 
+    def test_panorama_forces_cycles_and_two_to_one(self):
+        s = plan.render_settings({"settings": {"engine": "BLENDER_EEVEE_NEXT", "width": 4097, "height": 900, "panorama": True}}, ["CYCLES", "BLENDER_EEVEE_NEXT"])
+        self.assertEqual(s["engine"], "CYCLES")
+        self.assertTrue(s["panorama"])
+        self.assertEqual((s["width"], s["height"]), (4096, 2048))
+        self.assertFalse(plan.render_settings({"settings": {"panorama": "yes"}}, ["CYCLES"])["panorama"])
+
     def test_scripts_are_checked_again(self):
         ok = "import bpy\nimport math\nfor o in bpy.data.objects:\n    o.location.z += 0.1\nprint(len(bpy.data.objects))"
         self.assertEqual(plan.script_issues(ok), [])

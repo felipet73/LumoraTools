@@ -98,7 +98,11 @@ ENGINES = ("CYCLES", "BLENDER_EEVEE_NEXT", "BLENDER_EEVEE")
 def render_settings(message: Dict[str, Any], available: Sequence[str] = ENGINES) -> Dict[str, Any]:
     """Validated render settings from the panel (unknown engines fall back to an available one)."""
     s = message.get("settings") if isinstance(message.get("settings"), dict) else {}
+    panorama = s.get("panorama") is True
     wanted = str(s.get("engine") or "CYCLES")
+    # Only Cycles renders panoramic (equirectangular) cameras.
+    if panorama and "CYCLES" in available:
+        wanted = "CYCLES"
     if wanted not in available:
         # EEVEE changed its id in 4.2 and back in 5.0: use whichever exists.
         eevee = [e for e in available if e.startswith("BLENDER_EEVEE")]
@@ -116,11 +120,18 @@ def render_settings(message: Dict[str, Any], available: Sequence[str] = ENGINES)
     except (TypeError, ValueError):
         exposure = 1.0
     exposure = max(0.05, min(8.0, exposure if math.isfinite(exposure) else 1.0))
+    width = num("width", 64, 8192, 1920)
+    height = num("height", 64, 8192, 1080)
+    if panorama:
+        # Equirectangular images are always 2:1 (what 360° viewers expect).
+        width = max(512, width - width % 2)
+        height = width // 2
     return {
         "engine": wanted,
         "samples": num("samples", 1, 4096, 256),
-        "width": num("width", 64, 8192, 1920),
-        "height": num("height", 64, 8192, 1080),
+        "width": width,
+        "height": height,
+        "panorama": panorama,
         "denoise": s.get("denoise") is not False,
         # three's toneMappingExposure is linear; Blender's exposure is in stops.
         "exposure_stops": round(math.log2(exposure), 3),

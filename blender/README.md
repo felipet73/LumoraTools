@@ -20,6 +20,7 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 - Los botones con **↗** abren las mismas herramientas en tu navegador. El ZIP estándar `lumora_blender.zip` utiliza el navegador del sistema, también en macOS y Linux.
 - **Crear IFC** guarda un IFC en disco sin pasar por Lumora.
 - En el panel, abre **Familias**, busca un elemento de la biblioteca de Interiorismo y pulsa **Insertar en el cursor 3D**. Los elementos se añaden a la colección **Familias Lumora**.
+- En Interiorismo (web), **Recorrido 360°** con el motor **Blender Cycles** renderiza aquí una panorámica equirrectangular (2:1) por cada vista guardada y la envía como escena del recorrido. Solo Cycles admite cámaras panorámicas: el complemento lo elige aunque tengas EEVEE seleccionado.
 
 ## Editar un IFC de Autodesk Docs con Lumora 0.48.0
 

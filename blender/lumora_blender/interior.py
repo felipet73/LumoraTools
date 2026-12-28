@@ -75,6 +75,20 @@ def _camera(message: Dict[str, Any], settings: Dict[str, Any]) -> None:
     pos = plan.to_blender(cam.get("position"))
     target = plan.to_blender(cam.get("target"))
     obj.location = pos
+    if settings.get("panorama"):
+        # 360°: level camera (the panorama's center looks toward the target) with an
+        # equirectangular lens; the viewer handles pitch.
+        obj.rotation_euler = plan.look_rotation(pos, (target[0], target[1], pos[2]))
+        data.type = "PANO"
+        if hasattr(data, "panorama_type"):  # Blender 4.0+
+            data.panorama_type = "EQUIRECTANGULAR"
+        else:
+            data.cycles.panorama_type = "EQUIRECTANGULAR"
+        data.clip_start = 0.05
+        data.clip_end = 5000
+        bpy.context.scene.camera = obj
+        return
+    data.type = "PERSP"
     obj.rotation_euler = plan.look_rotation(pos, target)
     # three.js fov is vertical.
     data.sensor_fit = "VERTICAL"
@@ -227,8 +241,11 @@ def render(message: Dict[str, Any]) -> Dict[str, Any]:
     built = _build(message)
     s = built["settings"]
     with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, "render.png")
-        bpy.context.scene.render.image_settings.file_format = "PNG"
+        pano = bool(s.get("panorama"))
+        path = os.path.join(tmp, "render.jpg" if pano else "render.png")
+        bpy.context.scene.render.image_settings.file_format = "JPEG" if pano else "PNG"
+        if pano:
+            bpy.context.scene.render.image_settings.quality = 92
         bpy.context.scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
         if not os.path.exists(path):
@@ -236,9 +253,10 @@ def render(message: Dict[str, Any]) -> Dict[str, Any]:
         with open(path, "rb") as fh:
             data = fh.read()
     name = str(message.get("name") or "interiorismo")[:80]
+    pano = bool(s.get("panorama"))
     return {
-        "name": f"{name} · Blender {s['engine'].split('_')[-1].title()}.png",
-        "mime": "image/png",
+        "name": f"{name} · Blender {'360°' if pano else s['engine'].split('_')[-1].title()}.{'jpg' if pano else 'png'}",
+        "mime": "image/jpeg" if pano else "image/png",
         "base64": base64.b64encode(data).decode("ascii"),
         "width": s["width"],
         "height": s["height"],

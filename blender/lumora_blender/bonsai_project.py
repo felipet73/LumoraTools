@@ -5,7 +5,7 @@ import json
 from time import monotonic
 
 import bpy
-from bpy.props import BoolProperty
+from bpy.props import BoolProperty, StringProperty
 
 from . import bonsai_sync, bim, bim_parameters, ifc_builder, ifc_identity, revit_ifc_data, revit_link, revit_review, scene
 
@@ -21,12 +21,28 @@ def queued():
     return _pending is not None
 
 
+def _new_type_request(obj, context):
+    if obj.lm_bonsai_choose:
+        from uuid import uuid4
+        obj["_lumora_type_request"] = uuid4().hex
+
+
 def install(enable):
     if enable:
+        bpy.types.Object.lm_bonsai_choose = BoolProperty(
+            name="Revisar familia y tipo en Revit", update=_new_type_request,
+            description="Solicita elegir el tipo al recibir esta pieza. Deja las sugerencias vacías para ver las opciones compatibles")
+        bpy.types.Object.lm_bonsai_family = StringProperty(
+            name="Familia", maxlen=255, description="Familia sugerida. Revit comprobará la categoría y el anfitrión")
+        bpy.types.Object.lm_bonsai_type = StringProperty(
+            name="Tipo", maxlen=255, description="Tipo sugerido. La elección final se confirma en Revit")
         bpy.types.Scene.lm_revit_bonsai = BoolProperty(
             name="Vincular a Bonsai al aplicar Revit", default=True,
             description="Sincroniza las piezas aceptadas con el IFC activo o crea un proyecto si Bonsai está activo")
     else:
+        del bpy.types.Object.lm_bonsai_choose
+        del bpy.types.Object.lm_bonsai_family
+        del bpy.types.Object.lm_bonsai_type
         del bpy.types.Scene.lm_revit_bonsai
 
 
@@ -500,6 +516,19 @@ def draw(ui, context):
         tool, f = scene._bonsai_file()
         entity = bim.linked_entity(obj, tool)
         box.label(text=f"Bonsai · {entity.is_a()} #{entity.id()}" if entity else "Sin vínculo IFC activo")
+        if entity and obj.get(bonsai_sync.KEY):
+            box.prop(obj, "lm_bonsai_choose")
+            if obj.lm_bonsai_choose:
+                box.prop(obj, "lm_bonsai_family")
+                box.prop(obj, "lm_bonsai_type")
+            try:
+                state = json.loads(obj[bonsai_sync.KEY])
+                if state.get("guid") == entity.GlobalId and state.get("assignedType"):
+                    box.label(text="Última asignación en Revit", icon="CHECKMARK")
+                    box.label(text=state["assignedFamily"])
+                    box.label(text=state["assignedType"])
+            except (ValueError, TypeError, KeyError, AttributeError):
+                box.label(text="Revisa el vínculo IFC", icon="ERROR")
     if REPORT not in context.scene:
         return
     r = json.loads(context.scene[REPORT])

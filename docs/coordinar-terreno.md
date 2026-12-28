@@ -22,9 +22,19 @@ Lumora identifica la pieza por documento de Revit e identificador de elemento y 
 
 La geometría se actualiza para cuerpos simples creados y controlados desde 0.193. Las asignaciones manuales o anteriores, los tipos compartidos y los cuerpos editados o complejos pueden requerir revisión. Revisa los conflictos en Blender antes de aceptar una sustitución de geometría. Las eliminaciones del modelo IFC requieren revisión manual. Si solo se reabre el IFC, se reservan las identidades ya vinculadas. Recupera el .blend original para continuar la sincronización completa.
 
+### Familia y tipo de Revit
+
+Actualiza ambos complementos a la entrega 0.196 y prueba primero en una copia del RVT. Al reconstruir una pieza, el nombre de tipo asignado en el IFC ayuda a elegir entre los candidatos del proyecto.
+
+1. Para pedir otro tipo sin editar la malla, activa **N → Lumora → Revisar familia y tipo en Revit** sobre la pieza vinculada. Puedes escribir los nombres sugeridos de familia y tipo o dejarlos vacíos. Para repetir una elección ya confirmada, desactiva y vuelve a activar la opción.
+2. Selecciona las piezas en modo Objeto y usa **Lumora → Recibir de Blender → Solo nativos y familias** en el RVT original. Elige el destino en **Familia y tipo** y revisa si se usará un tipo existente o se creará uno. Confirma los cambios. Las sugerencias de nombre nunca autorizan por sí solas la sustitución de una pieza.
+3. Comprueba el tipo confirmado en **Última asignación en Revit**. Guarda el .blend y vuelve a enviar desde Revit para actualizar fichas y geometría. Esta indicación conserva el último acuse y puede diferir de cambios posteriores realizados directamente en el RVT.
+
+Envía por separado los desplazamientos, los cambios de nivel y la edición de parámetros de tipo. Para las familias hospedadas y MEP se requiere una base compatible con el anfitrión o los conectores. Revisa los pendientes antes de continuar. Los clientes anteriores conservan el protocolo de reconstrucción sin solicitud de tipo.
+
 ### Reconstrucción nativa
 
-Con Blender 0.195 y el receptor actualizado, confirma la clase y la geometría en Bonsai. En modo Objeto selecciona las piezas y en el RVT original usa **Lumora → Recibir de Blender → Solo nativos y familias**. Revisa el destino de cada pieza y aprueba los reemplazos explícitamente. Antes de trabajar con un proyecto productivo valida el flujo sobre una copia.
+Desde Blender 0.195, con el receptor actualizado, confirma la clase y la geometría en Bonsai. En modo Objeto selecciona las piezas y en el RVT original usa **Lumora → Recibir de Blender → Solo nativos y familias**. Revisa el destino de cada pieza y aprueba los reemplazos explícitamente. Antes de trabajar con un proyecto productivo valida el flujo sobre una copia.
 
 - Se envía la geometría evaluada, incluidos los modificadores estáticos. Lumora conserva la pila de modificadores en Blender. Comprueba visualmente los ejes, contornos, espesores y huecos.
 - Las operaciones paramétricas compatibles conservan el original. Una reconstrucción aprobada implica otro ID interno de Revit. El vínculo lógico se conserva por proyecto, documento, clave de pieza y GlobalId IFC. Revisa también las referencias en aplicaciones externas que usen el ID antiguo.

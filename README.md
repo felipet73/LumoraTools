@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.196 · Familia y tipo de Revit
+
+En una pieza de Bonsai vinculada, activa **N → Lumora → Revisar familia y tipo en Revit**. Puedes sugerir los nombres o elegir al recibir el cambio en el [complemento actualizado de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Cómo elegir, crear y comprobar el tipo](docs/coordinar-terreno.md#familia-y-tipo-de-revit).
+
 ### Blender 0.195 · Reconstrucción nativa desde Bonsai
 
 Actualiza también [el receptor de Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/33). En **Recibir de Blender → Solo nativos y familias** revisa la categoría de destino y las piezas que necesitan un nuevo ID de Revit. [Alcance, dependencias y controles](docs/coordinar-terreno.md#reconstrucción-nativa).

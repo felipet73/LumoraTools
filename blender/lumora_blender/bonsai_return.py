@@ -5,7 +5,8 @@ from . import bonsai_sync, revit_ifc_data, revit_link as link
 from .link import LinkError
 
 LEGACY = "lumora.blender.revitTransfer14"
-ACTION = "lumora.blender.revitTransfer15"
+V15 = "lumora.blender.revitTransfer15"
+ACTION = "lumora.blender.revitTransfer16"
 
 
 def scalar(v):
@@ -120,7 +121,19 @@ def _dependencies(entity, document, change, problems):
         change["peerKeys"] = sorted({k for other in peers if (k := key(other))})
 
 
-def attach(obj, entity, f, project, piece, document, scale, reconstruct=True):
+def _preferred(obj, entity, state):
+    # A hint can only narrow the default selection. Never send a path or a Revit element ID.
+    if obj.lm_bonsai_choose:
+        family = obj.lm_bonsai_family.strip()
+        name = obj.lm_bonsai_type.strip()
+        request = link.fingerprint([entity.GlobalId, family, name, obj.get("_lumora_type_request")])
+        return family, name, request if request != state.get("typeRequest") else None
+    from ifcopenshell.util.element import get_type
+    assigned = get_type(entity)
+    return "", ((assigned.Name or "").strip()[:255] if assigned else ""), None
+
+
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -169,10 +182,19 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True):
     if reconstruct:
         if state.get("nativeId"):
             change["nativeId"] = state["nativeId"]
-        if change.get("category") or geometry and not change.get("move"):
+        family, name, request = _preferred(obj, entity, state) if choose_type else ("", "", None)
+        if request:
+            change["typeRequest"] = request
+            if change.get("move") or (change.get("level") and not geometry and not change.get("category")):
+                problems.append("Aplica el desplazamiento o nivel por separado de la elección de tipo")
+        if request or change.get("category") or geometry and not change.get("move"):
+            if family:
+                change["preferredFamily"] = family
+            if name:
+                change["preferredType"] = name
             change["targetClass"] = entity.is_a()
             _dependencies(entity, document, change, problems)
-    if not (geometry or fields or change.get("category") or change.get("level") or problems or piece.get("customParameters")):
+    if not (geometry or fields or change.get("typeRequest") or change.get("category") or change.get("level") or problems or piece.get("customParameters")):
         return
     if problems:
         # Incompatible edits stay visible as one protected review row.
@@ -192,6 +214,13 @@ def receipt(obj, document, key, row):
     if (not isinstance(delta, dict) or state.get("source") != [document, key]
             or state.get("guid") != delta.get("guid") or state.get("project") != delta.get("project")):
         raise LinkError("REVIT_STALE")
+    if delta.get("assignedType") or delta.get("assignedFamily") or delta.get("typeRequest"):
+        labels = [delta.get(k) for k in ("assignedFamily", "assignedType")]
+        if not all(isinstance(s, str) and 0 < len(s) <= 1024 and "\0" not in s for s in labels):
+            raise LinkError("REVIT_STALE")
+        state["assignedFamily"], state["assignedType"] = labels
+        if delta.get("typeRequest"):
+            state["typeRequest"] = delta["typeRequest"]
     if delta.get("nativeId"):
         state["nativeId"] = delta["nativeId"]
     if delta.get("evaluated"):

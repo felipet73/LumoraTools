@@ -347,6 +347,27 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     commit(later, "v3")
     final = pull()
     assert final["revision"] == "v3" and not final["edited"] and "bonsai" not in final
+    target.lm_bonsai_choose = True
+    target.lm_bonsai_family = "  Perfil B "
+    target.lm_bonsai_type = "250 × 450"
+    choice = pull()
+    hint = choice["bonsai"]
+    assert hint["targetClass"] == "IfcMember" and hint["preferredFamily"] == "Perfil B"
+    assert hint["preferredType"] == "250 × 450" and len(hint["typeRequest"]) == 64
+    old, = link._export(dict(type=bonsai_return.V15, selected=True), "reverse", streaming=True)
+    assert "bonsai" not in old
+    target.lm_bonsai_type = "300 × 450"
+    hint.update(assignedFamily="Perfil B", assignedType="B-250")
+    commit(choice, "v3-type")
+    assert pull()["bonsai"]["preferredType"] == "300 × 450"
+    state = json.loads(target[bridge.bonsai_sync.KEY])
+    assert state["assignedType"] == "B-250" and state["assignedFamily"] == "Perfil B"
+    target.lm_bonsai_type = "250 × 450"
+    assert "bonsai" not in pull()
+    target.lm_bonsai_choose = False
+    target.lm_bonsai_choose = True
+    assert pull()["bonsai"]["typeRequest"] != hint["typeRequest"]
+    target.lm_bonsai_choose = False
     target.data.vertices[0].co.x += .1
     changed = pull()["bonsai"]
     assert changed["shape"] and "move" not in changed

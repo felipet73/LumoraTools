@@ -286,7 +286,8 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     from ifcopenshell.api.root import reassign_class
     editable = dict(row, readOnly=False)
     outgoing = dict(piece, id="revit-return", name="Retorno",
-                    revitData=dict(data, ifcClass="IfcBeam", instance=[editable,dict(row,id="99")],
+                    revitData=dict(data, ifcClass="IfcBeam", originType=[dict(row,display="Sección original")],
+                                   instance=[editable,dict(row,id="99")],
                                    type=[dict(editable, name="Tipo")]))
     assert link._publish([outgoing], "reverse")["created"] == 1
     assert flush()["created"] == 1
@@ -306,6 +307,7 @@ with patch.object(bridge, "import_module", imports.__getitem__):
         api.pset.edit_pset(f,pset=props,properties={key:value})
 
     first = pull()
+    assert get_pset(product, "Revit_OrigenTipo")["Sección"] == "Sección original"
     assert not first["edited"] and "bonsai" not in first
     edit("Revit_Instancia", "Sección", "609,6 mm")
     field, = pull()["bonsai"]["fields"]
@@ -318,7 +320,10 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     target.location.x += .5
     result = pull()
     delta = result["bonsai"]
-    assert delta["category"] == "IfcMember" and delta["level"] == "Piso local"
+    assert delta["targetClass"] == delta["category"] == "IfcMember" and delta["level"] == "Piso local"
+    legacy, = link._export(dict(type=bonsai_return.LEGACY, selected=True), "reverse", streaming=True)
+    assert "targetClass" not in legacy["bonsai"]
+    delta["nativeId"] = "replacement-01"
     assert delta["move"] == [.5,0.,0.] and "issue" not in delta, delta
     assert [v["scope"] for v in delta["fields"]] == ["instance","type"]
     assert result["customParameters"][0]["value"] == "Lista"
@@ -345,6 +350,29 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     target.data.vertices[0].co.x += .1
     changed = pull()["bonsai"]
     assert changed["shape"] and "move" not in changed
+    assert changed["targetClass"] == "IfcMember" and changed["nativeId"] == "replacement-01"
+    # An actual modifier stack is evaluated without applying it on the source.
+    mod = target.modifiers.new("Ensayo","SOLIDIFY")
+    mod.thickness = .2
+    solid = pull()
+    assert solid["bonsai"]["modified"] and "issue" not in solid["bonsai"]
+    assert len(solid["faces"]) > 2 and len(target.data.polygons) == 2
+    commit(solid,"v4")
+    assert "bonsai" not in pull()
+    mod.thickness = .4
+    assert pull()["bonsai"]["evaluated"] != solid["bonsai"]["evaluated"]
+    target.modifiers.remove(mod)
+    assert pull()["bonsai"]["modified"] is False
+    # Explicit IFC edges must resolve in the same document.
+    peer = Ifc.get_entity(objects[0])
+    edge = f.create_entity("IfcRelConnectsElements", GlobalId=ifcopenshell.guid.new(),
+                           RelatingElement=product, RelatedElement=peer)
+    blocked = pull()["bonsai"]
+    assert "sin vínculo" in blocked["issue"]
+    same_project = {}
+    bonsai_return._dependencies(product,"demo",same_project,[])
+    assert same_project["peerKeys"] == [objects[0][link.IDENTITY]]
+    f.remove(edge)
     edit("Revit_Instancia","Sección · 99","25 mm")
     assert "solo lectura" in pull()["bonsai"]["issue"]
     assert len(f.by_type("IfcElement")) == size+5

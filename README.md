@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.195 · Reconstrucción nativa desde Bonsai
+
+Actualiza también [el receptor de Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/33). En **Recibir de Blender → Solo nativos y familias** revisa la categoría de destino y las piezas que necesitan un nuevo ID de Revit. [Alcance, dependencias y controles](docs/coordinar-terreno.md#reconstrucción-nativa).
+
 ### Blender 0.194 · Devolver ediciones de Bonsai a Revit
 
 Con el IFC activo, confirma las ediciones en Bonsai y selecciona las piezas vinculadas. En Revit usa **Lumora → Recibir de Blender → Solo nativos y familias**. Revisa las diferencias antes de aplicar. [Flujo de trabajo y límites](docs/coordinar-terreno.md#devolver-ediciones-de-bonsai-a-revit).

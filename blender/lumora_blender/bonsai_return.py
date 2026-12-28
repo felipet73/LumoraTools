@@ -4,7 +4,8 @@ import json
 from . import bonsai_sync, revit_ifc_data, revit_link as link
 from .link import LinkError
 
-ACTION = "lumora.blender.revitTransfer14"
+LEGACY = "lumora.blender.revitTransfer14"
+ACTION = "lumora.blender.revitTransfer15"
 
 
 def scalar(v):
@@ -85,7 +86,41 @@ def _properties(obj, entity, state, piece, problems):
     return result, from_ifc
 
 
-def attach(obj, entity, f, project, piece, document, scale):
+def _dependencies(entity, document, change, problems):
+    """IFC edges supplement the Revit graph. Never guess a neighbour by proximity."""
+    from ifcopenshell.util.element import get_pset
+
+    def key(other):
+        sync = get_pset(other, "Lumora_Sync", should_inherit=False) or {}
+        if sync.get("Documento") != document or not sync.get("Elemento") or other == entity:
+            problems.append("Dependencia IFC sin vínculo confirmado con este RVT")
+            return None
+        return sync["Elemento"]
+
+    hosts = [void.RelatingBuildingElement for fill in getattr(entity, "FillsVoids", ())
+             for void in fill.RelatingOpeningElement.VoidsElements]
+    if len(hosts) == 1:
+        change["hostKey"] = key(hosts[0])
+    elif len(hosts) > 1 or getattr(entity, "FillsVoids", ()):
+        problems.append("No se puede determinar el anfitrión IFC")
+    peers = [r.RelatedElement for r in getattr(entity, "ConnectedTo", ())]
+    peers.extend(r.RelatingElement for r in getattr(entity, "ConnectedFrom", ()))
+    peers.extend(fill.RelatedBuildingElement for void in getattr(entity, "HasOpenings", ())
+                 for fill in void.RelatedOpeningElement.HasFillings)
+    if entity.is_a("IfcDistributionElement"):
+        from ifcopenshell.util.system import get_ports, get_port_element, get_connected_port
+        for port in get_ports(entity):
+            if other := get_connected_port(port):
+                target = get_port_element(other)
+                if target:
+                    peers.append(target)
+                else:
+                    problems.append("Puerto IFC sin elemento de destino")
+    if peers:
+        change["peerKeys"] = sorted({k for other in peers if (k := key(other))})
+
+
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -110,13 +145,20 @@ def attach(obj, entity, f, project, piece, document, scale):
             change["elevationM"] = level.Elevation * ifcopenshell.util.unit.calculate_unit_scale(f)
     elif not level and old_level:
         problems.append("Falta el piso de Bonsai")
-    if obj.modifiers or obj.constraints or obj.parent or obj.data.shape_keys:
+    if ((obj.modifiers and not reconstruct) or obj.constraints or obj.parent or obj.data.shape_keys
+            or obj.animation_data):
         problems.append("Revisa los modificadores o restricciones antes de devolver la pieza")
 
     mesh, origin = bonsai_sync.frame(obj, scale)
     signature = bonsai_sync.shape(obj)
     geometry = signature != state.get("shape") if state.get("shape") else bool(piece.get("edited"))
-    if geometry and state.get("mesh") == mesh:
+    if reconstruct and (obj.modifiers or state.get("evaluated")):
+        # Use the actual tessellation in metres. Keep the modifier stack local.
+        evaluated = link.fingerprint([piece["vertices"], piece["faces"]])
+        geometry = evaluated != state.get("evaluated") or bool(obj.modifiers) != bool(state.get("modified"))
+        if geometry:
+            change.update(evaluated=evaluated, modified=bool(obj.modifiers))
+    elif geometry and state.get("mesh") == mesh:
         move = [round(x-y, 7) for x,y in zip(origin,state["origin"])]
         if any(abs(x)>1e-7 for x in move):
             change["move"] = move
@@ -124,6 +166,12 @@ def attach(obj, entity, f, project, piece, document, scale):
             geometry = False
     if geometry:
         change.update(shape=signature, mesh=mesh, origin=origin)
+    if reconstruct:
+        if state.get("nativeId"):
+            change["nativeId"] = state["nativeId"]
+        if change.get("category") or geometry and not change.get("move"):
+            change["targetClass"] = entity.is_a()
+            _dependencies(entity, document, change, problems)
     if not (geometry or fields or change.get("category") or change.get("level") or problems or piece.get("customParameters")):
         return
     if problems:
@@ -144,6 +192,14 @@ def receipt(obj, document, key, row):
     if (not isinstance(delta, dict) or state.get("source") != [document, key]
             or state.get("guid") != delta.get("guid") or state.get("project") != delta.get("project")):
         raise LinkError("REVIT_STALE")
+    if delta.get("nativeId"):
+        state["nativeId"] = delta["nativeId"]
+    if delta.get("evaluated"):
+        if delta.get("modified"):
+            state.update(evaluated=delta["evaluated"], modified=True)
+        else:
+            state.pop("evaluated", None)
+            state.pop("modified", None)
     if delta.get("category"):
         state["category"] = delta["category"]
     if delta.get("level"):

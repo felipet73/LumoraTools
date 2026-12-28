@@ -1,4 +1,4 @@
-# Sólidos de AutoCAD, terreno y Revit · 0.194
+# Sólidos de AutoCAD, terreno y Revit · 0.195
 
 ## AutoCAD y Civil 3D 2027
 
@@ -22,6 +22,16 @@ Lumora identifica la pieza por documento de Revit e identificador de elemento y 
 
 La geometría se actualiza para cuerpos simples creados y controlados desde 0.193. Las asignaciones manuales o anteriores, los tipos compartidos y los cuerpos editados o complejos pueden requerir revisión. Revisa los conflictos en Blender antes de aceptar una sustitución de geometría. Las eliminaciones del modelo IFC requieren revisión manual. Si solo se reabre el IFC, se reservan las identidades ya vinculadas. Recupera el .blend original para continuar la sincronización completa.
 
+### Reconstrucción nativa
+
+Con Blender 0.195 y el receptor actualizado, confirma la clase y la geometría en Bonsai. En modo Objeto selecciona las piezas y en el RVT original usa **Lumora → Recibir de Blender → Solo nativos y familias**. Revisa el destino de cada pieza y aprueba los reemplazos explícitamente. Antes de trabajar con un proyecto productivo valida el flujo sobre una copia.
+
+- Se envía la geometría evaluada, incluidos los modificadores estáticos. Lumora conserva la pila de modificadores en Blender. Comprueba visualmente los ejes, contornos, espesores y huecos.
+- Las operaciones paramétricas compatibles conservan el original. Una reconstrucción aprobada implica otro ID interno de Revit. El vínculo lógico se conserva por proyecto, documento, clave de pieza y GlobalId IFC. Revisa también las referencias en aplicaciones externas que usen el ID antiguo.
+- Las relaciones IFC explícitas se contrastan con los anfitriones y conexiones de Revit. Una referencia ambigua, una malla no válida, un tipo de destino sin correspondencia o una dependencia sin transferencia segura deja la pieza pendiente. No se genera una malla de respaldo para sustituir un original vinculado.
+- Guarda el .blend, el IFC y el RVT tras la confirmación. Vuelve a enviar la selección desde Revit para actualizar las relaciones y las fichas. Comprueba los valores de origen en **Revit_OrigenInstancia** y **Revit_OrigenTipo**. Son datos de consulta. Los parámetros editables siguen en **Revit_Instancia** y **Revit_Tipo**.
+- Si Revit revierte el lote, corrige lo indicado y vuelve a comparar. Si confirma pero el acuse se interrumpe, actualiza desde Revit antes de repetir. El historial del .blend y la identidad del proyecto IFC son necesarios para continuar.
+
 ### Devolver ediciones de Bonsai a Revit
 
 1. Actualiza los dos complementos. Abre el .blend con el historial de Lumora y su IFC en Bonsai. Verifica que corresponden al RVT de origen. Para probar, elige una pieza importada y vinculada automáticamente, con su ficha de Revit.
@@ -29,7 +39,7 @@ La geometría se actualiza para cuerpos simples creados y controlados desde 0.19
 3. Selecciona las piezas en Blender. En Revit abre **Lumora → Recibir de Blender**, elige la selección y **Solo nativos y familias**. Verifica desplazamiento, nivel, clase y valores antes de aprobar. Las ediciones de tipo se aplican sobre un tipo derivado para proteger las demás instancias.
 4. Al terminar guarda el RVT y el .blend con el acuse de la revisión. Repite la lectura para comprobar que no hay cambios pendientes. Vuelve a enviar desde Revit para refrescar la ficha y las cantidades. Si falta el acuse o hay conflicto, compara con el original antes de aplicar otra revisión.
 
-Se lee la geometría que muestra Blender. Actualiza la representación en Bonsai tras cambios externos al IFC. Para cuerpos vinculados desde 0.194 se distinguen traslados y cambios de forma. Los cambios de forma requieren una operación paramétrica admitida. La clase se guarda en la clasificación de exportación IFC editable de Revit, manteniendo la categoría y familia originales. Las reasignaciones de nivel requieren un desfase editable y una planta inequívoca o una nueva con cota. Se mantiene la altura física salvo desplazamiento explícito.
+Se lee la geometría que muestra Blender. Actualiza la representación en Bonsai tras cambios externos al IFC. Para cuerpos vinculados desde 0.194 se distinguen traslados y cambios de forma. Los cambios de forma requieren una operación paramétrica admitida. La versión 0.194 solo actualizaba la clasificación de exportación. En 0.195 revisa los reemplazos de categoría como se indica arriba. Las reasignaciones de nivel requieren un desfase editable y una planta inequívoca o una nueva con cota. Se mantiene la altura física salvo desplazamiento explícito.
 
 Las referencias, campos de solo lectura, restricciones incompatibles y revisiones simultáneas de Revit requieren revisión. No se importan conjuntos de propiedades arbitrarios ni se deduce una baja al borrar un campo. Un IFC aislado carece del historial necesario. Valida primero en una copia de trabajo con las familias y unidades del proyecto.
 

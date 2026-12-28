@@ -926,7 +926,8 @@ def _rgb(material):
 def _export(message, document="", streaming=False):
     ctx = bpy.context
     from . import bonsai_return, bonsai_sync, scene as scene_api
-    returning = message.get("type") == bonsai_return.ACTION
+    reconstruct = message.get("type") == bonsai_return.ACTION
+    returning = reconstruct or message.get("type") == bonsai_return.LEGACY
     tool, f = scene_api._bonsai_file() if returning else (None, None)
     projects = f.by_type("IfcProject") if f else []
     project = projects[0].GlobalId if len(projects) == 1 else None
@@ -1103,7 +1104,7 @@ def _export(message, document="", streaming=False):
                     resources.families.export(piece, ctx.scene, document)
             piece.update(stamp=value, scope=anchor)
             if returning:
-                bonsai_return.attach(obj, entity, f, project, piece, document, scale)
+                bonsai_return.attach(obj, entity, f, project, piece, document, scale, reconstruct)
         count += 1
         if streaming:
             _validate(dict(format=FORMAT, units="m", elements=[piece]), single=True)

@@ -26,8 +26,8 @@ def valid(data):
     q = data.get("quantities")
     if not isinstance(q, dict) or not all(k in MEASURES and number(v) and v >= 0 for k,v in q.items()):
         return False
-    for key in ("instance", "type"):
-        group = data.get(key)
+    for key in ("instance", "type", "originInstance", "originType"):
+        group = data.get(key, [] if key.startswith("origin") else None)
         if not isinstance(group, list) or len(group) > 8192:
             return False
         for row in group:
@@ -78,6 +78,9 @@ def groups(f, item, *, existing):
         groups["Lumora_Sync"] = item.get("sync", {})
     for key, suffix in (("instance", "Instancia"), ("type", "Tipo")):
         groups["Revit_" + suffix] = fields(data.get(key, []))
+    for key, suffix in (("originInstance", "Instancia"), ("originType", "Tipo")):
+        if data.get(key):
+            groups["Revit_Origen" + suffix] = fields(data[key])
     measured = {}
     for key, value in data.get("quantities", {}).items():
         kind = MEASURES[key]

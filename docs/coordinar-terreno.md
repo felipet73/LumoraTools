@@ -245,3 +245,7 @@ Se compara el importe del rubro con la suma del uso confirmado de materiales y o
 En Lumora descarga la comparación desde Habitaciones del modelo IFC. En Blender abre **Habitaciones y departamentos → Costos de Presupuestos · JSON**. Puedes buscar por texto en cada agrupación. El detalle reúne cada habitación y rubro dentro de su departamento. Para revisar nuevos movimientos genera otro corte en Lumora.
 
 El total ejecutado suma el consumo confirmado de Bodega y el subtotal de los demás costos una sola vez. Mano de obra, equipos y gastos explican ese subtotal. Pueden incluir créditos. Cuando falta conciliación el total queda pendiente, aunque ya haya movimientos visibles. Las cuotas por habitación deben reconciliar con la fila de origen. Las comparaciones anteriores se pueden leer sin inventar un desglose. El complemento no escribe nóminas, asientos ni precios en el IFC.
+
+## Partes diarios en la comparación · 0.213
+
+Actualiza la consulta de costos de Habitaciones en Lumora y abre el JSON en **Costos de Presupuestos**. Los tiempos se muestran como horas y minutos. Cada cuota por habitación reconcilia con su medición. La vista de rubro lo desglosa por departamento. Las horas sirven para distribuir los costos de origen y se mantienen visibles aunque la nómina o la depreciación aún estén pendientes. El archivo compartido solo incluye tiempos agrupados. Los datos personales y los intervalos individuales se consultan con permisos en Lumora.

@@ -226,6 +226,10 @@ class LUMORA_OT_room_costs(bpy.types.Operator):
             box.label(text=f"Materiales APU {money(r['materials'])} · Usados en obra {money(r['stock'])}")
             if r["labor"] is not None:
                 box.label(text=f"Mano de obra {money(r['labor'])} · Equipos {money(r['equipment'])} · Gastos {money(r['expense'])}")
+            if r["laborMinutes"] is not None or r["equipmentMinutes"] is not None:
+                def hours(n):
+                    return "—" if n is None else f"{n//60}:{n%60:02d}"
+                box.label(text=f"Partes · h:mm · Personal {hours(r['laborMinutes'])} · Equipos {hours(r['equipmentMinutes'])}")
         ui.label(text="Si faltan respaldos, revisa el corte en Lumora. El IFC se conserva intacto.")
 
     def execute(self,context):

@@ -42,3 +42,19 @@ class RoomCostTests(unittest.TestCase):
         row["rooms"].append(part)
         with self.assertRaises(ValueError):
             costs.summarize(self.doc)
+
+    def test_daily_minutes_reconcile_without_charging_again(self):
+        row = self.doc["rows"][0]
+        row.update(laborMinutes=425, equipmentMinutes=147)
+        share = dict(row, roomId="2D9iPeEI18nQVN$DBZ2v_3", room="Sala")
+        row["rooms"] = [share]
+        for view in ("department", "room", "line", "detail"):
+            a, b = costs.summarize(self.doc, view)
+            self.assertEqual((425, 147, 9500), (a["laborMinutes"], a["equipmentMinutes"], a["actual"]))
+            self.assertIsNone(b["laborMinutes"])
+        share["equipmentMinutes"] += 1
+        with self.assertRaises(ValueError):
+            costs.summarize(self.doc)
+        share["equipmentMinutes"] = row["equipmentMinutes"] = -1
+        with self.assertRaises(ValueError):
+            costs.summarize(self.doc)

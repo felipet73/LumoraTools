@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.213 · Partes diarios
+
+En el corte de Presupuestos consulta horas de personal y equipos junto al costo ejecutado por rubro, habitación y departamento.
+
 ### Blender 0.212 · Costos por habitación y rubro
 
 En **Costos de Presupuestos · JSON**, cambia entre departamento, habitación, rubro y detalle para contrastar el presupuesto con Bodega, mano de obra, equipos y gastos del corte.

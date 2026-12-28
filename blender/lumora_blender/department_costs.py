@@ -6,16 +6,17 @@ FORMAT = "lumora.room-costs/1"
 COLUMNS = ("budgetCents", "materialCents", "stockCents", "otherCents")
 
 
+MINUTES = ("laborMinutes", "equipmentMinutes")
 COMPONENTS = ("laborCents", "equipmentCents", "expenseCents")
 
 
 def _validate(row):
-    for name in COLUMNS + COMPONENTS:
+    for name in COLUMNS + COMPONENTS + MINUTES:
         value = row.get(name)
         if value is None and name != "budgetCents":
             continue
         if (type(value) is not int or abs(value) > 9007199254740991
-                or (value < 0 and (name in COLUMNS[:3] or
+                or (value < 0 and (name in COLUMNS[:3] + MINUTES or
                     (name == "otherCents" and row.get("laborCents") is None)))):
             raise ValueError("Importe no válido en centavos.")
     parts = [row.get(name) for name in COMPONENTS]
@@ -59,7 +60,7 @@ def summarize(doc, by="department"):
                     raise ValueError("Habitación repetida o ajena al origen.")
                 unique.add((mid, rid))
                 _validate(part)
-            for name in COLUMNS + COMPONENTS:
+            for name in COLUMNS + COMPONENTS + MINUTES:
                 values = [p.get(name) for p in rooms]
                 if (any((v is None) != (row.get(name) is None) for v in values)
                         or (row.get(name) is not None and sum(values) != row[name])):
@@ -86,6 +87,7 @@ def summarize(doc, by="department"):
         if line:
             label.append(line_names[line])
         result.append(dict(unit=unit if by == "department" else " · ".join(label),
+                           laborMinutes=total(rows, MINUTES[0]), equipmentMinutes=total(rows, MINUTES[1]),
                            roomId=room, lineId=line, labor=total(rows, COMPONENTS[0]),
                            equipment=total(rows, COMPONENTS[1]), expense=total(rows, COMPONENTS[2]),
                            budget=budget, materials=materials, stock=stock, actual=actual,

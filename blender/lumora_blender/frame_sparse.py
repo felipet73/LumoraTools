@@ -34,7 +34,7 @@ class Assembly:
             result[ids] += block @ values[ids]
         return result
 
-    def solve(self, F, nodes, free, groups):
+    def solve(self, F, nodes, free, groups, *, brick_sizes=None):
         # x,y rotate in the diaphragm. A horizontal rigid arm adds two
         # rotations to z. Eliminate the dependent DOFs before factorisation.
         ties = [(i, n["master"]) for i, n in enumerate(nodes) if "master" in n]
@@ -102,7 +102,8 @@ class Assembly:
         xyz = np.array([n["xyz"] for n in nodes])
         blocks = []
         centers = []
-        for dofs, k in self.blocks:
+        widths = []
+        for block_index, (dofs, k) in enumerate(self.blocks):
             ids = index[dofs]
             if (groups or ties) and affected[dofs].any():
                 idx = np.unique(np.r_[ids, rotations[dofs], lateral[dofs]])
@@ -124,10 +125,13 @@ class Assembly:
                 diagonal[ids] += k.diagonal()
                 count[ids] += 1
                 centers.append(xyz[dofs // self.width].mean(axis=0))
+                if brick_sizes is not None:
+                    widths.append(brick_sizes[block_index])
         if not np.isfinite(diagonal).all() or np.min(diagonal) <= 0:
             raise ValueError(ERROR)
         scale = np.sqrt(diagonal)
         centers = np.array(centers)
+        widths = np.asarray(widths)
         recovery = []
 
         def eliminate(order):
@@ -136,6 +140,24 @@ class Assembly:
                 axis = np.ptp(points, axis=0).argmax()
                 mid = len(order) // 2
                 perm = order[np.argsort(points[:, axis], kind="stable")]
+                if brick_sizes is not None:
+                    # Estimate separator size from the layers adjoining each
+                    # candidate plane. Use nominal coordinates even at fillets.
+                    best = np.inf
+                    for k in range(3) if len(order) > 160 else (axis,):
+                        ids = order[np.argsort(points[:, k], kind="stable")]
+                        values = centers[ids, k]
+                        breaks = np.flatnonzero(np.diff(values) > 1e-9) + 1
+                        if not len(breaks):
+                            continue
+                        pivot = breaks[np.argmin(abs(breaks - len(ids) // 2))]
+                        if not len(ids) / 4 <= pivot <= 3 * len(ids) / 4:
+                            continue
+                        plane = (values[pivot] + values[pivot - 1]) / 2
+                        cost = np.count_nonzero(abs(values - plane) <= 0.5 * widths[ids, k] + 1e-8)
+                        cost *= 1 + abs(2 * pivot / len(ids) - 1)
+                        if cost < best:
+                            best, perm, mid = cost, ids, pivot
                 parts = (eliminate(perm[:mid]), eliminate(perm[mid:]))
             else:
                 parts = [(*blocks[i], 1) for i in order]
@@ -171,7 +193,12 @@ class Assembly:
             schur = k[np.ix_(~interior, ~interior)] - b.T @ t
             return edge, schur, seen[~interior]
 
-        eliminate(np.arange(len(blocks)))
+        try:
+            eliminate(np.arange(len(blocks)))
+        finally:
+            # Recursive closure keeps every Schur block alive until cyclic GC.
+            # A sweep solves dozens of independent grids in one Blender operator.
+            eliminate = None
         solution = np.zeros_like(forces)
         for inside, edge, v, t in reversed(recovery):
             solution[inside] = v - t @ solution[edge]

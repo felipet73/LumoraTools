@@ -65,6 +65,19 @@ class FrameOptions(bpy.types.PropertyGroup):
         description="Empieza con dos y aumenta de una en una. Cada recorte admite hasta 32.000 nudos dentro del límite global")
     solid_margin: FloatProperty(name="Margen en espesores", default=1, min=1, max=3,
         description="Distancia entre la zona y los cortes artificiales. Repite con otro margen para evaluar el contorno")
+    solid_sweep: BoolProperty(name="Analizar sensibilidad de cortes",default=True,
+        description="Compara tres distancias en las mismas zonas e integra fuerzas en las caras de transmisión")
+    solid_span: FloatProperty(name="Aumento total · espesores",default=.75,min=.2,max=2,
+        description="Se estudian el margen inicial, el intermedio y el final, con un máximo de tres espesores")
+    solid_radius: FloatProperty(name="Radio de vanos · mm",default=0,min=0,max=1000,
+        description="Radio común en las esquinas entrantes de los vanos. Cero conserva la arista recta. Contrasta el detalle de obra")
+    solid_source: StringProperty(name="Plano o detalle de obra",maxlen=150,
+        description="Identifica el respaldo del radio común y las superficies. Deja vacío para ensayar una hipótesis")
+    solid_force: FloatProperty(name="Tolerancia de caras · kN",default=.5,min=.001,max=2,precision=3,
+        description="Umbral absoluto de fuerzas integradas. Se combina con la tolerancia relativa del estudio")
+    solid_view: EnumProperty(name="Recorte 3D",options={"SKIP_SAVE"},default="BASE",
+        items=[("BASE","Inicial","Primer margen"),("MID","Intermedio","Segundo margen"),
+               ("FAR","Final","Tercer margen"),("SHARP","Arista recta","Referencia sin radio en el primer margen")])
     refine_zone: IntProperty(name="Zona del anfitrión", min=1, default=1,options={"SKIP_SAVE"},
         description="Ubica la franja de control en el muro o losa seleccionados")
     preview_steel: BoolProperty(name="Vista previa del armado de lámina", default=False, options={"SKIP_SAVE"},
@@ -434,6 +447,9 @@ class LUMORA_OT_frame_solids(bpy.types.Operator):
                 raise ValueError("Calcula primero con refinamiento y apoyos por superficie")
             opts = ctx.scene.lumora_frame
             settings = dict(margin=opts.solid_margin, divisions=opts.solid_divisions)
+            if opts.solid_sweep:
+                settings.update(cutSpan=round(opts.solid_span,5),radiusMm=round(opts.solid_radius,4),
+                                source=opts.solid_source,transferKN=opts.solid_force)
             wm.progress_begin(0, 2 * study["limit"])
             try:
                 result = frame_refine.solve(previous, progress=wm.progress_update, solid=settings)
@@ -506,7 +522,7 @@ class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
             return {"CANCELLED"}
 
 
-def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1):
+def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1, cut="BASE"):
     def world(v):
         return tuple(x / scale for x in geo.world(m, v))
 
@@ -553,8 +569,12 @@ def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1):
             color = (.2, 1, .4, .7) if z["passes"] >= 2 else (1, .29, .02, .75)
             groups.append(("TRIS", [world(x) for x in patch(m, z)], color))
             if z.get("solid"):
-                from .frame_solid import outline
-                rim, marker = outline(m, z, study["solid"])
+                from .frame_solid import outline, interface_geometry, variant
+                preview_zone,settings=variant(z,study["solid"],cut)
+                rim, marker = outline(m, preview_zone, settings)
+                face=interface_geometry(m, preview_zone, settings)
+                if face:
+                    groups.append(("TRIS", [world(x) for x in face], (1,.25,.55,.8)))
                 if rim:
                     groups.append(("LINES", [world(x) for x in rim], (.08,.85,1,.55)))
                 if marker:
@@ -604,12 +624,12 @@ def draw_overlay():
     from gpu_extras.batch import batch_for_shader
 
     host = ctx.active_object.name if opts.preview_steel and ctx.active_object else None
-    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host, opts.refine_zone)
+    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host, opts.refine_zone, opts.solid_view)
     if CACHE.get("settings") != settings:
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
         batches = [
             (shader, batch_for_shader(shader, kind, {"pos": coords}), color)
-            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2], host, opts.refine_zone)
+            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2], host, opts.refine_zone, opts.solid_view)
             if coords
         ]
         CACHE.update(batches=batches, settings=settings)
@@ -836,6 +856,14 @@ def draw(ui, ctx):
                     local.label(text="Submodelos sólidos · HEX8", icon="MESH_CUBE")
                     local.prop(opts, "solid_divisions")
                     local.prop(opts, "solid_margin")
+                    local.prop(opts, "solid_sweep")
+                    if opts.solid_sweep:
+                        local.prop(opts,"solid_span")
+                        local.prop(opts,"solid_radius")
+                        local.prop(opts,"solid_force")
+                        local.prop(opts,"solid_source")
+                        if not opts.solid_source.strip():
+                            _line(local,"Hipótesis sin respaldo. El armado queda pendiente.", "INFO")
                     if m.get("comparison"):
                         _line(local, "Una nueva malla requiere repetir el contraste externo.")
                     local.operator("lumora.frame_solids")
@@ -844,6 +872,11 @@ def draw(ui, ctx):
                         _line(local, f"Último estudio · margen {solid['margin']:g} · hasta {solid['divisions']} divisiones")
                         _line(local, f"Medias {solid['means']}/{solid['count']} · completos {solid['count']-solid['pending']}/{solid['count']}")
                         _line(local, "Selecciona el anfitrión y activa el resaltado. Cian muestra el sólido y amarillo su sección crítica.")
+                        if solid.get("margins"):
+                            _line(local,"Márgenes · "+ " / ".join(f"{n:g}" for n in solid["margins"])+" espesores")
+                            _line(local,f"Radio de vanos {solid['radiusMm']:g} mm · "+(solid["source"] or "Hipótesis"))
+                            _line(local,f"Dentro de tolerancia entre cortes · {solid['independent']}/{solid['count']}")
+                            _line(local,"Rosa · sección de transmisión de esfuerzos")
                         if solid["pending"]:
                             _line(local, "Armado pendiente de revisión de los sólidos afectados.", "ERROR")
                 box.prop(opts,"history_open")
@@ -861,9 +894,26 @@ def draw(ui, ctx):
                     if z.get("solid"):
                         detail = z["solid"]
                         _line(box, f"Sólido · {min(detail['passes'],2)}/2 · medias {min(detail['meanPasses'],2)}/2")
+                        if detail.get("worstCut"):
+                            e=detail["worstCut"]
+                            _line(box,f"Cortes {e['start']:g} a {e['end']:g} · {e['field']} {e['case']} · {100*e['error']:.2f} %")
+                        displayed=detail
+                        if detail.get("cuts"):
+                            from .frame_solid import variant
+                            box.prop(opts,"solid_view")
+                            selected,cfg=variant(z,study["solid"],opts.solid_view)
+                            displayed=selected["solid"]
+                            if opts.solid_view=="SHARP" and not detail.get("sharp"):
+                                _line(box,"Sin redondeo de referencia. Se muestra el margen inicial.")
+                            _line(box,f"Margen {cfg['margin']:g} · radio de vanos {selected['radiusMm']:g} mm")
+                        if displayed["history"]:
+                            interface=displayed["history"][-1].get("interface")
+                            if interface:
+                                _line(box,f"Cara {interface['area']:.4f} m² · {interface['case']} · N {interface['normal']:.2f} kN · V {interface['shear']:.2f} kN")
+                                _line(box,f"Salto máximo entre caras · {interface['jump']:.2f} kN")
                         if detail["reason"]:
                             _line(box, detail["reason"], "ERROR")
-                        for row in detail["history"][1:] if opts.history_open else detail["history"][-1:]:
+                        for row in displayed["history"][1:] if opts.history_open else displayed["history"][-1:]:
                             if "control" in row:
                                 e = row["control"]
                                 _line(box, f"{row['divisions']} divisiones · {row['cells']} hexaedros · {e['field']} {e['case']} · variación {100*e['error']:.2f} %")

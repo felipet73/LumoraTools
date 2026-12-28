@@ -50,12 +50,14 @@ def brick(size, fc):
     return full[:24, :24] - full[:24, 24:] @ internal, C[:, :, :24] - C[:, :, 24:] @ internal
 
 
-def solve(points, cells, sizes, material, loads, fixed, imposed):
+def solve(points, cells, sizes, material, loads, fixed, imposed, mapped=None, nominal=None):
     """Dirichlet lifting, free residual and independent six-component balance."""
     K = Assembly(len(points), translations_only=True)
     recover = []
     for nodes, size, fc in zip(cells, sizes, material, strict=True):
-        k, stress = brick(tuple(size), float(fc))
+        k, stress = (
+            mapped[len(recover)] if mapped and len(recover) in mapped else brick(tuple(size), float(fc))
+        )
         dof = (nodes[:, None] * 3 + np.arange(3)).ravel()
         add(K, dof, k)
         recover.append(stress)
@@ -66,7 +68,13 @@ def solve(points, cells, sizes, material, loads, fixed, imposed):
     lift = np.zeros_like(loads)
     lift[fixed] = imposed
     rhs = loads.reshape(len(K), -1) - K @ lift.reshape(len(K), -1)
-    delta = K.solve(rhs, [{"xyz": p} for p in points], np.flatnonzero(free.repeat(3)), [])
+    delta = K.solve(
+        rhs,
+        [{"xyz": p} for p in (points if nominal is None else nominal)],
+        np.flatnonzero(free.repeat(3)),
+        [],
+        brick_sizes=sizes,
+    )
     U = delta.reshape(loads.shape) + lift
     internal = (K @ U.reshape(len(K), -1)).reshape(loads.shape)
     reactions = internal - loads
@@ -93,27 +101,36 @@ def sections(mesh, U, recover, axes, center, thickness):
     sign = -1 if (u, v) == (0, 2) else 1
     index = {tuple(sorted(p)): i for i, p in enumerate(PAIRS)}
     rows = [index[tuple(sorted(p))] for p in ((u, u), (v, v), (u, v), (u, w), (v, w))]
+    coords = mesh.get("nominal", mesh["points"])
+    columns = []
     group = {}
     reports = []
     for idx in np.flatnonzero(mesh["target"]):
         nodes, dims = mesh["cells"][idx], mesh["sizes"][idx]
-        lower = mesh["points"][nodes[0]]
+        lower = coords[nodes[0]]
         key = tuple(lower[[u, v]])
         if key not in group:
             group[key] = len(reports)
+            columns.append(nodes)
             reports.append([*key, dims[u], dims[v]])
     actions = np.zeros((len(reports), 8, U.shape[-1]))
     depth = np.zeros(len(reports))
     for idx in np.flatnonzero(mesh["target"]):
         nodes, dims = mesh["cells"][idx], mesh["sizes"][idx]
-        lower = mesh["points"][nodes[0]]
+        lower = coords[nodes[0]]
         i = group[tuple(lower[[u, v]])]
         depth[i] += dims[w]
         offset = sign * (lower[w] + dims[w] * (1 + GAUSS[:, w]) / 2 - center)
-        stresses = (recover[idx] @ U[nodes].reshape(24, -1))[:, rows] * (dims[w] / 8)
+        weights = mesh["jac"][idx] if "jac" in mesh else np.ones(8)
+        stresses = (recover[idx] @ U[nodes].reshape(24, -1))[:, rows] * (
+            weights * (dims[w] / weights.sum())
+        )[:, None, None]
         actions[i, :3] += stresses[:, :3].sum(axis=0)
         actions[i, 3:6] -= np.einsum("i,ijk->jk", offset, stresses[:, :3])
         actions[i, 6:] += sign * stresses[:, 3:].sum(axis=0)
     if not len(reports) or not np.allclose(depth, thickness, rtol=1e-8, atol=1e-9):
         raise ValueError("Sección incompleta en el sólido")
+    if "nominal" in mesh:
+        face = np.flatnonzero(BITS[:, w] == 0)[[0, 1, 3, 2]]
+        mesh["polygons"] = mesh["points"][np.array(columns)[:, face]][:, :, [u, v]]
     return np.array(reports), actions

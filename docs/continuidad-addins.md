@@ -444,3 +444,15 @@ Seguir en paralelo [CIV-01 y CAD3D-01](plan-addins.md) con el piloto de implanta
 La [continuación del refinamiento](../structures/README.md#fase-3--submodelos-sólidos-de-zonas-pendientes--0185) se aplica sobre la revisión abierta. Al cambiar la malla hay que repetir la comparación con el motor externo. En el edificio de 0.184 las dos subdivisiones dirigidas pasaron de 42 a 49 y 51 controles globales estables, con 48.538 nudos y 47.668 láminas. Las nueve zonas de origen conservan un control local adicional mediante sólidos, aun cuando se haya estabilizado la lámina correspondiente.
 
 Queda contrastar la sensibilidad a la posición de los cortes y los detalles de las esquinas con la geometría del proyecto. Revisar las aristas vivas, el apoyo físico, las concentraciones y la hipótesis de unión monolítica antes de dimensionar. El contraste global con OpenSees no valida los hexaedros. Mantener los pilotos de CSI, Civil 3D, AutoCAD 3D y Tekla en el [plan de complementos](plan-addins.md).
+
+### ETA-01 · Fase 3 · Sensibilidad de cortes y superficies de transmisión · 0.186
+
+En el [estudio de sensibilidad](../structures/README.md#fase-3--sensibilidad-de-cortes-y-superficies-de-transmisión--0186) se mantuvo la revisión global `9e77ddc487ae5a608542ffad89ade1a9`. Los 51 controles de lámina ya estaban estables. Se ensayaron tres márgenes (1, 1,375 y 1,75 espesores), hasta seis divisiones, y un radio hipotético de 60 mm en los vanos. Las 117 mallas incluyen 18 referencias de arista recta. Se compararon las tres parejas de cortes en las dos últimas mallas de cada zona. Los resultados de 0.185 llegaban a siete divisiones. La comparación de radios que sigue usa la misma secuencia de cinco a seis divisiones en ambos casos.
+
+| Zona | Variación del control de medias y extremos al refinar con el primer margen | Resultado |
+| --- | --- | --- |
+| Losa 6 · borde de vano y tres esquinas entrantes | 11,65–15,45 % con arista recta y 0,50–1,64 % con radio | Cuatro zonas estables al refinar dentro de cada dominio. Las bandas siguen cambiando entre dominios. |
+| Muro X · dos esquinas | 17,80 y 15,75 % con arista recta. 41,49 y 37,34 % con radio | El radio ensayado agrava la variación. Al extender el corte se incluyen viga y losa. Revisar la transferencia de giros y esfuerzos en la unión. |
+| Losas 3 y 6 · tres apoyos | 5,82–26,76 % en las superficies del modelo | Revisar los saltos de tracción entre las caras superior e inferior y el reparto de inercias. |
+
+Ninguna de las nueve zonas resultó independiente de la posición del corte dentro de la tolerancia del 5 %. En una banda de Muro X la acción Nuu cambió de +31,17 a −30,95 kN/m en 5 EY−. No se propuso acero. Solicitar detalle acotado de radios, encuentros y apoyos, comprobar el acoplamiento por trabajo y equilibrio entre barras, láminas y sólidos y contrastar un nudo con un modelo 3D independiente. Verificar el detalle y la normativa aplicable antes de dimensionar. Siguen vigentes [los demás conectores y pilotos](plan-addins.md).

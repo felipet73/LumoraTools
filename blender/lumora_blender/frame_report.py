@@ -85,7 +85,8 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <p><label>Franja de control <select id="refZone"></select></label> <button id="refWorst">Ver zona crítica</button></p>
 <div id="contacts" class="scroll"></div><p id="refMessage"></p><div class="scroll" id="refChanges"></div>
 <div id="solidStudy" hidden><h3>Submodelo sólido · HEX8</h3>
-<p id="solidStatus"></p><div id="solidSteps" class="scroll"></div>
+<p id="solidStatus"></p><p id="cutsStatus"></p>
+<div class="scroll" id="cutTests"></div><div class="scroll" id="facesTest"></div><div id="solidSteps" class="scroll"></div>
 <small>Uso de la tolerancia por control. Las medias y las bandas de ancho máximo igual al espesor
 complementan la revisión de los máximos y mínimos de cada sección. El contraste de láminas
 con otro motor no valida los sólidos.</small></div>
@@ -299,7 +300,21 @@ if(m.shells?.length){
   if(z.solid){
     const d=z.solid;
     $('solidStatus').textContent='Sólido · '+Math.min(2,d.passes)+'/2 pasos completos · margen '+fmt(ref.solid.margin,2)+' espesores. '+
-      (d.reason||'')+(d.marker?' Sección crítica en U '+fmt(d.marker[0],3)+' m y V '+fmt(d.marker[1],3)+' m.':'');
+      (d.reason||'')+(d.prism?' Vértices UV (m) · '+d.prism.map(p=>p.map(n=>fmt(n,4)).join(' / ')).join(' · '):d.marker?' Sección crítica en U '+fmt(d.marker[0],3)+' m y V '+fmt(d.marker[1],3)+' m.':'');
+    $('cutsStatus').textContent='';
+    $('cutTests').replaceChildren();$('facesTest').replaceChildren();
+    if(d.cuts){
+      const f=ref.solid, e=d.radiusEffect?.control;
+      $('cutsStatus').textContent='Radio de vanos '+fmt(z.radiusMm,2)+' mm · '+(f.source||'Hipótesis sin respaldo de obra')+
+        (e?' · Cambio respecto a arista recta '+fmt(e.error*100,2)+' % en '+e.field+' · '+e.case:'')+
+        '. Las variaciones son normalizadas. Umbral de fuerzas integradas '+fmt(f.transferKN,3)+' kN.';
+      const rate=x=>x?fmt(x.error*100,2)+' %':'—';
+      table('cutTests',['Márgenes (e)','Divisiones','Medias','Bandas','Control','Componente','Caso','Fuerzas de cara'],
+        d.sensitivity.map(x=>[x.start+' → '+x.end,x.divisions,rate(x.mean),rate(x.gauge),rate(x.control),x.control.field,x.control.case,rate(x.transfer)]));
+      table('facesTest',['Margen','Área de control (m²)','Cara (m²)','Caso de N','N (kN)','V (kN)','Salto máx. (kN)','Motivo'],
+        [d,...d.cuts].map(c=>{const r=c.history.at(-1),face=r?.interface;
+         return [c.margin,r?fmt(r.area,5):'—',...(face?[fmt(face.area,4),face.case,fmt(face.normal,3),fmt(face.shear,3),fmt(face.jump,3)]:Array(5).fill('—')),c.reason];}));
+    }
     table('solidSteps',['Divisiones','Nudos','HEX8','Traslaciones','Medias','Bandas','Control','Acción','Caso','Anterior','Actual','Límite Δ'],d.history.map(s=>
       [s.divisions,s.nodes,s.cells,...(s.control?[usage(s.translation),usage(s.mean.error),usage(s.gauge.error),usage(s.control.error),
       s.control.metric+' '+s.control.field,s.control.case,fmt(s.control.before,4),fmt(s.control.after,4),fmt(s.control.threshold,4)]:Array(9).fill('—'))]));

@@ -51,6 +51,17 @@ def detail_revision(model, cages):
     return identity("steel", frame_exchange.encode(cages))
 
 
+def _solid_summary(d):
+    if not d:
+        return None
+    out={**d, "history":[{k:v for k,v in row.items() if k!="loads"} for row in d["history"]]}
+    if "cuts" in d:
+        out["cuts"]=[_solid_summary(c) for c in d["cuts"]]
+    if "sharp" in d:
+        out["sharp"]=_solid_summary(d["sharp"])
+    return out
+
+
 def inspect(message):
     choice = product(message)
     info = dict(product=choice, api=installed(choice), frame=None)
@@ -102,8 +113,7 @@ def inspect(message):
         if ref:
             info["frame"]["refinement"] = {**ref, "zones":[
                 dict(name=z["name"], label=z["label"], passes=z["passes"], meanPasses=z.get("meanPasses"), criticalCell=z.get("criticalCell"), detail=z.get("detail",""),
-                     solid=({**z["solid"], "history":[{k:v for k,v in row.items() if k != "loads"}
-                            for row in z["solid"]["history"]]} if z.get("solid") else None),
+                     solid=_solid_summary(z.get("solid")),
                      control=z["history"][-1] if z["history"] else None,
                      groups=[g for g in z["groups"] if g["count"]]) for z in ref["zones"]]}
         study = model.get("comparison", {})

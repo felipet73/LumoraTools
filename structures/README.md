@@ -209,3 +209,29 @@ Pruebas locales con NumPy e IfcOpenShell instalados en el entorno de desarrollo
 ```sh
 python -m unittest discover -s tests -p 'test_frame*.py'
 ```
+
+### Fase 3 · Sensibilidad de cortes y superficies de transmisión · 0.186
+
+En **Lumora → Estructuras → Pórtico**, utiliza el cálculo de láminas independientes con apoyos por superficie. Abre un estudio guardado o calcula el edificio. Activa **Analizar sensibilidad de cortes** y pulsa **Resolver pendientes con sólidos 3D**. El cálculo puede tardar varios minutos y conserva el modelo físico. El panel recuerda el último resultado calculado. Vuelve a resolver tras cambiar los campos.
+
+| Campo | Uso |
+| --- | --- |
+| Margen y aumento total | Introduce distancias en espesores del anfitrión. Se ensayan tres márgenes, inicial, intermedio y final. La suma máxima es 3. |
+| Radio de vanos | En mm. Cero mantiene la arista recta. El radio es común a las esquinas entrantes de vanos pasantes del anfitrión. Si los radios de obra difieren, estudia cada caso y mantén el conjunto pendiente. |
+| Plano o detalle de obra | Referencia documental para justificar radio, geometría y superficies. Vacío identifica una hipótesis y deja pendiente el predimensionamiento. Es una declaración del usuario. Lumora no autentica el documento. |
+| Tolerancia de caras | Umbral absoluto en kN para cada componente de las fuerzas integradas, combinado con el umbral relativo del estudio. Por defecto 0,5 kN. |
+| Divisiones | El primer margen empieza en 2 y llega al divisor indicado. Los dos siguientes y la referencia de arista recta usan los últimos tres tamaños. El tamaño nominal se reduce para respetar la relación de aspecto de las celdas próximas a radios pequeños. Si la malla no cabe en el límite, se conserva el aviso y la zona queda pendiente. |
+
+**Lectura de los resultados**
+
+1. Selecciona la pieza, activa **Ver ejes, nudos y áreas** y **Resaltar zona y armado**, y elige la zona. En **Recorte 3D**, alterna entre los tres márgenes y la arista recta de referencia si existe. Cada vista muestra la piel en cian, la sección crítica en amarillo y la superficie de transmisión en rosa, cuando existe. Los tres dominios se registran con sus extremos XYZ. Al atravesar un espesor de losa o una sección lateral de viga se amplía la caja hasta incluir la sección entera. Los bordes físicos libres limitan la extensión. Dos dominios idénticos dejan la revisión pendiente.
+2. Se controla por separado cada malla y cada cambio de margen. Las tres parejas de cortes a las dos últimas resoluciones deben conservar las medias, bandas físicas, máximos, mínimos y fuerzas integradas por combinación. Cada margen requiere además dos refinamientos estables consecutivos, incluyendo traslaciones y salto de fuerzas entre las caras. Una comparación incompleta queda pendiente. El contraste de arista recta mide sensibilidad a la geometría y se informa por separado. En ese contraste se comparan solo bandas de igual superficie en la misma posición.
+3. El ZIP contiene `cortes.csv` con márgenes, dimensión física, radio, áreas, cargas repartidas, esfuerzos de cara y residuo por malla. En `sensibilidad.csv` están la acción, la combinación, valores con signo, umbral y variación por comparación. La revisión de intercambio identifica la malla global. Guarda los ensayos locales con su radio, márgenes y respaldo para distinguirlos dentro de la misma revisión. La memoria y **Comprobar Blender y API** de Lumora permiten consultar el resultado por zona.
+4. Una variación normalizada mayor del 100 % es posible si una acción cambia de signo. El cálculo conserva los umbrales de ruido y las unidades del estudio. Los porcentajes son criterios numéricos de proyecto, sin equivalencia automática con un límite reglamentario.
+
+**Modelo y límites de validación**
+
+- El redondeo utiliza ocho cuerdas por cuarto de círculo, con vértices en el arco y puntos de tangencia fijos entre mallas. Cambia la geometría y los pesos de integración del sólido local. Se comprueban volumen, área recortada, determinantes, fuerzas y momentos. Los HEX8 mapeados usan deformaciones internas de media nula. Se proyectan las inercias al dominio físico mediante la transformación inversa. La discretización del arco y la transferencia en un solo sentido requieren validación independiente. No se redondean aristas exteriores, encuentros tridimensionales ni esquinas de otro miembro. Se rechaza un arco que interfiere con otra pieza o el corte.
+- Para inercias centradas en los apoyos se distribuye la fuerza sobre la sección completa de columna o a través del espesor del muro en la abscisa correspondiente, conservando fuerza y momento. Las demás inercias mantienen la proyección nodal. En losas se toma la sección común bajo la zona, con caras coincidentes de las piezas y sin sumar dos veces un solape. En muros se toma la sección horizontal en el borde inferior de la zona. No hay una cara interior en un borde libre.
+- Las tensiones de Gauss se extrapolan desde ambos lados sobre un plano horizontal con normal +Z. Se integran las componentes X, Y, Z sobre caras compartidas. N es positiva a tracción y V es la magnitud horizontal para la combinación de mayor |N| del promedio de las dos caras. El salto es la mayor diferencia absoluta entre componentes homólogas de todas las combinaciones. Las comprobaciones usan las componentes con signo de los dos lados. Una discontinuidad grande exige revisar las condiciones de contorno y el equilibrio local.
+- El modelo elástico monolítico no cubre apertura, fricción, daños, fisuración, punzonamiento ni la transferencia del acero. Documentar las ediciones de NEC-SE-DS, NEC-SE-HM y ACI 318 aplicables, las combinaciones, las regiones de discontinuidad, la capacidad de los apoyos, el anclaje y el confinamiento antes del diseño. La verificación de un profesional responsable sigue siendo necesaria.

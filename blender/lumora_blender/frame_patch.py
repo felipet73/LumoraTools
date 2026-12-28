@@ -27,7 +27,7 @@ def material(points, part):
     return mask
 
 
-def parts_in(m, zone, margin):
+def parts_in(m, zone, margin, fit=False):
     host = next(p for p in m["parts"] if p["name"] == zone["name"])
     u = int(host["kind"] == "IfcWall" and host["size"][1] > host["size"][0])
     v = 2 if host["kind"] == "IfcWall" else 1
@@ -38,6 +38,29 @@ def parts_in(m, zone, margin):
     domain[:, [u, v]] = np.array(zone["bounds"]).reshape(2, 2).T
     domain += np.outer([-1, 1], np.eye(3)[w] * 2 * t + margin * t)
     lo, hi = np.round(domain, 8)
+    if fit:
+        # Take a complete section of every crossing member. Leave some
+        # material beyond the junction, not a prescribed face at the joint.
+        for _ in range(len(m["parts"]) + 1):
+            before = (tuple(lo), tuple(hi))
+            for p in m["parts"]:
+                if not np.all(np.minimum(hi, p["hi"]) - np.maximum(lo, p["lo"]) > EPS):
+                    continue
+                if p.get("shell"):
+                    across = [2 if p["kind"] == "IfcSlab" else int(p["size"][0] > p["size"][1])]
+                elif p["kind"] in ("IfcColumn", "IfcBeam"):
+                    across = [d for d in range(3) if d != p["axis"]]
+                else:
+                    continue
+                for d in across:
+                    if p["lo"][d] < lo[d] - EPS:
+                        lo[d] = p["lo"][d] - t
+                    if p["hi"][d] > hi[d] + EPS:
+                        hi[d] = p["hi"][d] + t
+            if before == (tuple(lo), tuple(hi)):
+                break
+        else:
+            raise ValueError("No se pudieron ajustar las caras de corte")
     parts = []
     for p in m["parts"]:
         if not np.all(np.minimum(hi, p["hi"]) - np.maximum(lo, p["lo"]) > EPS):
@@ -54,7 +77,7 @@ def parts_in(m, zone, margin):
     return host, (u, v, w), (lo, hi), parts
 
 
-def _grid(domain, parts, zone, axes, step, limit):
+def _grid(domain, parts, zone, axes, step, limit, extra=None):
     lo, hi = domain
     edges = [{x, y} for x, y in zip(lo, hi)]
     for axis, bounds in zip(axes[:2], np.array(zone["bounds"]).reshape(2, 2)):
@@ -66,6 +89,9 @@ def _grid(domain, parts, zone, axes, step, limit):
                     x = round(box[corner][d], 8)
                     if lo[d] < x < hi[d]:
                         edges[d].add(x)
+    if extra:
+        for edge, values in zip(edges, extra):
+            edge.update(values)
     lines = []
     for edge in edges:
         grid = sorted(edge)
@@ -81,11 +107,20 @@ def _grid(domain, parts, zone, axes, step, limit):
     return lines
 
 
-def mesh(m, zone, margin, divisions, limit):
-    host, axes, domain, parts = parts_in(m, zone, margin)
+def mesh(m, zone, margin, divisions, limit, *, radius=0, surfaces=False):
+    host, axes, domain, parts = parts_in(m, zone, margin, surfaces)
     u, v, w = axes
     t = host["size"][w]
-    lines = _grid(domain, parts, zone, axes, t / divisions, limit)
+    from . import frame_fillet
+
+    arcs = frame_fillet.corners(host, axes, domain, radius)
+    extra = frame_fillet.lines(arcs, radius, axes)
+    step = t / divisions
+    if arcs:
+        # Resolve small radii even at the first mesh. Limit the aspect
+        # ratio across the shortest arc interval (r/4).
+        step = min(step, 3 * radius * np.sqrt(2 / divisions))
+    lines = _grid(domain, parts, zone, axes, step, limit, extra)
     grid = np.stack(np.meshgrid(*lines, indexing="ij"), axis=-1)
     centers = ((grid[1:, 1:, 1:] + grid[:-1, :-1, :-1]) / 2).reshape(-1, 3)
     occupied = np.zeros(len(centers), dtype=bool)
@@ -136,7 +171,7 @@ def mesh(m, zone, margin, divisions, limit):
                 raise ValueError("El corte atraviesa una sección lateral · " + p["name"])
             ids = cells[at][:, BITS[:, d] == side]
             cuts[p["name"]].update(ids.ravel())
-    return dict(
+    grid = dict(
         points=points,
         cells=cells,
         sizes=sizes,
@@ -149,7 +184,11 @@ def mesh(m, zone, margin, divisions, limit):
         host=host,
         lines=lines,
         domain=domain,
+        surfaces=surfaces,
     )
+    if arcs:
+        frame_fillet.apply(grid, zone, arcs, radius)
+    return grid
 
 
 class Boundary:
@@ -217,6 +256,7 @@ class Boundary:
         points = grid["points"]
         loads = np.zeros((len(points), 3, 9))
         volume = np.prod(sizes, axis=1)
+        weights = grid.get("weights", volume[:, None] / 8)
         for p in grid["parts"]:
             name = p["name"]
             mask = grid["masks"][name]
@@ -238,7 +278,7 @@ class Boundary:
                 density[0] = sum(
                     (b["weight"] + (b["extra"] if b["axis"] != 2 else 0)) * b["length"] for b in bars
                 ) / np.prod(p["size"])
-            np.add.at(loads[:, 2, :5], cells[mask], -volume[mask, None, None] * density / 8)
+            np.add.at(loads[:, 2, :5], cells[mask], -weights[mask, :, None] * density)
             if p["kind"] in ("IfcWall", "IfcColumn"):
                 top = mask & (abs(points[cells[:, -1], 2] - p["hi"][2]) < EPS)
                 if top.any():
@@ -262,8 +302,19 @@ class Boundary:
             on_body |= inside(self.xyz, p)
         selected &= on_body
         points_q = self.xyz[selected]
+        earthquake = self.quake[selected]
+        if grid.get("surfaces"):
+            from .frame_transfer import distribute
+
+            keep = distribute(grid, points_q, earthquake, loads)
+            points_q, earthquake = points_q[keep], earthquake[keep]
         if len(points_q):
-            lookup = {tuple(x.round(8)): i for i, x in enumerate(points)}
+            if "nominal" in grid:
+                from .frame_fillet import transform
+
+                uv = list(grid["axes"][:2])
+                points_q[:, uv] = transform(points_q[:, uv], grid["arcs"], grid["radius"], inverse=True)
+            lookup = {tuple(x.round(8)): i for i, x in enumerate(grid.get("nominal", points))}
             brackets = []
             for k, line in enumerate(grid["lines"]):
                 right = np.searchsorted(line, points_q[:, k]).clip(1, len(line) - 1)
@@ -281,6 +332,6 @@ class Boundary:
                     np.add.at(
                         loads[:, axis, 5 + axis],
                         np.array(ids, dtype=int),
-                        weight[active] * self.quake[selected, axis][active],
+                        weight[active] * earthquake[active, axis],
                     )
         return loads

@@ -193,6 +193,55 @@ def solids_csv(model):
                    *(marker or [""]*4), "Estable" if local["passes"] >= 2 else "Pendiente", local["reason"]]
 
 
+def cuts_csv(model):
+    study=model["result"]["refinement"]
+    config=study["solid"]
+    rev=revision(model)
+    def safe(s):
+        return "'"+s if s.lstrip().startswith(("=", "+", "-", "@")) else s
+    yield ["revision","anfitrion","zona","respaldo","margen_e","radio_vanos_mm","arcos","divisiones",
+           "nudos","hex8","area_control_m2","x_min","y_min","z_min","x_max","y_max","z_max",
+           "masas_repartidas","interfaz_m2","caso_N","N_kN","V_kN","salto_max_kN","salto_pct",
+           "transferencia_pct","media_pct","bandas_pct","extremos_y_media_pct","equilibrio","residuo","motivo"]
+    for z in study["zones"]:
+        d=z.get("solid")
+        if not d or "cuts" not in d: continue
+        groups=[d,*d["cuts"]]+([d["sharp"]] if "sharp" in d else [])
+        for group in groups:
+            for r in group["history"] or [{}]:
+                face=r.get("interface") or {}
+                yield [rev,safe(z["name"]),z["label"],safe(config["source"]) or "Hipótesis",
+                       group.get("margin",d["margin"]),0 if group is d.get("sharp") else z["radiusMm"],
+                       r.get("arcs",0),*[r.get(k,"") for k in ("divisions","nodes","cells","area")],
+                       *r.get("lo",[""]*3),*r.get("hi",[""]*3),r.get("spread",""),
+                       *[face.get(k,"") for k in ("area","case","normal","shear","jump")],
+                       *[100*r[k]["error"] if r.get(k) else "" for k in ("jumpControl","transfer","mean","gauge","control")],
+                       r.get("balance",""),r.get("residual",""),safe(group["reason"])]
+
+
+def sensitivity_csv(model):
+    study=model["result"]["refinement"]
+    rev=revision(model)
+    yield ["revision","anfitrion","zona","estudio","desde_e","hasta_e","radio_inicial_mm","radio_final_mm",
+           "divisiones","control","metrica","componente","combinacion","anterior","actual","limite_delta","unidad","variacion_pct"]
+    for z in study["zones"]:
+        d=z.get("solid")
+        if not d or "cuts" not in d: continue
+        name=z["name"]
+        if name.lstrip().startswith(("=", "+", "-", "@")): name="'"+name
+        for pair in [*d["sensitivity"],d.get("radiusEffect")]:
+            if not pair: continue
+            straight="start" not in pair
+            for key in ("control","mean","gauge","transfer"):
+                row=pair.get(key)
+                if not row: continue
+                unit="kN" if key=="transfer" else "kN·m/m" if row["field"].startswith("M") else "kN/m"
+                yield [rev,name,z["label"],"Radio" if straight else "Cortes",
+                       pair.get("start",d["margin"]),pair.get("end",d["margin"]),
+                       0 if straight else z["radiusMm"],z["radiusMm"],pair.get("divisions",study["solid"]["divisions"]),
+                       key,*[row[k] for k in ("metric","field","case","before","after","threshold")],unit,100*row["error"]]
+
+
 def _write_csv(archive, name, rows):
     with archive.open(name, "w") as target:
         with io.TextIOWrapper(target, encoding="utf-8-sig", newline="") as text:
@@ -242,6 +291,9 @@ def export(model, mode, cages=None):
             _write_csv(z, "convergencia.csv", refinement_csv(model))
             if model["result"]["refinement"].get("solid"):
                 _write_csv(z, "solidos.csv", solids_csv(model))
+                if model["result"]["refinement"]["solid"].get("margins"):
+                    _write_csv(z, "cortes.csv", cuts_csv(model))
+                    _write_csv(z, "sensibilidad.csv", sensitivity_csv(model))
             _write_csv(z, "refuerzo-local.csv", refinement_csv(model, local=True))
         if model["result"].get("surfaceSteel"):
             _write_csv(z,"armado-laminas.csv", steel_csv(model))

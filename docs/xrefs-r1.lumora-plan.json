@@ -1,0 +1,242 @@
+{
+  "format": "lumora-plan/1",
+  "drawingId": "b174beaf-8099-47fd-aa25-93c820c4dc45",
+  "name": "Planta con dos referencias",
+  "units": "m",
+  "entities": [
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "4B1E79BDDE707E9E",
+      "points": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          5,
+          0,
+          0
+        ]
+      ],
+      "xref": {
+        "instance": "A1",
+        "name": "ARQ",
+        "handle": "A"
+      }
+    },
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "5317236B298B70F4",
+      "points": [
+        [
+          0,
+          0.15,
+          0
+        ],
+        [
+          5,
+          0.15,
+          0
+        ]
+      ],
+      "xref": {
+        "instance": "A1",
+        "name": "ARQ",
+        "handle": "B"
+      }
+    },
+    {
+      "kind": "block",
+      "block": "A01",
+      "layer": "0",
+      "id": "C8B56464CE1E7B3A",
+      "points": [
+        [
+          1.05,
+          0.075,
+          0
+        ]
+      ],
+      "dynamic": true,
+      "distancesM": {
+        "Ancho": 0.9,
+        "Altura": 2.1
+      },
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation": 0,
+      "xref": {
+        "instance": "A1",
+        "name": "ARQ",
+        "handle": "C"
+      },
+      "parameters": {
+        "Visibilidad": "Puerta"
+      }
+    },
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "2608A422E2C8A792",
+      "points": [
+        [
+          0,
+          4,
+          0
+        ],
+        [
+          5,
+          4,
+          0
+        ]
+      ],
+      "xref": {
+        "instance": "A1",
+        "name": "ARQ",
+        "handle": "D"
+      }
+    },
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "BAF0A84C3A386A38",
+      "points": [
+        [
+          9,
+          0,
+          0
+        ],
+        [
+          9,
+          5,
+          0
+        ]
+      ],
+      "xref": {
+        "instance": "B1/3E",
+        "name": "ARQ",
+        "handle": "A"
+      }
+    },
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "D5C9A8F313E3EC40",
+      "points": [
+        [
+          9.15,
+          0,
+          0
+        ],
+        [
+          9.15,
+          5,
+          0
+        ]
+      ],
+      "xref": {
+        "instance": "B1/3E",
+        "name": "ARQ",
+        "handle": "B"
+      }
+    },
+    {
+      "kind": "block",
+      "block": "A01",
+      "layer": "0",
+      "id": "806D3031E7C8A894",
+      "points": [
+        [
+          9.075,
+          1.05,
+          0
+        ]
+      ],
+      "dynamic": true,
+      "distancesM": {
+        "Ancho": 1.2,
+        "Altura": 1.2
+      },
+      "scale": [
+        1,
+        -1,
+        1
+      ],
+      "rotation": 1.5707963267948966,
+      "xref": {
+        "instance": "B1/3E",
+        "name": "ARQ",
+        "handle": "C"
+      },
+      "parameters": {
+        "Visibilidad": "Ventana"
+      }
+    },
+    {
+      "kind": "path",
+      "layer": "A-Muros",
+      "id": "C95DA85B39409F34",
+      "points": [
+        [
+          13,
+          0,
+          0
+        ],
+        [
+          13,
+          5,
+          0
+        ]
+      ],
+      "xref": {
+        "instance": "B1/3E",
+        "name": "ARQ",
+        "handle": "D"
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "a": "4B1E79BDDE707E9E",
+      "b": "5317236B298B70F4",
+      "points": [
+        [
+          0,
+          0.075,
+          0
+        ],
+        [
+          5,
+          0.075,
+          0
+        ]
+      ],
+      "width": 0.15
+    },
+    {
+      "a": "BAF0A84C3A386A38",
+      "b": "D5C9A8F313E3EC40",
+      "points": [
+        [
+          9.075,
+          0,
+          0
+        ],
+        [
+          9.075,
+          5,
+          0
+        ]
+      ],
+      "width": 0.15
+    }
+  ],
+  "skipped": 0,
+  "unresolvedReferences": 0
+}

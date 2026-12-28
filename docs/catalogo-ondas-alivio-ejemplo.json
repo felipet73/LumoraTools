@@ -1,0 +1,57 @@
+[
+  {
+    "maker": "Plast-O-Matic",
+    "sku": "RVDT150T-PV",
+    "source": "RVDT-0423 · p. 3 · agua · lectura aproximada, tramo continuo · factor 1 supuesto · Precios de prueba",
+    "kind": "RELIEF",
+    "dn": 40,
+    "liters": 0,
+    "pn": 10.34,
+    "minBar": 0.3447379,
+    "maxBar": 8.6184466,
+    "cd": 0.65,
+    "maxLps": 1.8296157,
+    "priceCents": 8500,
+    "installCents": 3000,
+    "curve": {
+      "sheet": "https://plastomatic.com/wp-content/uploads/2023/04/rvdtcatalog0423.pdf#page=3",
+      "backFactor": 1,
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.1378951,
+          0.0082017
+        ],
+        [
+          0.2757903,
+          0.0820173
+        ],
+        [
+          0.4136854,
+          0.3785412
+        ],
+        [
+          0.5515806,
+          0.9463529
+        ],
+        [
+          0.6894757,
+          1.5141647
+        ],
+        [
+          0.7584233,
+          1.8296157
+        ]
+      ]
+    },
+    "travel": {
+      "openingMs": 20,
+      "closingMs": 45,
+      "reseatPct": 90,
+      "source": "DEMO · Tiempos y reasiento simulados, sin certificación del fabricante"
+    }
+  }
+]

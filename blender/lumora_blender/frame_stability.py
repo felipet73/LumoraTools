@@ -28,6 +28,11 @@ def stories(model):
     # half-column weights) to each level. Reintegrate live and roof actions
     # on the horizontal members, including models saved before version 0.64.
     gravity = {f["z"]: np.array([f["dead"], 0.0, 0.0, 0.0, 0.0]) for f in floors}
+    for cell in model.get("shells", []):
+        if cell.get("plane","XY") == "XY":
+            z = nodes[cell["nodes"][0]]["xyz"][2]
+            if z in gravity:
+                gravity[z][1:] += np.asarray(cell["loads"][1:])*cell["dx"]*cell["dy"]
     for b in model["bars"]:
         if b["axis"] == 2 or b["end"][2] not in gravity:
             continue

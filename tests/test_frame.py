@@ -271,6 +271,87 @@ class Exchange(unittest.TestCase):
             self.assertEqual(len(json.loads(z.read("frame.json"))["bars"]), 8)
             self.assertNotIn(b"</script><script>", z.read("memoria.html"))
 
+    def test_three_sources_tolerances_coverage_and_replacement(self):
+        m = example()
+        key = m["nodes"][0]["id"]
+        ref = [a[0] for a in m["nodes"][0]["reactions"]]
+        packet = dict(source="ETABS", revision=exchange.revision(m), units="kN,m,rad",
+                      rows=[dict(id=key, case="D", reaction=ref)])
+        m["comparison"] = exchange.review(m, packet)
+        changed = dict(packet, source="OpenSees 3.8",
+                       rows=[dict(id=key, case="D", reaction=[ref[0] + 12, *ref[1:]])])
+        study = m["comparison"] = exchange.review(m, changed)
+        self.assertEqual(study["sources"], ["Blender", "OpenSees 3.8", "ETABS"])
+        self.assertEqual([r["outside"] for r in study["stats"]], [1, 0, 1])
+        for stats in study["stats"]:
+            self.assertEqual(stats["compared"], 6)
+            self.assertGreater(stats["missing"], 0)
+        self.assertEqual(study["stats"][2]["worst"]["field"], "Fx")
+        self.assertAlmostEqual(study["stats"][2]["worst"]["delta"], -12)
+        with ZipFile(BytesIO(exchange.export(m, "zip"))) as z:
+            csv = z.read("comparacion.csv").decode("utf-8-sig")
+            self.assertIn("PENDIENTE", csv)
+            self.assertIn("REVISAR", csv)
+            self.assertIn("OpenSees,ETABS", csv)
+            self.assertIn('id="reviewFilters"', z.read("memoria.html").decode())
+        updated = exchange.review(m, dict(changed, source="OpenSees 3.9"), dict(study["limits"], kN=15))
+        self.assertEqual(len(updated["reports"]), 2)
+        self.assertEqual(sum(s["outside"] for s in updated["stats"]), 0)
+        self.assertEqual(study["stats"][0]["outside"], 1)
+        m["input"]["version"] = "changed"
+        with self.assertRaises(ValueError):
+            exchange.review(m, packet)
+        current = exchange.review(m, dict(packet, revision=exchange.revision(m)))
+        self.assertEqual(current["sources"], ["Blender", "ETABS"])
+
+    def test_partial_sections_and_drift_require_complete_observations(self):
+        m = example()
+        s = dict(id=m["bars"][0]["id"], case="D", station=0.5, values=[0] * 6)
+        rows = [dict(id=n["id"], case="D", displacement=[0] * 6) for n in m["nodes"] if not n["support"]]
+        packet = dict(revision=exchange.revision(m), source="ETABS", units="kN,m,rad",
+                      convention="lumora-local-positive/1", rows=rows, sections=[s])
+        for patch in (dict(convention=""), dict(sections=[s, s]), dict(sections=[dict(s, station=0.2)]),
+                      dict(sections=[dict(s, values=[True] * 6)]), dict(sections=[dict(s, id="absent")])):
+            with self.assertRaises(ValueError):
+                exchange.review(m, dict(packet, **patch))
+        result = exchange.compare(m, packet)["rows"]
+        self.assertEqual(sum(r["kind"] == "drift" for r in result), 2)
+        self.assertEqual(sum(r["kind"] == "section" for r in result), 6)
+        rows.pop()
+        result = exchange.compare(m, packet)["rows"]
+        self.assertFalse(any(r["kind"] == "drift" or r["case"] == "Servicio D+L" for r in result))
+
+    def test_modal_flexibility_and_limits(self):
+        spec = dict(masses=[4, 1])
+        periods = fe.periods(spec, [[0.25, 0.0], [0.0, 0.25]])
+        self.assertAlmostEqual(periods[0], 2 * math.pi)
+        self.assertAlmostEqual(periods[1], math.pi)
+        for invalid in ([[0, 1], [0, 1]], [[1, 0], [0, -1]], [[0]], [[math.inf, 0], [0, 1]]):
+            with self.assertRaises(ValueError):
+                fe.periods(spec, invalid)
+        m = example()
+        data = exchange.exchange_data(m)
+        self.assertNotIn("periods", data["modal"])
+        with self.assertRaises(ValueError):
+            exchange.review(m, dict(source="ETABS", units=data["units"], revision=data["revision"],
+                                    rows=[dict(id=m["nodes"][0]["id"], case="D", reaction=[0]*6)],
+                                    modal=dict(data["modal"], masses=[]), flexibility=[]))
+        self.assertIsNone(fe.modal_spec([dict(ids=range(25), dead=25, storageWeight=0, shares=[0.04]*25)]))
+
+    def test_csi_face_axes_and_ambiguous_stations(self):
+        class Api:
+            class Results:
+                @staticmethod
+                def FrameForce(name, *args):
+                    return (4, [name]*4, [0, 2, 2, 4], ["e"]*4, [0]*4, ["LM_D"]*4, [""]*4, [0]*4,
+                            *[[i]*4 for i in range(1, 7)], 0)
+
+        for axis, expected in [(0, [1, -3, 2, 4, -6, 5]), (2, [1, 3, -2, 4, 6, -5])]:
+            bar = dict(length=4, axis=axis, id="bar")
+            rows = list(csi.section_forces(Api(), bar, "B1", "LM_D", "D"))
+            self.assertEqual([r["station"] for r in rows], [0, 1])
+            self.assertEqual(rows[0]["values"], expected)
+
     def test_csi_commands_with_fake_interfaces(self):
         calls = []
 
@@ -285,8 +366,17 @@ class Exchange(unittest.TestCase):
                 calls.append((self.path, args))
                 if self.path.endswith("SetCaseSelectedForOutput"):
                     self.__class__.case = args[0]
+                if self.path.endswith("FrameForce"):
+                    assert len(args) == 16
+                    return (1, [args[0]], [0], ["beam"], [0], [self.case], [""], [0],
+                            *[[i] for i in range(6)], 0)
                 if self.path.endswith(("JointDispl", "JointReact")):
                     assert len(args) == 14
+                    if self.case.startswith("LM_FLEX_"):
+                        i = int(self.case.split("_")[-1]) - 1
+                        j, axis = data["modal"]["dofs"][i]
+                        return (1, [args[0]], [args[0]], [self.case], [""], [0],
+                                *[[float(k == axis and args[0] == names[j])] for k in range(6)], 0)
                     return (1, [args[0]], [args[0]], [self.case], [""], [0], *[[i] for i in range(6)], 0)
                 if self.path.endswith("AddCartesian"):
                     return args[4], 0
@@ -305,5 +395,16 @@ class Exchange(unittest.TestCase):
         self.assertEqual(len(external["rows"]), 32)
         self.assertEqual(external["rows"][0]["reaction"], list(range(6)))
         self.assertEqual(exchange.compare(example(), external)["count"], 32)
+        frames = []
+        names, patterns = csi.build(Endpoint(), data, "ETABS", frames)
+        self.assertEqual(len(frames), 8)
+        self.assertEqual(sum(name.endswith(".SetOutputStations") for name, args in calls), 8)
+        external = csi.extract(Endpoint(), data, "ETABS", names, patterns, frames)
+        self.assertEqual(len(external["sections"]), 32)
+        stats = exchange.review(example(), external)["stats"][0]
+        # The identity flexibility from this fake has repeated modes.
+        self.assertEqual(stats["compared"], (8 * 6 + 4 * 6 + 8 * 6 + 2) * 5)
+        self.assertEqual(stats["missing"], 2 * 8 * 6 * 5 + 6)
+        self.assertIn("flexibility", external)
         with self.assertRaises(RuntimeError):
             csi.call(lambda: 1)

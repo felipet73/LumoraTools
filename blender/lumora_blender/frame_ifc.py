@@ -31,6 +31,15 @@ def snapshot(m, cages=None):
                 props.update(
                     ModeloAnalitico="Referencia bruta · revisar MEF", VanosPasantes=len(p["openings"])
                 )
+        if p.get("voids"):
+            from .cad_openings import cut_segment
+
+            dx,dy,dz = p["size"]
+            mesh,item_faces = cut_segment(dx,dz,dy,p["voids"])
+            vertices = [world(m,(a+x,b+v,(z+h)/2-y)) for x,y,v in mesh]
+        if p.get("shell"):
+            props.update(ModeloAnalitico="Láminas independientes · primer orden",
+                         Laminas=sum(cell["name"]==name for cell in m["shells"]))
         if p.get("sourceId"):
             props["SourceGlobalId"] = p["sourceId"]
         if members:
@@ -158,6 +167,20 @@ def write(step, project, ctx, m, products):
             ),
         )
         members.append(ref)
+    gravity = {}
+    for index, cell in enumerate(m.get("shells",[]),1):
+        loop = add("IfcPolyLoop",aggregate(point(m["nodes"][j]["xyz"]) for j in cell["nodes"]))
+        bound = add("IfcFaceOuterBound",loop,".T.")
+        face = add("IfcFace",aggregate([bound]))
+        ref = add("IfcStructuralSurfaceMember",guid(cell["id"]),"$",label(f"L{index} · "+cell["name"]),
+                  "$","$",place,representation("Face",face),".SHELL.",real(cell["t"]))
+        link(cell["name"],ref)
+        members.append(ref)
+        step.pset(ref,"Lumora_Lamina",dict(PlanoUV=cell.get("plane","XY"),FcMPa=cell["fc"]))
+        for i in cell["nodes"]:
+            add("IfcRelConnectsStructuralMember",guid(),"$","$","$",ref,refs[i],"$","$","$","$")
+            for k,load in enumerate(cell["loads"]):
+                gravity[i,k] = gravity.get((i,k),0.)+load*cell["dx"]*cell["dy"]/4
     cases = []
     results = []
     for k, case in enumerate(m["result"]["basis"]):
@@ -185,7 +208,10 @@ def write(step, project, ctx, m, products):
                 action(ref, config, loads, curve=True)
             if k == 0 and b["axis"] == 2 and b["top"] and b["extra"]:
                 action(refs[b["j"]], point_load([0, 0, -b["extra"]], [0] * 3), loads)
-        for n, ref in zip(m["nodes"], refs):
+        for i,(n, ref) in enumerate(zip(m["nodes"], refs)):
+            downward = gravity.get((i,k),0.) + (n.get("wallGravity",0.) if k == 0 else 0.)
+            if downward:
+                action(ref,point_load([0,0,-downward],[0]*3),loads)
             key, dof = ("earthquake", k - 5) if k < 7 else ("wind", k - 7)
             if k >= 5 and n[key][dof]:
                 vector = [0.0, 0.0, 0.0]

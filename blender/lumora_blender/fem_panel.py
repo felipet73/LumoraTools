@@ -20,6 +20,7 @@ def settings(o):
 class LUMORA_OT_wall_fem(bpy.types.Operator):
     bl_idname = "lumora.wall_fem"
     bl_label = "Analizar muros por elementos finitos"
+    bl_description = "Revisa los muros, vanos y vínculos del pórtico antes de calcular la malla de elementos finitos"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(s, s, "") for s in ("RUN", "ADD", "CLEAR", "DROP")], options={"SKIP_SAVE"}
@@ -35,7 +36,7 @@ class LUMORA_OT_wall_fem(bpy.types.Operator):
             o = ctx.scene.lumora_steel
             model = frame_panel.solved(ctx)
             if self.action == "DROP":
-                frame_panel.save(ctx, {k: v for k, v in model.items() if k != "fem"})
+                frame_panel.save(ctx, {k: v for k, v in model.items() if k not in ("fem", "comparison")})
                 o.fem_overlay = False
                 return {"FINISHED"}
             holes = deepcopy(model.get("fem", {}).get("additional", {}))
@@ -54,7 +55,12 @@ class LUMORA_OT_wall_fem(bpy.types.Operator):
                             [round(v, 5) for v in (a, a + o.fem_width, z, z + o.fem_height)]
                         )
             fem = wall_fem.study(model, holes, **settings(o))
-            frame_panel.save(ctx, dict(model, fem=fem))
+            from . import frame_exchange
+
+            updated = dict(model, fem=fem)
+            if updated.get("comparison", {}).get("revision") != frame_exchange.revision(updated):
+                updated.pop("comparison", None)
+            frame_panel.save(ctx, updated)
             o.fem_overlay = True
             ctx.scene.lumora_frame.overlay = False
             summary = fem["summary"]
@@ -322,6 +328,7 @@ def current(ctx, plan):
 class LUMORA_OT_fem_steel(bpy.types.Operator):
     bl_idname = "lumora.fem_steel"
     bl_label = "Predimensionar muros con esfuerzos MEF"
+    bl_description = "Usa los esfuerzos de la malla calculada para proponer el armado del muro antes de confirmarlo"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(s, s, "") for s in ("PREVIEW", "APPLY", "CANCEL")], options={"SKIP_SAVE"}

@@ -1,0 +1,160 @@
+[
+  {
+    "maker": "Plast-O-Matic",
+    "sku": "RVDT150T-PV",
+    "source": "RVDT-0423 · p. 3 · agua · lectura aproximada, tramo continuo · factor 1 supuesto · Precios de prueba",
+    "kind": "RELIEF",
+    "dn": 40,
+    "liters": 0,
+    "pn": 10.34,
+    "minBar": 0.3447379,
+    "maxBar": 8.6184466,
+    "cd": 0.65,
+    "maxLps": 1.8296157,
+    "priceCents": 8500,
+    "installCents": 3000,
+    "curve": {
+      "sheet": "https://plastomatic.com/wp-content/uploads/2023/04/rvdtcatalog0423.pdf#page=3",
+      "backFactor": 1,
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.1378951,
+          0.0082017
+        ],
+        [
+          0.2757903,
+          0.0820173
+        ],
+        [
+          0.4136854,
+          0.3785412
+        ],
+        [
+          0.5515806,
+          0.9463529
+        ],
+        [
+          0.6894757,
+          1.5141647
+        ],
+        [
+          0.7584233,
+          1.8296157
+        ]
+      ]
+    }
+  },
+  {
+    "maker": "Plast-O-Matic",
+    "sku": "RVDT200T-PV",
+    "source": "RVDT-0423 · p. 3 · agua · lectura aproximada, tramo continuo · factor 1 supuesto · Precios de prueba",
+    "kind": "RELIEF",
+    "dn": 50,
+    "liters": 0,
+    "pn": 10.34,
+    "minBar": 0.3447379,
+    "maxBar": 8.6184466,
+    "cd": 0.65,
+    "maxLps": 2.8390588,
+    "priceCents": 9500,
+    "installCents": 3000,
+    "curve": {
+      "sheet": "https://plastomatic.com/wp-content/uploads/2023/04/rvdtcatalog0423.pdf#page=3",
+      "backFactor": 1,
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.1378951,
+          0.0132489
+        ],
+        [
+          0.2757903,
+          0.1261804
+        ],
+        [
+          0.4136854,
+          0.5551937
+        ],
+        [
+          0.5515806,
+          1.1356235
+        ],
+        [
+          0.6894757,
+          1.8296157
+        ],
+        [
+          0.8273709,
+          2.5236079
+        ],
+        [
+          0.8963184,
+          2.8390588
+        ]
+      ]
+    }
+  },
+  {
+    "maker": "Swagelok",
+    "sku": "SS-RL4M8F8",
+    "source": "MS-01-141 rev. S · pp. 3 y 5 · RL4 a 50 psig · agua 20 °C · lectura aproximada · Precios de prueba",
+    "kind": "RELIEF",
+    "dn": 15,
+    "liters": 0,
+    "pn": 20.6,
+    "minBar": 3.4473786,
+    "maxBar": 3.4473786,
+    "cd": 0.65,
+    "maxLps": 0.1261804,
+    "priceCents": 9000,
+    "installCents": 3000,
+    "curve": {
+      "sheet": "https://www.swagelok.com/downloads/webcatalogs/en/ms-01-141.pdf#page=5",
+      "backFactor": 0.8,
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.4688435,
+          0.0315451
+        ],
+        [
+          0.8963184,
+          0.0630902
+        ],
+        [
+          1.3789515,
+          0.0946353
+        ],
+        [
+          1.8615845,
+          0.1261804
+        ]
+      ]
+    }
+  },
+  {
+    "maker": "DEMO B",
+    "sku": "V-008",
+    "source": "Simulación didáctica sin validez comercial",
+    "kind": "TANK",
+    "dn": 15,
+    "liters": 8,
+    "pn": 16,
+    "minBar": 1,
+    "maxBar": 5,
+    "cd": 0.65,
+    "maxLps": 2,
+    "priceCents": 10500,
+    "installCents": 2500
+  }
+]

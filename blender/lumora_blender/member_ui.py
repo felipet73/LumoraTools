@@ -90,6 +90,7 @@ def insert(ctx, data, local, *, offset=None, scope=None):
 class LUMORA_OT_members_in(bpy.types.Operator, ImportHelper):
     bl_idname = "lumora.members_in"
     bl_label = "Importar barras de Tekla o ETABS"
+    bl_description = "Lee los miembros del intercambio estructural y revisa su correspondencia con Tekla o ETABS"
     bl_options = {"UNDO"}
     filename_ext = ".json"
     filter_glob: bpy.props.StringProperty(default="*.json", options={"HIDDEN"})

@@ -57,6 +57,10 @@ def resolve(items, tolerance, issues):
         matches = []
         half = frame["width"] / 2
         for wall, i, length, a, b, half_depth in index.near((x, y), tolerance):
+            if frame.get("xrefScope") != wall.get("xrefScope"):
+                continue
+            if frame.get("hostId") and frame["hostId"] != wall["id"]:
+                continue
             angle = math.atan2(b[1]-a[1], b[0]-a[0])
             if abs(math.cos(angle - frame["rotation"])) < math.cos(math.radians(5)):
                 continue

@@ -1,6 +1,7 @@
 """Apply validated edits and assemblies in the active Blender scene."""
 
 import logging
+import json
 from math import cos, degrees, isfinite, radians, sin, tau
 import re
 from uuid import uuid4
@@ -92,22 +93,60 @@ def _placement(context):
     return _uid(collection), tuple(context.scene.cursor.location)
 
 
+def _tools():
+    """Expose only static operator help. Never accept an operator to execute."""
+    from . import classes
+
+    sections = {
+        "structural_panel": "Estructuras",
+        "frame_panel": "Estructuras → Pórtico",
+        "municipal_panel": "Expediente municipal",
+        "revit_review": "Comparar con Revit",
+        "revit_host": "Comparar con Revit",
+        "bim": "Datos BIM · IFC y GLB",
+        "bim_ai": "Datos BIM · IFC y GLB",
+        "member_ui": "Tekla y ETABS",
+    }
+    tools = []
+    for cls in classes:
+        if not issubclass(cls, bpy.types.Operator) or not cls.is_registered:
+            continue
+        if "INTERNAL" in getattr(cls, "bl_options", ()) or cls.bl_idname == "lumora.apply_ai_edits":
+            continue
+        module = cls.__module__.split(".")[-1]
+        section = sections.get(module, "Lumora")
+        if module in ("rebar_panel", "fem_panel", "resize_panel", "wall_panel"):
+            section = "Estructuras → Hormigón armado"
+        elif module.startswith("metal_"):
+            section = "Estructuras → Estructuras metálicas"
+        elif module.startswith("cad_"):
+            section = "AutoCAD · MEP"
+        tools.append(dict(section=section, label=cls.bl_label, tip=cls.__dict__.get("bl_description", "")))
+    return tools
+
+
 def capture(message):
     global _capture
     context = bpy.context
     objects = _selection(context, allow_empty=message.get("allowEmpty") is True)
     context.view_layer.update()
     token = uuid4().hex
-    _capture = (token, _state(context, objects), _placement(context))
+    option = _rebar_option(context, objects)
+    if option and option["kind"] not in ("IfcColumn", "IfcBeam") and not message.get("includeSurfaceRebar"):
+        option = None
+    _capture = (token, _state(context, objects), _placement(context), option)
     return {
         "snapshot": token,
         "objects": [_describe(obj, _unit(context)) for obj in objects],
         "supportsCreation": True,
+        "supportsNativeGuide": True,
         "supportsLoft": True,
         "supportsCharacter": True,
         "supportsMotion": True,
         "motionPresets": list(MOTIONS),
         "supportsPortrait": True,
+        "rebar": option,
+        "tools": _tools(),
     }
 
 
@@ -510,20 +549,13 @@ class LUMORA_OT_apply_ai_edits(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def apply(message):
-    global _capture, _pending, _result, _receipt
-    snapshot, changes, assemblies = message.get("snapshot"), message.get("operations"), message.get("assemblies", [])
-    if _receipt is not None and (snapshot, changes, assemblies) == _receipt[:3]:
-        return _receipt[3]
-    if _capture is None or snapshot != _capture[0]:
-        raise LinkError("AI_SELECTION_CHANGED")
-    context = bpy.context
+def check_plan(context, state, placement, changes, assemblies):
     try:
         selected = _selection(context, allow_empty=True)
         context.view_layer.update()
     except LinkError:
         raise LinkError("AI_SELECTION_CHANGED") from None
-    if _state(context, selected) != _capture[1]:
+    if _state(context, selected) != state:
         raise LinkError("AI_SELECTION_CHANGED")
     objects = {_uid(obj): obj for obj in selected}
     _validate(changes, objects)
@@ -531,21 +563,95 @@ def apply(message):
     if not changes and not assemblies:
         raise LinkError("AI_INVALID_EDITS")
     if assemblies:
-        if _placement(context) != _capture[2]:
+        if _placement(context) != placement:
             raise LinkError("AI_SELECTION_CHANGED")
         collection = context.view_layer.active_layer_collection.collection
         if collection.library or not getattr(collection, "is_editable", True):
             raise LinkError("AI_CREATE_READ_ONLY")
+    return objects
+
+
+def execute_plan(objects, changes, assemblies):
+    global _pending, _result
     _pending = (objects, changes, assemblies)
     _result = None
     try:
         if "FINISHED" not in bpy.ops.lumora.apply_ai_edits() or _result is None:
             raise LinkError("AI_EDIT_FAILED")
-        _receipt = (snapshot, changes, assemblies, _result)
-        _capture = None
         return _result
     finally:
         _pending = None
 
 
-HANDLERS = {"captureEdits": capture, "applyEdits": apply}
+def apply(message):
+    global _capture, _receipt
+    snapshot, changes, assemblies = message.get("snapshot"), message.get("operations"), message.get("assemblies", [])
+    if _receipt is not None and (snapshot, changes, assemblies) == _receipt[:3]:
+        return _receipt[3]
+    if _capture is None or snapshot != _capture[0]:
+        raise LinkError("AI_SELECTION_CHANGED")
+    objects = check_plan(bpy.context, _capture[1], _capture[2], changes, assemblies)
+    result = execute_plan(objects, changes, assemblies)
+    _receipt = (snapshot, changes, assemblies, result)
+    _capture = None
+    return result
+
+
+def _rebar_option(ctx, objects):
+    from . import rebar_panel as ui
+
+    if len(objects) != 1 or objects[0] != ctx.active_object or objects[0].type != "MESH":
+        return None
+    from . import guided_rebar
+    obj = objects[0]
+    try:
+        part, _ = ui.recognize(obj, ctx, guided=True)
+        return guided_rebar.describe(ctx, obj, part)
+    except (ValueError, KeyError, TypeError, RuntimeError):
+        return None
+
+
+def preview_rebar(message):
+    """Only prepare the draft. Applying steel always needs a native confirmation."""
+    global _capture
+    from . import rebar_panel as ui, rebar_preview
+
+    ctx = bpy.context
+    if _capture is None or message.get("snapshot") != _capture[0] or not _capture[3]:
+        raise LinkError("AI_SELECTION_CHANGED")
+    objects = _selection(ctx)
+    ctx.view_layer.update()
+    if _state(ctx, objects) != _capture[1] or _rebar_option(ctx, objects) != _capture[3]:
+        raise LinkError("AI_SELECTION_CHANGED")
+    from . import guided_rebar
+    values = message.get("values")
+    if not isinstance(values, dict) or values.keys() != _capture[3]["values"].keys() or any(
+        not guided_rebar.valid(k, v) for k, v in values.items()
+    ):
+        raise LinkError("AI_INVALID_EDITS")
+    from . import native_guide
+    if _capture[3]["kind"] in guided_rebar.SURFACES:
+        return native_guide.from_web(ctx, values)
+    if native_guide.RUN.get("stage"):
+        return {"issue": "Finaliza o cancela la guía de Blender antes de iniciar otra propuesta."}
+    obj = objects[0]
+    opts = ctx.scene.lumora_steel
+    spec = ui.proposal(opts)
+    if ui.KEY in obj:
+        spec.update(json.loads(obj[ui.KEY]))
+    spec.update(values)
+    try:
+        part, _ = ui.recognize(obj, ctx)
+        draft = ui.steel.layout(part, spec)
+        if ui.count(draft) > 30000:
+            raise ValueError("Divide el lote en menos de 30 000 barras")
+    except ValueError as exc:
+        return {"issue": str(exc)}
+    ui.set_options(opts, spec)
+    ctx.scene.lumora_struct_view = "REBAR"
+    rebar_preview.start(ctx, obj)
+    _capture = (*_capture[:3], _rebar_option(ctx, objects))
+    return {"bars": ui.count(draft), "ties": len(draft["stations"])}
+
+
+HANDLERS = {"captureEdits": capture, "applyEdits": apply, "previewRebar": preview_rebar}

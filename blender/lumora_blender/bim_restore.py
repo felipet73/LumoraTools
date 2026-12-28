@@ -565,6 +565,7 @@ def unregister_pick():
 class LUMORA_OT_hide_restore_preview(bpy.types.Operator):
     bl_idname = "lumora.hide_restore_preview"
     bl_label = "Ocultar vista previa"
+    bl_description = "Cierra la superposición de la versión anterior sin restaurar elementos"
 
     @classmethod
     def poll(cls, context):

@@ -1,0 +1,62 @@
+[
+  {
+    "maker": "DEMO A",
+    "sku": "R-15-A",
+    "source": "Simulación didáctica sin validez comercial",
+    "kind": "RELIEF",
+    "dn": 15,
+    "liters": 0,
+    "pn": 16,
+    "minBar": 3.5,
+    "maxBar": 5,
+    "cd": 0.65,
+    "maxLps": 2,
+    "priceCents": 3300,
+    "installCents": 4000
+  },
+  {
+    "maker": "DEMO B",
+    "sku": "R-15-B",
+    "source": "Simulación didáctica sin validez comercial",
+    "kind": "RELIEF",
+    "dn": 15,
+    "liters": 0,
+    "pn": 16,
+    "minBar": 3.5,
+    "maxBar": 5,
+    "cd": 0.65,
+    "maxLps": 2,
+    "priceCents": 4500,
+    "installCents": 1500
+  },
+  {
+    "maker": "DEMO B",
+    "sku": "V-008",
+    "source": "Simulación didáctica sin validez comercial",
+    "kind": "TANK",
+    "dn": 15,
+    "liters": 8,
+    "pn": 16,
+    "minBar": 1,
+    "maxBar": 5,
+    "cd": 0.65,
+    "maxLps": 2,
+    "priceCents": 10500,
+    "installCents": 2500
+  },
+  {
+    "maker": "DEMO C",
+    "sku": "A-15",
+    "source": "Simulación didáctica sin validez comercial",
+    "kind": "AIR",
+    "dn": 15,
+    "liters": 0,
+    "pn": 16,
+    "minBar": 0,
+    "maxBar": 0,
+    "cd": 0.65,
+    "maxLps": 2,
+    "priceCents": 5800,
+    "installCents": 1400
+  }
+]

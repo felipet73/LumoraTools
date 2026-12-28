@@ -98,6 +98,7 @@ def prepare(ctx, model, cages):
 class LUMORA_OT_wall_design(bpy.types.Operator):
     bl_idname = "lumora.wall_design"
     bl_label = "Dimensionar muros de corte"
+    bl_description = "Usa el pórtico calculado para revisar espesor, mallas y elementos de borde de los muros"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(v, v, "") for v in ("PREVIEW", "APPLY", "CANCEL")], options={"SKIP_SAVE"}

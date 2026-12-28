@@ -137,7 +137,7 @@ def _check_open():
     return bim_draft._digest([bim_draft._session, bpy.data.filepath, bpy.context.scene.name])
 
 
-def _open(message):
+def _open(message, *, standalone=False):
     global _recovery
     if "activityDocument" in message:
         bim_activity.check(message["activityDocument"])
@@ -145,11 +145,11 @@ def _open(message):
         raise LinkError("BLEND_DIRTY")
     name = _name(message.get("name"))
     scene = message.get("scene")
-    if (not isinstance(scene, str) or not scene
+    if not standalone and (not isinstance(scene, str) or not scene
             or bim_draft._digest([name, scene]) != message.get("model")):
         raise LinkError("BIM_DRAFT_CHANGED")
     raw = model_files.decode(message.get("base64"))
-    if (not raw.startswith(b"BLENDER") or len(raw) != message.get("size")
+    if (not (raw.startswith(b"BLENDER") or (standalone and raw.startswith((b"\x28\xb5\x2f\xfd", b"\x1f\x8b")))) or len(raw) != message.get("size")
             or hashlib.sha256(raw).hexdigest() != message.get("digest")):
         raise LinkError("BLEND_INTEGRITY")
     root = bpy.utils.user_resource("DATAFILES", path="lumora/cloud-models", create=True)
@@ -170,6 +170,8 @@ def _open(message):
             folder.rmdir()
         raise
     bim_ai.reset()
+    if standalone:
+        return
     if bpy.context.scene.name != scene and scene in bpy.data.scenes and bpy.context.window:
         bpy.context.window.scene = bpy.data.scenes[scene]
     if bim_draft.model_key() != message["model"]:
@@ -182,6 +184,9 @@ def _open(message):
 def handle(message):
     operation = message.get("operation")
     try:
+        if operation in ("openModel", "saveModel"):
+            from . import model_revision
+            return model_revision.run(message)
         if operation == "activityStatus":
             return bim_activity.status()
         if operation == "importElements":
@@ -203,9 +208,9 @@ def handle(message):
     except OSError:
         raise LinkError("BIM_DRAFT_IO") from None
     except RuntimeError:
-        if operation not in ("copy", "open"):
+        if operation not in ("copy", "open", "openModel", "saveModel"):
             raise LinkError("BLEND_RELINK_FAILED") from None
-        raise LinkError("BLEND_COPY_FAILED" if operation == "copy" else "BLEND_OPEN_FAILED") from None
+        raise LinkError("BLEND_COPY_FAILED" if operation in ("copy", "saveModel") else "BLEND_OPEN_FAILED") from None
 
 
 HANDLERS = {"bimReviewBlend": handle, "bimCompare": bim_compare.handle,

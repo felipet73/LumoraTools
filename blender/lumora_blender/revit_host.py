@@ -80,6 +80,7 @@ def propose(context, obj, wall, distance):
 class LUMORA_OT_revit_rehost(bpy.types.Operator):
     bl_idname = "lumora.revit_rehost"
     bl_label = "Cambiar muro anfitrión"
+    bl_description = "Indica el nuevo muro para la puerta o ventana vinculada y revisa la posición del vano"
     bl_options = {"REGISTER", "UNDO"}
     target: StringProperty(name="Muro", search=walls, search_options={'SUGGESTION'})
     project: BoolProperty(name="Proyectar posición actual", default=True)

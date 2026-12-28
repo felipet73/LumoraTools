@@ -3,12 +3,23 @@
 import json
 
 from .frame_stability import stories
+from .frame_benchmark import design_factors
 
 
 def render(model):
+    study = model.get("comparison", {})
+    if study.get("reports"):
+        from .frame_benchmark import matrix
+
+        detail = {key: study[key] for key in ("revision", "sources", "limits", "summary", "stats")}
+        detail["matches"] = study.get("matches", [])
+        detail["shapes"] = [r.get("shapes", []) for r in study["reports"]]
+        detail["periods"] = [r.get("periods", []) for r in study["reports"]]
+        detail["matrix"] = list(matrix(model, study))
+        model = dict(model, comparison=detail)
     # The data island must remain inert for arbitrary object names and imported labels.
     payload = json.dumps(
-        dict(model, stability=stories(model)), ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        dict(model, stability=stories(model), designFactors=design_factors(model)), ensure_ascii=False, allow_nan=False, separators=(",", ":")
     ).replace("<", "\\u003c")
     return PAGE.replace("FRAME_PAYLOAD", payload)
 
@@ -27,10 +38,18 @@ strong{font-size:20px;display:block}.layout{display:grid;grid-template-columns:1
 article{color:white;background:#102c40;border:none}article small{color:#bbd6df}
 .row{justify-content:space-between}select,button{padding:8px 12px;color:inherit;background:transparent;font:inherit;font-weight:600;border:1px solid #92acb9;border-radius:8px;max-width:100%;cursor:pointer}
 option{color:#163248;background:white}#diagram{width:100%;display:block;margin:8px 0}line{cursor:pointer}line:hover,line:focus{stroke:#fbb76d}
+#diff tr[data-status="Revisar"]{background:#ffebdc;color:#803400}
+#diff tr[data-status="Pendiente"]{background:#f2f3f6;color:#475569}
+#diff button{padding:2px 6px;border:none;color:#0b655f;text-decoration:underline}
+#reviewFilters nav{margin:10px 0}#reviewFilters button:disabled{opacity:.5;cursor:default}
 #legend{font-size:12px;color:#b2d5dd}aside{padding:10px 14px;border-left:3px solid #d77b26;background:#fff4df;margin:8px 0;overflow-wrap:anywhere}
 .scroll{overflow:auto;max-height:420px}table{font-size:13px;width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 td,th{padding:7px 9px;border-bottom:1px solid #e2eaec}th{background:#ebf4f6;position:sticky;top:0}td:first-child,th:first-child{text-align:left}
 tr[data-bar]{cursor:pointer}tr[data-bar]:hover,tr.on{background:#def5f0}
+#plateMap{display:block;width:100%;background:#edf4f7;border-radius:10px}
+#plateMap rect{stroke:white;stroke-width:1.5;cursor:pointer}
+#plateMap rect.picked,#plateMap rect:hover,#plateMap rect:focus{stroke:#0b3a50;stroke-width:4}
+#plateRange{font-weight:600}#platePart{font-size:16px;margin:12px 0 6px}
 #member{margin:8px 0;width:100%;font-size:16px}#info{color:#12645e;padding:9px 0}
 summary{cursor:pointer;font-weight:650;padding:8px 0}
 @media(max-width:860px){main{padding:10px}.layout{display:block}section,article{padding:12px}}
@@ -53,18 +72,67 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <div id="info"></div><div id="values" class="scroll"></div>
 <small>Valores firmados en ejes locales. N positivo a tracción. V en kN, momentos y torsión en kN·m. Entre paréntesis figura la combinación.</small>
 </section></div>
+<section id="plates" hidden><h2>Muros y losas · resultantes por lámina</h2>
+<nav><select id="plateZ" aria-label="Nivel"></select><select id="plateField" aria-label="Componente"></select>
+<select id="plateLoad" aria-label="Caso o combinación"></select><select id="plateSource" aria-label="Motor de la lámina"></select></nav>
+<div class="layout"><div><svg viewBox="0 0 600 320" id="plateMap" role="group" aria-label="Elegir lámina"></svg>
+<small><span id="plateAxes"></span> &nbsp; · &nbsp; <b style="color:#166db6">Azul −</b> &nbsp; <b style="color:#ac470e">Naranja +</b> · Gris sin dato. Escala simétrica por vista.</small></div>
+<div><p id="plateRange"></p><strong id="platePart"></strong><p id="plateXY"></p><div id="plateDetail" class="scroll"></div>
+<p>Selecciona una celda. La selección inicial señala la mayor magnitud de esta vista.</p>
+<small>Promedios de celda. M positivo indica tracción en la cara negativa. Comprueba convergencia y máximos locales.</small></div></div>
+<div id="refineStudy" hidden><h3>Control de malla · Blender</h3>
+<p id="refSummary"></p><div id="refHistory" class="scroll"></div>
+<p><label>Franja de control <select id="refZone"></select></label> <button id="refWorst">Ver zona crítica</button></p>
+<div id="contacts" class="scroll"></div><p id="refMessage"></p><div class="scroll" id="refChanges"></div>
+<div id="solidStudy" hidden><h3>Submodelo sólido · HEX8</h3>
+<p id="solidStatus"></p><p id="cutsStatus"></p>
+<div class="scroll" id="cutTests"></div><div class="scroll" id="coupledTest"></div><div class="scroll" id="facesTest"></div><div id="solidSteps" class="scroll"></div>
+<small>Uso de la tolerancia por control. Las medias y las bandas de ancho máximo igual al espesor
+complementan la revisión de los máximos y mínimos de cada sección. El contraste de láminas
+con otro motor no valida los sólidos.</small></div>
+<div class="scroll" id="refBars"></div>
+<small>Dos pasos consecutivos dentro de tolerancia en todas las franjas del anfitrión. 100 % indica el límite.
+Las tracciones T usan un brazo de referencia e/2. N, Q y T en kN/m. M en kN·m/m.
+Áreas por cara en mm². Verifica desarrollo, confinamiento, acople, cortante y punzonamiento antes de detallar.
+Predimensionado · NEC-SE-HM 2015 y ACI 318S-14.</small></div>
+<div id="meshSteel" hidden><h3>Armado preliminar · envolvente de Blender</h3>
+<p id="meshHost"></p><div id="meshTable" class="scroll"></div>
+<small>Pulsa una celda crítica para ver su combinación. U y V son los ejes indicados en el mapa. Áreas de acero en mm²/m.
+El cálculo de tracción contempla la torsión concurrente. Revisa cortante, compresión, punzonamiento, bordes, empalmes y anclajes con el responsable estructural.</small></div></section>
 <section><nav><h2>Resultados por caso</h2><select id="case" aria-label="Caso"></select></nav>
 <p id="ends"></p><div id="actions" class="scroll"></div>
 <h3>Reacciones en apoyos</h3><div id="reactions" class="scroll"></div></section>
 <section id="levels"><h2>Pisos y respuesta estática</h2><p id="site"></p><div id="stories" class="scroll"></div>
 <h3>P-Delta · estabilidad por piso</h3>
-<p>Deriva media amplificada para sismo. El diseño usa el mayor factor por acción lateral. Los esfuerzos para comparar con otros programas son de primer orden.</p>
-<div id="stability" class="scroll"></div></section>
+<p>Deriva media amplificada para sismo. Las verificaciones de barras usan el mayor factor por acción lateral. El predimensionado de láminas usa acciones de primer orden. Los esfuerzos para comparar con otros programas son de primer orden.</p>
+<div id="stability" class="scroll"></div><p id="modes"></p>
+<div id="shapeView" hidden><h3>Correspondencia de formas XY</h3>
+<p id="shapeRule"></p><div id="modalPairs" class="scroll"></div>
+<nav><label>Formas superpuestas <select id="modePair"></select></label>
+<label>Planta <select id="modeFloor"></select></label></nav>
+<svg id="motion" viewBox="0 0 820 320" width="100%" role="img" aria-label="Formas XY comparadas en planta"></svg>
+<small>Gris · configuración inicial. Verde · Blender. Violeta · motor elegido con signo alineado. Desplazamientos amplificados con una escala común. Los grupos próximos requieren revisión de su subespacio.</small>
+</div></section>
+<section id="parts179" hidden><h2>Superficies y conexiones</h2>
+<p id="surfaceNote"></p><div class="scroll" id="surfaceTable"></div>
+<div class="scroll" id="arms"></div></section>
 <section><h2>Barras y tributación</h2><div id="bars" class="scroll"></div>
 <details><summary>Coordenadas de los nudos</summary><div id="joints" class="scroll"></div></details>
 <details><summary>Acciones de losa</summary><div id="slabs" class="scroll"></div></details>
 </section>
-<section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p><div class="scroll" id="diff"></div></section>
+<div id="femReview"></div>
+<section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p>
+<div id="reviewFilters" hidden>
+<p id="margin"></p>
+<small>Deriva media de primer orden sin amplificar. Esfuerzos en la cara positiva de la sección. Pulsa una barra para localizarla. El ZIP incluye comparacion.csv y diseno.csv. Las combinaciones superponen esfuerzos de primer orden con su signo.</small>
+<nav aria-label="Filtros de comparación">
+<select id="pair" aria-label="Motores A y B"></select>
+<select id="load" aria-label="Caso de carga"><option value="">Todos los casos básicos y servicio</option></select>
+<select id="kind" aria-label="Magnitud"><option value="">Todas las magnitudes</option></select>
+<select id="status" aria-label="Estado"><option value="">Todos los estados</option><option>Revisar</option><option>Pendiente</option><option>Dentro</option></select>
+</nav>
+<p id="formula"></p><nav><button id="prevDiff">Anterior</button><button id="nextDiff">Siguiente</button><span role="status" id="rangeDiff"></span></nav></div>
+<div class="scroll" id="diff"></div></section>
 <section><h2>Hipótesis y controles</h2><div id="warnings"></div><p id="method"></p>
 <p>Hormigón normal, E = 4700 √f’c en MPa, ν = 0,20. Uniones rígidas, barras de Euler–Bernoulli. Muros de corte equivalentes de Timoshenko con área de cortante 5A/6 e inercia relativa de columnas. Se descuenta el volumen superpuesto y se distribuye el peso de cada pieza a lo largo de su eje. El peso de la zapata queda fuera del pórtico.</p>
 <p>Se evalúan las acciones gravitatorias de NEC-SE-CG y, cuando se indica, el sismo estático equivalente de NEC-SE-DS por sentido independiente. El viento proviene de fuerzas manuales en cabeza de columnas. El cortante basal se reparte por masa tributaria nodal. Las derivas corresponden al promedio ponderado de cada piso. Verificar torsión, extremos, modos, componentes simultáneas, viento, efectos P-Δ, geotecnia, detallado y acciones adicionales.</p>
@@ -89,20 +157,24 @@ function draw(){
  const scale=Math.min(510/Math.max(.01,hi[0]-lo[0]),308/Math.max(.01,hi[1]-lo[1]));
  const at=p=>proj(p).map((v,i)=>[280,180][i]+scale*(v-(lo[i]+hi[i])/2));
  function svg(tag,attr){const v=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attr)v.setAttribute(k,attr[k]);pic.append(v);return v}
+ for(const c of m.shells||[]){
+  if(all||c.nodes.every(i=>nodes[i].xyz[2]===+z))
+   svg('polygon',{points:c.nodes.map(i=>at(nodes[i].xyz).join(',')).join(' '),fill:'#38a6df','fill-opacity':.18,stroke:'#65bdec','stroke-opacity':.55});
+ }
  if(!all)bars.forEach((b,i)=>{if(b.start[2]!==+z)return;for(const p of b.patches)svg('polygon',{points:p.polygon.map(t=>at(t).join(',')).join(' '),fill:i===+$('member').value?'#ffac5c':b.axis?'#8e88ee':'#408ecc',opacity:.48})})
  bars.forEach((b,i)=>{if(!all&&(b.axis===2||b.start[2]!==+z))return;
  const [x1,y1]=at(b.start),[x2,y2]=at(b.end),picked=i===+$('member').value;
  const line=svg('line',{x1,y1,x2,y2,stroke:picked?'#ffab51':'#56d8c5','stroke-width':picked?6:3.5,tabindex:0,role:'button','aria-label':'B'+(i+1)+' '+b.name});
  line.onclick=()=>choose(i);line.onkeydown=e=>{if(e.key==='Enter')choose(i)};if(!all){const txt=svg('text',{x:(x1+x2)/2+5,y:(y1+y2)/2-6,fill:'#fff','font-size':12});txt.textContent='B'+(i+1)}
  })
- nodes.forEach((n,i)=>{if(!all&&n.xyz[2]!==+z)return;const [x,y]=at(n.xyz);if(n.support)svg('rect',{x:x-5,y:y-5,width:10,height:10,fill:'#ffae66'});else svg('circle',{cx:x,cy:y,r:4,fill:'#def4ff'});if(nodes.length<32||!all){const t=svg('text',{x:x+6,y:y-6,fill:'#c4deee','font-size':11});t.textContent='N'+(i+1)}})
+ nodes.forEach((n,i)=>{if(!all&&n.xyz[2]!==+z)return;const [x,y]=at(n.xyz);if(n.support)svg('rect',{x:x-5,y:y-5,width:10,height:10,fill:'#ffae66'});else if(nodes.length<1000)svg('circle',{cx:x,cy:y,r:4,fill:'#def4ff'});if(nodes.length<32||(!all&&nodes.length<250)){const t=svg('text',{x:x+6,y:y-6,fill:'#c4deee','font-size':11});t.textContent='N'+(i+1)}})
 }
 function actions(){
  const b=bars[+$('member').value],co=r.cases[$('case').value],calc=M=>M.map(row=>fmt(row.reduce((v,x,i)=>v+x*co[i],0)));
- $('ends').textContent='Acciones de extremo sobre la barra '+$('member').selectedOptions[0].text;
+ $('ends').textContent=b?'Acciones de extremo sobre la barra '+$('member').selectedOptions[0].text:'Modelo de láminas sin barras';
  const h=['Extremo','Fx kN','Fy kN','Fz kN','Mx kN·m','My kN·m','Mz kN·m'];
- const ends=calc(b.actions);
- table('actions',h,[['i · N'+(b.i+1),...ends.slice(0,6)],['j · N'+(b.j+1),...ends.slice(6)]]);
+ if(b){const ends=calc(b.actions);
+ table('actions',h,[['i · N'+(b.i+1),...ends.slice(0,6)],['j · N'+(b.j+1),...ends.slice(6)]]);}
  h[0]='Nudo';table('reactions',h,nodes.flatMap((n,i)=>n.support?[['N'+(i+1),...calc(n.reactions)]]:[]));
 }
 function choose(i){
@@ -124,6 +196,324 @@ $('method').textContent='Inercias relativas · vigas '+fmt(r.beamFactor)+' · co
 m.warnings.forEach(w=>el('aside',$('warnings'),w));
 table('factors',['Caso',...r.basis],Object.entries(r.cases).map(([k,v])=>[k,...v]));
 $('balance').textContent='Residuo máximo de equilibrio · '+Math.max(...r.balance.slice(0,3)).toExponential(2)+' kN · '+Math.max(...r.balance.slice(3)).toExponential(2)+' kN·m';
-if(m.comparison){$('compare').hidden=false;$('summary').textContent=m.comparison.summary.join(' · ');table('diff',['Nudo','Caso','Componente','Unidad','Lumora','Externo','Diferencia'],m.comparison.rows.slice().sort((a,b)=>Math.abs(b.difference)-Math.abs(a.difference)).map(v=>['N'+(1+nodes.findIndex(n=>n.id===v.id)),v.case,v.field,v.unit,fmt(v.local,6),fmt(v.external,6),fmt(v.difference,6)]))}
-$('member').onchange=()=>choose(+$('member').value);$('floor').onchange=()=>{const i=bars.findIndex(b=>b.axis!==2&&b.start[2]===+$('floor').value);if(i>=0)choose(i);else draw()};$('case').onchange=actions;choose(Math.max(0,bars.findIndex(b=>b.area>0)));
+$('modes').textContent=r.modal?'Períodos XY en s · '+r.modal.periods.map(t=>fmt(t,5)).join(' / ')+'. Masas sísmicas nodales, flexibilidad lineal. Orden por período decreciente. Revisar formas modales próximas.':'Sin períodos XY de referencia.';
+if(m.fem?.summary){
+ const s=m.fem.summary;
+ el('aside',$('femReview'),'Verificación del muro · '+s.outside+' fuera de límite · '+s.pending+' por revisar. La coincidencia entre motores no certifica el diseño.');
+ for(const item of m.fem.rows.filter(v=>v.state==='FUERA'))el('aside',$('femReview'),item.host+' · '+item.item+' · '+item.detail);
+}
+const special=bars.flatMap((b,i)=>b.released||b.offset?[[('B'+(i+1)+' · '+b.name),...(b.offset||[0,0,0]).map(x=>fmt(1000*x,1)),...[4,5,10,11].map(d=>b.released?.includes(d)?'Libre':'Continuo')]]:[]);
+if(r.interfaces?.length||special.length){
+ $('parts179').hidden=false;
+ if(special.length)table('arms',['Barra','X mm','Y mm','Z mm','My I','Mz I','My J','Mz J'],special);
+ if(r.interfaces?.length){
+  $('surfaceNote').textContent='Acoplamiento lineal con subestructuras Q4 compartidas. Acciones de interfaz obtenidas de desplazamientos, en ejes de planta. En el muro, u sigue la dirección indicada y M⊥ gira en el otro eje horizontal positivo. Las barras auxiliares de muro muestran solo la contribución débil y torsional. Las losas mantienen su reparto gravitatorio.';
+  table('surfaceTable',['Interfaz','Pieza','Plano','Nudos'],r.interfaces.map((p,i)=>['S'+(i+1),p.name,p.kind==='slab'?'XY':p.axis?'YZ':'XZ',p.nodes.map(j=>'N'+(j+1)).join(' · ')]));
+ }
+}
+if(m.comparison?.matches?.length){
+ const study=m.comparison, modal=r.modal, list=[];
+ $('shapeView').hidden=false;
+ $('shapeRule').textContent='MAC ponderado por masa. Mínimo '+fmt(study.limits.mac,3)+'. Los períodos separados en un 0,5 % o menos se revisan en grupo.';
+ study.matches.forEach((rows,j)=>rows.forEach((entry,i)=>{
+  const label=study.sources[j+1]+' · '+(i+1)+' ↔ '+(entry.index??'—');
+  if(entry.index&&modal.shapes[i])opt('modePair',j+','+i,label);
+  list.push([study.sources[j+1],i+1,entry.index??'—',fmt(modal.periods[i],5),fmt(study.periods[j][entry.index-1],5),fmt(entry.mac,5),fmt(entry.subspace,5),entry.state]);
+ }));
+ table('modalPairs',['Motor','Modo Blender','Modo externo','T local (s)','T externo (s)','MAC','Subespacio','Estado'],list);
+ r.floors.forEach((f,i)=>opt('modeFloor',i,'Piso '+(i+1)));
+ function motion(){
+  const svg=$('motion');svg.replaceChildren();
+  if(!$('modePair').value)return;
+  const [j,i]=$('modePair').value.split(',').map(Number), match=study.matches[j][i];
+  const ids=r.floors[+$('modeFloor').value].ids;
+  const shapes=[modal.shapes[i], study.shapes[j][match.index-1].map(v=>match.sign*v)];
+  const delta=Math.max(...shapes.flat().map(Math.abs))||1;
+  const xy=ids.map(n=>nodes[n].xyz), xs=xy.map(v=>v[0]), ys=xy.map(v=>v[1]);
+  const cx=(Math.max(...xs)+Math.min(...xs))/2, cy=(Math.max(...ys)+Math.min(...ys))/2;
+  const scale=Math.min(660/Math.max(1,Math.max(...xs)-Math.min(...xs)),190/Math.max(1,Math.max(...ys)-Math.min(...ys)));
+  function add(tag,props){const v=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,x] of Object.entries(props))v.setAttribute(k,x);svg.append(v)}
+  [null,...shapes].forEach((shape,k)=>{
+   const pos={}, color=['#94a3b8','#008475','#7c3aed'][k];
+   ids.forEach(n=>{
+    const [x,y]=nodes[n].xyz, d=modal.spec.dofs.findIndex(([node])=>node===n);
+    const shift=axis=>shape&&d>=0?shape[d+axis]*47/delta:0;
+    pos[n]=[410+(x-cx)*scale+shift(0),160-(y-cy)*scale-shift(1)];
+   });
+   for(const b of bars)if(pos[b.i]&&pos[b.j]){
+    const [x1,y1]=pos[b.i],[x2,y2]=pos[b.j];
+    add('line',{x1,y1,x2,y2,stroke:color,'stroke-width':k?2.6:1.5,'stroke-dasharray':k===2?'8 5':'none'});
+   }
+   for(const [cx,cy] of Object.values(pos))add('circle',{cx,cy,r:k===2?3:5,fill:color});
+  });
+ }
+ $('modePair').onchange=$('modeFloor').onchange=motion;motion();
+}
+const series=new Map(), basic=m.comparison?.matrix||[];
+for(const row of basic){
+ const [load,kind,name,id,x,field]=row;
+ if(!['shell','section','wall','slab'].includes(kind)||!r.basis.includes(load))continue;
+ const key=JSON.stringify([kind,id,x,field]);
+ if(!series.has(key))series.set(key,{info:row.slice(1,7),cases:new Map()});
+ series.get(key).cases.set(load,row[7]);
+}
+function* designRows(label){
+ const terms=Object.entries(m.designFactors[label]);
+ for(const {info,cases} of series.values()){
+  const values=m.comparison.sources.map((_,j)=>terms.every(([c])=>cases.get(c)?.[j]!=null)?
+    terms.reduce((sum,[c,k])=>sum+k*cases.get(c)[j],0):null);
+  yield [label,...info,values];
+ }
+}
+if(m.shells?.length){
+ $('plates').hidden=false;
+ const origin=c=>nodes[c.nodes[0]].xyz;
+ const layer=c=>c.plane&&c.plane!=='XY'?'wall-'+c.name:String(origin(c)[2]);
+ const layers=[...new Map(m.shells.map(c=>[layer(c),c])).values()].sort((a,b)=>origin(a)[2]-origin(b)[2]);
+ layers.forEach(c=>opt('plateZ',layer(c),layer(c).startsWith('wall-')?'Muro · '+c.name:'Planta · '+fmt(origin(c)[2])+' m'));
+ const baseFields=['Nxx','Nyy','Nxy','Mxx','Myy','Mxy','Qx','Qy'];
+ baseFields.forEach((field,i)=>opt('plateField',i,field));
+ $('plateField').value='3';
+ const sources=m.comparison?.sources||['Blender'];
+ sources.forEach((name,j)=>opt('plateSource',j,name));
+ const names=new Set([...r.active,'Servicio D+L',...Object.keys(m.designFactors)]);
+ for(const label of names)opt('plateLoad',label,Object.hasOwn(m.designFactors,label)?'Diseño · '+label:label);
+ $('plateLoad').value='2';
+ let selected;
+ const ref=r.refinement;
+ const usage=x=>fmt(x*10000/ref.percent,1)+' %';
+ function zoneView(){
+  const z=ref.zones[+$('refZone').value];
+  const c=m.shells.find(c=>c.name===z.name);
+  $('plateZ').value=layer(c);
+  const last=z.history.at(-1);
+  if(last){
+   $('plateLoad').value=last.case;
+   const k=['Nuu','Nvv','Nuv','Muu','Mvv','Muv','Qu','Qv'].indexOf(last.field);
+   if(k>=0)$('plateField').value=String(k);
+  }
+  const ready=ref.stable.includes(z.name);
+  $('refMessage').textContent=z.name+' · '+z.label+' · '+fmt(z.area,3)+' m² · '+Math.min(2,z.passes)+'/2 pasos estables. '+
+     (ready?(z.detail||'Propuesta local por cara.'): 'Armado pendiente de convergencia del anfitrión.');
+  table('refChanges',['Paso','Control','Acción','Caso','Anterior','Actual','Límite Δ','Criterio','Uso de medias','Uso local'],z.history.map((e,i)=>[i+1,e.metric,e.field,e.case,fmt(e.before,5),fmt(e.after,5),fmt(e.threshold,5),e.absolute?'Absoluto':'Relativo',e.mean?usage(e.mean.error):'—',usage(e.error)]));
+  $('solidStudy').hidden=!z.solid;
+  if(z.solid){
+    const d=z.solid;
+    $('solidStatus').textContent='Sólido · '+Math.min(2,d.passes)+'/2 pasos completos · margen '+fmt(ref.solid.margin,2)+' espesores. '+
+      (d.reason||'')+(d.prism?' Vértices UV (m) · '+d.prism.map(p=>p.map(n=>fmt(n,4)).join(' / ')).join(' · '):d.marker?' Sección crítica en U '+fmt(d.marker[0],3)+' m y V '+fmt(d.marker[1],3)+' m.':'');
+    $('cutsStatus').textContent='';
+    $('coupledTest').replaceChildren();$('cutTests').replaceChildren();$('facesTest').replaceChildren();
+    if(d.cuts){
+      const f=ref.solid, e=d.radiusEffect?.control;
+      $('cutsStatus').textContent='Radio de vanos '+fmt(z.radiusMm,2)+' mm · '+(f.source||'Hipótesis sin respaldo de obra')+
+        (e?' · Cambio respecto a arista recta '+fmt(e.error*100,2)+' % en '+e.field+' · '+e.case:'')+
+        '. Las variaciones son normalizadas. Umbral de fuerzas integradas '+fmt(f.transferKN,3)+' kN.';
+      const rate=x=>x?fmt(x.error*100,2)+' %':'—';
+      table('cutTests',['Márgenes (e)','Divisiones','Medias','Bandas','Control','Componente','Caso','Fuerzas de cara'],
+        d.sensitivity.map(x=>[x.start+' → '+x.end,x.divisions,rate(x.mean),rate(x.gauge),rate(x.control),x.control.field,x.control.case,rate(x.transfer)]));
+      if(f.coupled) {
+        const rows=[d,...d.cuts].flatMap(c=>c.history.flatMap(r=>{
+          const x=r.coupling;
+          return x?[[c.margin,r.divisions,x.shells,x.bars,x.slaves,x.masters,
+            ...[x.gapMm,x.forceKN,x.momentKNm,x.workKNm].map(n=>n.toExponential(2)),fmt(x.correctionMm,5)]]:[];
+        }));
+        table('coupledTest',['Margen','Divisiones','Láminas','Barras','Nudos HEX8 unidos','Nudos maestros','Salto (mm)','Residuo (kN)','Residuo (kN·m)','Trabajo virtual (kN·m)','Ajuste (mm)'],rows);
+      }
+      table('facesTest',['Margen','Área de control (m²)','Cara (m²)','Caso de N','N (kN)','V (kN)','Salto máx. (kN)','Motivo'],
+        [d,...d.cuts].map(c=>{const r=c.history.at(-1),face=r?.interface;
+         return [c.margin,r?fmt(r.area,5):'—',...(face?[fmt(face.area,4),face.case,fmt(face.normal,3),fmt(face.shear,3),fmt(face.jump,3)]:Array(5).fill('—')),c.reason];}));
+    }
+    table('solidSteps',['Divisiones','Nudos','HEX8','Traslaciones','Medias','Bandas','Control','Acción','Caso','Anterior','Actual','Límite Δ'],d.history.map(s=>
+      [s.divisions,s.nodes,s.cells,...(s.control?[usage(s.translation),usage(s.mean.error),usage(s.gauge.error),usage(s.control.error),
+      s.control.metric+' '+s.control.field,s.control.case,fmt(s.control.before,4),fmt(s.control.after,4),fmt(s.control.threshold,4)]:Array(9).fill('—'))]));
+  }
+  $('refBars').replaceChildren();
+  if(z.groups.length){
+    const body=table('refBars',['Cara','Eje','Caso','Celda','Ancho mm','Demanda','Mínimo','Malla','Reposición','Adicional','Barras','As extra','ld mm','Revisión'],
+     z.groups.map(g=>[g.face,g.axis,g.case,'',fmt(g.width,0),fmt(g.demand),fmt(g.minimum),fmt(g.credit),fmt(g.replacement),fmt(g.required),
+     g.count?g.count+' Ø'+g.diameter:'—',fmt(g.provided),g.ld||'—',g.note||'Preliminar']));
+    z.groups.forEach((g,i)=>el('button',body.rows[i].cells[3],'L'+g.cell).onclick=()=>{
+     selected=g.cell-1;$('plateLoad').value=g.case;$('plateField').value=g.axis==='U'?'0':'1';$('plateSource').value='0';plot();
+    });
+  }
+  if(z.criticalCell)$('refMessage').textContent+=' Extremo actual en L'+z.criticalCell+' · '+last.field+'.';
+  selected=z.criticalCell?z.criticalCell-1:null;$('plateSource').value='0';plot();
+ }
+ if(ref){
+  $('refineStudy').hidden=false;
+  $('refSummary').textContent=ref.pending+' de '+ref.zones.length+' zonas de lámina pendientes · '+fmt(ref.percent,1)+' % · umbrales absolutos '+
+    fmt(ref.mm,4)+' mm, '+fmt(ref.force,3)+' kN/m y '+fmt(ref.moment,3)+' kN·m/m. '+ref.reason;
+  if(ref.local){
+   const last=ref.history.at(-1);
+   $('refSummary').textContent+=' · Disperso · '+last.dofs+' grados de libertad · frente máximo '+last.front+
+    ' · '+(ref.zones.length-ref.meanPending)+'/'+ref.zones.length+' medias estables · '+(ref.zones.length-ref.pending)+'/'+ref.zones.length+' controles completos. El acero requiere estabilizar también los extremos.';
+  }
+  if(ref.solid){
+    const d=ref.solid;
+    $('refSummary').textContent+=' · Sólidos 3D con medias estables '+d.means+'/'+d.count+' y controles completos '+(d.count-d.pending)+'/'+d.count+'.';
+  }
+  if(m.bearings){
+   $('refSummary').textContent+=' · '+m.bearings.links+' enlaces rígidos. Las caras verdes muestran la superficie neta de unión monolítica.';
+   table('contacts',['Losa','Apoyo','Cota m','Área m²','Secciones','Nudos'],m.bearings.faces.map(f=>
+    [f.slab,f.support,fmt(f.level,3),fmt(f.area,4),f.sections,f.points]));
+  }
+  table('refHistory',['Paso','Nudos','Celdas','Frente','Uso global','Uso local máx.','Medias estables','Completas','Zona crítica'],ref.history.map((s,i)=>[i||'Base',s.nodes,s.cells,s.front??'—',
+    i?usage(s.translation):'—',i?usage(s.error):'—',s.means??'—',s.verified??'—',i?ref.zones[s.worst].name+' · '+ref.zones[s.worst].label:'—']));
+  opt('refZone','','Seleccionar zona');
+  ref.zones.forEach((z,i)=>opt('refZone',i,z.name+' · '+z.label+' · '+Math.min(2,z.passes)+'/2'+(z.solid?' · HEX8 '+Math.min(2,z.solid.passes)+'/2':'')));
+  $('refZone').onchange=()=>{if($('refZone').value==='')$('refZone').value='0';zoneView()};
+  $('refWorst').onclick=()=>{$('refZone').value=String(ref.history.at(-1).worst??0);zoneView()};
+ }
+ function plot(){
+  const pic=$('plateMap'),load=$('plateLoad').value,k=+$('plateField').value,j=+$('plateSource').value;
+  const unit=k>=3&&k<=5?'kN·m/m':'kN/m';
+  const factors=r.cases[load]||r.basis.map(c=>+(c===load));
+  const plane=layers.find(c=>layer(c)===$('plateZ').value).plane||'XY';
+  const normal={XY:'+Z',XZ:'−Y',YZ:'+X'}[plane];
+  const fields=plane==='XY'?baseFields:baseFields.map(t=>t.replaceAll('x','u').replaceAll('y','v'));
+  fields.forEach((text,i)=>$('plateField').options[i].text=text);
+  $('plateAxes').textContent='U = '+plane[0]+' →   V = '+plane[1]+' ↑   Normal '+normal;
+  const cells=[];
+  m.shells.forEach((c,i)=>{
+   if(layer(c)!==$('plateZ').value)return;
+   const x=origin(c)[plane==='YZ'?1:0],y=origin(c)[plane==='XY'?1:2];
+   const byCase=series.get(JSON.stringify(['shell',c.id,null,fields[k]]))?.cases;
+   const values=sources.map((_,s)=>{
+    let sum=0;
+    for(const [a,f] of factors.entries()){
+     if(!f||!r.active.includes(r.basis[a]))continue;
+     const value=s===0?c.resultants[k][a]:byCase?.get(r.basis[a])?.[s];
+     if(value==null)return null;
+     sum+=value*f;
+    }
+    return sum;
+   });
+   cells.push({x,y,c,i,values,v:values[j]});
+  });
+  const xmin=Math.min(...cells.map(o=>o.x)),xmax=Math.max(...cells.map(o=>o.x+o.c.dx));
+  const ymin=Math.min(...cells.map(o=>o.y)),ymax=Math.max(...cells.map(o=>o.y+o.c.dy));
+  const scale=Math.min(570/(xmax-xmin),298/(ymax-ymin)),cx=300-(xmin+xmax)*scale/2,cy=160+(ymin+ymax)*scale/2;
+  const valid=cells.flatMap(o=>o.v==null?[]:[o.v]),peak=Math.max(0,...valid.map(Math.abs));
+  $('plateRange').textContent=(valid.length?fmt(Math.min(...valid),4)+' a '+fmt(Math.max(...valid),4)+' '+unit:'Sin datos')+' · '+(cells.length-valid.length)+' pendientes';
+  pic.replaceChildren();
+  function shape(tag,attrs){
+   const s=document.createElementNS(pic.namespaceURI,tag);
+   for(const [key,v] of Object.entries(attrs))s.setAttribute(key,v);
+   pic.append(s);return s;
+  }
+  function inspect(o){
+   selected=o.i;
+   for(const rect of pic.querySelectorAll('rect'))rect.classList.toggle('picked',rect.dataset.id===String(o.i));
+   $('platePart').textContent='L'+(o.i+1)+' · '+o.c.name+' · '+fields[k];
+   $('plateXY').textContent='Centro '+plane+' ('+fmt(o.x+o.c.dx/2)+', '+fmt(o.y+o.c.dy/2)+') m · e = '+fmt(o.c.t*1000,1)+' mm';
+   table('plateDetail',['Motor',unit,'Δ con Blender'],sources.map((name,s)=>[name,o.values[s]==null?'Pendiente':fmt(o.values[s],5),s&&o.values[s]!=null?fmt(Math.abs(o.values[s]-o.values[0])<5e-6?0:o.values[s]-o.values[0],5):'—']));
+   const draft=r.surfaceSteel?.find(d=>d.name===o.c.name);
+   $('meshSteel').hidden=!draft;
+   if(draft){
+    $('meshHost').textContent=draft.name+' · fy '+fmt(draft.fy,0)+' MPa · recubrimiento '+fmt(draft.cover,0)+' mm · mínimo por eje '+fmt(100*draft.ratio,3)+' % · '+(draft.pending||'doble malla uniforme');
+    const body=table('meshTable',['Cara','Dirección','Celda crítica','Caso','Demanda','Mínimo','Requerida','Ø / paso mm','Propuesta'],
+     draft.groups.map(g=>[g.face,g.axis+' · '+plane[g.axis==='U'?0:1],'L'+g.cell,g.case,fmt(g.demand,1),fmt(g.minimum,1),fmt(g.required,1),'Ø'+g.diameter+' / '+g.spacing,fmt(g.provided,1)]));
+    draft.groups.forEach((g,i)=>{
+     const at=body.rows[i].cells[2];at.replaceChildren();
+     el('button',at,'L'+g.cell).onclick=()=>{
+      selected=g.cell-1;$('plateLoad').value=g.case;$('plateSource').value='0';
+      const a=g.axis==='U'?0:1;
+      $('plateField').value=String([a,3+a,2,5].reduce((p,k)=>Math.abs(g.actions[k])*(k>=3?1000/g.lever:.5)>Math.abs(g.actions[p])*(p>=3?1000/g.lever:.5)?k:p,a));
+      plot();$('plateMap').scrollIntoView({block:'center'});
+     };
+    });
+   }
+  }
+  for(const o of cells){
+   const x=cx+scale*o.x,y=cy-scale*(o.y+o.c.dy),width=o.c.dx*scale,height=o.c.dy*scale;
+   const ratio=peak?Math.abs(o.v)/peak:0;
+   const fill=o.v==null?'#a7b0b7':'hsl('+(o.v<0?210:22)+' 78% '+(97-58*ratio)+'%)';
+   const title='L'+(o.i+1)+' · '+(o.v==null?'Pendiente':fmt(o.v,4)+' '+unit);
+   const rect=shape('rect',{x,y,width,height,fill,tabindex:0,role:'button','data-id':o.i,'aria-label':title});
+   rect.onclick=rect.onfocus=()=>inspect(o);
+   if(width>19&&height>14)shape('text',{x:x+width/2,y:y+height/2+4,'text-anchor':'middle',fill:ratio>.75?'white':'#102c40','pointer-events':'none','font-size':Math.min(12,width/(1.5+String(o.i+1).length)*1.45)}).textContent='L'+(o.i+1);
+  }
+  if(m.bearings){
+   const ids=new Set(m.bearings.faces.flatMap(f=>f.cells));
+   for(const o of cells)if(ids.has(o.i))shape('rect',{x:cx+scale*o.x,y:cy-scale*(o.y+o.c.dy),width:o.c.dx*scale,height:o.c.dy*scale,fill:'#179858','fill-opacity':0.35,stroke:'#007b50','stroke-width':0.5,'pointer-events':'none'});
+  }
+  let local=[];
+  if(ref && $('refZone').value!==''){
+   const z=ref.zones[+$('refZone').value],[a,b,c,d]=z.bounds;
+   local=cells.filter(o=>o.c.name===z.name && o.x<b-1e-9 && o.x+o.c.dx>a+1e-9 && o.y<d-1e-9 && o.y+o.c.dy>c+1e-9);
+   if(local.length)shape('rect',{x:cx+scale*a,y:cy-scale*d,width:scale*(b-a),height:scale*(d-c),fill:'none',stroke:'#5920ac','stroke-width':3,'pointer-events':'none'});
+  }
+  inspect(cells.find(o=>o.i===selected)||local[0]||cells.find(o=>o.v!=null&&Math.abs(o.v)===peak)||cells[0]);
+ }
+ for(const id of ['plateZ','plateField','plateLoad','plateSource'])$(id).onchange=()=>{
+  if(ref && id==='plateZ'){
+   $('refZone').value=String(ref.zones.findIndex(z=>m.shells.some(c=>c.name===z.name&&layer(c)===$('plateZ').value)));
+   if($('refZone').value!==''){zoneView();return}
+  }
+  selected=null;plot()
+ };
+ if(ref)$('refWorst').click();else plot();
+}
+if(m.comparison?.matrix){
+ const study=m.comparison, {sources,limits,stats,matrix}=study;
+ $('compare').hidden=$('reviewFilters').hidden=false;
+ $('summary').textContent=study.summary.join(' · ');
+ const number=v=>v==null?'—':v!==0&&Math.abs(v)<1e-6?v.toExponential(3):v.toLocaleString('es-EC',{maximumSignificantDigits:7});
+ $('margin').textContent='Tolerancia de revisión = '+number(limits.percent)+' % del mayor valor absoluto + margen según unidad ('+
+  Object.keys(limits).filter(u=>!['mac','percent'].includes(u)).map(u=>number(limits[u])+' '+u).join(', ')+').';
+ stats.forEach(({pair:[i,j]},k)=>opt('pair',k,sources[i]+' → '+sources[j]));
+ for(const c of new Set(matrix.map(row=>row[0])))opt('load',c,c);
+ for(const c of Object.keys(m.designFactors))opt('load',c,'Diseño · '+c);
+ for(const [kind,label] of Object.entries({shell:'Muros y losas · lámina',displacement:'Desplazamientos',reaction:'Reacciones',drift:'Derivas',section:'Esfuerzos',period:'Períodos XY',slab:'Losas · membrana',wall:'Muros · membrana'}))opt('kind',kind,label);
+ let page=0, rows=[], pair;
+ const size=100;
+ function display(){
+  const start=page*size, shown=rows.slice(start,start+size);
+  $('prevDiff').disabled=!page;
+  $('nextDiff').disabled=start+size>=rows.length;
+  $('rangeDiff').textContent=rows.length?(start+1)+'–'+(start+shown.length)+' de '+rows.length+' · por prioridad de revisión':'Sin registros para estos filtros';
+  const body=table('diff',['Estado','Elemento','Caso','x/L','Componente','Unidad',...sources,'Δ B−A','Tolerancia'],
+   shown.map(({row:[load,kind,name,id,x,field,unit,values],status,diff,limit})=>
+    [status,name,load,number(x),field,unit,...values.map(number),number(diff),number(limit)]));
+  Array.from(body.rows).forEach((tr,k)=>{
+   const {row:[load,kind,name,id],status}=shown[k];
+   tr.dataset.status=status;
+   if(kind!=='section')return;
+   const cell=tr.cells[1];cell.replaceChildren();
+   el('button',cell,name).onclick=()=>{
+    if(Object.hasOwn(r.cases,load))$('case').value=load;
+    choose(bars.findIndex(b=>b.id===id));$('diagram').scrollIntoView({block:'center'});
+   };
+  });
+ }
+ function filter(){
+  page=0;rows=[];pair=stats[+$('pair').value].pair;
+  const [i,j]=pair;
+  const label=$('load').value,design=Object.hasOwn(m.designFactors,label);
+  $('formula').textContent=design?'Diseño · '+label+'  =  '+Object.entries(m.designFactors[label]).map(([c,k],i)=>(k<0?'− ':i?'+ ':'')+Math.abs(k)+' '+c).join(' '):'';
+  if(m.shells?.length&&label&&label!=='Modal XY'&&Array.from($('plateLoad').options).some(o=>o.value===label)){
+   $('plateLoad').value=label;$('plateLoad').onchange();
+  }
+  for(const row of design?designRows(label):matrix){
+   const [load,kind,name,id,x,field,unit,values]=row;
+   if(($('load').value&&$('load').value!==load)||($('kind').value&&$('kind').value!==kind))continue;
+   const a=values[i],b=values[j],missing=a==null||b==null;
+   const diff=missing?null:b-a,limit=missing?null:limits[unit]+limits.percent/100*Math.max(Math.abs(a),Math.abs(b));
+   const status=missing?'Pendiente':Math.abs(diff)>limit?'Revisar':'Dentro';
+   if($('status').value&&$('status').value!==status)continue;
+   const score=missing?1:limit?Math.abs(diff)/limit:diff?Infinity:0;
+   rows.push({row,status,diff,limit,score});
+  }
+  rows.sort((a,b)=>b.score-a.score);
+  display();
+ }
+ for(const key of ['pair','load','kind','status'])$(key).onchange=filter;
+ $('prevDiff').onclick=()=>{page--;display()};
+ $('nextDiff').onclick=()=>{page++;display()};
+ filter();
+}
+if(m.comparison?.rows){$('compare').hidden=false;$('summary').textContent=m.comparison.summary.join(' · ');table('diff',['Nudo','Caso','Componente','Unidad','Lumora','Externo','Diferencia'],m.comparison.rows.slice().sort((a,b)=>Math.abs(b.difference)-Math.abs(a.difference)).map(v=>['N'+(1+nodes.findIndex(n=>n.id===v.id)),v.case,v.field,v.unit,fmt(v.local,6),fmt(v.external,6),fmt(v.difference,6)]))}
+$('member').onchange=()=>choose(+$('member').value);$('floor').onchange=()=>{const i=bars.findIndex(b=>b.axis!==2&&b.start[2]===+$('floor').value);if(i>=0)choose(i);else draw()};$('case').onchange=actions;
+if(bars.length)choose(Math.max(0,bars.findIndex(b=>b.area>0)));
+else{$('member').closest('section').hidden=true;draw();actions()}
 </script></html>"""

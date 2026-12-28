@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 142, 0),
+    "version": (0, 187, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -18,7 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
 from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
-from . import bim_parameters  # noqa: E402
+from . import bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -61,12 +61,18 @@ def start_link() -> LinkServer:
                 "revitTransfer8": revit_link.transfer, "revitTransfer9": revit_link.transfer,
                 "revitTransfer10": revit_link.transfer, "revitTransfer11": revit_link.transfer,
                 "revitTransfer12": revit_link.transfer, "revitTransfer13": revit_link.transfer,
+                "revitRetriangulate": revit_link.transfer,
                 "bimParameters": bim_parameters.sync,
                 "revitHistory": revit_link.history.control,
-                "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect,
+                "waterBalance": cad_balance.check,
+                "waterTrial": cad_water_trial.check,
+                "waterCursor": cad_balance_place.cursor,
+                "waterOutlet": cad_balance_place.preview,
+                "waterPlace": cad_balance_place.place,
+                "cadBuild": cad_plan.build, "cadInspect": cad_plan.inspect, "cadRevision": cad_plan.revision,
                 "cadRefresh": cad_live.refresh, "cadRelink": cad_plan.relink,
                 **frame_link.HANDLERS, **bim_ai.HANDLERS, **bim_blend.HANDLERS, **catalog.HANDLERS, **technical.HANDLERS,
-                **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS,
+                **scene.HANDLERS, **docs.HANDLERS, **interior.HANDLERS, **scene_edit.HANDLERS, **native_guide.HANDLERS,
             },
             web_url=_web_url(),
             # Cycles renders can take long; the panel waits up to an hour.
@@ -81,7 +87,9 @@ def start_link() -> LinkServer:
 
 
 def stop_link():
+    native_guide.disconnect()
     revit_review.cancel()
+    revit_link.revit_retessellate.clear()
     revit_link.reset()
     frame_link.member_sync.reset()
     global _server
@@ -487,6 +495,17 @@ class LUMORA_OT_annotation_targets(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class LUMORA_OT_close_route_view(bpy.types.Operator):
+    bl_idname = "lumora.close_route_view"
+    bl_label = "Cerrar vista previa MEP"
+    bl_description = "Oculta el trazado provisional sin aplicar los cambios de AutoCAD"
+
+    def execute(self, context):
+        from . import cad_route_view
+        cad_route_view.clear()
+        return {"FINISHED"}
+
+
 class LUMORA_PT_panel(bpy.types.Panel):
     bl_label = "Lumora"
     bl_idname = "LUMORA_PT_panel"
@@ -495,6 +514,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
     bl_category = "Lumora"
 
     def draw(self, context):
+        native_guide.draw(self.layout, context)
         revit_review.draw(self.layout, context)
         col = self.layout.column(align=True)
         if web_pane.executable():
@@ -520,6 +540,14 @@ class LUMORA_PT_panel(bpy.types.Panel):
                 col.operator(LUMORA_OT_annotation_targets.bl_idname, icon="RESTRICT_SELECT_OFF")
         bim_sheets.draw(col, context.scene)
         col.operator(LUMORA_OT_open_ai.bl_idname, icon="MODIFIER")
+        if context.active_object and context.mode == "OBJECT":
+            from . import rebar_panel, rebar_preview
+            target = rebar_panel.host(context.active_object)
+            if target and rebar_preview.active(context, target) and "draft" not in rebar_preview.LIVE:
+                box = col.box()
+                box.label(text="Vista previa de armado", icon="HIDE_OFF")
+                structural_panel._line(box, "Abre Estructuras → Hormigón armado para ajustar y aplicar.")
+                box.operator("lumora.rebar_stop", icon="X")
         col.operator(studio.LUMORA_OT_studio.bl_idname, icon="LIGHT_SPOT")
         col.operator(LUMORA_OT_open.bl_idname, text="LumoraScene", icon="SCENE_DATA").scenes = True
         active = context.active_object
@@ -540,6 +568,9 @@ class LUMORA_PT_panel(bpy.types.Panel):
             col.operator(scene_preview.LUMORA_OT_close_scene_preview.bl_idname, icon='X')
         if bim_restore.LUMORA_OT_hide_restore_preview.poll(context):
             col.operator(bim_restore.LUMORA_OT_hide_restore_preview.bl_idname, icon='X')
+        from . import cad_route_view
+        if cad_route_view._lines:
+            self.layout.operator(LUMORA_OT_close_route_view.bl_idname, icon="X")
         if bim_compare.active():
             col.operator(bim_compare.LUMORA_OT_close_comparison.bl_idname, icon='X')
         if _server is not None:
@@ -558,12 +589,14 @@ class LUMORA_PT_panel(bpy.types.Panel):
 
 classes = (
     LUMORA_Preferences,
+    LUMORA_OT_close_route_view,
     LUMORA_OT_open,
     LUMORA_OT_open_interior,
     LUMORA_OT_open_ai,
     studio.LUMORA_OT_studio,
     character.LUMORA_OT_motion,
     scene_edit.LUMORA_OT_apply_ai_edits,
+    *native_guide.CLASSES,
     bim_ai.LUMORA_OT_apply_bim,
     bim_ai.LUMORA_OT_restore_bim_view,
     bim_compare.LUMORA_OT_close_comparison,
@@ -626,13 +659,17 @@ def register():
         bpy.utils.register_class(cls)
     revit_review.install(True)
     structural_panel.install(True)
+    native_guide.install(True)
     cad_live.install(True)
     bim_restore.register_pick()
     interior.allow_scripts = lambda: bool(_prefs() and _prefs().allow_scripts)
 
 
 def unregister():
+    from . import cad_route_view
+    cad_route_view.clear()
     revit_review.install(False)
+    native_guide.install(False)
     structural_panel.install(False)
     cad_live.install(False)
     bim_restore.unregister_pick()

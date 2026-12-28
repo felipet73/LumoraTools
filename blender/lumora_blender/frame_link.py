@@ -10,6 +10,7 @@ from . import (
     cycle_link,
     member_sync,
     steel_compare,
+    frame_benchmark,
     frame_exchange,
     frame_panel,
     municipal,
@@ -50,6 +51,17 @@ def detail_revision(model, cages):
     return identity("steel", frame_exchange.encode(cages))
 
 
+def _solid_summary(d):
+    if not d:
+        return None
+    out={**d, "history":[{k:v for k,v in row.items() if k!="loads"} for row in d["history"]]}
+    if "cuts" in d:
+        out["cuts"]=[_solid_summary(c) for c in d["cuts"]]
+    if "sharp" in d:
+        out["sharp"]=_solid_summary(d["sharp"])
+    return out
+
+
 def inspect(message):
     choice = product(message)
     info = dict(product=choice, api=installed(choice), frame=None)
@@ -77,6 +89,36 @@ def inspect(message):
         bars=len(model["bars"]),
         warnings=len(model["warnings"]),
     )
+    if "fem" not in model or "analysis" in model["fem"]:
+        result = frame_exchange.reference(model)["result"]
+        blocks = result.get("interfaces", [])
+        info["frame"].update(
+            stationReview=True, periodCount=len((result.get("modal") or {}).get("periods", [])),
+            shellSteel=[dict(name=host["name"],plane=host["plane"],pending=host["pending"],
+                             groups=[{k: row[k] for k in ("cell","case","face","axis","required",
+                                                         "provided","diameter","spacing")} for row in host["groups"]])
+                        for host in result.get("surfaceSteel",[])],
+            components=dict(shells=len(model.get("shells", [])),
+                            combinations=len(frame_benchmark.design_factors(frame_exchange.reference(model))),
+                            walls=sum(b["kind"] == "wall" for b in blocks),
+                            panels=sum(b["kind"] == "slab" for b in blocks),
+                            eccentric=sum(bool(b.get("offset")) for b in model["bars"]),
+                            released=sum(bool(b.get("released")) for b in model["bars"])),
+        )
+        if model.get("bearings"):
+            b=model["bearings"]
+            info["frame"]["bearings"]=dict(links=b["links"],crowns=b["crowns"],
+                faces=[{k:v for k,v in f.items() if k!="cells"} for f in b["faces"]])
+        ref = result.get("refinement")
+        if ref:
+            info["frame"]["refinement"] = {**ref, "zones":[
+                dict(name=z["name"], label=z["label"], passes=z["passes"], meanPasses=z.get("meanPasses"), criticalCell=z.get("criticalCell"), detail=z.get("detail",""),
+                     solid=_solid_summary(z.get("solid")),
+                     control=z["history"][-1] if z["history"] else None,
+                     groups=[g for g in z["groups"] if g["count"]]) for z in ref["zones"]]}
+        study = model.get("comparison", {})
+        if study.get("reports") and study.get("revision") == info["frame"]["revision"]:
+            info["frame"]["comparison"] = review_summary(study)
     if "fem" in model:
         info["frame"]["wallFEM"] = model["fem"]["summary"]
     try:
@@ -188,20 +230,27 @@ def package(message):
     )
 
 
+def review_summary(study):
+    return {key: study[key] for key in ("summary", "sources", "stats", "matches", "design") if key in study}
+
+
 def compare(message):
     model = current(message)
     text = message.get("json")
-    if not isinstance(text, str) or len(text) > 12_000_000:
+    if not isinstance(text, str) or len(text) > frame_exchange.result_limit(model):
         raise LinkError("CSI_RESULTS")
     try:
         data = json.loads(text.lstrip("\ufeff"))
-        if data.get("source") != product(message):
+        expected = product(message)
+        if message.get("reference") == "OpenSees":
+            expected = "OpenSees"
+        if frame_benchmark.owner(data.get("source")) != expected:
             raise LinkError("CSI_PRODUCT")
-        comparison = frame_exchange.compare(model, data)
+        comparison = frame_exchange.review(model, data, frame_panel.review_limits(bpy.context))
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
         raise LinkError("CSI_RESULTS") from exc
     frame_panel.save(bpy.context, dict(model, comparison=comparison))
-    return dict(summary=comparison["summary"])
+    return review_summary(comparison)
 
 
 HANDLERS = {

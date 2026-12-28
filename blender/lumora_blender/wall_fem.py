@@ -1,5 +1,5 @@
 """Independent linear membrane study on a copy of the full spatial frame.
-The gross frame remains the reference for bar checks and exchange with CSI.
+The gross frame remains separate for bar checks. The exchange uses the selected mesh study.
 """
 
 from copy import deepcopy
@@ -30,11 +30,13 @@ def peak(values, labels):
 
 def solve(model, holes, settings):
     study = deepcopy({k: model[k] for k in ("parts", "nodes", "bars", "slabs", "input", "basis")})
+    if model.get("shells"):
+        study["shells"] = deepcopy(model["shells"])
     study["warnings"] = []
     panels = {}
     count = 0
     for p in study["parts"]:
-        if p["kind"] != "IfcWall":
+        if p["kind"] != "IfcWall" or p.get("shell"):
             continue
         n = p["name"]
         try:
@@ -342,6 +344,7 @@ def run(model, holes, settings):
         rows.extend(r.rows)
     return dict(
         panels=records,
+        analysis={k: trial[k] for k in ("nodes", "bars", "result", "warnings", "shells") if k in trial},
         stability=stability,
         rows=rows,
         warnings=trial["warnings"],

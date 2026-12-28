@@ -186,6 +186,7 @@ def build(kit, r):
 class LUMORA_OT_layout_pair(bpy.types.Operator):
     bl_idname = "lumora.layout_pair"
     bl_label = "Localizar interferencia de armado"
+    bl_description = "Identifica las piezas del apoyo que interfieren para revisar sus posiciones"
     action: bpy.props.EnumProperty(
         items=[(k, k, "") for k in ("NEXT", "PREV", "ALL", "LAYER", "PILE", "SECONDARY", "STAGE")]
     )

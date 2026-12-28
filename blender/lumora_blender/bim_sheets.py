@@ -125,6 +125,7 @@ def svg(sheet):
 class LUMORA_OT_sheet(bpy.types.Operator):
     bl_idname = "lumora.sheet"
     bl_label = "Crear o actualizar plano BIM"
+    bl_description = "Configura la vista y la altura del corte para crear o actualizar el plano del modelo"
     bl_options = {"REGISTER", "UNDO"}
 
     title: bpy.props.StringProperty(name="Nombre", default="Planta 01", maxlen=60)
@@ -163,6 +164,7 @@ class LUMORA_OT_sheet(bpy.types.Operator):
 class LUMORA_OT_sheet_svg(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.sheet_svg"
     bl_label = "Guardar plano SVG"
+    bl_description = "Exporta el plano elegido a un archivo vectorial SVG"
     filename_ext = ".svg"
     filter_glob: bpy.props.StringProperty(default="*.svg", options={"HIDDEN"})
     index: bpy.props.IntProperty(options={"HIDDEN"})
@@ -182,6 +184,7 @@ class LUMORA_OT_sheet_svg(bpy.types.Operator, ExportHelper):
 class LUMORA_OT_sheet_remove(bpy.types.Operator):
     bl_idname = "lumora.sheet_remove"
     bl_label = "Quitar plano"
+    bl_description = "Quita la definición del plano elegido sin eliminar las piezas representadas"
     bl_options = {"UNDO"}
     index: bpy.props.IntProperty()
 

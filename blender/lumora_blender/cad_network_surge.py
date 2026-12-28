@@ -17,12 +17,13 @@ def _flow(head, b, r):
 
 
 class Reach:
-    def __init__(self, edge, start, end, flow, roughness, wave, step):
+    def __init__(self, edge, start, end, flow, roughness, wave, step, cells=None):
         self.a, self.b, self.uid, self.d, length, _ = edge
         self.area = pi * self.d**2 / 4
         self.impedance = wave / (G * self.area)
         self.relative = roughness / self.d
-        self.n = max(1, floor(length / (wave * step) + 1e-10))
+        self.extra = 0.0  # distributed loss coefficient (K D/L) in the shared graph
+        self.n = cells or max(1, floor(length / (wave * step) + 1e-10))
         self.courant = min(1.0, wave * step * self.n / length)
         self.resistance = wave * step / (2 * G * self.d * self.area**2)
         self.h = [start + (end - start) * i / self.n for i in range(self.n + 1)]
@@ -34,6 +35,7 @@ class Reach:
         self.collapses = 0
         self.cell_volume = self.area * length / self.n
         self.step = step
+        self.taps = {}
 
     def incoming(self):
         # Foot interpolation stays on the liquid side of each discontinuity.
@@ -41,7 +43,7 @@ class Reach:
 
         def term(q):
             f = friction(abs(q) * self.d / (self.area * NU), self.relative)
-            return b * q - f * self.resistance * q * abs(q)
+            return b * q - (f + self.extra) * self.resistance * q * abs(q)
 
         down = [term(q) for q in self.q]
         up = [down[i] if q == self.q[i] else term(q) for i, q in enumerate(self.up)]
@@ -57,6 +59,16 @@ class Reach:
             # Vnew = Vold + dt (Qout - Qin), Vnew >= 0, H >= Hv,
             # (H-Hv) Vnew = 0. Consume the remaining void on collapse.
             trial = (p + m - b * self.volume[i] / self.step) / 2
+            if i in self.taps:
+                z, tap = self.taps[i]
+                pressure, void = tap.solve(trial-z, b/2, self.vapor[i]-z, lambda h: 0.)
+                h[i] = z + pressure
+                self.up[i] = (p-h[i])/b
+                self.q[i] = (h[i]-m)/b
+                if not void and self.volume[i] > 0:
+                    self.collapses += 1
+                self.volume[i] = void*self.step
+                continue
             h[i] = max(trial, self.vapor[i])
             self.up[i] = (p - h[i]) / b
             self.q[i] = (h[i] - m) / b

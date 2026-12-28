@@ -178,11 +178,11 @@ def _profile(d):
     ]
 
 
-def geometry(context, host, member, d, group, created):
+def geometry(context, host, member, d, group, created, source_id=None):
     scale = context.scene.unit_settings.scale_length or 1
     kind = d["kind"]
     point = site(member, d["station"])
-    if not host.get(revit_link.IDENTITY):
+    if source_id is None and not host.get(revit_link.IDENTITY):
         host[revit_link.IDENTITY] = "blend-" + uuid4().hex
     colors = {"TANK": (0.04, 0.32, 0.66, 1), "RELIEF": (0.85, 0.14, 0.055, 1), "AIR": (0.02, 0.55, 0.42, 1)}
     for branch in (True, False):
@@ -204,14 +204,15 @@ def geometry(context, host, member, d, group, created):
         mesh.update()
         obj = bpy.data.objects.new(label, mesh)
         created.append(obj)
-        host.users_collection[0].objects.link(obj)
+        collection = host.users_collection[0] if host is not None else context.scene.collection
+        collection.objects.link(obj)
         obj.location = (point + Vector((0, 0, 0 if branch else d["lift"]))) / scale
         obj[ASSEMBLY] = group
         obj["ifc_class"] = "IfcPipeSegment" if branch else "IfcTank" if kind == "TANK" else "IfcValve"
-        obj["ifc_storey"] = bim.metadata(host)[1]
+        obj["ifc_storey"] = bim.metadata(host)[1] if host is not None else "Revit"
         obj["LM.Guard.Device"] = kind
         obj["LM.Guard.Part"] = "BRANCH" if branch else "BODY"
-        obj["LM.Guard.Host"] = host[revit_link.IDENTITY]
+        obj["LM.Guard.Host"] = source_id or host[revit_link.IDENTITY]
         obj["LM.Guard.DNmm"] = d["dn"]
         if not branch:
             for key, target in (
@@ -449,6 +450,7 @@ class LUMORA_OT_guard_size(bpy.types.Operator):
 class LUMORA_OT_guard_place(bpy.types.Operator):
     bl_idname = "lumora.guard_place"
     bl_label = "Crear equipos y derivaciones"
+    bl_description = "Modela las protecciones hidráulicas dimensionadas con sus derivaciones en la red"
     bl_options = {"REGISTER", "UNDO"}
 
     accept: bpy.props.BoolProperty(name="Crear como propuesta con alertas pendientes")
@@ -508,6 +510,7 @@ class LUMORA_OT_guard_place(bpy.types.Operator):
 class LUMORA_OT_guard_remove(bpy.types.Operator):
     bl_idname = "lumora.guard_remove"
     bl_label = "Retirar protecciones generadas"
+    bl_description = "Elimina los equipos de protección generados por Lumora. Revisa la red antes de recalcular"
     bl_options = {"REGISTER", "UNDO"}
 
     def invoke(self, ctx, event):

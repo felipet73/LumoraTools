@@ -98,6 +98,7 @@ def _mesh(ctx, sheet):
 class LUMORA_OT_technical_apply(bpy.types.Operator):
     bl_idname = "lumora.technical_apply"
     bl_label = "Aplicar ficha técnica Lumora"
+    bl_description = "Incorpora a la pieza los campos de la ficha técnica revisada"
     bl_options = {"UNDO"}
     payload: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     target: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})

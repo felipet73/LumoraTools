@@ -4,7 +4,7 @@ import json
 import textwrap
 
 import bpy
-from . import member_ui
+from . import member_ui, rebar_preview
 import numpy as np
 from bpy.props import IntProperty, PointerProperty
 from mathutils import Vector
@@ -67,8 +67,54 @@ SWITCHES = {
 }
 
 
+TIPS = {
+    "cover": "Distancia libre entre la superficie de hormigón y el exterior del estribo en mm",
+    "offset": "Desde cada extremo al centro del primer o último estribo en mm",
+    "faces": "Barras por cara paralela a X, incluidas ambas esquinas. Dos caras opuestas",
+    "side": "Barras intermedias por cara paralela a Y, sin volver a contar las esquinas",
+    "vertical_d": "Diámetro de cada barra vertical de la columna en mm",
+    "bottom": "Cantidad de barras longitudinales inferiores de la viga",
+    "top": "Cantidad de barras longitudinales superiores de la viga",
+    "bottom_d": "Diámetro de barras inferiores en mm",
+    "top_d": "Diámetro de barras superiores en mm",
+    "tie": "Diámetro de la barra que forma cada estribo en mm",
+    "start_n": "Número de estribos desde el pie de la columna o inicio de la viga",
+    "end_n": "Número de estribos desde la cabeza de la columna o final de la viga",
+    "start_pitch": "Separación entre ejes de los estribos de inicio en mm",
+    "end_pitch": "Separación entre ejes de los estribos finales en mm",
+    "pitch": "Separación máxima en el tramo central en mm. El paso real se ajusta a la longitud libre",
+    "aggregate": "Tamaño máximo del árido en mm para revisar la luz libre entre barras",
+    "hooked": "Alternar la posición del cierre de estribos consecutivos",
+    "tail": "Extensión recta del gancho en mm. Deja cero para usar el cálculo automático",
+    "starters": "Añadir arranques hacia la zapata. Comprueba su posición respecto a las mallas",
+    "cross": "Añadir trabas interiores de sujeción para las barras intermedias",
+    "inward": "Orientar las patillas hacia el centro de la sección",
+    "embed": "Longitud proyectada por debajo de la columna en mm",
+    "physical": "Dibujar los empalmes alternados para incluirlos en la cantidad de acero",
+    "lap": "Longitud de traslape de tracción en mm. Cero indica que falta definirla",
+    "lap_at": "Posición del primer grupo de empalmes desde el inicio en mm",
+    "lap_next": "Posición del segundo grupo en mm. Con cero se conservan barras continuas",
+    "lap_percent": "Fracción de barras empalmadas en una sección para la comprobación",
+    "tighten": "Reducir el paso para alcanzar la cuantía mínima y el área de acero solicitada",
+    "anchor_start": "Proyección del anclaje desde la cara inicial de la viga hacia el apoyo en mm",
+    "anchor_end": "Proyección hacia el apoyo final en mm",
+}
+for axis in ("x", "y"):
+    TIPS["mesh_" + axis] = "Diámetro de las barras de malla en " + axis.upper() + " en mm"
+    TIPS["pitch_" + axis] = "Separación máxima entre barras de malla en " + axis.upper() + " en mm"
+    for layer, side in (("top", "superior"), ("bot", "inferior")):
+        TIPS[f"as_{layer}_{axis}"] = f"Área de acero {side} en {axis.upper()} en mm²/m. Cero usa el mínimo"
+for prefix, element in (("slab", "losa"), ("foot", "zapata")):
+    TIPS[prefix + "_cover"] = f"Distancia libre al exterior del acero en la {element} en mm"
+    TIPS[prefix + "_upper"] = f"Añadir una segunda malla en la cara superior de la {element}"
+for layer in ("top", "bottom"):
+    TIPS["as_flange_" + layer] = "Área eficaz de losa en mm² para capacidad. No se suma al metrado"
+
+
 class SteelOptions(bpy.types.PropertyGroup):
-    __annotations__ = {}
+    guide: bpy.props.BoolProperty(name="Guía paso a paso", default=True, options={"SKIP_SAVE"},
+                                  description="Mostrar las instrucciones de armado junto a los controles")
+
     metal_open: bpy.props.BoolProperty(default=False)
     metal_type: bpy.props.EnumProperty(
         items=[
@@ -88,10 +134,11 @@ class SteelOptions(bpy.types.PropertyGroup):
     metal_bolt: IntProperty(name="Perno Ø (mm)", min=16, max=30, default=24)
     metal_pin: IntProperty(name="Pasador Ø (mm)", min=32, max=54, default=46)
     for key, (label, low, high) in FIELDS.items():
-        __annotations__[key] = IntProperty(name=label, default=steel.DEFAULTS[key], min=low, max=high)
+        __annotations__[key] = IntProperty(name=label, description=TIPS[key], default=steel.DEFAULTS[key], min=low, max=high,
+                                           update=rebar_preview.option_changed)
     for key, label in SWITCHES.items():
         __annotations__[key] = bpy.props.BoolProperty(
-            name=label, default=bool(steel.DEFAULTS[key]) or key == "hooked"
+            name=label, description=TIPS[key], default=bool(steel.DEFAULTS[key]) or key == "hooked", update=rebar_preview.option_changed
         )
     del key, label, low, high
     expand_fem: bpy.props.BoolProperty()
@@ -155,14 +202,84 @@ def host(obj):
 def shape(obj, ctx):
     graph = ctx.evaluated_depsgraph_get()
     xyz = frame_panel._points(obj, graph, ctx.scene.unit_settings.scale_length)
-    c, s = frame_panel.grid_basis(obj.evaluated_get(graph))
+    return projected(obj.name, bim.current(obj)[0], xyz, frame_panel.grid_basis(obj.evaluated_get(graph)))
+
+
+def projected(name, kind, xyz, basis):
+    c, s = basis
     xyz[:, :2] = xyz[:, :2] @ np.array([[c, -s], [s, c]])
     return dict(
-        kind=bim.current(obj)[0],
-        name=obj.name,
+        kind=kind,
+        name=name,
         lo=xyz.min(axis=0).round(5).tolist(),
         hi=xyz.max(axis=0).round(5).tolist(),
     ), [c, s]
+
+
+def recognize(obj, ctx, *, guided=False):
+    """Prefer BIM and names. Only suggest a role for a genuinely anonymous prism."""
+    part, basis = shape(obj, ctx)
+    if guided and part["kind"] == "IfcWall":
+        if not obj.lumora_frame.shear_wall:
+            raise ValueError("Confirma que la pieza es un muro de corte antes de armarla.")
+        return part, basis
+    if part["kind"] in steel.ROLE:
+        return part, basis
+    if part["kind"] == "IfcBuildingElementProxy":
+        x, y, z = (hi - lo for lo, hi in zip(part["lo"], part["hi"]))
+        short, long = sorted((x, y))
+        if z >= 2 * long and long < 4 * short:
+            part["kind"] = "IfcColumn"
+        elif long >= 2 * max(z, short) and z < 4 * short:
+            part["kind"] = "IfcBeam"
+        elif short >= 5 * z and z <= .30:
+            part["kind"] = "IfcSlab"
+        else:
+            raise ValueError("Geometría ambigua. Confirma el tipo en Datos BIM, en especial losas y zapatas.")
+        part["inferred"] = True
+        return part, basis
+    if guided:
+        raise ValueError("Revisa la clase BIM. Elige una columna, viga, losa, zapata o muro de corte rectangular.")
+    raise ValueError("Revisa la clase en Datos BIM. El armado admite columnas, vigas, losas y zapatas rectangulares.")
+
+
+def set_options(opts, values):
+    for k, v in values.items():
+        setattr(opts, k, bool(v) if k in SWITCHES else v)
+
+
+class LUMORA_OT_rebar_start(bpy.types.Operator):
+    bl_idname = "lumora.rebar_start"
+    bl_label = "Armar elemento seleccionado"
+    bl_description = "Detectar el anfitrión y mostrar barras y estribos en 3D antes de aplicar"
+
+    def execute(self, ctx):
+        ctx.scene.lumora_struct_view = "REBAR"
+        obj = host(ctx.active_object)
+        rebar_preview.clear()
+        try:
+            if ctx.mode != "OBJECT" or not obj or not ctx.active_object.select_get():
+                raise ValueError("Selecciona una malla o su armadura en modo Objeto")
+            part, _ = recognize(obj, ctx)
+            if KEY in obj:
+                set_options(ctx.scene.lumora_steel, {**steel.DEFAULTS, **json.loads(obj[KEY])})
+            rebar_preview.start(ctx, obj)
+            self.report({"INFO"}, "Vista previa 3D · " + steel.role(part))
+            return {"FINISHED"}
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+
+class LUMORA_OT_rebar_stop(bpy.types.Operator):
+    bl_idname = "lumora.rebar_stop"
+    bl_label = "Cancelar vista previa"
+    bl_description = "Ocultar la propuesta sin modificar el modelo"
+
+    def execute(self, ctx):
+        rebar_preview.clear()
+        rebar_preview.redraw(ctx)
+        return {"FINISHED"}
 
 
 def bundles(data, basis):
@@ -243,12 +360,12 @@ def children(obj):
     return [o for o in obj.children if o.get(TAG)]
 
 
-def collect(scene, model, skip=(), *, replace_net=False):
+def collect(scene, model, skip=(), *, replace_net=False, only=None):
     """Block stale, edited or partial bundles instead of printing obsolete steel."""
     cages = {}
     scale = scene.unit_settings.scale_length
     groups = {}
-    for item in scene.objects:
+    for item in scene.objects if only is None else only:
         if item.get(TAG) and item not in skip:
             if not item.parent or KEY not in item.parent:
                 raise ValueError("Acero sin anfitrión · " + item.name)
@@ -342,16 +459,32 @@ def member_demand(obj, ctx, opts):
 class LUMORA_OT_steel(bpy.types.Operator):
     bl_idname = "lumora.steel"
     bl_label = "Armadura del anfitrión"
+    bl_description = "Revisa la propuesta de armado del anfitrión activo antes de aplicarla o retirar el armado anterior"
     bl_options = {"UNDO"}
     action: bpy.props.EnumProperty(
         items=[(s, s, "") for s in ("APPLY", "READ", "REMOVE", "REBUILD", "FOCUS", "DEMAND")]
     )
     batch: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
 
+    @classmethod
+    def description(cls, ctx, props):
+        if props.batch:
+            return "Actualizar todos los anfitriones seleccionados. Revisa los parámetros de cada clase antes de continuar"
+        return {
+            "APPLY": "Crear o reemplazar solo las barras de Lumora del anfitrión activo y confirmar su clase sugerida",
+            "REMOVE": "Retirar las barras generadas por Lumora sin borrar el anfitrión",
+            "READ": "Cargar las medidas y diámetros guardados en esta pieza",
+            "FOCUS": "Activar el elemento de hormigón que contiene estas barras",
+            "DEMAND": "Estimar el área de acero requerida con las cargas configuradas en Pieza",
+            "REBUILD": "Conservar la configuración guardada y recalcular con las dimensiones actuales",
+        }.get(props.action, cls.bl_label)
+
     def execute(self, ctx):
         try:
             if ctx.mode != "OBJECT":
                 raise ValueError("Cambia a modo Objeto")
+            if "draft" in rebar_preview.LIVE:
+                raise ValueError("Confirma o cancela la propuesta en Guía IA antes de editar el armado")
             opts = ctx.scene.lumora_steel
             active = host(ctx.active_object)
             if not active:
@@ -369,14 +502,14 @@ class LUMORA_OT_steel(bpy.types.Operator):
                 )
                 return {"FINISHED"}
             if self.action == "READ":
-                for k, v in {**steel.DEFAULTS, **json.loads(active[KEY])}.items():
-                    setattr(opts, k, bool(v) if k in SWITCHES else v)
+                set_options(opts, {**steel.DEFAULTS, **json.loads(active[KEY])})
                 return {"FINISHED"}
             targets = list(dict.fromkeys(host(o) for o in ctx.selected_objects)) if self.batch else [active]
             if not targets or None in targets:
                 raise ValueError("Selecciona solo anfitriones o su armado")
             draft = proposal(opts)
             pending = []
+            inferred = None
             old = []
             for o in targets:
                 if o.library or not o.users_collection or len(o.users_scene) > 1:
@@ -384,7 +517,12 @@ class LUMORA_OT_steel(bpy.types.Operator):
                 old.extend(children(o))
                 if self.action == "REMOVE":
                     continue
-                part, basis = shape(o, ctx)
+                if self.action == "APPLY" and not self.batch and rebar_preview.active(ctx, o):
+                    part, basis = recognize(o, ctx)
+                    if part.get("inferred"):
+                        inferred = part["kind"]
+                else:
+                    part, basis = shape(o, ctx)
                 spec = json.loads(o[KEY]) if self.action == "REBUILD" else draft
                 try:
                     cage = steel.layout(part, spec)
@@ -397,6 +535,8 @@ class LUMORA_OT_steel(bpy.types.Operator):
             try:
                 for o, cage, basis in pending:
                     made.extend(place(o, cage, basis, ctx.scene.unit_settings.scale_length))
+                if inferred:
+                    bim.assign_host_class(active, inferred)
             except Exception:
                 remove(made)
                 raise
@@ -409,6 +549,8 @@ class LUMORA_OT_steel(bpy.types.Operator):
                     del o[KEY]
             for o, cage, _ in pending:
                 o[KEY] = json.dumps(cage["options"])
+            rebar_preview.clear()
+            rebar_preview.redraw(ctx)
             self.report({"INFO"}, f"{len(targets)} anfitriones · {len(made)} grupos de acero")
             return {"FINISHED"}
         except (ValueError, KeyError, TypeError, RuntimeError) as exc:
@@ -522,20 +664,44 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def draw(ui, ctx):
-    from .structural_panel import _line
-
+def draw_metal(ui, ctx):
     if not ctx.scene.get("lumora_detail"):
         metal_space_ui.draw(ui, ctx)
     if ctx.scene.get("lumora_space_view"):
         return
     metal_analysis.draw(ui, ctx)
     metal_panel.draw(ui, ctx)
+
+
+def draw(ui, ctx):
+    draw_host(ui, ctx)
+    ui.separator()
     ui.operator("lumora.steel_review", icon="VIEWZOOM")
     wall_panel.draw(ui, ctx)
     fem_panel.draw(ui, ctx)
     resize_panel.draw(ui, ctx)
+
+
+def draw_host(ui, ctx):
+    from .structural_panel import _line
+
+    opts = ctx.scene.lumora_steel
+    ui.prop(opts, "guide", icon="HELP")
+    if opts.guide:
+        _line(ui, "1 · En modo Objeto selecciona la pieza y pulsa Armar elemento seleccionado. Comprueba su clase y medidas.")
     obj = host(ctx.active_object)
+    if not obj or ctx.mode != "OBJECT" or not ctx.active_object.select_get():
+        _line(ui, "Selecciona una malla o sus barras en modo Objeto.", "INFO")
+        return
+    live = rebar_preview.active(ctx, obj)
+    if "draft" in rebar_preview.LIVE:
+        _line(ui, "El armado temporal se ajusta y confirma en Guía IA, al inicio del panel Lumora.", "INFO")
+        return
+    if live:
+        row = ui.row(align=True)
+        row.label(text="Vista previa 3D", icon="HIDE_OFF")
+        row.operator("lumora.rebar_stop", text="Cancelar", icon="X")
+        _line(ui, "Azul · barras   Naranja · estribos   Verde · amarres y arranques")
     if obj and obj.lumora_frame.shear_wall and bim.current(obj)[0] == "IfcWall":
         if KEY in obj:
             ui.operator("lumora.steel", text="Retirar armado del muro", icon="TRASH").action = "REMOVE"
@@ -545,32 +711,29 @@ def draw(ui, ctx):
             "INFO",
         )
         return
-    if not obj or bim.current(obj)[0] not in steel.ROLE:
-        _line(
-            ui,
-            "Elige una viga, nervio, columna, losa o zapata rectangular. Revisa su clase en Datos BIM.",
-            "INFO",
-        )
-        if obj and ctx.active_object == obj:
-            op = ui.operator("lumora.classify", text="Definir anfitrión en Datos BIM", icon="MODIFIER")
-            if bim.current(obj)[0] == "IfcBuildingElementProxy":
-                try:
-                    part, _ = shape(obj, ctx)
-                    x, y, z = (b - a for a, b in zip(part["lo"], part["hi"]))
-                    if max(x, y, z) > 2 * sorted((x, y, z))[1]:
-                        op.category = "IfcColumn" if z > max(x, y) else "IfcBeam"
-                        ui.label(text="Sugerencia por geometría · " + op.category)
-                except ValueError:
-                    pass
+    try:
+        part, _ = recognize(obj, ctx)
+    except (ValueError, RuntimeError) as exc:
+        _line(ui, str(exc), "INFO")
+        if obj == ctx.active_object:
+            ui.operator("lumora.classify", text="Definir anfitrión en Datos BIM", icon="MODIFIER")
         return
+    if part.get("inferred"):
+        _line(ui, "Sugerencia por geometría · " + part["kind"] + ". La clase se guardará al aplicar.", "INFO")
+        if obj == ctx.active_object:
+            ui.operator("lumora.classify", text="Cambiar clase en Datos BIM")
+        if not live:
+            return
 
     def button(where, action, text, batch=False):
         op = where.operator("lumora.steel", text=text)
         op.action = action
         op.batch = batch
 
-    kind = steel.role(dict(name=obj.name, kind=bim.current(obj)[0]))
+    kind = steel.role(part)
     ui.label(text=kind + " · " + obj.name, icon="MOD_ARRAY")
+    sizes = [round(1000 * (b-a)) for a,b in zip(part["lo"],part["hi"])]
+    ui.label(text=" × ".join(map(str, sizes)) + " mm · X / Y / altura")
     if ctx.active_object != obj:
         button(ui, "FOCUS", "Seleccionar anfitrión")
     if KEY in obj:
@@ -580,10 +743,11 @@ def draw(ui, ctx):
         button(box, "READ", "Copiar parámetros a la propuesta")
         button(box, "REBUILD", "Reajustar a dimensiones actuales")
         button(box, "REMOVE", "Quitar armado de esta pieza")
+    if opts.guide:
+        _line(ui, "2 · Ajusta el recubrimiento y las barras en mm según tus planos. Pasa el cursor por cada campo para ver su función.")
     ui.label(text="Propuesta · milímetros")
-    opts = ctx.scene.lumora_steel
     selected = {o for item in ctx.selected_objects if (o := host(item))}
-    types = {bim.current(o)[0] for o in selected | {obj}}
+    types = {bim.current(o)[0] for o in selected} | {part["kind"]}
     ui.prop(obj.lumora_member, "fc")
     ui.prop(opts, "aggregate")
     if types & {"IfcSlab", "IfcFooting"}:
@@ -618,6 +782,7 @@ def draw(ui, ctx):
             box.label(text="Verticales · columnas")
             for k in ("faces", "side", "vertical_d"):
                 box.prop(opts, k)
+            box.label(text=f"{2 * (opts.faces + opts.side)} barras verticales en total")
             box.prop(opts, "starters")
             if opts.starters:
                 box.prop(opts, "embed")
@@ -648,6 +813,8 @@ def draw(ui, ctx):
                 box.prop(opts, k)
             _line(box, "Área eficaz adicional en la cota de cada capa. No añade barras al metrado.", "INFO")
             box = ui.box()
+        if opts.guide:
+            _line(box, "3 · Define diámetro, distancia al primer estribo, cantidad y separación en cada extremo. Después ajusta el tramo central.")
         box.label(text="Estribos · desde cada extremo")
         for k in ("tie", "offset", "hooked"):
             box.prop(opts, k)
@@ -673,10 +840,13 @@ def draw(ui, ctx):
                 box.prop(opts, "lap_percent")
                 box.label(text="Solo control, sin cambiar barras")
     box = ui.box()
+    if opts.guide:
+        step = 4 if types & {"IfcBeam", "IfcColumn"} else 3
+        _line(ui, f"{step} · Gira la vista con el botón central. Revisa las separaciones y la masa. Aplica a la pieza activa o cancela la vista previa." if live
+              else "Pulsa Armar elemento seleccionado para ver la propuesta en 3D antes de aplicar.")
     box.label(text="Vista previa de la propuesta")
     try:
-        p, _ = shape(obj, ctx)
-        draft = steel.layout(p, proposal(opts))
+        draft = steel.layout(part, proposal(opts))
         if draft.get("grids"):
             for name, g in draft["grids"].items():
                 box.label(text=f"{name} · {g['count']} Ø{g['d']} cada {g['pitch']:.1f}")
@@ -687,8 +857,9 @@ def draw(ui, ctx):
         box.label(text=f"Luz libre mín. entre barras · {draft['clearance']:.1f} mm")
     except ValueError as exc:
         _line(ui, str(exc), "ERROR")
-    button(ui, "APPLY", "Aplicar a este anfitrión")
-    if len(selected) > 1:
+    else:
+        button(ui, "APPLY", "Aplicar armado y clase IFC" if part.get("inferred") else "Aplicar a este anfitrión")
+    if len(selected) > 1 and not part.get("inferred"):
         button(ui, "APPLY", "Aplicar propuesta a la selección", True)
         button(ui, "REBUILD", "Reajustar selección con sus valores", True)
     _line(
@@ -700,6 +871,8 @@ def draw(ui, ctx):
 
 CLASSES = (
     SteelOptions,
+    LUMORA_OT_rebar_start,
+    LUMORA_OT_rebar_stop,
     LUMORA_OT_steel,
     LUMORA_OT_steel_review,
     resize_panel.LUMORA_OT_steel_resize,
@@ -734,6 +907,7 @@ CLASSES = (
 
 
 def install(enabled):
+    rebar_preview.install(enabled)
     resize_panel.clear()
     for handlers in (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre):
         if enabled:

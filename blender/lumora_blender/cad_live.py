@@ -66,6 +66,8 @@ def bind(obj, item, batch, message, units, ports=(), origin=(0., 0., 0.)):
     data["tolerance"] = float(message.get("toleranceMm", 20)) / 1000
     data["id"] = item["id"]
     data["order"] = item["order"]
+    if "jointRings" in item:
+        data["knots"]=item["jointRings"]
     if category == "IfcWall":
         data["cuts"] = _cuts_key(item.get("cuts", {}), units)
     elif category in cad_mep.FITTINGS:
@@ -138,7 +140,7 @@ def _resolve(objects, batch, scene, hydraulic_capture=None):
     scale = scene.unit_settings.scale_length or 1.
     refs, items, issues = {}, [], []
     # Use stable identities through renaming, duplication and undo. CAD.Handle
-    # remains the original DWG handle, even for a Shift+D copy.
+    # stays stable across revisions. Xref objects also store the original DWG handles.
     for obj in sorted(objects, key=lambda o: getattr(o, "session_uid", 0)):
         data = json.loads(obj[SOURCE])
         uid = data["id"]
@@ -167,6 +169,10 @@ def _resolve(objects, batch, scene, hydraulic_capture=None):
         if item is None:
             issues.append((uid, "shape"))
             continue
+        if obj.get("CAD.Xref.Instance"):
+            item["xrefScope"] = obj["CAD.Xref.Instance"]
+        if category in cad_openings.OPENINGS and obj.get("CAD.HostId"):
+            item["hostId"] = obj["CAD.HostId"]
         items.append(dict(item, id=uid, name=obj.name, category=category,
                           manufactured=bool(obj.get("CAD.MEP.Part"))))
 
@@ -396,6 +402,7 @@ def install(enabled):
 class LUMORA_OT_cad_refresh(bpy.types.Operator):
     bl_idname = "lumora.cad_refresh"
     bl_label = "Recalcular uniones"
+    bl_description = "Actualiza los encuentros de las piezas procedentes de AutoCAD después de editar el modelo"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -518,6 +525,7 @@ class LUMORA_OT_cad_route(bpy.types.Operator):
 class LUMORA_OT_cad_clashes(bpy.types.Operator):
     bl_idname = "lumora.cad_clashes"
     bl_label = "Seleccionar interferencias"
+    bl_description = "Selecciona las piezas con interferencias detectadas para inspeccionarlas en la vista 3D"
     bl_options = {"UNDO"}
 
     def execute(self, context):

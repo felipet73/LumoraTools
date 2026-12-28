@@ -40,7 +40,18 @@ def edits(obj):
     return result
 
 
-def metadata(obj, entity=None):
+def assign_host_class(obj, category):
+    """Persist a confirmed geometric suggestion only in Lumora's BIM override."""
+    if category not in {"IfcColumn", "IfcBeam", "IfcSlab"} or current(obj)[0] != "IfcBuildingElementProxy":
+        raise ValueError("Revisa la clase actual del anfitrión")
+    data = json.loads(obj.get(_KEY, "{}"))
+    if not isinstance(data, dict):
+        raise ValueError("Revisa los datos BIM del anfitrión")
+    data["class"] = category
+    obj[_KEY] = json.dumps(data, ensure_ascii=False, allow_nan=False)
+
+
+def metadata(obj, entity=None, *, fallback=True):
     def text(*keys):
         for key in keys:
             value = obj.get(key)
@@ -59,12 +70,12 @@ def metadata(obj, entity=None):
                 level = storey.Name
         except (ImportError, RuntimeError, AttributeError, TypeError, ValueError):
             pass
-    if not level and obj.users_collection:
+    if fallback and not level and obj.users_collection:
         collection = obj.users_collection[0]
         if collection != bpy.context.scene.collection:
             level = collection.name
     return (override.get("class") or category or ifc_builder.classify(obj.name),
-            override.get("level") or level or "Nivel 0")
+            override.get("level") or level or ("Nivel 0" if fallback else None))
 
 
 def properties(obj):
@@ -275,6 +286,7 @@ def lift_stops(text):
 class LUMORA_OT_interaction(bpy.types.Operator):
     bl_idname = "lumora.bim_interaction"
     bl_label = "Interacción en Modelos BIM"
+    bl_description = "Configura el comportamiento de la pieza seleccionada durante el recorrido del modelo"
     bl_options = {"REGISTER", "UNDO"}
 
     kind: EnumProperty(name="Recorrido", items=_INTERACTIONS, options={"SKIP_SAVE"})

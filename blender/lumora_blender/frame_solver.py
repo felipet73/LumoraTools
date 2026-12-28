@@ -6,7 +6,10 @@ import math
 
 import numpy as np
 
+from .frame_sparse import Assembly, add
+
 from .structural_loads import checked, seismic
+from . import frame_components
 
 CASES = ("D", "L", "Lr", "S", "R", "EX", "EY", "WX", "WY")
 # Local x follows the member. Local y is horizontal, z is up for beams.
@@ -148,6 +151,8 @@ def _lateral(nodes, weights, site, F):
             if site and abs(z - base) > 1e-5:
                 raise ValueError("Sismo requiere una base común para los apoyos")
             continue
+        if node.get("wallMassTo"):
+            continue
         if z <= base and site:
             raise ValueError("Revisa cota del nudo " + str(i + 1))
         levels.setdefault(z, []).append(i)
@@ -210,6 +215,8 @@ def _solve(K, F, nodes, floors, rigid):
                 free[6 * i : 6 * i + 2] = False
             groups.append(floor)
     idx = np.flatnonzero(free)
+    if isinstance(K, Assembly):
+        return K.solve(F, nodes, idx, groups)
     if groups:
         P = np.zeros((len(K), len(idx) + 3 * len(groups)))
         P[idx, np.arange(len(idx))] = 1.0
@@ -246,6 +253,52 @@ def _solve(K, F, nodes, floors, rigid):
     if not np.isfinite(U).all():
         raise ValueError(error)
     return U
+
+
+def modal_spec(floors):
+    """In-plane lumped masses in kN·s²/m, ordered like the unit load cases."""
+    dofs, masses = [], []
+    for floor in floors:
+        weight = floor["dead"] + floor["storageWeight"]
+        for j, share in zip(floor["ids"], floor["shares"]):
+            if share <= 0:
+                continue
+            dofs.extend([[j, 0], [j, 1]])
+            masses.extend([weight * share / 9.80665] * 2)
+    if not 0 < len(dofs) <= 48:
+        return None
+    return dict(method="lumora-flex-xy/1", dofs=dofs, masses=masses)
+
+
+def periods(spec, columns):
+    return modes(spec, columns)["periods"]
+
+
+def modes(spec, columns):
+    """Eigenvalues of sqrt(M) C sqrt(M) are 1/omega² for flexibility C.
+
+    This eliminates massless coordinates statically. Rigid diaphragm constraints
+    make C semidefinite. Ignore only numerical null modes, never take abs(lambda).
+    """
+    root = np.sqrt(spec["masses"])
+    size = len(root)
+    if (not isinstance(columns, list) or len(columns) != size or
+            any(not isinstance(c, list) or len(c) != size or
+                any(type(v) not in (float, int) or not -1e9 < v < 1e9 for v in c) for c in columns)):
+        raise ValueError("Matriz de flexibilidad incompleta o no finita")
+    matrix = np.array(columns, dtype=float).T * np.outer(root, root)
+    if np.max(abs(matrix - matrix.T)) > 1e-6 * np.max(abs(matrix)):
+        raise ValueError("La flexibilidad no cumple reciprocidad")
+    try:
+        values, vectors = np.linalg.eigh((matrix + matrix.T) / 2)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("No se pudo resolver la flexibilidad") from exc
+    cutoff = 1e-10 * values[-1]
+    if not np.isfinite(values).all() or values[-1] <= 0 or values[0] < -cutoff:
+        raise ValueError("Flexibilidad incompatible con una estructura estable")
+    indices = np.flatnonzero(values > cutoff)[::-1][:6]
+    return dict(periods=(2 * math.pi * np.sqrt(values[indices])).tolist(),
+                shapes=(vectors[:, indices].T / root).tolist())
 
 
 def _balance(nodes, F, reaction):
@@ -321,16 +374,19 @@ def _envelopes(bar, cases):
     return result
 
 
-def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, panels=None):
+def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, panels=None, design=True):
     """Populate the reviewed topology with signed, fully superposable basic responses."""
     nodes = model["nodes"]
     bars = model["bars"]
     for factor in (beam_factor, column_factor):
         checked(factor, "factor de inercia", 0.05, 1.0)
-    K = np.zeros((6 * len(nodes), 6 * len(nodes)))
+    sparse = bool(model.get("bearings")) or len(nodes) > 300 or model.get("input", {}).get("refinement", {}).get("local")
+    K = Assembly(len(nodes)) if sparse else np.zeros((6 * len(nodes), 6 * len(nodes)))
     F = np.zeros((len(K), len(CASES)))
     weights = np.zeros((len(nodes), 2))
     elements = []
+    interfaces = []
+    corrections = {}
     for bar in bars:
         i, j = bar["i"], bar["j"]
         dof = np.r_[i * 6 : i * 6 + 6, j * 6 : j * 6 + 6]
@@ -340,30 +396,59 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
             # The condensed membrane owns in-plane bending, axial stiffness
             # and body loads. Keep only the weak axis and torsion of the line.
             panel = panels[bar["name"]]
+            gross = k.copy()
             remove = [0, 2 - panel.axis, 4 + panel.axis]
             remove += [v + 6 for v in remove]
             k[remove, :] = 0
             k[:, remove] = 0
             k *= panel.volume / panel.part["volume"]
+            corrections.setdefault(bar["name"], []).append((dof, t.T @ (k - gross) @ t))
             fe.fill(0)
             weight.fill(0)
             bar["intervals"] = [[0.0, bar["length"], [[0.0] * 5, [0.0] * 5]]]
+        k, t, fe = frame_components.member(bar, k, t, fe)
         weights[[i, j]] += weight
         if bar["axis"] == 2 and bar["top"]:
             F[6 * j + 2, 0] -= bar["extra"]
             weights[j, 0] += bar["extra"]
-        K[np.ix_(dof, dof)] += t.T @ k @ t
+        add(K, dof, t.T @ k @ t)
         F[dof] += t.T @ fe
         elements.append((dof, k, t, fe))
     for p in model["parts"]:
-        if "base" not in p:
+        if "wallTop" in p and model.get("bearings"):
+            for node, share in p["crown"]:
+                for k, key in enumerate(("wx","wy")):
+                    F[6*node+k,7+k] += share*checked(p.get(key,0.0),"viento en coronación",-1e6,1e6)
             continue
-        top = next(b["j"] for b in bars if b["name"] == p["name"] and b["top"])
+        if "wallTop" in p:
+            top = p["wallTop"]
+        elif "base" in p:
+            top = next(b["j"] for b in bars if b["name"] == p["name"] and b["top"])
+        else:
+            continue
         for k, key in enumerate(("wx", "wy")):
             F[6 * top + k, 7 + k] += checked(p.get(key, 0.0), "viento nodal", -1e6, 1e6)
     if panels:
         for panel in panels.values():
             panel.assemble(K, F, weights)
+            interfaces.append(frame_components.wall(panel, corrections[panel.name]))
+    from . import frame_shell
+
+    shells = frame_shell.assemble(model.get("shells", []), K, F, weights)
+    # Cell gravity remains at the actual corners. Only the equivalent lateral
+    # mass is tributary to structural storeys, never to rows of a wall mesh.
+    for i, node in enumerate(nodes):
+        if node.get("wallGravity"):
+            F[6*i+2,0] -= node["wallGravity"]
+            weights[i,0] += node["wallGravity"]
+        if node.get("wallMassTo"):
+            for dest, share in node["wallMassTo"]:
+                weights[dest] += weights[i]*share
+            weights[i] = 0
+    membranes = list(frame_components.slabs(model, K))
+    if (membranes or any(c.get("plane","XY") == "XY" for c in model.get("shells", []))) and rigid:
+        model["warnings"].append("El diafragma rígido restringe la deformación horizontal de las losas. Desactívalo para estudiar su flexibilidad.")
+    interfaces.extend(membranes)
     floors, reference = _lateral(nodes, weights, site, F)
     if not np.any(F[:, 7:]):
         model["warnings"].append("Sin fuerzas nodales de viento")
@@ -371,13 +456,35 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         model["warnings"].append("Sin sismo en el análisis del pórtico")
     elif site.get("irregular") or min(site["plan"], site["elevation"]) < 1:
         model["warnings"].append("Irregularidad · se requiere revisión dinámica y torsional")
-    U = _solve(K, F, nodes, floors, rigid)
+    if model.get("bearings"):
+        from .frame_bearing import spread
+        nodal_wind=F[:,7:].copy()
+        spread(model,F)
+    else:
+        nodal_wind=F[:,7:]
+    spec = modal_spec(floors)
+    modal = None
+    if spec:
+        indices = [6 * j + axis for j, axis in spec["dofs"]]
+        probes = np.zeros((len(K), len(indices)))
+        probes[indices, np.arange(len(indices))] = 1.0
+        response = _solve(K, np.column_stack((F, probes)), nodes, floors, rigid)
+        U = response[:, :len(CASES)]
+        try:
+            modal = dict(spec=spec, **modes(spec, response[indices, len(CASES):].T.tolist()))
+        except ValueError as exc:
+            model["warnings"].append("Períodos pendientes · " + str(exc))
+    else:
+        U = _solve(K, F, nodes, floors, rigid)
+    for cell, dofs, average in shells:
+        cell["resultants"] = (average @ U[dofs]).tolist()
     reactions = K @ U - F
-    cases = combinations([case for i, case in enumerate(CASES) if np.any(F[:, i])])
+    active = [case for i, case in enumerate(CASES) if np.any(F[:, i])]
+    cases = combinations(active)
     for i, node in enumerate(nodes):
         idx = slice(6 * i, 6 * i + 6)
         node["displacements"] = U[idx].tolist()
-        node["wind"] = [float(F[6 * i, 7]), float(F[6 * i + 1, 8])]
+        node["wind"] = [float(nodal_wind[6 * i, 0]), float(nodal_wind[6 * i + 1, 1])]
         node["earthquake"] = [float(F[6 * i, 5]), float(F[6 * i + 1, 6])]
         if node["support"]:
             node["reactions"] = reactions[idx].tolist()
@@ -404,6 +511,9 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
                 if floor[axis]["drift"] > 0.02:
                     model["warnings"].append(f"Deriva media >2 % · {axis.upper()} · cota {z0:g}")
     model["result"] = dict(
+        active=active,
+        interfaces=interfaces,
+        modal=modal,
         basis=list(CASES),
         cases={k: v.tolist() for k, v in cases.items()},
         balance=balance,
@@ -414,4 +524,12 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         beamFactor=beam_factor,
         columnFactor=column_factor,
     )
+    if isinstance(K, Assembly):
+        model["result"]["sparse"] = K.stats
+    if design and model.get("shells") and model.get("input",{}).get("refinement"):
+        model["warnings"].append("Armado de láminas pendiente. Este cálculo alternativo requiere su propia verificación de convergencia.")
+    elif design and model.get("shells"):
+        from . import frame_surface_steel
+
+        model["result"]["surfaceSteel"] = frame_surface_steel.design(model)
     return model

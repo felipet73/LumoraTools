@@ -1,5 +1,6 @@
 """Turn reviewed metric CAD evidence into editable meshes. No DWG or script execution."""
 import math
+import re
 from uuid import uuid4
 import unicodedata
 
@@ -11,9 +12,9 @@ from . import cad_openings, cad_mep, cad_live, cad_live_geometry, cad_routing
 
 ROUND = {"IfcPipeSegment", "IfcCableSegment", "IfcPipeFitting", "IfcPump", "IfcValve"}
 RUN = ROUND | {"IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment"}
-SOLID = {"IfcWall", "IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn", "IfcBuildingElementProxy",
+SOLID = {"IfcStair", "IfcWall", "IfcSlab", "IfcFooting", "IfcBeam", "IfcColumn", "IfcBuildingElementProxy",
          "IfcDoor", "IfcWindow", "IfcOutlet", "IfcSwitchingDevice", "IfcElectricDistributionBoard",
-         "IfcLightFixture", "IfcSanitaryTerminal"}
+         "IfcLightFixture", "IfcSanitaryTerminal", "IfcSpace", "IfcGridAxis"}
 COLORS = {"IfcPipeSegment": (.05, .35, .65), "IfcCableSegment": (.9, .35, .04),
           "IfcColumn": (.38, .44, .52), "IfcWall": (.8, .77, .69), "IfcBeam": (.32, .37, .45),
           "IfcDoor": (.45, .19, .08), "IfcWindow": (.28, .62, .8), "IfcSlab": (.45, .47, .52)}
@@ -65,6 +66,14 @@ def _reviewed(item):
         raise LinkError("CAD_INVALID")
     if out["kind"] == "block" and len(points) != 1:
         raise LinkError("CAD_INVALID")
+    if out["category"] == "IfcSpace" and out["kind"] != "contour":
+        raise LinkError("CAD_INVALID")
+    if out["category"] == "IfcGridAxis" and (out["kind"] != "path" or len(points) != 2
+            or abs(points[0][2] - points[1][2]) > .002 or math.dist(*points) < .1):
+        raise LinkError("CAD_INVALID")
+    for key in ("storey", "cadLabel"):
+        if item.get(key) is not None:
+            out[key] = _label(item[key]).strip()
     ports = item.get("ports") or []
     if not isinstance(ports, list) or len(ports) > 32:
         raise LinkError("CAD_INVALID")
@@ -79,16 +88,60 @@ def _reviewed(item):
         width = _distance(item, names, scale[0], width)
         height = _distance(item, ("alto", "altura", "height"), scale[2], height)
         depth = _distance(item, ("fondo", "profundidad", "espesor", "depth", "thickness"), scale[1], depth)
+    if item.get("sectionDepth") is not None:
+        if out["category"] != "IfcColumn" or out["kind"] != "block":
+            raise LinkError("CAD_INVALID")
+        depth = _number(item["sectionDepth"], .001, 100)
+        width = _number(item["width"], .001, 100)
+        height = _number(item["height"], .001, 100)
+    if out["category"] == "IfcStair":
+        n = item.get("risers")
+        if (type(n) is not int or not 5 <= n <= 30 or out["kind"] != "path" or len(points) != 2
+                or abs(points[0][2] - points[1][2]) > .002
+                or not .20 <= math.dist(*points)/(n-1) <= .41):
+            raise LinkError("CAD_INVALID")
+        out["risers"] = n
+    if item.get("cadHandles") is not None:
+        handles = item["cadHandles"]
+        if (not isinstance(handles, list) or not 2 <= len(handles) <= 30 or handles[0] != out["id"]
+                or any(not isinstance(h, str) or not 1 <= len(h) <= 16
+                       or not set(h) <= set("0123456789ABCDEF") for h in handles)
+                or len(handles) != len(set(handles)) or item.get("packageId")):
+            raise LinkError("CAD_INVALID")
+        if out.get("risers") and len(handles) != out["risers"]:
+            raise LinkError("CAD_INVALID")
+        out["sourceHandles"] = ", ".join(handles)
     out.update(points=points, width=width, height=height, depth=depth, scale=scale,
                offset=_number(item["offset"], -100, 100), rotation=_number(item.get("rotation", 0)),
                block=_label(item.get("block", "")), dynamic=bool(item.get("dynamic")),
                centered=bool(item.get("centered")), ports=[_point(p) for p in ports],
                system=_label(item.get("system", "")))
+    if item.get("xref") is not None:
+        ref = item["xref"]
+        if not isinstance(ref, dict) or item.get("packageId"):
+            raise LinkError("CAD_INVALID")
+        scope = _label(ref["instance"])
+        handles = item.get("xrefHandles", [ref["handle"]])
+        if (not re.fullmatch(r"[0-9A-F]{1,16}(?:/[0-9A-F]{1,16}){0,7}", scope)
+                or not isinstance(handles, list) or not 1 <= len(handles) <= 30
+                or any(not re.fullmatch("[0-9A-F]{1,16}", _label(h)) for h in handles)
+                or len(set(handles)) != len(handles) or handles[0] != ref["handle"]):
+            raise LinkError("CAD_INVALID")
+        out.update(xrefScope=scope, xrefName=_label(ref["name"]), xrefHandles=", ".join(handles))
+    if item.get("packageId"):
+        # Keep the reviewed CAD-BIM identity separate from the DWG handles.
+        from uuid import UUID
+        out["packageId"] = str(UUID(str(item["packageId"])))
+        out["revision"] = int(_number(item["revision"], 1, 2147483647))
+        out["storey"] = _label(item["storey"])
+        out["sourceHandles"] = ", ".join(_label(v) for v in item["sourceHandles"][:16])
+        if item.get("hostId"):
+            out["hostId"] = str(UUID(str(item["hostId"])))
     out["routing"] = cad_routing.options(item)
     return out
 
 
-def _prepare(message):
+def _prepare(message, *, full_issues=None):
     try:
         raw = message.get("items")
         if not isinstance(raw, list) or not 0 < len(raw) <= 10000:
@@ -106,6 +159,10 @@ def _prepare(message):
         if message.get("cutOpenings", True):
             cad_openings.resolve(items, tolerance, issues)
         links, networks, loose = cad_mep.resolve(items, tolerance, issues) if message.get("connectMep", True) else ([], 0, 0)
+        if full_issues is not None:
+            # Unconnected MEP ports remain editable warnings, as in the inspector.
+            full_issues.update(str(uid).upper() for uid, reason in issues
+                               if reason in {"host", "ambiguous", "overlap", "empty", "span", "crowded"})
         return items, links, cad_live.report(items, links, issues, networks, loose)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise LinkError("CAD_INVALID") from exc
@@ -154,7 +211,23 @@ def _geometry(item, origin, units):
                     for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         prism(ring, delta)
 
-    if (kind == "block" and category in {"IfcPump", "IfcValve"} and len(item["ports"]) == 2
+    if category == "IfcStair":
+        # Transverse lines mark risers. End the top riser with a short lip,
+        # leaving any full landing to be modelled separately.
+        n = item["risers"]
+        axis = points[1].copy()
+        axis.z = 0
+        pitch = axis.length/(n-1)
+        axis.normalize()
+        up = Vector((0, 0, 1))
+        side = up.cross(axis)
+        profile = [-side*width/2]
+        for i in range(n):
+            front = axis*(i*pitch) - side*width/2 + up*(height*(i+1)/n)
+            profile.extend((front, front + axis*(pitch if i < n-1 else .03)))
+        profile.append(profile[-1]-up*height)
+        prism(profile, side*width)
+    elif (kind == "block" and category in {"IfcPump", "IfcValve"} and len(item["ports"]) == 2
             and math.dist(*item["ports"]) >= .005):
         # Use ordered CAD sockets instead of a vertical proxy at the insertion point.
         from .cad_fabrication import _body
@@ -212,7 +285,17 @@ def _geometry(item, origin, units):
     return position, [v / units for v in verts], faces
 
 
-def build(message):
+def revision(message):
+    from . import cad_revision
+    return cad_revision.handle(message)
+
+
+def build(message, *, _stage=None, _first=False):
+    if _stage is None and not _first and message.get("drawingId"):
+        # Older panels may create a new drawing, never blindly append a revision.
+        from . import cad_revision
+        return cad_revision.first_import(message)
+
     if bpy.context.mode != "OBJECT":
         raise LinkError("CAD_INVALID")
     items, links, report = _prepare(message)
@@ -223,17 +306,26 @@ def build(message):
     created, meshes, materials, collections = [], [], {}, {}
     root = bpy.data.collections.new("CAD · " + title)
     try:
-        batch = uuid4().hex
+        batch = _stage["batch"] if _stage is not None else uuid4().hex
         ports = cad_live.paired_ports(batch, links)
         linked = False
         warnings = dict(report["issues"])
         for order, item in enumerate(items):
             item["order"] = order
             location, vertices, faces = _geometry(item, origin, units)
+            bypass=(_stage or {}).get("bypasses",{}).get(item["id"].upper())
+            if bypass:
+                from .cad_clearance import sweep
+                shape=sweep(bypass,item["width"],None if item["category"]=="IfcPipeSegment" else item["height"])
+                if not shape:
+                    raise LinkError("CAD_INVALID")
+                vertices,faces=shape
+                vertices=[v/units for v in vertices]
+                item["jointRings"]=list(range(len(bypass)))
             category = item["category"]
             layer, ident = _label(item["layer"]), _label(item["id"])
             block = _label(item.get("block", ""))
-            name = f"{category[3:]} · {block or layer} · {ident}"
+            name = f"{category[3:]} · {item.get('cadLabel') or block or layer} · {ident}"
             mesh = bpy.data.meshes.new(name)
             meshes.append(mesh)
             mesh.from_pydata(vertices, [], faces)
@@ -243,12 +335,39 @@ def build(message):
             obj = bpy.data.objects.new(name, mesh)
             created.append(obj)
             obj.location = location
+            if category in {"IfcSpace", "IfcGridAxis"}:
+                # Preserve editable model geometry without obscuring the occupied space.
+                obj.display_type = 'WIRE'
+                obj.hide_render = True
+                obj.color = (.18, .77, .61, 1) if category == "IfcSpace" else (.99, .61, .12, 1)
+                if category == "IfcSpace":
+                    pts = item["points"]
+                    x, y, _ = pts[0]
+                    obj["CAD.AreaM2"] = abs(sum((p[0]-x)*(q[1]-y) - (q[0]-x)*(p[1]-y)
+                                                for p, q in zip(pts, pts[1:] + pts[:1]))) / 2
+            if item.get("cadLabel"):
+                obj["CAD.Label"] = item["cadLabel"]
             obj["ifc_class"] = category
-            obj["ifc_storey"] = level or f"Z {round(item['points'][0][2], 3):g} m"
+            obj["ifc_storey"] = level or item.get("storey") or f"Z {round(item['points'][0][2], 3):g} m"
             obj["CAD.Handle"], obj["CAD.Layer"], obj["CAD.Block"] = ident, layer, block
             if item.get("inline"):
                 obj["CAD.MEP.Inline"] = item["inline"]
             obj["CAD.Drawing"] = _label(message.get("drawingId", ""))
+            if item.get("sourceHandles"):
+                obj["CAD.SourceHandles"] = item["sourceHandles"]
+            if category == "IfcStair":
+                obj["CAD.Risers"] = item["risers"]
+                obj["CAD.RiseM"] = item["height"]/item["risers"]
+                obj["CAD.TreadM"] = math.dist(*item["points"])/(item["risers"]-1)
+            if item.get("packageId"):
+                obj["CAD.Package"] = item["packageId"]
+                obj["CAD.Revision"] = item["revision"]
+                if item.get("hostId"):
+                    obj["CAD.HostId"] = item["hostId"]
+            if item.get("xrefScope"):
+                obj["CAD.Xref.Instance"] = item["xrefScope"]
+                obj["CAD.Xref.Name"] = item["xrefName"]
+                obj["CAD.Xref.Handles"] = item["xrefHandles"]
             obj["CAD.Dynamic"] = bool(item.get("dynamic"))
             obj["CAD.OriginM"] = ", ".join(str(v) for v in origin)
             if "domain" in item or category in cad_openings.OPENINGS | {"IfcWall"}:
@@ -293,6 +412,10 @@ def build(message):
                 collections[layer] = bpy.data.collections.new(layer)
                 root.children.link(collections[layer])
             collections[layer].objects.link(obj)
+        if _stage is not None:
+            _stage.update(objects=created, root=root, children=list(collections.values()),
+                          materials=list(materials.values()), linked=linked)
+            return report
         bpy.context.scene.collection.children.link(root)
     except Exception as exc:
         for obj in created:

@@ -9,11 +9,12 @@ from .cad_mep import DOMAINS
 def world_ports(obj, matrix, scale):
     from mathutils import Vector
     raw = obj.get("_lumora_cad_ports")
-    if not raw:
+    mounted = obj.get("_lumora_guard_ports")
+    if not raw and not mounted:
         return []
     result = []
     try:
-        for key, point in json.loads(raw):
+        for key, point in json.loads(raw or "[]")+json.loads(mounted or "[]"):
             if (isinstance(key, str) and len(key) == 32 and len(point) == 3
                     and all(math.isfinite(x) for x in point)):
                 world = matrix @ Vector(point)
@@ -28,16 +29,16 @@ def _pairs(products):
     # dangling links. Each end belongs to exactly one exported product.
     pairs = defaultdict(list)
     for item, element, place, origin in products:
-        domain = DOMAINS.get(item["ifc_class"])
+        domain = "PIPE" if item["ifc_class"]=="IfcTank" else DOMAINS.get(item["ifc_class"])
         if not domain:
             continue
         for key, point in item.get("cad_ports", []):
             offset = tuple(x - y for x, y in zip(point, origin))
             pairs[key].append((element, place, offset, domain, point))
-    for ends in pairs.values():
+    for key, ends in pairs.items():
         if len(ends) == 2:
             a, b = ends
-            if a[0] != b[0] and a[3] == b[3] and math.dist(a[4], b[4]) <= .10001:
+            if a[0] != b[0] and a[3] == b[3] and math.dist(a[4], b[4]) <= (.002 if key.startswith("g:") else .10001):
                 yield ends
 
 

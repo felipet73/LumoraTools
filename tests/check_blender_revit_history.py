@@ -70,6 +70,10 @@ assert {p["id"] for p in export() if p.get("deleted")} == {"revit-2", "revit-6"}
 assert link._publish([piece(2)], doc)["conflicts"] == 1
 assert scene.objects.get("Pieza 2") is None
 reject(lambda: receive(deletion(0), allow=False), "REVIT_SEQUENCE")
+for scope in (dict(omitted=1), dict(retry_only=True)):
+    data = io.BytesIO((json.dumps(deletion(0))+"\n").encode())
+    reject(lambda: review.stage(data, 1, doc, allow_deletes=True, **scope), "REVIT_SEQUENCE")
+    assert not review.active() and scene.objects.get("Pieza 0")
 reject(lambda: receive(dict(deletion(0), scope="wrong")), "REVIT_SEQUENCE")
 assert receive(deletion(0, "stale")).rows[0].status == "LOCK"
 with tempfile.TemporaryDirectory() as folder:

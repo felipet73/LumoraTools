@@ -380,7 +380,7 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
     bars = model["bars"]
     for factor in (beam_factor, column_factor):
         checked(factor, "factor de inercia", 0.05, 1.0)
-    sparse = len(nodes) > 300 or model.get("input", {}).get("refinement", {}).get("local")
+    sparse = bool(model.get("bearings")) or len(nodes) > 300 or model.get("input", {}).get("refinement", {}).get("local")
     K = Assembly(len(nodes)) if sparse else np.zeros((6 * len(nodes), 6 * len(nodes)))
     F = np.zeros((len(K), len(CASES)))
     weights = np.zeros((len(nodes), 2))
@@ -415,6 +415,11 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         F[dof] += t.T @ fe
         elements.append((dof, k, t, fe))
     for p in model["parts"]:
+        if "wallTop" in p and model.get("bearings"):
+            for node, share in p["crown"]:
+                for k, key in enumerate(("wx","wy")):
+                    F[6*node+k,7+k] += share*checked(p.get(key,0.0),"viento en coronación",-1e6,1e6)
+            continue
         if "wallTop" in p:
             top = p["wallTop"]
         elif "base" in p:
@@ -451,6 +456,12 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         model["warnings"].append("Sin sismo en el análisis del pórtico")
     elif site.get("irregular") or min(site["plan"], site["elevation"]) < 1:
         model["warnings"].append("Irregularidad · se requiere revisión dinámica y torsional")
+    if model.get("bearings"):
+        from .frame_bearing import spread
+        nodal_wind=F[:,7:].copy()
+        spread(model,F)
+    else:
+        nodal_wind=F[:,7:]
     spec = modal_spec(floors)
     modal = None
     if spec:
@@ -473,7 +484,7 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
     for i, node in enumerate(nodes):
         idx = slice(6 * i, 6 * i + 6)
         node["displacements"] = U[idx].tolist()
-        node["wind"] = [float(F[6 * i, 7]), float(F[6 * i + 1, 8])]
+        node["wind"] = [float(nodal_wind[6 * i, 0]), float(nodal_wind[6 * i + 1, 1])]
         node["earthquake"] = [float(F[6 * i, 5]), float(F[6 * i + 1, 6])]
         if node["support"]:
             node["reactions"] = reactions[idx].tolist()

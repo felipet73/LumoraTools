@@ -358,7 +358,7 @@ def _panels(slab, bars, tol):
                         )
 
 
-def generate(parts, tol=0.01, assume=False, *, refinement=None, node_limit=400):
+def generate(parts, tol=0.01, assume=False, *, refinement=None, node_limit=400, bearings=False, grading=0):
     if not 1 <= node_limit <= 50000:
         raise ValueError("Límite de nudos fuera de rango")
     checked(tol, "tolerancia", 0.0001, 0.10)
@@ -495,7 +495,7 @@ def generate(parts, tol=0.01, assume=False, *, refinement=None, node_limit=400):
     cells, supports = [], []
     if advanced:
         from .frame_surface import mesh as conform
-        cells, supports = conform(parts,surfaces,bars,nodes,joint,identity,tol,refinement)
+        cells, supports = conform(parts,surfaces,bars,nodes,joint,identity,tol,refinement,bearings,grading)
     elif any(s.get("shell") for s in slabs):
         from .frame_shell import mesh
         cells = mesh(slabs, surfaces, bars, nodes, joint, identity, tol)
@@ -520,6 +520,9 @@ def generate(parts, tol=0.01, assume=False, *, refinement=None, node_limit=400):
     model = dict(nodes=nodes, bars=bars, slabs=surfaces, warnings=warnings, parts=parts)
     if cells:
         model["shells"] = cells
+        if bearings:
+            from .frame_bearing import connect
+            connect(model)
     return model
 
 

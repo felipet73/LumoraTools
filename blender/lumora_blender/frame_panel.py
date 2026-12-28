@@ -49,6 +49,10 @@ def review_limits(ctx):
 class FrameOptions(bpy.types.PropertyGroup):
     refine: BoolProperty(name="Refinar vanos, apoyos y esquinas", update=changed,
         description="Recalcula el edificio y espera dos pasos estables antes de predimensionar el armado de cada lámina")
+    bearings: BoolProperty(name="Apoyos por superficie y zonas rígidas",update=changed,
+        description="Usa las caras de columnas y muros en contacto con losas de lámina. Supone unión monolítica sin deslizamiento ni separación")
+    grading: IntProperty(name="Franjas por espesor · 0 sin gradación",min=0,max=12,default=0,update=changed,
+        description="Divide el espesor por este valor para fijar el ancho inicial junto a caras, ejes y vanos. Requiere más nudos")
     history_open: BoolProperty(name="Ver pasos del refinamiento")
     refine_percent: FloatProperty(name="Variación relativa · %", default=5, min=0.1, max=10, update=changed)
     refine_steps: IntProperty(name="Pasos máximos", default=20, min=2, max=32, update=changed)
@@ -281,6 +285,10 @@ def inputs(ctx):
         settings["refinement"] = {k: getattr(opts, "refine_" + k)
                                   for k in ("percent", "steps", "limit", "force", "moment", "mm")}
         settings["refinement"]["local"] = True
+        if opts.bearings:
+            settings["refinement"]["bearings"] = True
+            if opts.grading:
+                settings["refinement"]["grading"] = opts.grading
     return dict(
         **settings,
         parts=parts,
@@ -508,6 +516,16 @@ def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1):
                 ids=m["shells"][z["criticalCell"]-1]["nodes"]
                 outline=[world(m["nodes"][ids[i]]["xyz"]) for i in (0,1,1,2,2,3,3,0)]
                 groups.append(("LINES",outline,(1,.03,.12,1)))
+    if m.get("bearings"):
+        areas,arms=[],[]
+        for face in m["bearings"]["faces"]:
+            for idx in face["cells"]:
+                ids=m["shells"][idx]["nodes"]
+                areas.extend(world(m["nodes"][ids[i]]["xyz"]) for i in (0,1,2,0,2,3))
+        for n in m["nodes"]:
+            if "master" in n:
+                arms.extend((world(n["xyz"]),world(m["nodes"][n["master"]]["xyz"])))
+        groups.extend([("TRIS",areas,(0.,.85,.45,.65)),("LINES",arms,(1.,.12,.82,1))])
     return groups + [
         ("TRIS", faces[0], (0.05, 0.64, 1, 0.24)),
         ("TRIS", faces[1], (0.78, 0.39, 1, 0.26)),
@@ -642,6 +660,10 @@ def draw(ui, ctx):
     if opts.refine:
         box = ui.box()
         _line(box, "Activa Lámina en los muros y losas. Refinamiento local disperso. Dos pasos estables en medias y extremos para habilitar el armado.")
+        box.prop(opts,"bearings")
+        if opts.bearings:
+            box.prop(opts,"grading")
+            _line(box,"Unión monolítica. Verifica las caras en verde y los brazos rígidos en magenta antes de calcular.")
         for key in ("refine_steps", "refine_limit", "refine_percent"):
             box.prop(opts, key)
         _line(box, "Umbrales absolutos para respuestas pequeñas")
@@ -662,6 +684,16 @@ def draw(ui, ctx):
     )
     if m.get("shells"):
         ui.label(text=f"{len(m['shells'])} láminas · ejes locales U/V")
+    if m.get("bearings"):
+        b=m["bearings"]
+        _line(ui,f"{len(b['faces'])} contactos · {b['links']} enlaces rígidos · {len(b['crowns'])} coronaciones")
+        if obj:
+            for f in b["faces"]:
+                if obj.name in (f["slab"],f["support"]):
+                    _line(ui,f"{f['slab']} · {f['support']} · {f['area']:.4f} m² · {f['sections']} secciones")
+            for c in b["crowns"]:
+                if c["name"]==obj.name:
+                    _line(ui,f"Reparto en coronación · {c['length']:.3f} m · {c['nodes']} nudos")
     ui.prop(opts, "overlay")
     if opts.overlay:
         _line(

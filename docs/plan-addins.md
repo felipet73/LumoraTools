@@ -1,0 +1,48 @@
+# Plan de los complementos de Lumora
+
+**Actualización 0.184 · Fase 3 en curso.** La próxima prueba transversal une el terreno de Civil 3D, una estructura de AutoCAD 3D y una planta DWG con el mismo edificio en Revit y Blender. Los tres intercambios tienen pruebas independientes. [Historial, versiones y límites de cada entrega](continuidad-addins.md).
+
+## Prioridades
+
+| Frente | Base disponible | Próxima evidencia de cierre |
+| --- | --- | --- |
+| INT-01 · LumoraCloud y Archivos | Apertura y guardado en contexto de empresa, publicación opcional | Dos empresas editan copias internas y publican con permiso. Verificar autor, origen, contrato si corresponde, historial, actividad y reintento idempotente. |
+| REV-01 a 03 · Revit ↔ Blender | Lotes, recuperación de errores por pieza, comparación y recuperación nativa parcial | Probar RVT local y Autodesk Docs con más de 5.000 objetos en Revit 2027. Interrumpir y reanudar, mover y borrar en ambos lados, resolver por lote. Verificar PBR, unidades, norte, anfitriones, cotas, familias purgadas, armaduras, acopladores y conectividad MEP. |
+| CAD-01 y 02 · AutoCAD 2D → Revit y Blender | Lectura de plantas, bloques dinámicos, referencias externas y asistencia de clasificación | Usar dos versiones DWG con unidades distintas. Revisar niveles, ejes, vanos, estructura, instalaciones, cambios locales, armado y pasos. Repetir el envío sin duplicar. |
+| CAD3D-01 a 03 · AutoCAD 3D | El flujo de planos incluye trazados 3D. Queda por demostrar el intercambio volumétrico editable. | Ejecutar el piloto de sólidos, superficies y bloques descrito abajo. |
+| CIV-01 y 02 · Civil 3D | Panel 2027, cantidades y salida LandXML 1.2 hacia Archivos | Coordinar terreno y edificio en dos revisiones. Probar después perfiles, corredores y redes. |
+| MEP-01 · Instalaciones | Alternativas de recorrido, hidráulica y calibración compartida | Verificar derivaciones, pendientes, accesorios comerciales, costos y resultados con un proyecto real. Separar calibración y validación independiente con curvas y ensayos de LumoraCloud. |
+| ETA-01 y 02 · Blender, ETABS, SAP2000 y OpenSees | Análisis local y comparación por casos y combinaciones | Contrastar apoyos, grados de libertad, signos, estaciones, modos y extremos en CSI con licencia. Distinguir uso de licencia del cliente y cálculo a cargo de un especialista, previa revisión de condiciones. |
+| TEK-01 · Tekla Structures | Vínculo y comparación parcial de barras | Probar actualización de taller con GUID, orientación, fases, perfiles, placas, cartelas, pernos, soldaduras, anclajes y armaduras. Comparar planos y cantidades antes y después. |
+| BIM-01 · Blender, Bonsai, Revit y visores | Intercambio IFC, GLB y datos de familia | Comprobar Categoría, Familia, Tipo, propiedades con unidad, fabricante, autor y licencia. Validar familias privadas y publicadas en Biblioteca, materiales y recorridos en Interiorismo y LumoraScene. Revisar originales BLEND y JSON. |
+| MED-01 · Mediciones y planificación | Cuantificación y vinculación de partidas | Trazar hasta el elemento o medición independiente y el rubro. Probar la capa gráfica sin alterar el BIM, avance 4D, acero en kg, traslapes, corte y retales hacia MRP. Las compras se gestionan fuera de Presupuestos. |
+
+## Civil 3D ↔ Revit ↔ Blender ↔ Lumora
+
+**CIV-01 · Implantación y movimiento de tierras.** Partir del [complemento Civil 3D 2027](../civil3d/README.md). Su salida actual de alineamientos usa una polilínea muestreada por progresiva. Registrar ese carácter aproximado donde corresponda.
+
+1. Preparar dos superficies TIN con perímetro, huecos y líneas de quiebre. Registrar CRS horizontal, datum y unidad vertical, proyección, norte, origen local y tres hitos no colineales. Acordar tolerancias del proyecto y guardar la transformación de ida y vuelta.
+2. Publicar la revisión en Archivos y contrastar cotas, extensión y triangulación en Blender, Revit y Modelos BIM. Registrar qué conserva cada vía nativa, LandXML o IFC 4.3. Evitar aplicar dos veces la transformación.
+3. Cambiar una plataforma, conservar una edición local y repetir. Identificar las superficies de origen y destino. Comparar corte, relleno y balance sobre la misma huella y con la misma convención de signos. Llevar las cantidades aprobadas a Mediciones sin duplicarlas.
+4. Ensayar el retorno de una modificación aprobada. Registrar cualquier pérdida de topología, metadatos o parametrización y conservar la fuente.
+
+**CIV-02 · Obra lineal y redes.** Reproducir alineamientos, perfiles longitudinales, rasante, progresivas, secciones, corredores y redes de gravedad y presión. Cambiar una pendiente y verificar cotas de solera, pozos, cobertura, interferencias, cantidades y efecto en cimentaciones antes de aceptar. Contrastar las consultas de Dynamo Civil con la paleta nativa.
+
+## AutoCAD 3D ↔ Blender y Revit ↔ Lumora
+
+**CAD3D-01 · Lectura e identidad.** Preparar un DWG en milímetros y una referencia externa en metros con sólidos ACIS, vaciados, superficies, mallas, caras, polilíneas 3D y un bloque anidado repetido, girado y reflejado. Registrar documento, identificador de entidad, ruta de instancia, estado dinámico, transformaciones locales y globales, capas, propiedades y materiales. Verificar que cada inserción conserve su ubicación. Mantener el DWG original en Archivos.
+
+**CAD3D-02 · Edición y semántica.** Priorizar representación de contorno cuando el destino la soporte. Registrar tolerancia, geometría y motivo si requiere teselación. En Blender comprobar contornos, normales, mallas cerradas, huecos y material. En Revit proponer familias y elementos nativos solo si los parámetros, ejes, anfitriones y dimensiones se pueden reconstruir. Identificar geometría de referencia o DirectShape. La IA propone equivalencias revisables por pieza o lote.
+
+**CAD3D-03 · Segunda revisión y retorno.** Mover una inserción, cambiar un vaciado, sustituir una Xref y borrar un sólido. Editar otra pieza simultáneamente en destino. Comparar ambas revisiones, aislar conflictos y devolver únicamente cambios aprobados. Medir desviaciones de coordenadas, áreas y volúmenes por sólido válido. Comprobar que un segundo envío idéntico no crea objetos y que las geometrías abiertas no se contabilizan como volumen. Registrar conversiones irreversibles antes de publicar.
+
+## Otros conectores que siguen pendientes de prueba
+
+- **Dynamo Revit y Civil 3D, Navisworks.** Validar consultas por revisión, federación, selección e incidencias vinculadas a los elementos y al responsable.
+- **SketchUp y Archicad.** Contrastar instancias, materiales, propiedades, unidades y cantidades contra Archivos y Modelos BIM.
+- **Excel, Project y Primavera P6.** Verificar correspondencia de rubros, calendarios, línea base, avance y reimportación XER. Documentar la diferencia entre panel nativo y conversión.
+- **Power BI y automatizaciones.** Verificar permisos de lectura, aislamiento por empresa, eventos repetidos y conciliación con las revisiones publicadas.
+
+## Registro de prueba por proyecto
+
+Guardar versiones de complementos y programas, archivo de origen y revisión, aplicación de destino, rol, unidades, tolerancias acordadas, conteos y diferencias, evidencias y responsable de revisión. Registrar avisos corregibles. Si una capacidad no está disponible, dejar explícita la parte pendiente. Una compilación satisfactoria no acredita un intercambio bidireccional en el programa de escritorio.

@@ -34,7 +34,20 @@ class Assembly:
         return result
 
     def solve(self, F, nodes, free, groups):
-        # Selection plus up to two non-zeros per row for the rigid diaphragm.
+        # x,y rotate in the diaphragm. A horizontal rigid arm adds two
+        # rotations to z. Eliminate the dependent DOFs before factorisation.
+        ties = [(i, n["master"]) for i, n in enumerate(nodes) if "master" in n]
+        omit = set()
+        for i, j in ties:
+            omit.update(range(6 * i, 6 * i + 6))
+        locked = {j for _, j in ties} if groups else set()
+        if locked:
+            floors = {i for f in groups for i in f["ids"]}
+            if any(i not in floors or j not in floors for i, j in ties):
+                raise ValueError("El enlace rígido debe pertenecer al mismo piso")
+            omit.update(6 * j + 5 for j in locked)
+        if omit:
+            free = np.array([i for i in free if i not in omit], dtype=int)
         index = np.full(self.size, -1, dtype=int)
         index[free] = np.arange(len(free))
         rotations = np.full(self.size, -1, dtype=int)
@@ -46,6 +59,27 @@ class Assembly:
                 index[6 * i : 6 * i + 2] = [j, j + 1]
                 rotations[6 * i : 6 * i + 2] = j + 2
                 arms[6 * i : 6 * i + 2] = [-dy, dx]
+                if i in locked:
+                    index[6 * i + 5] = j + 2
+        lateral = np.full(self.size, -1, dtype=int)
+        lever = np.zeros(self.size)
+        affected = rotations >= 0
+        for i, j in ties:
+            dx, dy, dz = np.subtract(nodes[i]["xyz"], nodes[j]["xyz"])
+            if dz or nodes[i]["support"] or nodes[j]["support"] or "master" in nodes[j]:
+                raise ValueError("Enlace rígido fuera del plano o encadenado")
+            a, b = 6 * i, 6 * j
+            if not groups:
+                index[a : a + 2] = index[b : b + 2]
+                rotations[a : a + 2] = index[b + 5]
+                arms[a : a + 2] = [-dy, dx]
+            index[a + 2 : a + 6] = index[b + 2 : b + 6]
+            rotations[a + 2] = index[b + 3]
+            arms[a + 2] = dy
+            lateral[a + 2] = index[b + 4]
+            lever[a + 2] = -dx
+            affected[a : a + 6] = True
+        second = np.flatnonzero(lateral >= 0)
         size = len(free) + 3 * len(groups)
         primary = np.flatnonzero(index >= 0)
         extra = np.flatnonzero(rotations >= 0)
@@ -54,6 +88,7 @@ class Assembly:
             out = np.zeros((size, F.shape[1]))
             np.add.at(out, index[primary], values[primary])
             np.add.at(out, rotations[extra], arms[extra, None] * values[extra])
+            np.add.at(out, lateral[second], lever[second, None] * values[second])
             return out
 
         if not size:
@@ -66,15 +101,17 @@ class Assembly:
         centers = []
         for dofs, k in self.blocks:
             ids = index[dofs]
-            if groups and (rotations[dofs] >= 0).any():
-                idx = np.unique(np.r_[ids, rotations[dofs]])
+            if (groups or ties) and affected[dofs].any():
+                idx = np.unique(np.r_[ids, rotations[dofs], lateral[dofs]])
                 idx = idx[idx >= 0]
                 p = np.zeros((len(ids), len(idx)))
                 for row, i in enumerate(dofs):
                     if index[i] >= 0:
                         p[row, np.searchsorted(idx, index[i])] = 1
                     if rotations[i] >= 0:
-                        p[row, np.searchsorted(idx, rotations[i])] = arms[i]
+                        p[row, np.searchsorted(idx, rotations[i])] += arms[i]
+                    if lateral[i] >= 0:
+                        p[row, np.searchsorted(idx, lateral[i])] += lever[i]
                 ids, k = idx, p.T @ k @ p
             elif (ids < 0).any():
                 valid = ids >= 0
@@ -138,6 +175,7 @@ class Assembly:
         U = np.zeros_like(F)
         U[primary] = solution[index[primary]]
         U[extra] += arms[extra, None] * solution[rotations[extra]]
+        U[second] += lever[second, None] * solution[lateral[second]]
         if not np.isfinite(U).all():
             raise ValueError(ERROR)
         residual = np.max(abs(reduce_loads(self @ U - F)), axis=0)

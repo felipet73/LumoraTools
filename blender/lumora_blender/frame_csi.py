@@ -117,6 +117,19 @@ def build(m, data, program, frames=None, areas=None):
             force = [0.0] * 6
             force[j % 2] = v
             call(m.PointObj.SetLoadForce, name, pattern(j + 5), force, True)
+    for i,k,vector in data.get("bearingLoads",[]):
+        call(m.PointObj.SetLoadForce,names[i],pattern(k),vector,False)
+    groups={}
+    for master,j in data.get("rigidLinks",[]):
+        groups.setdefault(master,[]).append(j)
+    if groups and (not hasattr(m,"ConstraintDef") or not hasattr(m.ConstraintDef,"SetBody") or
+                   not hasattr(m.PointObj,"SetConstraint")):
+        raise ValueError("La API CSI instalada no permite enlaces de cuerpo rígido. Verifica esta revisión con OpenSees.")
+    for master,slaves in groups.items():
+        key=f"LM_BODY{master+1}"
+        call(m.ConstraintDef.SetBody,key,[True]*6)
+        for i in [master,*slaves]:
+            call(m.PointObj.SetConstraint,names[i],key,0,False)
     for i, ids in enumerate(data["diaphragms"]):
         diaphragm = f"LM_DIA{i + 1}"
         if program == "ETABS":
@@ -126,7 +139,7 @@ def build(m, data, program, frames=None, areas=None):
         else:
             call(m.ConstraintDef.SetDiaphragm, diaphragm, 3)
             for j in ids:
-                call(m.PointObj.SetConstraint, names[j], diaphragm)
+                call(m.PointObj.SetConstraint, names[j], diaphragm, 0, False)
     for i, b in enumerate(data["bars"]):
         factor = data["columnFactor" if b["axis"] == 2 else "beamFactor"]
         key = b["fc"], b["b"], b["h"], factor, b.get("wall", False)

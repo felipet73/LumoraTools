@@ -24,6 +24,9 @@ def build(ops, data):
         if n["support"]:
             ops.fix(i, 1, 1, 1, *([int(n["support"] == "FIXED")] * 3))
 
+    for master,joint in data.get("rigidLinks",[]):
+        ops.rigidLink("beam",master+1,joint+1)
+
     # Rigid in-plane translations only. Use auxiliary joints so individual
     # frame rotations about Z are free. Lagrange enforces the linked constraints.
     tag = len(data["nodes"])
@@ -34,11 +37,25 @@ def build(ops, data):
         ops.node(master, *(sum(v[k] for v in xyz) / len(ids) for k in (0, 1)), xyz[0][2])
         ops.fix(master, 0, 0, 1, 1, 1, 0)
         aux = []
+        # With a rigid floor only one slave per master is needed to fix
+        # its in-plane rotation. Other redundant ties singularize Lagrange.
+        links={j:t for t,j in data.get("rigidLinks",[])}
+        seen=set()
         for j in ids:
+            if j in links:
+                if links[j] in seen:
+                    continue
+                seen.add(links[j])
             tag += 1
             ops.node(tag, *data["nodes"][j]["xyz"])
             ops.fix(tag, 0, 0, 1, 1, 1, 0)
-            ops.equalDOF(tag, j + 1, 1, 2)
+            if j in links:
+                # One scalar fixes the spin. Constraining both translations
+                # again would give linearly dependent Lagrange equations.
+                a,b=(data["nodes"][t]["xyz"] for t in (j,links[j]))
+                ops.equalDOF(tag,j+1,2 if abs(a[0]-b[0])>abs(a[1]-b[1]) else 1)
+            else:
+                ops.equalDOF(tag, j + 1, 1, 2)
             aux.append(tag)
         ops.rigidDiaphragm(3, master, *aux)
     ops.geomTransf("Linear", 1, 0, 0, 1)
@@ -130,6 +147,10 @@ def loading(ops, data, k):
     ops.timeSeries("Linear", 1)
     ops.pattern("Plain", 1, 1)
     active = False
+    for j,case,f in data.get("bearingLoads",[]):
+        if case==k:
+            active=True
+            ops.load(j+1,*f)
     if k >= 5:
         for i, node in enumerate(data["nodes"], 1):
             x, y = node["earthquake" if k < 7 else "wind"]
@@ -206,7 +227,7 @@ def sections(ops, bar, tag, k, case):
 
 
 def analyze(ops, data, case):
-    constrained = data["diaphragms"] or any(b.get("offset") or b.get("released") for b in data["bars"])
+    constrained = data.get("rigidLinks") or data["diaphragms"] or any(b.get("offset") or b.get("released") for b in data["bars"])
     ops.constraints("Lagrange" if constrained else "Plain")
     ops.numberer("RCM")
     ops.system("UmfPack")

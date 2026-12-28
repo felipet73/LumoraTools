@@ -83,7 +83,7 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <div id="refineStudy" hidden><h3>Control de malla · Blender</h3>
 <p id="refSummary"></p><div id="refHistory" class="scroll"></div>
 <p><label>Franja de control <select id="refZone"></select></label> <button id="refWorst">Ver zona crítica</button></p>
-<p id="refMessage"></p><div class="scroll" id="refChanges"></div>
+<div id="contacts" class="scroll"></div><p id="refMessage"></p><div class="scroll" id="refChanges"></div>
 <div class="scroll" id="refBars"></div>
 <small>Dos pasos consecutivos dentro de tolerancia en todas las franjas del anfitrión. 100 % indica el límite.
 Las tracciones T usan un brazo de referencia e/2. N, Q y T en kN/m. M en kN·m/m.
@@ -311,6 +311,11 @@ if(m.shells?.length){
    $('refSummary').textContent+=' · Disperso · '+last.dofs+' grados de libertad · frente máximo '+last.front+
     ' · '+(ref.zones.length-ref.meanPending)+'/'+ref.zones.length+' medias estables · '+(ref.zones.length-ref.pending)+'/'+ref.zones.length+' controles completos. El acero requiere estabilizar también los extremos.';
   }
+  if(m.bearings){
+   $('refSummary').textContent+=' · '+m.bearings.links+' enlaces rígidos. Las caras verdes muestran la superficie neta de unión monolítica.';
+   table('contacts',['Losa','Apoyo','Cota m','Área m²','Secciones','Nudos'],m.bearings.faces.map(f=>
+    [f.slab,f.support,fmt(f.level,3),fmt(f.area,4),f.sections,f.points]));
+  }
   table('refHistory',['Paso','Nudos','Celdas','Frente','Uso global','Uso local máx.','Medias estables','Completas','Zona crítica'],ref.history.map((s,i)=>[i||'Base',s.nodes,s.cells,s.front??'—',
     i?usage(s.translation):'—',i?usage(s.error):'—',s.means??'—',s.verified??'—',i?ref.zones[s.worst].name+' · '+ref.zones[s.worst].label:'—']));
   opt('refZone','','Seleccionar zona');
@@ -386,6 +391,10 @@ if(m.shells?.length){
    const rect=shape('rect',{x,y,width,height,fill,tabindex:0,role:'button','data-id':o.i,'aria-label':title});
    rect.onclick=rect.onfocus=()=>inspect(o);
    if(width>19&&height>14)shape('text',{x:x+width/2,y:y+height/2+4,'text-anchor':'middle',fill:ratio>.75?'white':'#102c40','pointer-events':'none','font-size':Math.min(12,width/(1.5+String(o.i+1).length)*1.45)}).textContent='L'+(o.i+1);
+  }
+  if(m.bearings){
+   const ids=new Set(m.bearings.faces.flatMap(f=>f.cells));
+   for(const o of cells)if(ids.has(o.i))shape('rect',{x:cx+scale*o.x,y:cy-scale*(o.y+o.c.dy),width:o.c.dx*scale,height:o.c.dy*scale,fill:'#179858','fill-opacity':0.35,stroke:'#007b50','stroke-width':0.5,'pointer-events':'none'});
   }
   let local=[];
   if(ref && $('refZone').value!==''){

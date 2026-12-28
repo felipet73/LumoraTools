@@ -1,5 +1,7 @@
 # Continuidad de add-ins y proyecto compartido
 
+**[Plan vigente y pruebas por conector](plan-addins.md)**. Civil 3D (CIV-01 y 02), AutoCAD 3D (CAD3D-01 a 03) y AutoCAD 2D (CAD-01 y 02) se verifican por separado.
+
 Entrega coordinada con [Lumora #131](https://github.com/felipet73/Lumora/pull/131) y [LumoraFrontEnd #207](https://github.com/felipet73/LumoraFrontEnd/pull/207). El documento `docs/traspaso-proyectos-de-terceros.md` de Lumora recoge la operación contractual y las pruebas del piloto. Esta guía se puede ejecutar por separado. La numeración continúa la del traspaso.
 
 ## 13 · Primer cambio compartido con Lumora
@@ -428,3 +430,11 @@ En el ejemplo de dos niveles se probaron 99 nudos, 59 tramos y 61 láminas. Se v
 **Operativo.** Resolución por bloques con NumPy, partición local compatible entre muros y losas, doble control de medias y extremos, avance y localización de la celda crítica. LumoraNet y el ZIP exponen el historial. Los archivos de contraste se admiten hasta 12 MB para 800 nudos, 100 MB hasta 24.000 y 180 MB por encima. El procedimiento reproducible se encuentra en `structures/README.md`.
 
 **Pendiente.** El ensayo de 20 pasos dejó 20 de las 51 zonas sin verificación completa. No se emitió acero. La respuesta no es monótona al seguir subdividiendo. Modelar áreas finitas de apoyo e introducción de cargas con dimensiones confirmadas, contrastar cortes por equilibrio y verificar la sensibilidad de las esquinas entrantes. Mantener las tolerancias y el historial antes de abordar capacidad, confinamiento, anclaje, cortante y detalle de jambas y vigas de acople según NEC-SE-HM y ACI 318S-14. Falta prueba en CSI con licencia. Continúan ETA-02 y TEK-01.
+
+### ETA-01 · Fase 3 · Apoyos y zonas rígidas · 0.184
+
+Se incorporó el [modelo de contacto monolítico](../structures/README.md) y la revisión de áreas de apoyo, enlaces y cargas en Blender, la memoria y Lumora. La validación con OpenSees 3.8.0 cubrió dos orientaciones del muro y un caso de columna con cargas de borde, cada uno con y sin diafragma rígido. En esos seis casos se compararon 77.280 resultados básicos dentro de tolerancia.
+
+El ensayo del motor en el edificio de 51 zonas, con gradación 8 y 47.745 nudos, dio 51 medias estables y 42 controles completos. De las 20 pendientes anteriores, 16 pasaron y cuatro siguen pendientes. Otras cinco antes estables cambiaron de estado. No se habilitó refuerzo local en ninguno de los tres anfitriones. Revisar físicamente los extremos de muro, la unión de borde y las esquinas de vanos. Contrastar con un modelo local de volumen, ensayar sensibilidad de rigidez y comprobar la misma revisión en CSI con licencia antes de emitir una verificación de proyecto.
+
+Seguir en paralelo [CIV-01 y CAD3D-01](plan-addins.md) con el piloto de implantación, pruebas de segunda revisión de sólidos y preservación de cambios locales. Continúan los demás frentes de la hoja de ruta.

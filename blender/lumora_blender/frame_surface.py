@@ -104,7 +104,7 @@ def _conform(grids, tol):
     spread()
 
 
-def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None):
+def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None, bearings=False, grading=0):
     from .frame_geometry import WALL, SLAB
     from .frame_shell import split_bars
 
@@ -112,9 +112,36 @@ def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None):
     floors.update(p["level"] for p in parts if p["kind"] == SLAB)
     floors.update(z for p in parts if p["kind"] == WALL and p.get("shell") for z in p["ends"])
     grids = [_grid(p, nodes, floors) for p in parts if p.get("shell")]
+    if bearings:
+        from .frame_bearing import boundaries
+        boundaries(parts,grids)
     _conform(grids, tol)
     from .frame_local import Partitions
     local=isinstance(refinement,Partitions)
+    if bearings and not local:
+        if grading:
+            from .frame_bearing import grade
+            grade(grids,tol,grading)
+            _conform(grids,tol)
+        # Resolve face lines before the first solve. Keep coarse distant strips
+        # short enough for the thinnest common edge in the transverse direction.
+        for _ in range(12):
+            added=False
+            for g in grids:
+                u,v,_=g["axes"]
+                for i,j in [(u,v),(v,u)]:
+                    y=sorted(g["cuts"][j])
+                    span=min(b-a for a,b in zip(y,y[1:]))
+                    if span<=tol:
+                        raise ValueError("Caras o franjas muy próximas en "+g["part"]["name"]+". Revisa la gradación o la tolerancia.")
+                    x=sorted(g["cuts"][i])
+                    for a,b in zip(x,x[1:]):
+                        if b-a>8*span:
+                            g["cuts"][i].add(round((a+b)/2,8))
+                            added=True
+            if not added:
+                break
+            _conform(grids,tol)
     if refinement and not local:
         # Preserve the original optional divisions even close to a targeted cut.
         for g in grids:
@@ -207,7 +234,7 @@ def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None):
             if top not in used:
                 raise ValueError("Falta conexión en la coronación · " + name)
             p["wallTop"] = top
-            if p.get("fixed"):
+            if p.get("fixed") and not bearings:
                 nodes[top]["wallGravity"] = nodes[top].get("wallGravity", 0.0) + p["fixed"]
         else:
             s = surfaces[name]

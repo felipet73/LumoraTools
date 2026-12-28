@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Próximos intercambios de terreno, obra lineal y redes con Revit, Blender y Lumora](../docs/plan-addins.md)
+
 Complemento .NET para Civil 3D 2027 (AutoCAD R26, .NET 10). Abre el panel de LumoraNet en una **paleta WebView2** y lee el modelo de obra civil.
 
 ## Proyectos

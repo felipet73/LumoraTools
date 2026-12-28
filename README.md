@@ -1,5 +1,7 @@
 # LumoraTools
 
+**[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
+
 ### Blender 0.163 · Golpe de ariete en alternativas de Revit
 
 Compara parada de bombas, cierres de válvulas y consumos en el vínculo local o en el panel de AutoCAD de Blender mediante escenarios JSON de Revit. [Supuestos y límites del transitorio](docs/continuidad-addins.md#transitorios-compartidos-0163).

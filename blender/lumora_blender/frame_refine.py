@@ -208,6 +208,10 @@ def _difference(old, new, labels, tol, opts):
 
 def _global(old, new, tol, opts):
     a, b = old["result"], new["result"]
+    if old.get("bearings"):
+        from .frame_bearing import compatible
+
+        compatible(old, new)
     if (
         _factors(old) != _factors(new)
         or [f["z"] for f in a["floors"]] != [f["z"] for f in b["floors"]]
@@ -237,6 +241,8 @@ def generate(data, plan=None):
         data["tolerance"],
         data["assume"],
         refinement=(plan or {}) if options else None,
+        bearings=bool(options and options.get("bearings")),
+        grading=options.get("grading", 0) if options else 0,
         node_limit=options["limit"] if options else 400,
     )
     m.update(format="lumora-frame/1", input=data, basis=data["basis"])
@@ -269,7 +275,11 @@ def solve(m, progress=None):
         )
 
     run(m)
-    zones = regions(m)
+    if opts.get("bearings"):
+        # The extra face cuts are mechanical boundaries, not new control zones.
+        zones = regions(generate(dict(data, refinement=dict(opts, bearings=False))))
+    else:
+        zones = regions(m)
     if not zones:
         raise ValueError("No hay zonas de lámina que refinar")
     plan = {}

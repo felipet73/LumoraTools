@@ -94,6 +94,10 @@ def inspect(message):
                             eccentric=sum(bool(b.get("offset")) for b in model["bars"]),
                             released=sum(bool(b.get("released")) for b in model["bars"])),
         )
+        if model.get("bearings"):
+            b=model["bearings"]
+            info["frame"]["bearings"]=dict(links=b["links"],crowns=b["crowns"],
+                faces=[{k:v for k,v in f.items() if k!="cells"} for f in b["faces"]])
         ref = result.get("refinement")
         if ref:
             info["frame"]["refinement"] = {**ref, "zones":[

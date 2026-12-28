@@ -47,6 +47,9 @@ def exchange_data(model):
         columnFactor=result["columnFactor"],
         diaphragms=[f["ids"] for f in result["floors"] if result["rigid"] and len(f["ids"]) > 1],
     )
+    if model.get("bearings"):
+        data.update(rigidLinks=[[n["master"],i] for i,n in enumerate(model["nodes"]) if "master" in n],
+                    bearingLoads=model["bearingLoads"])
     if any(c.get("plane","XY") != "XY" for c in model.get("shells",[])):
         data["shellConvention"] = "lumora-uv-minus/1"
     if model.get("shells"):
@@ -119,6 +122,15 @@ def steel_csv(model):
             yield (*record,"PRELIMINAR","Positiva" if g["face"]=="+" else "Negativa",g["axis"],
                    "L"+str(g["cell"]),g["id"],g["case"],draft["fy"],draft["cover"],g["lever"],
                    g["demand"],g["minimum"],g["required"],g["diameter"],g["spacing"],g["provided"],*g["actions"])
+
+
+def bearings_csv(model):
+    def safe(s):
+        return "'"+s if s.lstrip().startswith(("=", "+", "-", "@")) else s
+    rev=revision(model)
+    yield ["revision","losa","apoyo","cota_m","x0_m","x1_m","y0_m","y1_m","area_neta_m2","secciones","nudos"]
+    for f in model["bearings"]["faces"]:
+        yield [rev,safe(f["slab"]),safe(f["support"]),f["level"],*f["bounds"],f["area"],f["sections"],f["points"]]
 
 
 def refinement_csv(model, local=False):
@@ -198,6 +210,8 @@ def export(model, mode, cages=None):
                 [[f"L{i}", c["id"], *[model["nodes"][j]["id"] for j in c["nodes"]],
                   c["dx"], c["dy"], c["t"], c["fc"], c.get("plane","XY")] for i,c in enumerate(model["shells"], 1)]
             ))
+        if model.get("bearings"):
+            _write_csv(z, "apoyos.csv", bearings_csv(model))
         if model["result"].get("refinement"):
             _write_csv(z, "convergencia.csv", refinement_csv(model))
             _write_csv(z, "refuerzo-local.csv", refinement_csv(model, local=True))

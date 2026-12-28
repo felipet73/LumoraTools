@@ -159,6 +159,12 @@ obj.lm_bonsai_cut=curve.name
 out=design.design(obj,door,inclined,f,1,True,True,True)
 assert out["toleranceMM"]==8.5 and len(out["cut"])==16 and out["cut"][0]==[2.,0.,0.]
 assert design.design(obj,door,inclined,f,1,True,True) is None
+assert out["native"] and out["shape"]=="SMOOTH"
+obj.lm_bonsai_native=False
+assisted=design.design(obj,door,inclined,f,1,True,True,True)
+assert not assisted["native"] and assisted["cut"]==out["cut"]
+obj.lm_bonsai_native=True
 obj.lm_bonsai_surface="MESH"
 assert design.design(obj,door,curved,f,1,True,True,True)["shape"]=="CURVED"
-print("PASS · inclined sections, smooth request, free opening and compatibility")
+assert "native" not in design.design(obj,door,curved,f,1,True,True,True)
+print("PASS · native and assisted smooth families, free cut and compatibility")

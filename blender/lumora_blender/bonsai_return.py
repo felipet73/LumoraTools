@@ -11,7 +11,8 @@ V17 = "lumora.blender.revitTransfer17"
 V18 = "lumora.blender.revitTransfer18"
 V19 = "lumora.blender.revitTransfer19"
 V20 = "lumora.blender.revitTransfer20"
-ACTION = "lumora.blender.revitTransfer21"
+V21 = "lumora.blender.revitTransfer21"
+ACTION = "lumora.blender.revitTransfer22"
 
 
 def scalar(v):
@@ -152,7 +153,7 @@ def _preferred(obj, entity, state, source, code):
     return "", ((assigned.Name or "").strip()[:255] if assigned else ""), None
 
 
-def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False, spatial=False, continuous=False):
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False, spatial=False, continuous=False, native=False):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -228,11 +229,15 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
                 except Exception:
                     proposal = None
                 forced = getattr(obj,"lm_bonsai_surface","AUTO")=="SMOOTH" and obj.lm_bonsai_choose
-                if forced and not continuous:
+                if proposal and proposal["shape"]=="SMOOTH" and proposal.get("native") and not native:
+                    problems.append("Actualiza Revit a 0.202 para crear familias nativas sin Lumora")
+                elif forced and not continuous:
                     problems.append("Actualiza Revit a 0.201 para superficies continuas")
                 elif forced and not proposal:
                     problems.append("Revisa las tapas, las secciones inclinadas y el perfil cerrado del vano")
                 elif proposal:
+                    if not native:
+                        proposal.pop("native",None)
                     change["design"] = proposal
                 elif source == "GENERATE":
                     problems.append("Usa un sólido cerrado con tapas horizontales y secciones consecutivas" if spatial else

@@ -344,6 +344,7 @@ def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuo
         from .bonsai_continuous import recognize, opening
         result=recognize(piece["vertices"],piece["faces"],mode=="AUTO")
         if result:
+            result["native"]=not getattr(obj,"lm_bonsai_choose",False) or bool(getattr(obj,"lm_bonsai_native",True))
             result["toleranceMM"]=round(float(getattr(obj,"lm_bonsai_fit_mm",10)),2)
             if mode=="SMOOTH" and entity.is_a() in {"IfcDoor","IfcWindow"} and getattr(obj,"lm_bonsai_cut",""):
                 result["cut"]=opening(obj.lm_bonsai_cut,scale)

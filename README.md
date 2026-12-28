@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.202 · Familias curvas nativas para Revit
+
+**Familia nativa de Revit** queda activa por defecto para superficies continuas. El [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) ensaya los parámetros, el vano y los puertos antes de ofrecer la familia. Una vez creada la RFA nativa puedes cambiar sus medidas sin Lumora. [Alcance y pruebas](docs/coordinar-terreno.md#superficies-continuas-y-vanos-libres).
+
 ### Blender 0.201 · Superficies continuas de Bonsai
 
 En **N → Lumora → Revisar familia y tipo en Revit → Generar con IA** puedes ajustar curvas a secciones inclinadas, definir el perfil de un vano y configurar una tolerancia de ajuste. Requiere el [complemento Revit actualizado](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Alcance y pasos de prueba](docs/coordinar-terreno.md#superficies-continuas-y-vanos-libres).

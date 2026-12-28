@@ -46,6 +46,9 @@ def install(enable):
             items=(("AUTO","Detectar con IA","Propone curvas para perfiles redondeados y conserva otras aristas"),
                    ("SMOOTH","Continua","Ajusta curvas a secciones planas, incluso inclinadas. Requiere revisión en Revit"),
                    ("MESH","Mantener facetas","Conserva el método por tramos y diagonales de la malla")))
+        bpy.types.Object.lm_bonsai_native = BoolProperty(
+            name="Familia nativa de Revit",default=True,update=_new_type_request,
+            description="Guarda cotas y fórmulas en la familia. Si Revit no admite el perfil, la propuesta quedará pendiente. Desactiva para regenerar con Lumora")
         bpy.types.Object.lm_bonsai_fit_mm = FloatProperty(
             name="Tolerancia (mm)",default=10,min=.1,max=100,precision=1,update=_new_type_request,
             description="Máxima desviación admitida en las muestras de verificación del sólido en Revit")
@@ -67,6 +70,7 @@ def install(enable):
     else:
         del bpy.types.Object.lm_bonsai_choose
         del bpy.types.Object.lm_bonsai_source
+        del bpy.types.Object.lm_bonsai_native
         del bpy.types.Object.lm_bonsai_surface
         del bpy.types.Object.lm_bonsai_fit_mm
         del bpy.types.Object.lm_bonsai_cut
@@ -556,6 +560,12 @@ def draw(ui, context):
                 if obj.lm_bonsai_source in {"AUTO", "GENERATE"}:
                     box.prop(obj, "lm_bonsai_surface")
                     if obj.lm_bonsai_surface!="MESH":
+                        box.prop(obj, "lm_bonsai_native")
+                        if obj.lm_bonsai_native:
+                            box.label(text="Editar sin Lumora",icon="CHECKMARK")
+                            box.label(text="Revit probará las cotas")
+                        else:
+                            box.label(text="Requiere Lumora al editar",icon="ERROR")
                         box.prop(obj, "lm_bonsai_fit_mm")
                     if obj.lm_bonsai_surface=="SMOOTH" and entity.is_a() in {"IfcDoor","IfcWindow"}:
                         box.prop_search(obj,"lm_bonsai_cut",context.scene,"objects")

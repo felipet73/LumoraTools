@@ -39,6 +39,14 @@ def parts_in(m, zone, margin, fit=False):
     domain += np.outer([-1, 1], np.eye(3)[w] * 2 * t + margin * t)
     lo, hi = np.round(domain, 8)
     if fit:
+        if zone.get("transition"):
+            from . import frame_transition
+
+            frame_transition.protect(m["parts"], host, zone, lo, hi)
+        if zone.get("volume"):
+            from .frame_volume import extend
+
+            extend(m["parts"], host, zone, lo, hi, margin)
         # Take a complete section of every crossing member. Leave some
         # material beyond the junction, not a prescribed face at the joint.
         for _ in range(len(m["parts"]) + 1):
@@ -77,7 +85,7 @@ def parts_in(m, zone, margin, fit=False):
     return host, (u, v, w), (lo, hi), parts
 
 
-def _grid(domain, parts, zone, axes, step, limit, extra=None):
+def _grid(domain, parts, zone, axes, step, limit, extra=None, focus=None, maximum=None):
     lo, hi = domain
     edges = [{x, y} for x, y in zip(lo, hi)]
     for axis, bounds in zip(axes[:2], np.array(zone["bounds"]).reshape(2, 2)):
@@ -93,11 +101,17 @@ def _grid(domain, parts, zone, axes, step, limit, extra=None):
         for edge, values in zip(edges, extra):
             edge.update(values)
     lines = []
-    for edge in edges:
+    for d, edge in enumerate(edges):
         grid = sorted(edge)
         line = [grid[0]]
         for a, b in zip(grid, grid[1:]):
-            n = int(np.ceil((b - a) / step - 1e-8))
+            rate = 1
+            if focus is not None:
+                low, high = focus[d]
+                if b <= low + EPS or a >= high - EPS:
+                    rate = 2.25
+            size = min(step * rate, maximum) if maximum else step * rate
+            n = int(np.ceil((b - a) / size - 1e-8))
             if n > limit or n < 1:
                 raise ValueError("Revisa las dimensiones del sólido")
             line.extend(np.linspace(a, b, n + 1)[1:])
@@ -120,7 +134,19 @@ def mesh(m, zone, margin, divisions, limit, *, radius=0, surfaces=False):
         # Resolve small radii even at the first mesh. Limit the aspect
         # ratio across the shortest arc interval (r/4).
         step = min(step, 3 * radius * np.sqrt(2 / divisions))
-    lines = _grid(domain, parts, zone, axes, step, limit, extra)
+    if surfaces and zone.get("transition"):
+        from . import frame_transition
+
+        frame_transition.layers(host, axes, zone, arcs, radius, extra, step, domain, parts)
+    focus = None
+    if zone.get("volume"):
+        from .frame_volume import spacing, planes
+
+        focus = spacing(host, zone, axes)
+        planes(extra, domain, host, axes, zone, step, parts)
+    # The shortest arc interval spans r/4. Retain the 12:1 aspect guard.
+    maximum = 3 * radius if arcs and focus is not None else None
+    lines = _grid(domain, parts, zone, axes, step, limit, extra, focus, maximum)
     grid = np.stack(np.meshgrid(*lines, indexing="ij"), axis=-1)
     centers = ((grid[1:, 1:, 1:] + grid[:-1, :-1, :-1]) / 2).reshape(-1, 3)
     occupied = np.zeros(len(centers), dtype=bool)
@@ -185,6 +211,7 @@ def mesh(m, zone, margin, divisions, limit, *, radius=0, surfaces=False):
         lines=lines,
         domain=domain,
         surfaces=surfaces,
+        joint=bool(zone.get("joint")),
     )
     if arcs:
         frame_fillet.apply(grid, zone, arcs, radius)
@@ -258,6 +285,8 @@ class Boundary:
         loads = np.zeros((len(points), 3, 9))
         volume = np.prod(sizes, axis=1)
         weights = grid.get("weights", volume[:, None] / 8)
+        if grid.get("joint"):
+            grid["gravity"] = np.zeros((len(cells),5))
         for p in grid["parts"]:
             name = p["name"]
             mask = grid["masks"][name]
@@ -279,6 +308,8 @@ class Boundary:
                 density[0] = sum(
                     (b["weight"] + (b["extra"] if b["axis"] != 2 else 0)) * b["length"] for b in bars
                 ) / np.prod(p["size"])
+            if grid.get("joint"):
+                grid["gravity"][mask] += density
             np.add.at(loads[:, 2, :5], cells[mask], -weights[mask, :, None] * density)
             if p["kind"] in ("IfcWall", "IfcColumn"):
                 top = mask & (abs(points[cells[:, -1], 2] - p["hi"][2]) < EPS)

@@ -32,7 +32,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcPlate", ("placa", "plate")),
     ("IfcMember", ("perfil", "correa", "member")),
 ]
-IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy", "IfcReinforcingBar", "IfcMechanicalFastener"}
+IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy", "IfcGeographicElement", "IfcReinforcingBar", "IfcMechanicalFastener"}
 IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcPump", "IfcValve", "IfcTank"})
 
 
@@ -42,6 +42,8 @@ def classify(name: str, explicit: Optional[str] = None) -> str:
         wanted = explicit.strip()
         if not wanted.lower().startswith("ifc"):
             wanted = "Ifc" + wanted
+        if wanted == "IfcFurnishingElement":
+            return "IfcFurniture"
         for known in IFC_CLASSES:
             if known.lower() == wanted.lower():
                 return known
@@ -295,69 +297,94 @@ def merge_bonsai(source, objects, changes=None):
     return append_meshes(f, items, body or contexts[0], storeys)
 
 
-def append_meshes(f, items, body, storeys):
+def mesh_body(f, o, body, local, styles, images):
+    """Build a detached body so an IFC revision can replace just the old representation."""
+    from . import ifc_texture
+    api = _api().api
+    groups = visual_groups(o)
+    vertices, faces = [], []
+    for _, _, _, group, _ in groups:
+        # Compact the vertices of each material instead of duplicating a
+        # complete high-poly mesh for every slot.
+        mapping = {}
+        faces.append([[mapping.setdefault(i, len(mapping)) for i in face] for face in group])
+        vertices.append([local[i] for i in mapping])
+    # IfcOpenShell converts the vertices of one call to a rectangular
+    # numpy array. Material groups may have different vertex counts.
+    reps = []
+    for v, g, (_, _, image, _, coords) in zip(vertices, faces, groups):
+        if not image:
+            reps.append(api.geometry.add_mesh_representation(f, context=body, vertices=[v], faces=[g]))
+            continue
+        import ifcopenshell.util.unit
+        unit = ifcopenshell.util.unit.calculate_unit_scale(f)
+        points = f.createIfcCartesianPointList3D([[float(x / unit) for x in point] for point in v])
+        part = f.createIfcTriangulatedFaceSet(points, None, bool(o["closed"] and len(groups) == 1),
+                                              [[i + 1 for i in face] for face in g], None)
+        reps.append(f.createIfcShapeRepresentation(body, "Body", "Tessellation", [part]))
+        if image not in images:
+            images[image] = f.createIfcImageTexture(image.repeat, image.repeat, "DIFFUSE", None, None, image.uri())
+        uv, indices = ifc_texture.uv_index(coords)
+        f.createIfcIndexedTriangleTextureMap([images[image]], part, f.createIfcTextureVertexList(uv), indices)
+    rep = reps[0]
+    if len(reps) > 1:
+        rep.Items = [part for group in reps for part in group.Items]
+        for group in reps[1:]:
+            f.remove(group)
+    for part, (name, color, image, _, _) in zip(rep.Items, groups):
+        if color:
+            _style(f, styles, part, name, color, images.get(image))
+    return rep
+
+
+def append_meshes(f, items, body, storeys, *, live=None):
     import numpy as np
     from . import cad_ports, ifc_texture, ifc_identity
-    reserved = {root.GlobalId for root in f.by_type("IfcRoot")}
+    reserved = {root.GlobalId for root in f.by_type("IfcRoot")} if live is None else live["reserved"]
     products = []
     if f.schema != "IFC2X3":
         ifc_texture.prepare(items)
     images = {}
     api = _api().api
-    materials: Dict[str, Any] = {}
-    styles = {}
+    materials: Dict[str, Any] = {} if live is None else live["materials"]
+    styles = {} if live is None else live["styles"]
     for o in items:
         element = api.root.create_entity(f, ifc_class=o["ifc_class"], name=o["name"][:255])
+        if live is not None:
+            live["product"] = element
         if ifc_identity.valid(o.get("ifcGlobalId")):
             if o["ifcGlobalId"] in reserved:
                 raise RuntimeError("IFC_INVALID_GEOMETRY")
             element.GlobalId = o["ifcGlobalId"]
             reserved.add(element.GlobalId)
         storey = storeys.get(o.get("storey") or "Nivel 0") or next(iter(storeys.values()))
-        api.spatial.assign_container(f, relating_structure=storey, products=[element])
+        if live is None:
+            api.spatial.assign_container(f, relating_structure=storey, products=[element])
+        else:
+            # A transaction records every previous RelatedElements list for undo.
+            # Keep it bounded even for thousands of new meshes on a single floor.
+            buckets = live.setdefault("buckets", {})
+            rel = buckets.get(storey.id())
+            if rel is None or len(rel.RelatedElements) >= 32:
+                import ifcopenshell.guid
+                buckets[storey.id()] = f.create_entity("IfcRelContainedInSpatialStructure",
+                    GlobalId=ifcopenshell.guid.new(), RelatingStructure=storey, RelatedElements=[element])
+            else:
+                rel.RelatedElements = (*rel.RelatedElements, element)
         verts = o["vertices"]
         # Place the element at its lowest-left corner; the mesh keeps world shape.
         origin = (min(v[0] for v in verts), min(v[1] for v in verts), min(v[2] for v in verts))
+        if live is not None:
+            # A live Bonsai mesh must keep its Blender pivot on subsequent edits.
+            origin = live["origin"]
         local = [[v[0] - origin[0], v[1] - origin[1], v[2] - origin[2]] for v in verts]
         matrix = np.eye(4)
         matrix[0][3], matrix[1][3], matrix[2][3] = origin
         api.geometry.edit_object_placement(f, product=element, matrix=matrix)
         if o.get("cad_ports"):
             products.append((o, element, element.ObjectPlacement, origin))
-        groups = visual_groups(o)
-        vertices, faces = [], []
-        for _, _, _, group, _ in groups:
-            # Compact the vertices of each material instead of duplicating a
-            # complete high-poly mesh for every slot.
-            mapping = {}
-            faces.append([[mapping.setdefault(i, len(mapping)) for i in face] for face in group])
-            vertices.append([local[i] for i in mapping])
-        # IfcOpenShell converts the vertices of one call to a rectangular
-        # numpy array. Material groups may have different vertex counts.
-        reps = []
-        for v, g, (_, _, image, _, coords) in zip(vertices, faces, groups):
-            if not image:
-                reps.append(api.geometry.add_mesh_representation(f, context=body, vertices=[v], faces=[g]))
-                continue
-            import ifcopenshell.util.unit
-            unit = ifcopenshell.util.unit.calculate_unit_scale(f)
-            points = f.createIfcCartesianPointList3D([[float(x / unit) for x in point] for point in v])
-            part = f.createIfcTriangulatedFaceSet(points, None, bool(o["closed"] and len(groups) == 1),
-                                                  [[i + 1 for i in face] for face in g], None)
-            reps.append(f.createIfcShapeRepresentation(body, "Body", "Tessellation", [part]))
-            if image not in images:
-                images[image] = f.createIfcImageTexture(image.repeat, image.repeat, "DIFFUSE", None, None, image.uri())
-            uv, indices = ifc_texture.uv_index(coords)
-            f.createIfcIndexedTriangleTextureMap([images[image]], part, f.createIfcTextureVertexList(uv), indices)
-        rep = reps[0]
-        if len(reps) > 1:
-            rep.Items = [part for group in reps for part in group.Items]
-            for group in reps[1:]:
-                f.remove(group)
+        rep = mesh_body(f, o, body, local, styles, images)
         api.geometry.assign_representation(f, product=element, representation=rep)
-        for part, (name, color, image, _, _) in zip(rep.Items, groups):
-            if color:
-                _style(f, styles, part, name, color, images.get(image))
 
         if o.get("material"):
             mat = materials.get(o["material"])
@@ -388,7 +415,10 @@ def append_meshes(f, items, body, storeys):
         if o.get("sync"):
             sync = api.pset.add_pset(f, product=element, name="Lumora_Sync")
             api.pset.edit_pset(f, pset=sync, properties={k:f.createIfcText(v) for k,v in o["sync"].items()})
-        if revit := ifc_identity.revit_fields(extra):
+        if o.get("revit_data") or live is not None:
+            from . import revit_ifc_data
+            revit_ifc_data.fill(f, element, o)
+        elif revit := ifc_identity.revit_fields(extra):
             source = api.pset.add_pset(f, product=element, name="Lumora_Revit")
             api.pset.edit_pset(f, pset=source, properties=revit)
         if extra:

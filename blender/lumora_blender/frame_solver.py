@@ -30,7 +30,7 @@ def stiffness(bar, factor):
         b * h**3 / 12,
         h * b**3 / 12,
         factor,
-        b * h if bar.get("wall") else 0,
+        b * h if bar.get("wall") or bar.get("transverseShear") else 0,
     )
     return k, np.kron(np.eye(4), AXES[bar["axis"]])
 
@@ -43,7 +43,7 @@ def local_stiffness(L, E, ea, gj, iy, iz, factor=1.0, shear_area=0):
     for i, j, s, I in [(1, 5, 1, iz), (2, 4, -1, iy)]:
         idx = [i, j, i + 6, j + 6]
         u = s * 6 * L
-        # Solid rectangular wall pier, Timoshenko shear area 5A/6, Poisson ratio 0.2.
+        # Solid rectangular section, Timoshenko shear area 5A/6, Poisson ratio 0.2.
         phi = 12 * I * factor * 2.4 / ((5 / 6) * shear_area * L**2) if shear_area else 0
         d, v = (4 + phi) * L**2, (2 - phi) * L**2
         k[np.ix_(idx, idx)] = (

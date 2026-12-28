@@ -69,6 +69,12 @@ class FrameOptions(bpy.types.PropertyGroup):
         description="Compara tres distancias en las mismas zonas e integra fuerzas en las caras de transmisión")
     solid_coupled: BoolProperty(name="Acoplar láminas y sólidos",default=True,
         description="Resuelve fuerzas, giros y desplazamientos en conjunto. Solo el perímetro exterior sigue al edificio")
+    solid_transition: BoolProperty(name="Optimizar apoyos y muros",default=True,
+        description="Ensayo elástico local con sección bruta junto al sólido y rigidez de proyecto al exterior. Incluye excentricidad, cortante y dos capas finas")
+    solid_joint: BoolProperty(name="Sección losa–viga y tensiones equilibradas",default=True,
+        description="Descuenta la porción de viga incluida en la losa y recupera las tracciones desde las fuerzas nodales. Conserva los controles originales")
+    solid_volume: BoolProperty(name="Encuentro completo 3D y contraste de borde", default=True,
+        description="Amplía el núcleo de hormigón hasta ambas jambas y vigas incidentes. Importa la comparación de OpenSees, ETABS o SAP2000 de la misma revisión para comprobar el borde")
     solid_span: FloatProperty(name="Aumento total · espesores",default=.75,min=.2,max=2,
         description="Se estudian el margen inicial, el intermedio y el final, con un máximo de tres espesores")
     solid_radius: FloatProperty(name="Radio de vanos · mm",default=0,min=0,max=1000,
@@ -451,7 +457,8 @@ class LUMORA_OT_frame_solids(bpy.types.Operator):
             settings = dict(margin=opts.solid_margin, divisions=opts.solid_divisions)
             if opts.solid_sweep:
                 settings.update(cutSpan=round(opts.solid_span,5),radiusMm=round(opts.solid_radius,4),
-                                source=opts.solid_source,transferKN=opts.solid_force,coupled=opts.solid_coupled)
+                                source=opts.solid_source,transferKN=opts.solid_force,coupled=opts.solid_coupled,
+                                transition=opts.solid_transition, joint=opts.solid_joint, volume=opts.solid_volume)
             wm.progress_begin(0, 2 * study["limit"])
             try:
                 result = frame_refine.solve(previous, progress=wm.progress_update, solid=settings)
@@ -475,12 +482,12 @@ class LUMORA_OT_frame_export(bpy.types.Operator, ExportHelper):
     bl_label = "Exportar análisis"
     bl_description = "Guarda el modelo analítico calculado para intercambiarlo o comparar sus resultados"
     mode: EnumProperty(
-        items=[(n, n, "") for n in ("html", "json", "ifc", "zip")], options={"HIDDEN", "SKIP_SAVE"}
+        items=[(n, n, "") for n in ("html", "json", "ifc", "zip", "junctions")], options={"HIDDEN", "SKIP_SAVE"}
     )
 
     @property
     def filename_ext(self):
-        return "." + self.mode
+        return ".zip" if self.mode == "junctions" else "." + self.mode
 
     def execute(self, ctx):
         try:
@@ -489,7 +496,7 @@ class LUMORA_OT_frame_export(bpy.types.Operator, ExportHelper):
             m = solved(ctx)
             from . import rebar_panel
 
-            cages = rebar_panel.collect(ctx.scene, m) if self.mode in ("zip", "ifc") else None
+            cages = rebar_panel.collect(ctx.scene, m) if self.mode in ("zip", "ifc", "junctions") else None
             raw = frame_exchange.export(m, self.mode, cages)
             Path(bpy.path.ensure_ext(self.filepath, self.filename_ext)).write_bytes(raw)
             return {"FINISHED"}
@@ -579,6 +586,24 @@ def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1, cut="BASE
                     from .frame_solid import recreate
                     mesh = recreate(m,preview_zone,settings)
                     band, perimeter = wire(m,mesh,preview_zone)
+                    row = preview_zone["solid"]["history"][-1]
+                    if row.get("junction"):
+                        from .frame_volume import skin
+
+                        colors = {"IfcSlab": (.16,.63,1,.19), "IfcBeam": (1,.65,.1,.29),
+                                  "IfcWall": (.07,.92,.66,.23), "IfcColumn": (.07,.92,.66,.23)}
+                        for kind, vertices in skin(mesh):
+                            groups.append(("TRIS", [world(x) for x in vertices], colors[kind]))
+                        point = row["border"].get("pointM")
+                        if point:
+                            groups.append(("POINTS", [world(point)], (1,.06,.4,1)))
+                    if mesh.get("webLines"):
+                        groups.append(("LINES",[world(x) for x in mesh["webLines"]],(.05,1,.42,1)))
+                    eq=preview_zone["solid"]["history"][-1].get("equilibrated")
+                    if eq:
+                        delta=np.eye(3)*mesh["host"]["size"][mesh["axes"][2]]*.23
+                        cross=[world(eq["pointM"]+sign*axis) for axis in delta for sign in (-1,1)]
+                        groups.append(("LINES",cross,(1,1,1,1)))
                     groups.append(("LINES",[world(x) for x in band],(.56,.43,1,.45)))
                     groups.append(("LINES",[world(x) for x in perimeter],(1,.48,.06,1)))
                 face=interface_geometry(m, preview_zone, settings)
@@ -868,6 +893,15 @@ def draw(ui, ctx):
                     local.prop(opts, "solid_sweep")
                     if opts.solid_sweep:
                         local.prop(opts,"solid_coupled")
+                        if opts.solid_coupled:
+                            local.prop(opts,"solid_transition")
+                            if opts.solid_transition:
+                                local.prop(opts,"solid_joint")
+                                if opts.solid_joint:
+                                    local.prop(opts,"solid_volume")
+                                    if opts.solid_volume:
+                                        _line(local, "Compara primero el cálculo externo de la misma revisión.")
+                                        local.operator("lumora.frame_compare", text="Importar cálculo de borde", icon="IMPORT")
                         local.prop(opts,"solid_span")
                         local.prop(opts,"solid_radius")
                         local.prop(opts,"solid_force")
@@ -879,6 +913,9 @@ def draw(ui, ctx):
                     local.operator("lumora.frame_solids")
                     solid = study.get("solid")
                     if solid:
+                        if solid.get("volume"):
+                            _line(local, f"Bordes contrastados · {solid['borders']}/{solid['transitions']}")
+                            local.operator("lumora.frame_export", text="Expediente local ZIP", icon="EXPORT").mode="junctions"
                         _line(local, f"Último estudio · margen {solid['margin']:g} · hasta {solid['divisions']} divisiones")
                         _line(local, f"Medias {solid['means']}/{solid['count']} · completos {solid['count']-solid['pending']}/{solid['count']}")
                         _line(local, "Selecciona el anfitrión y activa el resaltado. Cian muestra el sólido y amarillo su sección crítica.")
@@ -907,6 +944,12 @@ def draw(ui, ctx):
                         if detail.get("worstCut"):
                             e=detail["worstCut"]
                             _line(box,f"Cortes {e['start']:g} a {e['end']:g} · {e['field']} {e['case']} · {100*e['error']:.2f} %")
+                        if detail.get("transition"):
+                            _line(box,"Transmisión · máximos de los tres cortes")
+                            for key,label in (("previous","Antes"),("current","Ahora")):
+                                metric=detail["transition"].get(key)
+                                if metric:
+                                    _line(box,f"{label} · variación {100*metric['cut']:.2f} % · salto {metric['jumpKN']:.3f} kN")
                         displayed=detail
                         if detail.get("cuts"):
                             from .frame_solid import variant
@@ -917,6 +960,36 @@ def draw(ui, ctx):
                                 _line(box,"Sin redondeo de referencia. Se muestra el margen inicial.")
                             _line(box,f"Margen {cfg['margin']:g} · radio de vanos {selected['radiusMm']:g} mm")
                         if displayed["history"]:
+                            last=displayed["history"][-1]
+                            if last.get("junction"):
+                                vol = last["junction"]
+                                _line(box,"Losa azul · vigas ámbar · muro o columna verde.")
+                                _line(box," + ".join(vol["members"]))
+                                _line(box,f"Núcleo {vol['unionM3']:.4f} m³ · solape descontado {vol['overlapM3']:.4f} m³")
+                                edge = last["border"]
+                                if edge.get("reason"):
+                                    _line(box,edge["reason"],"ERROR")
+                                if "error" in edge:
+                                    _line(box,f"Borde · {edge['source']} · {edge['nodes']} nudos · {edge['cases']} combinaciones")
+                                    _line(box,f"Punto rosa · {edge['component']} · {edge['case']}")
+                                    _line(box,f"Diferencia máxima · {edge['deltaMm']:.2e} mm · {edge['deltaRad']:.2e} rad")
+                                    _line(box,f"Núcleo {edge['coreMm']:.2e} mm · fuerzas de cara {100*edge['transfer']['error']:.2e} %")
+                                    _line(box,"El contraste de borde y la convergencia local se evalúan por separado.")
+                            eq=last.get("equilibrated")
+                            if eq:
+                                _line(box,"Sección conjunta · verde. Pico local · cruz blanca.")
+                                for rib in last["joints"]:
+                                    _line(box,f"{rib['name']} · área neta mín. {rib['minWebM2']:.4f} m² · solape descontado {rib['sharedM3']:.4f} m³")
+                                _line(box,f"Cara equilibrada · {eq['nodes']} nudos · {eq['case']}")
+                                for label,values,unit in (("F",eq["forceKN"],"kN"),("M",eq["momentKNm"],"kN·m"),("Media",eq["meanKPa"],"kPa")):
+                                    _line(box,label+" XYZ · "+" / ".join(f"{v:.2f}" for v in values)+" "+unit)
+                                _line(box,f"Pico {eq['component']} · {eq['peakKPa']:.1f} kPa · {eq['peakCase']}")
+                                _line(box,f"Residuo {eq['residualKN']:.2e} kN · corrección máx. {eq['correctionKN']:.3f} kN")
+                                if last.get("balancedTransfer"):
+                                    _line(box,f"Variación equilibrada al refinar · {100*last['balancedTransfer']['error']:.2f} %")
+                            layers=last.get("layersMm")
+                            if layers:
+                                _line(box,f"Capas bajo y sobre la cara · {layers[0]:.2f} / {layers[1]:.2f} mm")
                             cp=displayed["history"][-1].get("coupling")
                             if cp:
                                 _line(box,"Violeta · franja exterior. Naranja · borde impuesto.")

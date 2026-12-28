@@ -25,6 +25,7 @@ public sealed record SurfaceData(
     double? Fill,
     IReadOnlyList<(Point3 A, Point3 B, Point3 C)> Triangles)
 {
+    public string? Handle { get; init; }
     public bool IsVolume => Cut is not null || Fill is not null;
 }
 
@@ -33,4 +34,7 @@ public sealed record DrawingData(
     string Version,
     string Units,
     IReadOnlyList<AlignmentData> Alignments,
-    IReadOnlyList<SurfaceData> Surfaces);
+    IReadOnlyList<SurfaceData> Surfaces)
+{
+    public string? DrawingId { get; init; }
+}

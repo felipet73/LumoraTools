@@ -16,7 +16,7 @@ from mathutils import Vector
 
 from . import revit_exchange as exchange, revit_history as history
 from . import revit_rfa, revit_feedback, revit_mesh, revit_retessellate
-from . import connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
+from . import revit_ifc_data, connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
 
@@ -113,6 +113,8 @@ def _validate(message, *, single=False):
         rev = item.get("revision")
         _check(rev is None or isinstance(rev, str) and len(rev) <= 64 and "\0" not in rev)
         _check(type(item.get("deleted", False)) is bool)
+        if item.get("revitData") is not None:
+            _check(not item.get("deleted") and revit_ifc_data.valid(item["revitData"]))
         if item.get("deleted"):
             _check(single and rev and item.get("faces") == [] and item.get("vertices") == []
                    and item.get("properties") == {} and all(item.get(k) is None for k in
@@ -281,24 +283,38 @@ def _prepare_mesh(item, scale, meshes):
     return mesh, origin, clean.get("faceFinishes"), stats
 
 
-def _publish(items, document, *, reviewed=False, resources=None, remove=(), report=None, dependencies=None,
-             retry=None, detail_pass=0):
-    from . import revit_review
+def _finish(steps):
+    # Background Blender and the synchronous transport use the same transaction.
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def _publish(items, document, **options):
+    return _finish(_publish_steps(items, document, **options))
+
+
+def _publish_steps(items, document, *, reviewed=False, resources=None, remove=(), report=None, dependencies=None,
+                   piece_count=0, retry=None, detail_pass=0):
+    from . import revit_review, bonsai_sync
     ingest = resources is None
     if ingest:
         exchange.read_site(bpy.context.scene, document)
     resources = resources or exchange.Resources()
     ctx = bpy.context
+    scene = ctx.scene
     if ctx.mode != "OBJECT":
         raise LinkError("REVIT_OBJECT_MODE")
-    scale = ctx.scene.unit_settings.scale_length or 1
-    index = SourceIndex(ctx.scene.objects, document, IDENTITY, DOCUMENT)
-    target = next((c for c in ctx.scene.collection.children
+    scale = scene.unit_settings.scale_length or 1
+    index = SourceIndex(scene.objects, document, IDENTITY, DOCUMENT)
+    target = next((c for c in scene.collection.children
                    if c.get(DOCUMENT) == document and not c.library), None)
-    entries = history.read(ctx.scene, document)
+    entries = history.read(scene, document)
     site_key = exchange.site_key(document)
-    old_site = ctx.scene.get(site_key)
-    occupied = history.present(document)
+    old_site = scene.get(site_key)
+    occupied = set() if reviewed else history.present(document) | bonsai_sync.occupied(document)
     detached = []
     meshes, materials, created, changes, touched, undo = [], {}, [], {}, [], []
     conflicts, kept, previous = [], 0, []
@@ -334,8 +350,10 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
         return False
 
     try:
-        for it in items:
+        for n, it in enumerate(items):
             key_id = it["id"]
+            if reviewed:
+                yield "mesh", n, piece_count, key_id
             if ingest:
                 resources.ingest(it)
             try:
@@ -429,8 +447,10 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                     revit_branches.ROLE: (it.get("relations") or {}).get("role") or "",
                     relations.KEY: relations.store(it, mesh, origin / scale, scale),
                     FIELDS: json.dumps(list(it["properties"])),
+                    revit_ifc_data.KEY: json.dumps(it["revitData"], ensure_ascii=False, separators=(",", ":"))
+                    if it.get("revitData") else "",
                     "ifc_class": it["category"],
-                    "ifc_storey": it["level"],
+                    "ifc_storey": (it.get("revitData") or {}).get("level") or it["level"],
                 }
                 if it.get("customParameters"):
                     values = _custom_values(it["customParameters"])
@@ -476,13 +496,18 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
             target = bpy.data.collections.new("Revit · Lumora")
             made_collection = True
             target[DOCUMENT] = document
-            ctx.scene.collection.children.link(target)
+            # Keep a new collection off the active dependency graph until the
+            # final commit. Redrawing thousands of partially linked objects
+            # on each timer event can dwarf the actual mesh work.
 
         def install(obj, mesh, position, attrs, incoming_name):
             old_keys = set(json.loads(obj.get(FIELDS, "[]")))
             if reviewed and bim.edits(obj):
                 old_keys.add(bim._KEY)
             if obj.data != mesh:
+                if getattr(scene, "lm_revit_bonsai", False) and (prior := bonsai_sync.migrate(obj)):
+                    # The rollback record must cover the migration as well.
+                    attrs[bonsai_sync.KEY] = prior
                 keys = old_keys | set(attrs) | {LOCAL, SHAPE}
                 undo.append((obj, obj.data, obj.location.copy(), obj.rotation_euler.copy(), obj.scale.copy(),
                              {k: obj.get(k) for k in keys}, obj.name))
@@ -505,6 +530,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
 
         remaining = set(changes)
         committed = set()
+        processed = 0
         for start in changes:
             if start not in remaining:
                 continue
@@ -515,6 +541,9 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
             if not group.intersection(skip):
                 try:
                     for key in sorted(group):
+                        if reviewed:
+                            yield "install", processed, len(changes), key
+                        processed += 1
                         obj, mesh, *args = changes[key]
                         fresh = obj.data == mesh
                         record = install(obj, mesh, *args)
@@ -531,6 +560,7 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                     entries.update(records)
                     committed.update(group)
                     continue
+            processed = len(changes) - len(remaining)
             for key in group:
                 failed.setdefault(key, "REVIT_RELATED")
 
@@ -549,12 +579,12 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
                 raise error
             unused = [obj for obj in created if obj not in installed]
             created = [obj for obj in created if obj in installed]
-            for obj in unused:
-                bpy.data.objects.remove(obj, do_unlink=True)
+            if unused:
+                bpy.data.batch_remove(ids=unused)
             unused = [mesh for mesh in meshes if not mesh.users]
             meshes = [mesh for mesh in meshes if mesh.users]
-            for mesh in unused:
-                bpy.data.meshes.remove(mesh)
+            if unused:
+                bpy.data.batch_remove(ids=unused)
             for key, mat in list(materials.items()):
                 if not mat.users:
                     bpy.data.materials.remove(mat)
@@ -568,50 +598,54 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
             remove = ()
         if report:
             report.success.update(committed)
-        for obj in remove:
+        for n, obj in enumerate(remove):
+            if reviewed:
+                yield "remove", n, len(remove), obj[IDENTITY]
             collection, = obj.users_collection
             collection.objects.unlink(obj)
             detached.append((collection, obj))
             entries.pop(obj[IDENTITY], None)
+        if reviewed:
+            yield "save", 0, 1, None
+        # No more suspension points once the history and the reply can be published.
+        if made_collection:
+            scene.collection.children.link(target)
         ctx.view_layer.update()
         if resources.site and (committed or not failed):
-            exchange.save_site(ctx.scene, document, resources.site)
+            exchange.save_site(scene, document, resources.site)
         if committed or not failed or kept:
-            resources.families.save(ctx.scene, document, entries, lambda: history.save(ctx.scene, document, entries))
-    except Exception:
-        if ctx.scene.get(site_key) != old_site:
+            resources.families.save(scene, document, entries, lambda: history.save(scene, document, entries))
+    except (Exception, GeneratorExit):
+        if scene.get(site_key) != old_site:
             if old_site is None:
-                del ctx.scene[site_key]
+                del scene[site_key]
             else:
-                ctx.scene[site_key] = old_site
+                scene[site_key] = old_site
         for collection, obj in detached:
             collection.objects.link(obj)
         restore(undo)
-        for obj in created:
-            bpy.data.objects.remove(obj, do_unlink=True)
+        # Free only this transaction's new data. Removing thousands of IDs
+        # one at a time repeatedly scans Blender's entire dependency graph.
+        discard = [*created, *meshes, *materials.values()]
         if made_collection:
-            bpy.data.collections.remove(target)
-        for mesh in meshes:
-            bpy.data.meshes.remove(mesh)
-        for mat in materials.values():
-            bpy.data.materials.remove(mat)
+            discard.append(target)
+        if discard:
+            bpy.data.batch_remove(ids=discard)
         resources.cleanup()
         raise
-    for mesh in set(previous):
-        if mesh.users == 0:
-            old_materials = list(mesh.materials)
-            bpy.data.meshes.remove(mesh)
-            for mat in old_materials:
-                if mat and mat.users == 0 and mat.get("_lumora_revit_material"):
-                    images = {n.image for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"
-                              and n.image and n.image.get("_lumora_texture")} if mat.use_nodes else set()
-                    bpy.data.materials.remove(mat)
-                    for image in images:
-                        if not image.users:
-                            bpy.data.images.remove(image)
-    for _, obj in detached:
-        if obj.users == 0:
-            bpy.data.objects.remove(obj)
+    orphan_meshes = {mesh for mesh in previous if mesh.users == 0}
+    old_materials = {mat for mesh in orphan_meshes for mat in mesh.materials if mat}
+    discard = [*orphan_meshes, *(obj for _, obj in detached if obj.users == 0)]
+    if discard:
+        bpy.data.batch_remove(ids=discard)
+    for mat in old_materials:
+        if mat.users == 0 and mat.get("_lumora_revit_material"):
+            images = {n.image for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"
+                      and n.image and n.image.get("_lumora_texture")} if mat.use_nodes else set()
+            bpy.data.materials.remove(mat)
+            for image in images:
+                if not image.users:
+                    bpy.data.images.remove(image)
     for obj in ctx.selected_objects:
         obj.select_set(False)
     active = None
@@ -632,14 +666,22 @@ def _publish(items, document, *, reviewed=False, resources=None, remove=(), repo
     # the shared history commit. The remote fingerprint remains the original.
     repaired = {k: stats for k, stats in repairs.items() if k in committed}
     result["repaired"] = len(repaired)
+    # A Bonsai failure must never turn a committed import into a failed Revit send.
+    from . import bonsai_project
+    try:
+        pending_ifc = {o[IDENTITY] for o in touched if not o.get(bonsai_sync.KEY)}
+        bonsai_project.on_commit(scene, document, committed | pending_ifc)
+    except Exception:
+        import traceback
+        traceback.print_exc()
     if report:
         report.repaired = repaired
         if report.path:
             # Creating a retry offer is optional. Never roll back an already
             # committed application if an unrelated local anchor is ambiguous.
             try:
-                revit_retessellate.offer(report, document, scene_scope(ctx.scene),
-                    ctx.scene.get(site_key), resources.site, entries, graph, retry_inputs, index,
+                revit_retessellate.offer(report, document, scene_scope(scene),
+                    scene.get(site_key), resources.site, entries, graph, retry_inputs, index,
                     revit_review._stamp, retry, detail_pass)
             except (LinkError, SyncError, ReferenceError, RuntimeError, ValueError):
                 revit_retessellate.clear()
@@ -883,6 +925,26 @@ def _rgb(material):
 
 def _export(message, document="", streaming=False):
     ctx = bpy.context
+    from . import bonsai_return, bonsai_sync, scene as scene_api
+    native_sizes = message.get("type") == bonsai_return.ACTION
+    continuous_nesting = native_sizes or message.get("type") == bonsai_return.V26
+    nesting = continuous_nesting or message.get("type") == bonsai_return.V25
+    angles = nesting or message.get("type") == bonsai_return.V24
+    templates = angles or message.get("type") == bonsai_return.V23
+    native_surface = templates or message.get("type") == bonsai_return.V22
+    continuous = native_surface or message.get("type") == bonsai_return.V21
+    spatial = continuous or message.get("type") == bonsai_return.V20
+    adaptive = spatial or message.get("type") == bonsai_return.V19
+    generate = adaptive or message.get("type") == bonsai_return.V18
+    sources = generate or message.get("type") == bonsai_return.V17
+    choose_type = sources or message.get("type") == bonsai_return.V16
+    reconstruct = choose_type or message.get("type") == bonsai_return.V15
+    returning = reconstruct or message.get("type") == bonsai_return.LEGACY
+    tool, f = scene_api._bonsai_file() if returning else (None, None)
+    projects = f.by_type("IfcProject") if f else []
+    project = projects[0].GlobalId if len(projects) == 1 else None
+    if returning:
+        message = dict(message, type=history.ACTION)
     tracking = message.get("type") in history.TRACKED
     portable = tracking or message.get("type") == "lumora.blender.revitTransfer2"
     entries = history.read(ctx.scene, document) if tracking else {}
@@ -954,15 +1016,18 @@ def _export(message, document="", streaming=False):
         finally:
             if not base_wall:
                 evaluated.to_mesh_clear()
+        entity = bonsai_return.source(tool, f, obj, document) if returning else None
         identity = obj.get(IDENTITY)
         if not isinstance(identity, (str, type(None))) or (scope, identity) in ambiguous:
             raise LinkError("REVIT_DUPLICATE")
         if not identity or owners.get((scope, identity)) != obj:
+            if returning and obj.get(bonsai_sync.KEY):
+                raise LinkError("REVIT_DUPLICATE")
             if obj.library:
                 raise LinkError("REVIT_DUPLICATE")
             identity = "blend-" + uuid4().hex
             obj[IDENTITY] = identity
-        category, level = bim.metadata(obj)
+        category, level = bim.metadata(obj, entity if not scope else None)
         color = _rgb(obj.active_material)
         props = {
             k: str(v)[:512]
@@ -1050,6 +1115,8 @@ def _export(message, document="", streaming=False):
                 else:
                     resources.families.export(piece, ctx.scene, document)
             piece.update(stamp=value, scope=anchor)
+            if returning:
+                bonsai_return.attach(obj, entity, f, project, piece, document, scale, reconstruct, choose_type, sources, generate, adaptive, spatial, continuous, native_surface, templates, angles, nesting, continuous_nesting, native_sizes)
         count += 1
         if streaming:
             _validate(dict(format=FORMAT, units="m", elements=[piece]), single=True)

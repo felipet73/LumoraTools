@@ -81,7 +81,7 @@ def _lines(outer, domains, members, h):
         )
 
 
-def _element(m, b, p, axes, size, mid):
+def _element(m, b, p, axes, size, mid, transition=False, band_limits=None, section=None):
     name = p["name"]
     dx = size[axes[0]]
     if len(axes) == 2:
@@ -109,10 +109,30 @@ def _element(m, b, p, axes, size, mid):
     # physical beam ends that stop short of their analytical axes.
     q = sum(e["length"] * (e["weight"] + (e["extra"] if d != 2 else 0)) for e in bars) / p["size"][d]
     bar = dict(bars[0], length=dx, weight=q if p["lo"][d] <= mid[d] <= p["hi"][d] else 0, extra=0)
-    k, T = frame_solver.stiffness(bar, m["input"]["column" if d == 2 else "beam"])
+    bar["transverseShear"] = transition
+    factor = m["input"]["column" if d == 2 else "beam"]
+    if transition and band_limits is not None:
+        from .frame_transition import bending_factor
+
+        factor = bending_factor(factor, d, mid, *band_limits)
+    k, T = frame_solver.stiffness(bar, factor)
+    if transition:
+        from .frame_transition import section_offset
+
+        # Conjugate map for stiffness and distributed loads at the physical
+        # centroid. Leave the analytical line (and its shared DOFs) in place.
+        arm = np.eye(6)
+        arm[:3] = trace(section_offset(p, mid))
+        T = T @ np.kron(np.eye(2), arm)
     f = T.T @ frame_solver.equivalent(bar, {})[0]
     if d == 2 and abs(mid[2] + dx / 2 - p["hi"][2]) < EPS:
         _top(f.reshape(2, 6, 9)[1:], p, 1)
+    if section is not None:
+        from . import frame_joint
+
+        # Self-weight has already been reduced by union in frame_geometry.
+        # Keep the project load line for equality of all six resultants.
+        return frame_joint.stiffness(bar, factor, section), f
     return T.T @ k @ T, f
 
 
@@ -143,11 +163,20 @@ def _locate(points, axes, vertices, ids):
 
 def _geometry(m, b, grid, zone, preview=False):
     t = grid["host"]["size"][grid["axes"][2]]
-    domains = [patch.parts_in(m, zone, x, True)[2] for x in zone["coupledMargins"]]
+    patches = [patch.parts_in(m, zone, x, True) for x in zone["coupledMargins"]]
+    domains = [item[2] for item in patches]
+    width = 2 * t
+    if zone.get("joint"):
+        # Same remote perimeter for all three cuts. Add one physical beam
+        # depth to let the eccentric web and the shell distribute forces.
+        width += max(
+            (p["size"][2] for item in patches for p in item[3] if p["kind"] == "IfcBeam"),
+            default=0,
+        )
     outer = np.round(
         [
-            np.min(np.array(domains)[:, 0], axis=0) - 2 * t,
-            np.max(np.array(domains)[:, 1], axis=0) + 2 * t,
+            np.min(np.array(domains)[:, 0], axis=0) - width,
+            np.max(np.array(domains)[:, 1], axis=0) + width,
         ],
         8,
     )
@@ -159,6 +188,10 @@ def _geometry(m, b, grid, zone, preview=False):
     cells = defaultdict(list)
     counts = [0, 0]
     inner = np.asarray(grid["domain"])
+    slabs = [p for p, _, _ in members if p["kind"] == "IfcSlab"] if zone.get("joint") else []
+    joints = {}
+    if preview and slabs:
+        grid["webLines"] = []
     for p, axes, box in members:
         name = p["name"]
         ranges = []
@@ -193,10 +226,40 @@ def _geometry(m, b, grid, zone, preview=False):
             if len(nodes) > 12000:
                 raise ValueError("Demasiados nudos en la franja exterior")
             cells[name].append(ids)
+            if preview and slabs and p["kind"] == "IfcBeam":
+                from . import frame_joint
+
+                grid["webLines"].extend(frame_joint.outline(p, slabs, pair, inner))
             if not preview:
-                k, f = _element(m, b, p, axes, (pair[1] - pair[0]).round(10), mid)
+                section = None
+                if slabs and p["kind"] == "IfcBeam":
+                    from . import frame_joint
+
+                    section = frame_joint.web(p, slabs, mid)
+                    if section is not None:
+                        a = joints.setdefault(
+                            name, dict(name=name, segments=0, sharedM3=0.0, minWebM2=section["area"])
+                        )
+                        a["segments"] += 1
+                        a["sharedM3"] += float(
+                            section["shared"] * (pair[1, p["axis"]] - pair[0, p["axis"]])
+                        )
+                        a["minWebM2"] = min(a["minWebM2"], section["area"])
+                k, f = _element(
+                    m,
+                    b,
+                    p,
+                    axes,
+                    (pair[1] - pair[0]).round(10),
+                    mid,
+                    zone.get("transition", False),
+                    (inner, outer),
+                    section,
+                )
                 elements.append(((np.array(ids)[:, None] * 6 + np.arange(6)).ravel(), k, f))
             counts[len(axes) - 1] += 1
+    if zone.get("joint") and not preview:
+        grid["joints"] = list(joints.values())
     if not edges or not counts[1]:
         raise ValueError("Se necesita una lámina y un contorno exterior recuperable")
     xyz = np.array(list(nodes))
@@ -227,8 +290,13 @@ def band(m, b, grid, zone):
     )
     fixed = {}
     ties = {}
-    # Shared shell and bar nodes have a single set of six DOFs. Over the
-    # coincident portion of a cut use the full beam cross-section once.
+    # The slab owns the flange in the composite section. Retain its trace
+    # in the overlap instead of making the entire strip a rigid beam end.
+    flange = set()
+    if zone.get("joint"):
+        for p in grid["parts"]:
+            if p["kind"] == "IfcSlab":
+                flange.update(grid["cuts"].get(p["name"], ()))
     for p, axes, box in sorted(members, key=lambda item: -len(item[1])):
         name = p["name"]
         if not cells[name]:
@@ -242,7 +310,8 @@ def band(m, b, grid, zone):
         for i, weights in zip(cuts, _locate(grid["points"][cuts], axes, verts, ids)):
             if weights is None:
                 raise ValueError("Sin lámina o barra adyacente en el corte · " + name)
-            ties[i] = weights
+            if not (i in flange and i in ties and p["kind"] == "IfcBeam"):
+                ties[i] = weights
         ix = np.flatnonzero(seismic & patch.inside(b.xyz, dict(lo=box[0], hi=box[1])))
         for i, weights in zip(ix, _locate(b.xyz[ix], axes, verts, ids)):
             if weights is None:
@@ -251,6 +320,10 @@ def band(m, b, grid, zone):
                 for d in (0, 1):
                     F[j, d, 5 + d] += w * b.quake[i, d]
             seismic[i] = False
+    if zone.get("volume") and hasattr(b, "external"):
+        from . import frame_border
+
+        frame_border.trace(b, members, edges, xyz, fixed, grid)
     if seismic.any():
         raise ValueError("Inercia sin transferir en la franja exterior")
     if not ties or set(ties) != set().union(*grid["cuts"].values()):
@@ -353,6 +426,14 @@ def solve(m, b, grid, zone, loads, locked, prescribed):
         dofs = offset + j * 6 + np.arange(6)
         free[dofs] = False
         lift[dofs] = val
+    if "otherTrace" in grid:
+        # Identical loads and local stiffness. Only the displacement/rotation
+        # field imposed on the remote perimeter changes in the second solve.
+        alternate = np.zeros_like(lift)
+        for j, value in grid["otherTrace"].items():
+            alternate[offset + 6*j:offset + 6*j + 6] = value
+        lift = np.hstack([lift, alternate])
+        rhs = np.hstack([rhs, rhs])
     coords = np.vstack([grid.get("nominal", points), np.repeat(xyz, 2, axis=0)])
     state = lift + mixed.solve(
         rhs - mixed @ lift,
@@ -364,6 +445,12 @@ def solve(m, b, grid, zone, loads, locked, prescribed):
     )
     for i, (ids, H) in maps.items():
         state[i * 3 : i * 3 + 3] = H @ state[ids]
+    if "otherTrace" in grid:
+        from . import frame_border
+
+        state, replay = np.hsplit(state, 2)
+        grid["replay"] = replay[:offset].reshape(loads.shape)
+        frame_border.check(m, grid, xyz, fixed, state[:offset].reshape(loads.shape), grid["replay"])
     U = state[:offset].reshape(loads.shape)
     q = state[offset:].reshape(F.shape)
     R = (solid @ state[:offset]).reshape(loads.shape) - loads

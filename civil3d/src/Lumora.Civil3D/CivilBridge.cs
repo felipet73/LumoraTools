@@ -49,7 +49,9 @@ internal static class CivilBridge
         var drawing = Read(true);
         if (drawing.Alignments.Count == 0 && drawing.Surfaces.Count == 0)
             return CivilProtocol.Fail(request, "NO_ELEMENTS");
-        var xml = LandXmlWriter.Write(drawing, DateTime.Now);
+        string xml;
+        try { xml = LandXmlWriter.Write(drawing, DateTime.Now); }
+        catch (InvalidDataException) { return CivilProtocol.Fail(request, "CIVIL_UNITS"); }
         var name = Path.GetFileNameWithoutExtension(drawing.Document) + ".xml";
         return CivilProtocol.Ok(request, new
         {

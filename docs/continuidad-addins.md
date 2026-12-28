@@ -460,3 +460,15 @@ Ninguna de las nueve zonas resultó independiente de la posición del corte dent
 ### ETA-01 · Unión local de láminas, barras y sólidos · 0.187
 
 [Guía del cálculo acoplado](../structures/README.md#fase-3--acoplamiento-local-de-láminas-y-sólidos--0187). Dentro del perímetro fijo, el núcleo sólido y la franja exterior comparten el equilibrio y las deformaciones compatibles. En Lumora y en el CSV se distinguen residuos, ajuste de desplazamiento, sensibilidad entre cortes y fuerzas de cara. La verificación local requiere reproducir los tres márgenes y comprobar la geometría real antes del armado. El vínculo global con ETABS y OpenSees permanece independiente.
+
+### ETA-01 · Transmisión en apoyos y esquinas de muro · 0.188
+
+[Ensayo de transición y lectura de resultados](../structures/README.md#fase-3--transferencia-en-apoyos-y-muros--0188). Se conservan el estudio de referencia y las comprobaciones de equilibrio, compatibilidad y sensibilidad. El operador permite ensayar el encuentro de piso completo, la excentricidad y el cortante de las barras y capas finas a cada lado de la interfaz. Contrastar las hipótesis con secciones levantadas, uniones reales y un cálculo sólido independiente. Mantener pendientes los anfitriones sin convergencia o sin respaldo de obra.
+
+### ETA-01 · Sección conjunta y tensiones equilibradas · 0.189
+
+[Repetir y auditar el ensayo](../structures/README.md#fase-3--sección-conjunta-y-tensiones-equilibradas--0189). Se ensaya la sección neta de la viga en la franja, con ala representada por la lámina. Se contrastan las fuerzas extrapoladas y recuperadas por equilibrio nodal. Antes de cerrar la fase se necesitan la verificación independiente del detalle y la convergencia de las bandas, picos y tracciones. Continúa el plan de intercambio con ETABS, OpenSees y los demás complementos.
+
+### ETA-01 · Encuentro completo y condiciones de borde · 0.190
+
+Se amplía el sólido alrededor del encuentro real, incluyendo el caso de columna de esquina. [Procedimiento, hipótesis y controles](../structures/README.md#encuentro-completo-3d-y-contraste-de-borde). El contraste vuelve a imponer los movimientos de la revisión externa y estudia su efecto en las fuerzas de cara. Los resultados locales conservan su propio criterio de estabilidad. En el edificio de referencia deben seguir revisándose tres apoyos y dos esquinas. Antes de dimensionar, contrastar las tensiones por cara y su dependencia de la discretización, verificar el detalle real y comprobar la rigidez del encuentro con un modelo de referencia independiente.

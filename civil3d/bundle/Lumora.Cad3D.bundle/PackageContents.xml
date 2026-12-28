@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="AutoCAD" Name="Lumora CAD 3D"
+  Description="Intercambio de sólidos y referencias con Blender" AppVersion="0.192.0"
+  ProductCode="{C52F5D41-0D7B-49DC-A063-7A32C3AB796D}" UpgradeCode="{81524FD3-FFAB-494D-ABC2-981E3A0084EB}">
+  <CompanyDetails Name="Lumora" />
+  <Components>
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R26.0" SeriesMax="R26.0" />
+    <ComponentEntry AppName="Lumora.Cad3D" ModuleName="./Contents/Windows/Lumora.Cad3D.dll"
+       LoadOnCommandInvocation="True">
+      <Commands GroupName="LumoraCad3D">
+        <Command Global="LUMORASOLIDOS" Local="LUMORASOLIDOS" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+</ApplicationPackage>

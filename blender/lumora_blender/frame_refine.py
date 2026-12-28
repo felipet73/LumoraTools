@@ -395,6 +395,10 @@ def solve(m, progress=None, *, solid=None):
         from . import frame_solid
 
         frame_solid.verify(m, solid, progress)
+        if len(history) == len(existing["history"]) and solid.get("transition"):
+            from . import frame_transition
+
+            frame_transition.compare(existing, result["refinement"])
         stable = set(result["refinement"]["stable"])
     result["surfaceSteel"] = steel.design(m, hosts_allowed=stable)
     for z, (_, cells, actions) in zip(zones, prev, strict=True):

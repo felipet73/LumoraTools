@@ -39,3 +39,7 @@ Los comandos tienen nombres distintos a los del complemento de AutoCAD (`LUMORA`
   - superficies: puntos, área 2D y 3D, cotas;
   - superficies de volumen: corte, relleno y neto.
 - **Enviar modelo:** genera un LandXML 1.2 con las superficies TIN (puntos y caras) y los alineamientos (muestreados como polilínea por PK) y lo guarda en Archivos del proyecto.
+
+## Coordinación con Blender 0.191
+
+El LandXML incluye el identificador del dibujo y el de cada superficie. Las estaciones, cotas y dimensiones se convierten según las unidades del dibujo. Los pies internacionales conservan su unidad. En el resto de unidades admitidas la salida es métrica. Una superficie con vértices incompletos o más de 250.000 triángulos requiere corrección o división antes de exportar. [Piloto y límites](../docs/coordinar-terreno.md).

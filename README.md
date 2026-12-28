@@ -2,6 +2,112 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.213 · Partes diarios
+
+En el corte de Presupuestos consulta horas de personal y equipos junto al costo ejecutado por rubro, habitación y departamento.
+
+### Blender 0.212 · Costos por habitación y rubro
+
+En **Costos de Presupuestos · JSON**, cambia entre departamento, habitación, rubro y detalle para contrastar el presupuesto con Bodega, mano de obra, equipos y gastos del corte.
+
+### Blender 0.211 · Comparación con Presupuestos
+
+Desde Habitaciones y departamentos abre **Costos de Presupuestos · JSON** para consultar el corte de Lumora por departamento. El informe es de solo lectura.
+
+### Blender 0.210 · Acabados y costos por departamento
+
+En **Habitaciones y departamentos** mide piso, cielo, paredes y rodapié, reparte muros, losas e instalaciones por área o por partes iguales y exporta el detalle. [Guía de medición](docs/coordinar-terreno.md#acabados-y-costos-compartidos).
+
+### Blender 0.209 · Habitaciones y desviaciones de consumos
+
+En **N → Lumora**, abre **Habitaciones y departamentos** para administrar IfcSpace e IfcZone. **Desviaciones IFC · Bodega** colorea las piezas por consumo y permite revisar costos, actividades y respaldos. [Guía y criterios de comparación](docs/coordinar-terreno.md#habitaciones-y-departamentos).
+
+### Blender 0.208 · Consumo real de Bodega
+
+En **Seguimiento**, abre la planificación de la obra y selecciona el modelo. Compara los recursos presupuestados y programados con el uso confirmado por rubro, tarea y elemento. Revisa y distribuye consumos compartidos antes de actualizar el IFC. [Guía de Bodega](docs/coordinar-terreno.md#consumo-real-de-bodega).
+
+### Blender 0.207 · Seguimiento en Bonsai y medidas nativas
+
+Desde **Lumora en Blender → Seguimiento**, revisa y lleva presupuestos, APU, recursos, tareas y avance al IFC de Bonsai. En el retorno a Revit se puede exigir una familia anidada con dimensiones editables sin el complemento. [Guía y límites](docs/coordinar-terreno.md#seguimiento-desde-lumora).
+
+### Blender 0.206 · Inclinación y giro continuos en familias anidadas
+
+En **Cuerpo de la familia → Continua · plantillas restrictivas**, el [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) busca una solución anidada nativa. Si Revit impide la deformación por fórmulas, puede recalcular la pieza con el complemento al editar los ángulos de instancia. Comprueba la modalidad en la revisión antes de aceptar. [Configuración y límites](docs/coordinar-terreno.md#ángulos-continuos-en-plantillas-restrictivas).
+
+### Blender 0.205 · Cuerpos anidados y conexiones de Revit
+
+En **Generar con IA → Continua → Familia nativa de Revit** revisa **Cuerpo de la familia**. El modo automático propone un cuerpo adaptativo para una ventana o un equipo con secciones no paralelas y conserva el corte o los puertos en la familia principal. [Opciones de anidación y límites](docs/coordinar-terreno.md#cuerpos-anidados-en-revit).
+
+### Blender 0.204 · Inclinación y giro en familias adaptativas de Revit
+
+En **Generar con IA → Superficie → Continua** mantén activa **Familia nativa de Revit**. En **Inclinación y giro** elige **Detectar con IA** o **Exigir ángulos editables**. El [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) vuelve a comprobar los perfiles y prueba la variación angular con los extremos necesarios fijos. [Guía de revisión](docs/coordinar-terreno.md#secciones-no-paralelas-y-ángulos-editables).
+
+### Blender 0.203 · Plantillas automáticas para perfiles inclinados y con giro
+
+En **Generar con IA → Superficie → Continua** deja activada **Familia nativa de Revit**. El análisis local distingue inclinación y giro. El [complemento Revit 0.203](https://github.com/felipet73/LumoraRevitAPI/pull/33) prueba bases compatibles y muestra la elegida antes de aplicar. [Alcance y configuración](docs/coordinar-terreno.md#plantillas-automáticas-en-revit).
+
+### Blender 0.202 · Familias curvas nativas para Revit
+
+**Familia nativa de Revit** queda activa por defecto para superficies continuas. El [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) ensaya los parámetros, el vano y los puertos antes de ofrecer la familia. Una vez creada la RFA nativa puedes cambiar sus medidas sin Lumora. [Alcance y pruebas](docs/coordinar-terreno.md#superficies-continuas-y-vanos-libres).
+
+### Blender 0.201 · Superficies continuas de Bonsai
+
+En **N → Lumora → Revisar familia y tipo en Revit → Generar con IA** puedes ajustar curvas a secciones inclinadas, definir el perfil de un vano y configurar una tolerancia de ajuste. Requiere el [complemento Revit actualizado](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Alcance y pasos de prueba](docs/coordinar-terreno.md#superficies-continuas-y-vanos-libres).
+
+### Blender 0.200 · Doble curvatura y transiciones con giro
+
+Usa **N → Lumora → Revisar familia y tipo en Revit → Generar con IA**. El análisis local reconoce sólidos con secciones horizontales que cambian de tamaño, forma o giro. El [receptor de Revit 2027.3](https://github.com/felipet73/LumoraRevitAPI/pull/33) reconstruye las conexiones entre perfiles desde las caras trianguladas. [Alcance y pruebas](docs/coordinar-terreno.md#doble-curvatura-y-transiciones-con-giro).
+
+### Blender 0.199 · Familias con varias secciones
+
+La IA local analiza cuerpos escalonados, huecos y transiciones entre perfiles. Usa **N → Lumora → Revisar familia y tipo en Revit → Generar con IA** y el [receptor de Revit actualizado](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Ajustes de vanos, anfitriones y puertos](docs/coordinar-terreno.md#ajustes-al-cambiar-de-tamaño).
+
+### Blender 0.198 · Generar familias con IA local
+
+En **N → Lumora → Revisar familia y tipo en Revit** deja la búsqueda automática o usa **Generar con IA**. Instala también [Revit 2027.3 actualizado](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Geometría, anfitriones y puertos](docs/coordinar-terreno.md#generación-paramétrica-local).
+
+### Blender 0.197 · Biblioteca de Familias y plantillas
+
+Si falta una familia en el RVT, el [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) busca archivos RFA autorizados en la Biblioteca de Lumora y prueba bases locales. En **N → Lumora → Revisar familia y tipo en Revit** puedes indicar el origen y el código o SKU. [Preparación y límites](docs/coordinar-terreno.md#biblioteca-y-plantillas).
+
+### Blender 0.196 · Familia y tipo de Revit
+
+En una pieza de Bonsai vinculada, activa **N → Lumora → Revisar familia y tipo en Revit**. Puedes sugerir los nombres o elegir al recibir el cambio en el [complemento actualizado de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33). [Cómo elegir, crear y comprobar el tipo](docs/coordinar-terreno.md#familia-y-tipo-de-revit).
+
+### Blender 0.195 · Reconstrucción nativa desde Bonsai
+
+Actualiza también [el receptor de Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/33). En **Recibir de Blender → Solo nativos y familias** revisa la categoría de destino y las piezas que necesitan un nuevo ID de Revit. [Alcance, dependencias y controles](docs/coordinar-terreno.md#reconstrucción-nativa).
+
+### Blender 0.194 · Devolver ediciones de Bonsai a Revit
+
+Con el IFC activo, confirma las ediciones en Bonsai y selecciona las piezas vinculadas. En Revit usa **Lumora → Recibir de Blender → Solo nativos y familias**. Revisa las diferencias antes de aplicar. [Flujo de trabajo y límites](docs/coordinar-terreno.md#devolver-ediciones-de-bonsai-a-revit).
+
+### Blender 0.193 · Revit y Bonsai, AutoCAD y Civil 3D
+
+Con Bonsai activo, **N → Lumora → Vincular a Bonsai al aplicar Revit** viene activado por escena. Aplica la revisión para vincular automáticamente las piezas aceptadas y actualizar su clase, planta, propiedades y cantidades. Las diferencias con datos locales aparecen en **Seleccionar avisos**. Para completar una importación anterior usa **Vincular Revit a Bonsai**. En AutoCAD 2027, **LUMORASOLIDOS** extrae mallas de sólidos y referencias cargadas. [Instalación, pruebas, cantidades y límites](docs/coordinar-terreno.md).
+
+### Blender 0.191 · Terreno y CAD 3D
+
+En **N → Lumora → Terreno y CAD 3D**, compara el LandXML de Civil 3D o el DXF ASCII con caras 3D desde Archivos o desde tu equipo. Selecciona el marco de Revit si el dibujo está en coordenadas compartidas. Revisa la planta y aplica únicamente las piezas marcadas. [Piloto de dos revisiones, cantidades y límites](docs/coordinar-terreno.md).
+
+### Blender 0.190.1 · Progreso al aplicar revisiones de Revit
+
+En **N → Lumora → Comparar con Revit**, marca las piezas y confirma **Aplicar piezas**. En la vista 3D y el panel verás la etapa, el porcentaje de esa etapa, la cantidad procesada, el ID actual y el tiempo transcurrido. La barra vuelve a empezar al cambiar de etapa. Blender cede el control entre tandas. Una malla compleja o el guardado final pueden tardar. **Esc** durante el procesamiento revierte la aplicación y conserva las decisiones para reintentar antes de guardar el historial.
+
+El total examinado por Revit puede incluir elementos propios de una vista o sin geometría exportable. Compara los **registros recibidos** con el envío confirmado por Revit, incluidas las bajas. El resumen separa los marcados, las exclusiones y las fallidas comunicadas por Revit. Las mallas reparadas ya se incluyen en las piezas aplicadas. El modo sin interfaz y el envío directo sin revisión conservan el procesamiento síncrono.
+
+### Blender 0.190 · Encuentro completo 3D y contraste de borde
+
+En **Estructuras → Pórtico**, importa los resultados de la misma revisión y activa **Encuentro completo 3D y contraste de borde** dentro de la sección conjunta. Se resuelve la unión de hormigón con muro o columna y se vuelve a calcular con los desplazamientos y giros del motor externo. El **Expediente local ZIP** conserva las comprobaciones de borde sin duplicar las matrices de comparación global. [Uso y límites del cálculo](structures/README.md#encuentro-completo-3d-y-contraste-de-borde).
+
+### Blender 0.189 · Sección conjunta losa–viga
+
+En **Estructuras → Pórtico**, activa el acoplamiento y **Optimizar apoyos y muros**. La opción **Sección losa–viga y tensiones equilibradas** descuenta el hormigón común de la rigidez de las vigas y comprueba la transferencia mediante las reacciones de ambos lados de cada cara. [Procedimiento y límites](structures/README.md#fase-3--sección-conjunta-y-tensiones-equilibradas--0189).
+
+### Blender 0.188 · Transferencia en apoyos y muros
+
+En **Estructuras → Pórtico → Analizar sensibilidad de cortes → Acoplar láminas y sólidos**, usa **Optimizar apoyos y muros** para comparar la sensibilidad y los saltos de fuerza antes y después del ajuste. [Procedimiento, hipótesis y controles previos al armado](structures/README.md#fase-3--transferencia-en-apoyos-y-muros--0188).
+
 ### Blender 0.187 · Acoplar láminas y sólidos
 
 En **Estructuras → Pórtico → Analizar sensibilidad de cortes**, revisa el equilibrio de fuerzas y momentos, la continuidad del desplazamiento y el efecto del corte en el sólido. La franja de transición se visualiza en Blender y los resultados se consultan en Lumora. [Uso, tolerancias y límites](structures/README.md#fase-3--acoplamiento-local-de-láminas-y-sólidos--0187).

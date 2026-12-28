@@ -40,6 +40,13 @@ registry = {}
 Ifc = SimpleNamespace(get=lambda:f, link=lambda e,o:registry.update({o:e}),get_entity=registry.get,
                       get_object=lambda e:next((o for o,v in registry.items() if v==e),None))
 tool = SimpleNamespace(Ifc=Ifc, Geometry=SimpleNamespace(record_object_position=lambda o:None))
+floors = {}
+def make_collection(empty):
+    collection = bpy.data.collections.new(empty.name)
+    bpy.context.scene.collection.children.link(collection)
+    floors[empty] = collection
+tool.Blender = SimpleNamespace(get_object_bim_props=lambda empty:SimpleNamespace(collection=floors.get(empty)))
+tool.Collector = SimpleNamespace(assign=make_collection)
 scene._bonsai_file = lambda:(tool, f)
 manual = api.root.create_entity(f,ifc_class="IfcSlab")
 Ifc.link(manual,objects[1])
@@ -60,6 +67,8 @@ for repeat in range(2):
     assert get_pset(manual,"Revit_Instancia")["Sección"]=="Local"
     assert get_pset(manual,"Revit_Instancia")["Sección · 42"]=="304,8 mm"
     assert get_container(manual)==get_container(a)
+    original = floors[Ifc.get_object(get_container(manual))]
+    assert all(o.name in original.objects for o in objects)
     assert get_pset(manual,"Lumora_Revit")["Familia"]=="Losa propia"
     assert objects[0][ifc_identity.KEY] == a.GlobalId
 reopened=ifcopenshell.file.from_string(f.to_string())
@@ -82,6 +91,9 @@ try:
     assert job.created==0 and job.existing==1, job.issues
     assert objects[1].data==old_mesh and objects[1].location.x==old_position.x+.75
     assert get_container(manual).Name=="Segundo piso" and manual.GlobalId==old_guid
+    assert objects[1].name not in original.objects
+    assert objects[1].name in floors[Ifc.get_object(get_container(manual))].objects
+    assert any(c.get(link.DOCUMENT)=="demo" for c in objects[1].users_collection)
     assert get_pset(manual,"Revit_Instancia")["Marca adicional"]=="Revisión"
     assert get_pset(manual,"Revit_Instancia")["Sección"]=="Local"
 finally:

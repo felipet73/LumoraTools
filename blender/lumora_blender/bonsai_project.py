@@ -83,6 +83,26 @@ class Conversion:
             self.tool.Collector.assign(empty)
         return lvl
 
+    def place_in_tree(self, obj, level, previous=None):
+        # Keep the source Revit collections. Only move membership of the
+        # specific spatial collection that was explicitly reassigned.
+        get_props = getattr(getattr(self.tool, "Blender", None), "get_object_bim_props", None)
+        if not get_props:
+            return
+
+        def collection(entity):
+            empty = self.tool.Ifc.get_object(entity) if entity is not None else None
+            return getattr(get_props(empty), "collection", None) if empty else None
+
+        target = collection(level)
+        if target is None:
+            return
+        if obj.name not in target.objects:
+            target.objects.link(obj)
+        old = collection(previous)
+        if old and old != target and obj.name in old.objects:
+            old.objects.unlink(obj)
+
     def convert(self, context, obj):
         from ifcopenshell.util.element import get_container
         if self.counts[source(obj)] != 1 or obj.library or not obj.is_editable:
@@ -116,8 +136,13 @@ class Conversion:
             # A manual class assignment already has a representation and identity.
             # Complement missing data without rebuilding it or its typed properties.
             current = get_container(entity)
-            if current is None or (self.move and current.is_a("IfcBuildingStorey") and current.Name != name):
-                self.api.spatial.assign_container(self.f, products=[entity], relating_structure=self.level(name, elevation))
+            if any(getattr(entity, attr, ()) for attr in ("Decomposes", "Nests", "VoidsElements")):
+                if current is None or current.Name != name:
+                    problems.append("Nivel dependiente del anfitrión")
+            elif current is None or (self.move and current.is_a("IfcBuildingStorey") and current.Name != name):
+                level = self.level(name, elevation)
+                self.api.spatial.assign_container(self.f, products=[entity], relating_structure=level)
+                self.place_in_tree(obj, level, current)
             elif current.Name != name:
                 problems.append("Se conserva el nivel de Bonsai")
             item = dict(properties=bim.properties(obj), storey=name, sync=sync, revit_data=data)
@@ -159,6 +184,7 @@ class Conversion:
             if self.tool.Ifc.get_entity(obj) != entity or self.tool.Ifc.get_object(entity) != obj:
                 raise ValueError("Bonsai no confirmó el vínculo")
             self.created += 1
+            self.place_in_tree(obj, level)
         obj[ifc_identity.KEY] = entity.GlobalId
         self.generic += entity.is_a("IfcBuildingElementProxy")
         if data.get("omitted"):
@@ -197,8 +223,10 @@ def stop(*_, status="Interrumpido"):
         try:
             job.f.end_transaction()
             f = job.f
-            job.store.add_transaction_operation(job.operator, rollback=lambda _: f.undo(),
-                                                commit=lambda _: f.redo())
+            callback = getattr(job.store, "get_ifc_file_undo_callback", None)
+            job.store.add_transaction_operation(job.operator,
+                rollback=callback("UNDO") if callback else lambda _: f.undo(),
+                commit=callback("REDO") if callback else lambda _: f.redo())
         finally:
             job.store.end_transaction(job.operator)
         import_module("bonsai.bim.handler").refresh_ui_data()
@@ -264,6 +292,9 @@ class LUMORA_OT_bonsai_project(bpy.types.Operator):
                 props = tool.Blender.get_bim_props()
                 if hasattr(props, "is_dirty"):
                     props.is_dirty = True
+            # IfcStore.link_element attaches callbacks to the last history step.
+            # Create this step before the first level or product is linked.
+            store.add_transaction_operation(self, rollback=lambda _: True, commit=lambda _: True)
             job.wm.progress_begin(0, len(objects))
             job.timer = job.wm.event_timer_add(.04, window=context.window)
             if job.wm.modal_handler_add(self) is False:

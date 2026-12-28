@@ -205,7 +205,7 @@ class Boundary:
         for b in m["bars"]:
             self.bars[b["name"]].append(b)
 
-    def interpolate(self, p, points):
+    def interpolate(self, p, points, *, full=False):
         cells = self.shells[p["name"]]
         if cells:
             axes = ["XYZ".index(k) for k in cells[0].get("plane", "XY")]
@@ -239,7 +239,8 @@ class Boundary:
                 weights = [(1 - x) * (1 - y), x * (1 - y), x * y, (1 - x) * y]
             state = np.einsum("i,ijk->jk", weights, self.motion[ids[i]])
             arm = pt - weights @ self.xyz[ids[i]]
-            values.append(state[:3] + np.cross(state[3:].T, arm).T)
+            state[:3] += np.cross(state[3:].T, arm).T
+            values.append(state if full else state[:3])
         return np.array(values)
 
     def impose(self, grid):
@@ -292,15 +293,7 @@ class Boundary:
                         np.add.at(loads[:, axis, case], ids, sign * p.get(field, 0) * share[:, None])
         # Project equivalent nodal inertia to the enclosing brick by shape
         # functions. Forces and first moments are unchanged by subdivision.
-        selected = inside(self.xyz, dict(lo=grid["domain"][0], hi=grid["domain"][1])) & self.quake.any(
-            axis=1
-        )
-        # A bounding box can also contain inertia on the neighbouring
-        # floor outside the actual wall cut. Only transfer nodes on material.
-        on_body = np.zeros(len(selected), dtype=bool)
-        for p in grid["parts"]:
-            on_body |= inside(self.xyz, p)
-        selected &= on_body
+        selected = self.inertia_nodes(grid)
         points_q = self.xyz[selected]
         earthquake = self.quake[selected]
         if grid.get("surfaces"):
@@ -335,3 +328,15 @@ class Boundary:
                         weight[active] * earthquake[active, axis],
                     )
         return loads
+
+    def inertia_nodes(self, grid):
+        selected = inside(self.xyz, dict(lo=grid["domain"][0], hi=grid["domain"][1])) & self.quake.any(
+            axis=1
+        )
+        # A bounding box can also contain inertia on the neighbouring
+        # floor outside the actual wall cut. Only transfer nodes on material.
+        on_body = np.zeros(len(selected), dtype=bool)
+        for p in grid["parts"]:
+            on_body |= inside(self.xyz, p)
+        selected &= on_body
+        return selected

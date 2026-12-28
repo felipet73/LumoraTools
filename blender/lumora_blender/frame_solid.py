@@ -17,17 +17,22 @@ def step(m, boundary, zone, margin, divisions, limit):
     )
     locked, prescribed = boundary.impose(mesh)
     loads = boundary.loads(mesh)
-    U, recovery, stats = frame_hex.solve(
-        mesh["points"],
-        mesh["cells"],
-        mesh["sizes"],
-        mesh["fc"],
-        loads,
-        locked,
-        prescribed,
-        mesh.get("mapped"),
-        mesh.get("nominal"),
-    )
+    if zone.get("coupledMargins"):
+        from . import frame_coupling
+
+        U, recovery, stats = frame_coupling.solve(m, boundary, mesh, zone, loads, locked, prescribed)
+    else:
+        U, recovery, stats = frame_hex.solve(
+            mesh["points"],
+            mesh["cells"],
+            mesh["sizes"],
+            mesh["fc"],
+            loads,
+            locked,
+            prescribed,
+            mesh.get("mapped"),
+            mesh.get("nominal"),
+        )
     w = mesh["axes"][2]
     host = mesh["host"]
     t = host["size"][w]
@@ -327,6 +332,11 @@ def sweep(m, z, margins, levels, limit, boundary, advance, source):
                 rtol=1e-8,
             ):
                 messages.append("Cambió la superficie de transmisión entre cortes")
+            if z.get("coupledMargins") and (
+                x["coupling"]["outer"] != y["coupling"]["outer"]
+                or not np.allclose(x["loads"], y["loads"], atol=1e-7, rtol=1e-8)
+            ):
+                messages.append("Cambió la carga o el contorno exterior del conjunto")
             if np.allclose(x["lo"] + x["hi"], y["lo"] + y["hi"], rtol=0, atol=1e-8):
                 messages.append("Dos márgenes repiten el mismo dominio físico")
         for level in levels[-2:]:
@@ -415,7 +425,10 @@ def verify(m, settings, progress):
 
     blocked = set()
     for z in targets:
+        z.pop("coupledMargins", None)
         if span:
+            if settings.get("coupled"):
+                z["coupledMargins"] = margins
             z.update(cutTest=True, radiusMm=radius, transferKN=floor)
             detail = sweep(m, z, margins, levels, limit, boundary, advance, source)
         else:
@@ -437,6 +450,7 @@ def verify(m, settings, progress):
     if span:
         study["solid"].update(
             margins=margins,
+            coupled=bool(settings.get("coupled")),
             radiusMm=radius,
             source=source,
             transferKN=floor,

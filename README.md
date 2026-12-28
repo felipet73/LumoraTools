@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.187 · Acoplar láminas y sólidos
+
+En **Estructuras → Pórtico → Analizar sensibilidad de cortes**, revisa el equilibrio de fuerzas y momentos, la continuidad del desplazamiento y el efecto del corte en el sólido. La franja de transición se visualiza en Blender y los resultados se consultan en Lumora. [Uso, tolerancias y límites](structures/README.md#fase-3--acoplamiento-local-de-láminas-y-sólidos--0187).
+
 ### Blender 0.186 · Sensibilidad de los cortes
 
 En **Estructuras → Pórtico → Analizar sensibilidad de cortes**, compara tres márgenes, el radio de los vanos frente a la arista recta y las fuerzas a ambos lados de las secciones de transmisión. Revisa las zonas en Blender, la memoria y Lumora. Sin detalle de obra, el ensayo queda marcado como hipótesis. [Campos, tolerancias e interpretación](structures/README.md#fase-3--sensibilidad-de-cortes-y-superficies-de-transmisión--0186).

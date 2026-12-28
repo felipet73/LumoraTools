@@ -34,7 +34,7 @@ class Assembly:
             result[ids] += block @ values[ids]
         return result
 
-    def solve(self, F, nodes, free, groups, *, brick_sizes=None):
+    def solve(self, F, nodes, free, groups, *, brick_sizes=None, block_centers=None):
         # x,y rotate in the diaphragm. A horizontal rigid arm adds two
         # rotations to z. Eliminate the dependent DOFs before factorisation.
         ties = [(i, n["master"]) for i, n in enumerate(nodes) if "master" in n]
@@ -124,7 +124,10 @@ class Assembly:
                 blocks.append((ids, k))
                 diagonal[ids] += k.diagonal()
                 count[ids] += 1
-                centers.append(xyz[dofs // self.width].mean(axis=0))
+                # After eliminating a slave the surviving DOFs can be far
+                # from the element. Split at the physical centroid instead.
+                centers.append(xyz[dofs // self.width].mean(axis=0) if block_centers is None
+                               else block_centers[block_index])
                 if brick_sizes is not None:
                     widths.append(brick_sizes[block_index])
         if not np.isfinite(diagonal).all() or np.min(diagonal) <= 0:

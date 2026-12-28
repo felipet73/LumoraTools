@@ -67,6 +67,8 @@ class FrameOptions(bpy.types.PropertyGroup):
         description="Distancia entre la zona y los cortes artificiales. Repite con otro margen para evaluar el contorno")
     solid_sweep: BoolProperty(name="Analizar sensibilidad de cortes",default=True,
         description="Compara tres distancias en las mismas zonas e integra fuerzas en las caras de transmisión")
+    solid_coupled: BoolProperty(name="Acoplar láminas y sólidos",default=True,
+        description="Resuelve fuerzas, giros y desplazamientos en conjunto. Solo el perímetro exterior sigue al edificio")
     solid_span: FloatProperty(name="Aumento total · espesores",default=.75,min=.2,max=2,
         description="Se estudian el margen inicial, el intermedio y el final, con un máximo de tres espesores")
     solid_radius: FloatProperty(name="Radio de vanos · mm",default=0,min=0,max=1000,
@@ -449,7 +451,7 @@ class LUMORA_OT_frame_solids(bpy.types.Operator):
             settings = dict(margin=opts.solid_margin, divisions=opts.solid_divisions)
             if opts.solid_sweep:
                 settings.update(cutSpan=round(opts.solid_span,5),radiusMm=round(opts.solid_radius,4),
-                                source=opts.solid_source,transferKN=opts.solid_force)
+                                source=opts.solid_source,transferKN=opts.solid_force,coupled=opts.solid_coupled)
             wm.progress_begin(0, 2 * study["limit"])
             try:
                 result = frame_refine.solve(previous, progress=wm.progress_update, solid=settings)
@@ -572,6 +574,13 @@ def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1, cut="BASE
                 from .frame_solid import outline, interface_geometry, variant
                 preview_zone,settings=variant(z,study["solid"],cut)
                 rim, marker = outline(m, preview_zone, settings)
+                if preview_zone.get("coupledMargins") and preview_zone["solid"]["history"]:
+                    from .frame_coupling import wire
+                    from .frame_solid import recreate
+                    mesh = recreate(m,preview_zone,settings)
+                    band, perimeter = wire(m,mesh,preview_zone)
+                    groups.append(("LINES",[world(x) for x in band],(.56,.43,1,.45)))
+                    groups.append(("LINES",[world(x) for x in perimeter],(1,.48,.06,1)))
                 face=interface_geometry(m, preview_zone, settings)
                 if face:
                     groups.append(("TRIS", [world(x) for x in face], (1,.25,.55,.8)))
@@ -858,6 +867,7 @@ def draw(ui, ctx):
                     local.prop(opts, "solid_margin")
                     local.prop(opts, "solid_sweep")
                     if opts.solid_sweep:
+                        local.prop(opts,"solid_coupled")
                         local.prop(opts,"solid_span")
                         local.prop(opts,"solid_radius")
                         local.prop(opts,"solid_force")
@@ -907,6 +917,12 @@ def draw(ui, ctx):
                                 _line(box,"Sin redondeo de referencia. Se muestra el margen inicial.")
                             _line(box,f"Margen {cfg['margin']:g} · radio de vanos {selected['radiusMm']:g} mm")
                         if displayed["history"]:
+                            cp=displayed["history"][-1].get("coupling")
+                            if cp:
+                                _line(box,"Violeta · franja exterior. Naranja · borde impuesto.")
+                                _line(box,f"Unión · {cp['shells']} láminas · {cp['bars']} barras · {cp['slaves']} nudos HEX8")
+                                _line(box,f"Residuo · {cp['forceKN']:.2e} kN · {cp['momentKNm']:.2e} kN·m")
+                                _line(box,f"Discontinuidad {cp['gapMm']:.2e} mm · ajuste {cp['correctionMm']:.4f} mm")
                             interface=displayed["history"][-1].get("interface")
                             if interface:
                                 _line(box,f"Cara {interface['area']:.4f} m² · {interface['case']} · N {interface['normal']:.2f} kN · V {interface['shear']:.2f} kN")

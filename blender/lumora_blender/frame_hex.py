@@ -50,8 +50,7 @@ def brick(size, fc):
     return full[:24, :24] - full[:24, 24:] @ internal, C[:, :, :24] - C[:, :, 24:] @ internal
 
 
-def solve(points, cells, sizes, material, loads, fixed, imposed, mapped=None, nominal=None):
-    """Dirichlet lifting, free residual and independent six-component balance."""
+def assemble(points, cells, sizes, material, mapped=None):
     K = Assembly(len(points), translations_only=True)
     recover = []
     for nodes, size, fc in zip(cells, sizes, material, strict=True):
@@ -61,6 +60,12 @@ def solve(points, cells, sizes, material, loads, fixed, imposed, mapped=None, no
         dof = (nodes[:, None] * 3 + np.arange(3)).ravel()
         add(K, dof, k)
         recover.append(stress)
+    return K, recover
+
+
+def solve(points, cells, sizes, material, loads, fixed, imposed, mapped=None, nominal=None):
+    """Dirichlet lifting, free residual and independent six-component balance."""
+    K, recover = assemble(points, cells, sizes, material, mapped)
     if not len(fixed) or len(fixed) >= len(points):
         raise ValueError("Sin contorno de corte o sin nudos libres en el sólido")
     free = np.ones(len(points), dtype=bool)

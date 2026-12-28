@@ -202,7 +202,10 @@ def cuts_csv(model):
     yield ["revision","anfitrion","zona","respaldo","margen_e","radio_vanos_mm","arcos","divisiones",
            "nudos","hex8","area_control_m2","x_min","y_min","z_min","x_max","y_max","z_max",
            "masas_repartidas","interfaz_m2","caso_N","N_kN","V_kN","salto_max_kN","salto_pct",
-           "transferencia_pct","media_pct","bandas_pct","extremos_y_media_pct","equilibrio","residuo","motivo"]
+           "transferencia_pct","media_pct","bandas_pct","extremos_y_media_pct","equilibrio","residuo","motivo",
+           "laminas","barras","nudos_exteriores","nudos_maestros","nudos_hex8_en_corte",
+           "compatibilidad_mm","desequilibrio_kN","desequilibrio_kNm","trabajo_virtual_kNm","ajuste_mm",
+           "ext_x_min","ext_y_min","ext_z_min","ext_x_max","ext_y_max","ext_z_max"]
     for z in study["zones"]:
         d=z.get("solid")
         if not d or "cuts" not in d: continue
@@ -210,13 +213,17 @@ def cuts_csv(model):
         for group in groups:
             for r in group["history"] or [{}]:
                 face=r.get("interface") or {}
+                cp=r.get("coupling",{})
                 yield [rev,safe(z["name"]),z["label"],safe(config["source"]) or "Hipótesis",
                        group.get("margin",d["margin"]),0 if group is d.get("sharp") else z["radiusMm"],
                        r.get("arcs",0),*[r.get(k,"") for k in ("divisions","nodes","cells","area")],
                        *r.get("lo",[""]*3),*r.get("hi",[""]*3),r.get("spread",""),
                        *[face.get(k,"") for k in ("area","case","normal","shear","jump")],
                        *[100*r[k]["error"] if r.get(k) else "" for k in ("jumpControl","transfer","mean","gauge","control")],
-                       r.get("balance",""),r.get("residual",""),safe(group["reason"])]
+                       r.get("balance",""),r.get("residual",""),safe(group["reason"]),
+                       *[cp.get(k,"") for k in ("shells","bars","remote","masters","slaves","gapMm",
+                                              "forceKN","momentKNm","workKNm","correctionMm")],
+                       *[v for pt in cp.get("outer",[[""]*3]*2) for v in pt]]
 
 
 def sensitivity_csv(model):
@@ -410,6 +417,7 @@ Tras comparar, revisa comparacion.csv y diseno.csv. La segunda tabla superpone
 esfuerzos firmados de casos simples por motor y estación en el régimen lineal.
 Si falta un caso necesario, la combinación queda pendiente.
 
+En cortes.csv los residuos de la unión lámina–sólido se incluyen solo si hubo acoplamiento.
 Si existe solidos.csv, consulta el historial por recorte HEX8 en Blender.
 Los porcentajes son variaciones normalizadas, con los umbrales de convergencia.csv.
 Los extremos por sección y los promedios en bandas físicas se controlan por separado.

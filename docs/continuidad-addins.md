@@ -456,3 +456,7 @@ En el [estudio de sensibilidad](../structures/README.md#fase-3--sensibilidad-de-
 | Losas 3 y 6 · tres apoyos | 5,82–26,76 % en las superficies del modelo | Revisar los saltos de tracción entre las caras superior e inferior y el reparto de inercias. |
 
 Ninguna de las nueve zonas resultó independiente de la posición del corte dentro de la tolerancia del 5 %. En una banda de Muro X la acción Nuu cambió de +31,17 a −30,95 kN/m en 5 EY−. No se propuso acero. Solicitar detalle acotado de radios, encuentros y apoyos, comprobar el acoplamiento por trabajo y equilibrio entre barras, láminas y sólidos y contrastar un nudo con un modelo 3D independiente. Verificar el detalle y la normativa aplicable antes de dimensionar. Siguen vigentes [los demás conectores y pilotos](plan-addins.md).
+
+### ETA-01 · Unión local de láminas, barras y sólidos · 0.187
+
+[Guía del cálculo acoplado](../structures/README.md#fase-3--acoplamiento-local-de-láminas-y-sólidos--0187). Dentro del perímetro fijo, el núcleo sólido y la franja exterior comparten el equilibrio y las deformaciones compatibles. En Lumora y en el CSV se distinguen residuos, ajuste de desplazamiento, sensibilidad entre cortes y fuerzas de cara. La verificación local requiere reproducir los tres márgenes y comprobar la geometría real antes del armado. El vínculo global con ETABS y OpenSees permanece independiente.

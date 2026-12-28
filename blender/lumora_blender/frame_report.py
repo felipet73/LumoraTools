@@ -86,7 +86,7 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <div id="contacts" class="scroll"></div><p id="refMessage"></p><div class="scroll" id="refChanges"></div>
 <div id="solidStudy" hidden><h3>Submodelo sólido · HEX8</h3>
 <p id="solidStatus"></p><p id="cutsStatus"></p>
-<div class="scroll" id="cutTests"></div><div class="scroll" id="facesTest"></div><div id="solidSteps" class="scroll"></div>
+<div class="scroll" id="cutTests"></div><div class="scroll" id="coupledTest"></div><div class="scroll" id="facesTest"></div><div id="solidSteps" class="scroll"></div>
 <small>Uso de la tolerancia por control. Las medias y las bandas de ancho máximo igual al espesor
 complementan la revisión de los máximos y mínimos de cada sección. El contraste de láminas
 con otro motor no valida los sólidos.</small></div>
@@ -302,7 +302,7 @@ if(m.shells?.length){
     $('solidStatus').textContent='Sólido · '+Math.min(2,d.passes)+'/2 pasos completos · margen '+fmt(ref.solid.margin,2)+' espesores. '+
       (d.reason||'')+(d.prism?' Vértices UV (m) · '+d.prism.map(p=>p.map(n=>fmt(n,4)).join(' / ')).join(' · '):d.marker?' Sección crítica en U '+fmt(d.marker[0],3)+' m y V '+fmt(d.marker[1],3)+' m.':'');
     $('cutsStatus').textContent='';
-    $('cutTests').replaceChildren();$('facesTest').replaceChildren();
+    $('coupledTest').replaceChildren();$('cutTests').replaceChildren();$('facesTest').replaceChildren();
     if(d.cuts){
       const f=ref.solid, e=d.radiusEffect?.control;
       $('cutsStatus').textContent='Radio de vanos '+fmt(z.radiusMm,2)+' mm · '+(f.source||'Hipótesis sin respaldo de obra')+
@@ -311,6 +311,14 @@ if(m.shells?.length){
       const rate=x=>x?fmt(x.error*100,2)+' %':'—';
       table('cutTests',['Márgenes (e)','Divisiones','Medias','Bandas','Control','Componente','Caso','Fuerzas de cara'],
         d.sensitivity.map(x=>[x.start+' → '+x.end,x.divisions,rate(x.mean),rate(x.gauge),rate(x.control),x.control.field,x.control.case,rate(x.transfer)]));
+      if(f.coupled) {
+        const rows=[d,...d.cuts].flatMap(c=>c.history.flatMap(r=>{
+          const x=r.coupling;
+          return x?[[c.margin,r.divisions,x.shells,x.bars,x.slaves,x.masters,
+            ...[x.gapMm,x.forceKN,x.momentKNm,x.workKNm].map(n=>n.toExponential(2)),fmt(x.correctionMm,5)]]:[];
+        }));
+        table('coupledTest',['Margen','Divisiones','Láminas','Barras','Nudos HEX8 unidos','Nudos maestros','Salto (mm)','Residuo (kN)','Residuo (kN·m)','Trabajo virtual (kN·m)','Ajuste (mm)'],rows);
+      }
       table('facesTest',['Margen','Área de control (m²)','Cara (m²)','Caso de N','N (kN)','V (kN)','Salto máx. (kN)','Motivo'],
         [d,...d.cuts].map(c=>{const r=c.history.at(-1),face=r?.interface;
          return [c.margin,r?fmt(r.area,5):'—',...(face?[fmt(face.area,4),face.case,fmt(face.normal,3),fmt(face.shear,3),fmt(face.jump,3)]:Array(5).fill('—')),c.reason];}));

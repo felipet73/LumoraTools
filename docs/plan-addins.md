@@ -1,6 +1,6 @@
 # Plan de los complementos de Lumora
 
-**Actualización 0.186 · Fase 3 en curso.** La próxima prueba transversal une el terreno de Civil 3D, una estructura de AutoCAD 3D y una planta DWG con el mismo edificio en Revit y Blender. Los tres intercambios tienen pruebas independientes. [Historial, versiones y límites de cada entrega](continuidad-addins.md).
+**Actualización 0.187 · Fase 3 en curso.** La próxima prueba transversal une el terreno de Civil 3D, una estructura de AutoCAD 3D y una planta DWG con el mismo edificio en Revit y Blender. Los tres intercambios tienen pruebas independientes. [Historial, versiones y límites de cada entrega](continuidad-addins.md).
 
 ## Prioridades
 
@@ -12,7 +12,7 @@
 | CAD3D-01 a 03 · AutoCAD 3D | El flujo de planos incluye trazados 3D. Queda por demostrar el intercambio volumétrico editable. | Ejecutar el piloto de sólidos, superficies y bloques descrito abajo. |
 | CIV-01 y 02 · Civil 3D | Panel 2027, cantidades y salida LandXML 1.2 hacia Archivos | Coordinar terreno y edificio en dos revisiones. Probar después perfiles, corredores y redes. |
 | MEP-01 · Instalaciones | Alternativas de recorrido, hidráulica y calibración compartida | Verificar derivaciones, pendientes, accesorios comerciales, costos y resultados con un proyecto real. Separar calibración y validación independiente con curvas y ensayos de LumoraCloud. |
-| ETA-01 y 02 · Blender, ETABS, SAP2000 y OpenSees | Análisis por láminas y recortes HEX8 en Blender, contraste global por combinación | Contrastar los tres recortes y los radios con detalles de obra. Revisar saltos de fuerzas en las interfaces y transferencia de las láminas al sólido antes de dimensionar. Contrastar apoyos, grados de libertad, signos, estaciones, modos y extremos en CSI con licencia. Distinguir uso de licencia del cliente y cálculo a cargo de un especialista, previa revisión de condiciones. |
+| ETA-01 y 02 · Blender, ETABS, SAP2000 y OpenSees | Acoplamiento local de láminas, barras y recortes HEX8 en Blender, contraste global por combinación | Contrastar los tres recortes y los radios con detalles de obra. Variar el perímetro exterior y la malla de transición. Revisar picos y saltos de tracción en las interfaces antes de dimensionar. Contrastar apoyos, grados de libertad, signos, estaciones, modos y extremos en CSI con licencia. Distinguir uso de licencia del cliente y cálculo a cargo de un especialista, previa revisión de condiciones. |
 | TEK-01 · Tekla Structures | Vínculo y comparación parcial de barras | Probar actualización de taller con GUID, orientación, fases, perfiles, placas, cartelas, pernos, soldaduras, anclajes y armaduras. Comparar planos y cantidades antes y después. |
 | BIM-01 · Blender, Bonsai, Revit y visores | Intercambio IFC, GLB y datos de familia | Comprobar Categoría, Familia, Tipo, propiedades con unidad, fabricante, autor y licencia. Validar familias privadas y publicadas en Biblioteca, materiales y recorridos en Interiorismo y LumoraScene. Revisar originales BLEND y JSON. |
 | MED-01 · Mediciones y planificación | Cuantificación y vinculación de partidas | Trazar hasta el elemento o medición independiente y el rubro. Probar la capa gráfica sin alterar el BIM, avance 4D, acero en kg, traslapes, corte y retales hacia MRP. Las compras se gestionan fuera de Presupuestos. |

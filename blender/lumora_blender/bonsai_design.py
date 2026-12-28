@@ -343,14 +343,14 @@ def nesting_mode(obj):
     return getattr(obj,"lm_bonsai_nesting","AUTO")
 
 
-def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False, templates=False, angles=False, nesting=False):
+def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False, templates=False, angles=False, nesting=False, continuous_nesting=False):
     from ifcopenshell.util.unit import calculate_unit_scale
     mode = getattr(obj,"lm_bonsai_surface","AUTO") if getattr(obj,"lm_bonsai_choose",False) else "AUTO"
     result = None
     if continuous and adaptive and mode!="MESH":
         from .bonsai_continuous import recognize, opening
         required = (getattr(obj,"lm_bonsai_choose",False) and getattr(obj,"lm_bonsai_native",True)
-                    and (getattr(obj,"lm_bonsai_angles","AUTO")=="REQUIRE" or nesting_mode(obj) in {"ADAPTIVE","STEPS"}))
+                    and (getattr(obj,"lm_bonsai_angles","AUTO")=="REQUIRE" or nesting_mode(obj) in {"ADAPTIVE","STEPS","CONTINUOUS"}))
         result=recognize(piece["vertices"],piece["faces"],mode=="AUTO" and not required)
         if result:
             result["native"]=not getattr(obj,"lm_bonsai_choose",False) or bool(getattr(obj,"lm_bonsai_native",True))
@@ -363,7 +363,7 @@ def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuo
                         result["angleControls"] = True
                         if nesting:
                             choice = nesting_mode(obj)
-                            if choice in {"ADAPTIVE","STEPS"} or (choice=="AUTO" and
+                            if choice in {"ADAPTIVE","STEPS"} or (choice=="CONTINUOUS" and continuous_nesting) or (choice=="AUTO" and
                                     (entity.is_a() in {"IfcDoor","IfcWindow"} or entity.is_a("IfcDistributionElement"))):
                                 result["nesting"] = choice
             result["toleranceMM"]=round(float(getattr(obj,"lm_bonsai_fit_mm",10)),2)
@@ -381,7 +381,7 @@ def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuo
         return None
     if adaptive:
         result["adaptive"] = True
-        result["scalePorts"] = result.get("nesting")!="STEPS" and bool(getattr(obj, "lm_bonsai_scale_ports", True))
+        result["scalePorts"] = result.get("nesting") not in {"STEPS","CONTINUOUS"} and bool(getattr(obj, "lm_bonsai_scale_ports", True))
     result.update(ports=[], incomplete=False)
     if not entity.is_a("IfcDistributionElement"):
         return result

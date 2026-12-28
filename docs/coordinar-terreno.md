@@ -41,6 +41,15 @@ El clasificador local compara el contorno con ejemplos sintéticos mediante cinc
 5. Deja **Familia nativa de Revit** marcada. El receptor 0.203 prueba cotas y fórmulas de la RFA a varios tamaños antes de ofrecer la opción nativa. Revisa qué medidas son independientes, el corte y las conexiones. Tras crearla, abre una copia en Revit sin Lumora, cambia las medidas de instancia y verifica el anfitrión y los conectores. El ajuste del muro exterior y el reenrutamiento de la red son operaciones aparte.
 6. La compatibilidad depende del perfil, la categoría y la plantilla. Para familias estándar prioriza contornos en planos paralelos a los planos principales, con tapas planas. Las secciones oblicuas o con torsión pueden necesitar una plantilla con creación de formas por perfiles. Si la prueba falla se indica el problema. Puedes corregir el perfil o desmarcar **Familia nativa de Revit** para pedir explícitamente la versión asistida de 0.201, que requiere Lumora activo al editar. Los archivos existentes conservan su comportamiento hasta regenerar y aceptar la nueva propuesta.
 
+### Ángulos continuos en plantillas restrictivas
+
+Usa ambos complementos 0.206. En **N → Lumora → Revisar familia y tipo en Revit** elige **Generar con IA → Superficie → Continua**. Activa **Familia nativa de Revit** y elige **Cuerpo de la familia → Continua · plantillas restrictivas**. Esta solicitud requiere secciones no paralelas y conserva las dimensiones nominales de los puertos. Los receptores anteriores requieren actualización.
+
+1. Al recibir en Revit, comprueba el método ofrecido. Se intentan primero cuerpos con fórmulas nativas. Si la plantilla rechaza estos, la modalidad **Continua con Lumora** permite generar una familia convencional con un cuerpo interior suave. La familia principal mantiene la abertura o las caras de conexión. Esta modalidad se ofrece solo con la nueva opción.
+2. En Propiedades de instancia cambia **LM_Inclinacion** y **LM_Giro**. Prueba 1,25° y 3,75°. Para −1,25° usa 358,75°. Cero en ambos campos recupera la forma de origen. La opción de nueve posiciones sigue disponible por separado.
+3. Si la revisión indica **Continua con Lumora**, edita la instancia vinculada en el RVT con Lumora activo. Confirma la edición y espera la regeneración. El complemento calcula el nuevo cuerpo a partir del perfil original y comprueba la continuidad con los mismos extremos. Las medidas quedan fijas. La RFA aislada conserva la última geometría calculada. Para editar los ángulos sin el complemento elige **Exigir anidada adaptativa** y usa una plantilla compatible.
+4. Comprueba en sección el muro, las bocas y las conexiones en tu proyecto. Si el perfil se cruza o Revit impide el ajuste, revisa el aviso y los últimos ángulos aplicados. La edición angular no desplaza los extremos de la red.
+
 ### Cuerpos anidados en Revit
 
 Actualiza ambos complementos a 0.205. En **N → Lumora → Revisar familia y tipo en Revit** usa **Generar con IA**, **Superficie → Continua** y **Familia nativa de Revit**. En **Inclinación y giro** deja la detección activada o exige ángulos editables. Selecciona **Cuerpo de la familia** antes de enviar.

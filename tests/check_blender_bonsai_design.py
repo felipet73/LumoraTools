@@ -246,3 +246,19 @@ obj.lm_bonsai_angles="AUTO"
 obj.lm_bonsai_native=False
 assert "nesting" not in propose(door)
 print("PASS · nested design preference, wall contour, fixed ports and v24")
+
+# A v25 receiver must never see the new mode. The explicit preference
+# survives save/reopen without shifting any older RNA enum values.
+obj.lm_bonsai_native=True
+obj.lm_bonsai_nesting="CONTINUOUS"
+assert "nesting" not in propose(valve)
+def continuous_request(target):
+    return design.design(obj,target,inclined,f,1,True,True,True,True,True,True,True)
+window=continuous_request(door)
+fitting=continuous_request(valve)
+assert window["cut"]==r["cut"] and window["angleControls"]
+assert fitting["ports"]==steps["ports"] and not fitting["scalePorts"]
+assert all(x["nesting"]=="CONTINUOUS" and x["native"] for x in [window,fitting,continuous_request(free)])
+obj.lm_bonsai_angles="FIXED"
+assert "nesting" not in continuous_request(door)
+print("PASS · continuous nested request, exact opening and nominal port, v25 compatibility")

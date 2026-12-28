@@ -15,7 +15,8 @@ V21 = "lumora.blender.revitTransfer21"
 V22 = "lumora.blender.revitTransfer22"
 V23 = "lumora.blender.revitTransfer23"
 V24 = "lumora.blender.revitTransfer24"
-ACTION = "lumora.blender.revitTransfer25"
+V25 = "lumora.blender.revitTransfer25"
+ACTION = "lumora.blender.revitTransfer26"
 
 
 def scalar(v):
@@ -156,7 +157,7 @@ def _preferred(obj, entity, state, source, code):
     return "", ((assigned.Name or "").strip()[:255] if assigned else ""), None
 
 
-def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False, spatial=False, continuous=False, native=False, templates=False, angles=False, nesting=False):
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False, spatial=False, continuous=False, native=False, templates=False, angles=False, nesting=False, continuous_nesting=False):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -207,7 +208,7 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
             change["nativeId"] = state["nativeId"]
         source = obj.lm_bonsai_source if sources and obj.lm_bonsai_choose else "AUTO"
         from .bonsai_design import nesting_mode
-        require_nested = source in {"AUTO","GENERATE"} and nesting_mode(obj) in {"ADAPTIVE","STEPS"}
+        require_nested = source in {"AUTO","GENERATE"} and nesting_mode(obj) in {"ADAPTIVE","STEPS","CONTINUOUS"}
         require_angles = require_nested or (obj.lm_bonsai_choose and source in {"AUTO", "GENERATE"}
                           and getattr(obj,"lm_bonsai_native",True)
                           and getattr(obj,"lm_bonsai_surface","AUTO")!="MESH"
@@ -236,11 +237,13 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
             if generate and source in {"AUTO","GENERATE"}:
                 from .bonsai_design import design
                 try:
-                    proposal = design(obj, entity, piece, f, scale, adaptive=adaptive, spatial=spatial, continuous=continuous, templates=templates, angles=angles, nesting=nesting)
+                    proposal = design(obj, entity, piece, f, scale, adaptive=adaptive, spatial=spatial, continuous=continuous, templates=templates, angles=angles, nesting=nesting, continuous_nesting=continuous_nesting)
                 except Exception:
                     proposal = None
                 forced = getattr(obj,"lm_bonsai_surface","AUTO")=="SMOOTH" and obj.lm_bonsai_choose
-                if require_nested and not nesting:
+                if require_nested and nesting_mode(obj)=="CONTINUOUS" and not continuous_nesting:
+                    problems.append("Actualiza Revit a 0.206 para anidación continua en plantillas restrictivas")
+                elif require_nested and not nesting:
                     problems.append("Actualiza Revit a 0.205 para generar familias anidadas")
                 elif require_angles and not angles:
                     problems.append("Actualiza Revit a 0.204 para editar la inclinación y el giro")

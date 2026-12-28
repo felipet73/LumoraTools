@@ -220,3 +220,29 @@ for v in frame["vertices"]:
 proposal=recognize(**frame,automatic=False)
 assert proposal and proposal["bands"]==2 and nonparallel(frame["vertices"],proposal["sections"])
 print("PASS · inclined opening with coplanar side strips")
+
+def propose(target, nested=True):
+    return design.design(obj,target,inclined,f,1,True,True,True,True,True,nested)
+obj.lm_bonsai_angles="AUTO"
+obj.lm_bonsai_nesting="AUTO"
+assert propose(door)["nesting"]=="AUTO"
+assert propose(valve)["nesting"]=="AUTO"
+free=api.root.create_entity(f,ifc_class="IfcFurniture")
+assert "nesting" not in propose(free)
+obj.lm_bonsai_nesting="ADAPTIVE"
+assert propose(free)["nesting"]=="ADAPTIVE"
+assert "nesting" not in propose(door,False)  # revitTransfer24
+obj.lm_bonsai_nesting="STEPS"
+steps=propose(valve)
+assert steps["nesting"]=="STEPS" and not steps["scalePorts"]
+assert len(steps["ports"])==1 and steps["ports"][0]["width"]==.05
+assert propose(door)["cut"]==r["cut"]
+obj.lm_bonsai_nesting="DIRECT"
+assert "nesting" not in propose(door)
+obj.lm_bonsai_nesting="ADAPTIVE"
+obj.lm_bonsai_angles="FIXED"
+assert "nesting" not in propose(door)
+obj.lm_bonsai_angles="AUTO"
+obj.lm_bonsai_native=False
+assert "nesting" not in propose(door)
+print("PASS · nested design preference, wall contour, fixed ports and v24")

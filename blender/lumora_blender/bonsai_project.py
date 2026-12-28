@@ -55,6 +55,13 @@ def install(enable):
             items=(("AUTO","Detectar con IA","Activa los dos ángulos al detectar planos no paralelos en una superficie continua"),
                    ("REQUIRE","Exigir ángulos editables","Solicita una propuesta con ángulos. Una superficie incompatible queda pendiente"),
                    ("FIXED","Ángulos fijos","Mantiene la forma inicial y solicita únicamente las cotas lineales")))
+        bpy.types.Object.lm_bonsai_nesting = EnumProperty(
+            name="Cuerpo de la familia", default="AUTO", update=_new_type_request,
+            description="La familia principal conserva el alojamiento, el corte y los puertos. Revit verifica la forma interior antes de aceptar",
+            items=(("AUTO","Automático · IA","En muros y equipos prueba una familia anidada adaptativa y la generación directa. Mantiene ángulos continuos"),
+                   ("ADAPTIVE","Exigir anidada adaptativa","Vincula dimensiones, inclinación y giro al cuerpo interior. Requiere una plantilla compatible"),
+                   ("STEPS","Anidada · 9 posiciones","Alternativa para bases convencionales. Dimensiones fijas y tres pasos por ángulo. Solo al elegir esta opción"),
+                   ("DIRECT","Sin anidar","Usa únicamente la generación directa de la versión 0.204")))
         bpy.types.Object.lm_bonsai_fit_mm = FloatProperty(
             name="Tolerancia (mm)",default=10,min=.1,max=100,precision=1,update=_new_type_request,
             description="Máxima desviación admitida en las muestras de verificación del sólido en Revit")
@@ -76,6 +83,7 @@ def install(enable):
     else:
         del bpy.types.Object.lm_bonsai_choose
         del bpy.types.Object.lm_bonsai_source
+        del bpy.types.Object.lm_bonsai_nesting
         del bpy.types.Object.lm_bonsai_angles
         del bpy.types.Object.lm_bonsai_native
         del bpy.types.Object.lm_bonsai_surface
@@ -574,7 +582,11 @@ def draw(ui, context):
                             box.prop(obj, "lm_bonsai_angles")
                             if obj.lm_bonsai_angles!="FIXED":
                                 box.label(text="0° conserva el perfil original")
-                                if obj.lm_bonsai_angles=="REQUIRE" and obj.lm_bonsai_source=="AUTO":
+                                box.prop(obj, "lm_bonsai_nesting")
+                                if obj.lm_bonsai_nesting=="STEPS":
+                                    box.label(text="Medidas fijas · pasos −1, 0, 1",icon="INFO")
+                                    box.label(text="Inclinación ±2° · Giro ±4°")
+                                if (obj.lm_bonsai_angles=="REQUIRE" or obj.lm_bonsai_nesting in {"ADAPTIVE","STEPS"}) and obj.lm_bonsai_source=="AUTO":
                                     box.label(text="Se generará con IA",icon="INFO")
                             if entity.is_a() in {"IfcDoor","IfcWindow"}:
                                 box.label(text="Vano en muro")
@@ -589,7 +601,8 @@ def draw(ui, context):
                         box.prop_search(obj,"lm_bonsai_cut",context.scene,"objects")
                         box.label(text="Vacío usa la sección",icon="INFO")
                     if entity.is_a("IfcDistributionElement"):
-                        box.prop(obj, "lm_bonsai_scale_ports")
+                        if not (obj.lm_bonsai_native and obj.lm_bonsai_nesting=="STEPS" and obj.lm_bonsai_angles!="FIXED" and obj.lm_bonsai_surface!="MESH"):
+                            box.prop(obj, "lm_bonsai_scale_ports")
                 if obj.lm_bonsai_source in {"AUTO", "LIBRARY"}:
                     box.prop(obj, "lm_bonsai_code")
             try:

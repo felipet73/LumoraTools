@@ -41,6 +41,17 @@ El clasificador local compara el contorno con ejemplos sintéticos mediante cinc
 5. Deja **Familia nativa de Revit** marcada. El receptor 0.203 prueba cotas y fórmulas de la RFA a varios tamaños antes de ofrecer la opción nativa. Revisa qué medidas son independientes, el corte y las conexiones. Tras crearla, abre una copia en Revit sin Lumora, cambia las medidas de instancia y verifica el anfitrión y los conectores. El ajuste del muro exterior y el reenrutamiento de la red son operaciones aparte.
 6. La compatibilidad depende del perfil, la categoría y la plantilla. Para familias estándar prioriza contornos en planos paralelos a los planos principales, con tapas planas. Las secciones oblicuas o con torsión pueden necesitar una plantilla con creación de formas por perfiles. Si la prueba falla se indica el problema. Puedes corregir el perfil o desmarcar **Familia nativa de Revit** para pedir explícitamente la versión asistida de 0.201, que requiere Lumora activo al editar. Los archivos existentes conservan su comportamiento hasta regenerar y aceptar la nueva propuesta.
 
+### Cuerpos anidados en Revit
+
+Actualiza ambos complementos a 0.205. En **N → Lumora → Revisar familia y tipo en Revit** usa **Generar con IA**, **Superficie → Continua** y **Familia nativa de Revit**. En **Inclinación y giro** deja la detección activada o exige ángulos editables. Selecciona **Cuerpo de la familia** antes de enviar.
+
+- **Automático · IA** prueba un cuerpo adaptativo anidado para ventanas, puertas e instalaciones con secciones no paralelas. También admite generación directa con controles continuos. Revisa cuál funcionó en Revit.
+- **Exigir anidada adaptativa** requiere una familia interior con puntos de referencia y cinco controles vinculados al padre. Solo algunas plantillas permiten alojar familias adaptativas. Si Revit rechaza la combinación se indica en la revisión.
+- **Anidada · 9 posiciones** permite optar por un cuerpo de modelo genérico convencional con medidas fijas. Se ensayan las nueve combinaciones de inclinación de −2°, 0° y 2° con giro de −4°, 0° y 4°. Usa pasos −1, 0 o 1 en Revit. El modo automático nunca elige esta opción.
+- **Sin anidar** conserva la generación directa.
+
+Usa una base de muro o de nivel compatible con la categoría, además de la base adaptativa o de modelo genérico para la pieza interior. La familia principal conserva el vano y las conexiones físicas. Si el alojamiento, las asociaciones, el corte o la conectividad no se pueden verificar se conserva la pieza original. La edición de una familia nativa aceptada no requiere cargar otra RFA a mano ni tener Lumora abierto.
+
 ### Secciones no paralelas y ángulos editables
 
 1. Actualiza ambos complementos a 0.204. Trabaja sobre una pieza vinculada a Bonsai. Conserva dos tapas planas y secciones cerradas correspondientes, con el mismo número de vértices. Prepara una sección intermedia si las dos tapas sostienen conectores.

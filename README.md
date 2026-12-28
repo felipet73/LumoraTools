@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.205 · Cuerpos anidados y conexiones de Revit
+
+En **Generar con IA → Continua → Familia nativa de Revit** revisa **Cuerpo de la familia**. El modo automático propone un cuerpo adaptativo para una ventana o un equipo con secciones no paralelas y conserva el corte o los puertos en la familia principal. [Opciones de anidación y límites](docs/coordinar-terreno.md#cuerpos-anidados-en-revit).
+
 ### Blender 0.204 · Inclinación y giro en familias adaptativas de Revit
 
 En **Generar con IA → Superficie → Continua** mantén activa **Familia nativa de Revit**. En **Inclinación y giro** elige **Detectar con IA** o **Exigir ángulos editables**. El [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) vuelve a comprobar los perfiles y prueba la variación angular con los extremos necesarios fijos. [Guía de revisión](docs/coordinar-terreno.md#secciones-no-paralelas-y-ángulos-editables).

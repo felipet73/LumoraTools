@@ -167,6 +167,32 @@ def refinement_csv(model, local=False):
                     s.get("dofs",""),s.get("front",""),s.get("residual",""),z.get("criticalCell","") if i==len(study["history"])-1 else ""]
 
 
+def solids_csv(model):
+    study = model["result"]["refinement"]
+    rev = revision(model)
+    yield ["revision", "anfitrion", "zona", "margen_e", "divisiones", "nudos", "hex8", "cortes_nudos",
+           "volumen_m3", "secciones", "residuo", "equilibrio", "traslacion_pct", "media_pct", "bandas_pct",
+           "control_pct", "metrica", "componente", "combinacion", "unidad", "anterior", "actual",
+           "limite_delta", "u_m", "v_m", "du_m", "dv_m", "estado_final", "motivo"]
+    for z in study["zones"]:
+        local = z.get("solid")
+        if not local:
+            continue
+        name = z["name"]
+        if name.lstrip().startswith(("=", "+", "-", "@")):
+            name = "'" + name
+        for row in local["history"] or [{}]:
+            control = row.get("control")
+            marker = local["marker"] if control and row is local["history"][-1] else None
+            yield [rev, name, z["label"], study["solid"]["margin"],
+                   *[row.get(k,"") for k in ("divisions", "nodes", "cells", "fixed", "volume", "sections", "residual", "balance")],
+                   *([100*row["translation"],100*row["mean"]["error"],100*row["gauge"]["error"],
+                      100*control["error"], control["metric"], control["field"], control["case"],
+                      "kN·m/m" if control["field"].startswith("M") else "kN/m",
+                      control["before"], control["after"], control["threshold"]] if control else [""]*11),
+                   *(marker or [""]*4), "Estable" if local["passes"] >= 2 else "Pendiente", local["reason"]]
+
+
 def _write_csv(archive, name, rows):
     with archive.open(name, "w") as target:
         with io.TextIOWrapper(target, encoding="utf-8-sig", newline="") as text:
@@ -214,6 +240,8 @@ def export(model, mode, cages=None):
             _write_csv(z, "apoyos.csv", bearings_csv(model))
         if model["result"].get("refinement"):
             _write_csv(z, "convergencia.csv", refinement_csv(model))
+            if model["result"]["refinement"].get("solid"):
+                _write_csv(z, "solidos.csv", solids_csv(model))
             _write_csv(z, "refuerzo-local.csv", refinement_csv(model, local=True))
         if model["result"].get("surfaceSteel"):
             _write_csv(z,"armado-laminas.csv", steel_csv(model))
@@ -329,6 +357,12 @@ de diseño están en frame.json. combinaciones.csv enumera los factores activos.
 Tras comparar, revisa comparacion.csv y diseno.csv. La segunda tabla superpone
 esfuerzos firmados de casos simples por motor y estación en el régimen lineal.
 Si falta un caso necesario, la combinación queda pendiente.
+
+Si existe solidos.csv, consulta el historial por recorte HEX8 en Blender.
+Los porcentajes son variaciones normalizadas, con los umbrales de convergencia.csv.
+Los extremos por sección y los promedios en bandas físicas se controlan por separado.
+La comparación externa del edificio corresponde a las láminas y barras globales.
+Los sólidos se resuelven localmente con desplazamientos impuestos en los cortes.
 
 laminas.csv identifica cada celda y su plano local UV. Abre la memoria HTML
 para consultar la planta XY (normal +Z) o la elevación XZ (−Y) o YZ (+X).

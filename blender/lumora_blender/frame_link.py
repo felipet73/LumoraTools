@@ -102,6 +102,8 @@ def inspect(message):
         if ref:
             info["frame"]["refinement"] = {**ref, "zones":[
                 dict(name=z["name"], label=z["label"], passes=z["passes"], meanPasses=z.get("meanPasses"), criticalCell=z.get("criticalCell"), detail=z.get("detail",""),
+                     solid=({**z["solid"], "history":[{k:v for k,v in row.items() if k != "loads"}
+                            for row in z["solid"]["history"]]} if z.get("solid") else None),
                      control=z["history"][-1] if z["history"] else None,
                      groups=[g for g in z["groups"] if g["count"]]) for z in ref["zones"]]}
         study = model.get("comparison", {})

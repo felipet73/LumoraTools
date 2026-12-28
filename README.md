@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.185 · Sólidos locales en extremos de muros y esquinas
+
+Tras calcular con láminas y apoyos por superficie, pulsa **Resolver pendientes con sólidos 3D** en **Lumora → Estructuras → Pórtico**. Se continúa el refinamiento global y se comprueban los recortes con hexaedros. Revisa la [guía de cálculo, visualización y límites](structures/README.md#fase-3--submodelos-sólidos-de-zonas-pendientes--0185). Los controles del edificio y del sólido se presentan por separado en Blender y Lumora. Las zonas con extremos inestables mantienen pendiente el armado de su anfitrión.
+
 ### Blender 0.163 · Golpe de ariete en alternativas de Revit
 
 Compara parada de bombas, cierres de válvulas y consumos en el vínculo local o en el panel de AutoCAD de Blender mediante escenarios JSON de Revit. [Supuestos y límites del transitorio](docs/continuidad-addins.md#transitorios-compartidos-0163).

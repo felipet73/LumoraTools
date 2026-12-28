@@ -19,8 +19,9 @@ def add(K, dofs, block):
 
 
 class Assembly:
-    def __init__(self, count):
-        self.size = count * 6
+    def __init__(self, count, *, translations_only=False):
+        self.width = 3 if translations_only else 6
+        self.size = count * self.width
         self.blocks = []
         self.stats = dict(method="Frontal disperso", dofs=self.size, front=0)
 
@@ -37,6 +38,8 @@ class Assembly:
         # x,y rotate in the diaphragm. A horizontal rigid arm adds two
         # rotations to z. Eliminate the dependent DOFs before factorisation.
         ties = [(i, n["master"]) for i, n in enumerate(nodes) if "master" in n]
+        if self.width == 3 and (ties or groups):
+            raise ValueError("El sólido solo admite traslaciones independientes")
         omit = set()
         for i, j in ties:
             omit.update(range(6 * i, 6 * i + 6))
@@ -120,7 +123,7 @@ class Assembly:
                 blocks.append((ids, k))
                 diagonal[ids] += k.diagonal()
                 count[ids] += 1
-                centers.append(xyz[dofs // 6].mean(axis=0))
+                centers.append(xyz[dofs // self.width].mean(axis=0))
         if not np.isfinite(diagonal).all() or np.min(diagonal) <= 0:
             raise ValueError(ERROR)
         scale = np.sqrt(diagonal)

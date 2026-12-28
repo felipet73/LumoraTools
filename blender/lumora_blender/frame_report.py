@@ -84,6 +84,11 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <p id="refSummary"></p><div id="refHistory" class="scroll"></div>
 <p><label>Franja de control <select id="refZone"></select></label> <button id="refWorst">Ver zona crítica</button></p>
 <div id="contacts" class="scroll"></div><p id="refMessage"></p><div class="scroll" id="refChanges"></div>
+<div id="solidStudy" hidden><h3>Submodelo sólido · HEX8</h3>
+<p id="solidStatus"></p><div id="solidSteps" class="scroll"></div>
+<small>Uso de la tolerancia por control. Las medias y las bandas de ancho máximo igual al espesor
+complementan la revisión de los máximos y mínimos de cada sección. El contraste de láminas
+con otro motor no valida los sólidos.</small></div>
 <div class="scroll" id="refBars"></div>
 <small>Dos pasos consecutivos dentro de tolerancia en todas las franjas del anfitrión. 100 % indica el límite.
 Las tracciones T usan un brazo de referencia e/2. N, Q y T en kN/m. M en kN·m/m.
@@ -290,6 +295,15 @@ if(m.shells?.length){
   $('refMessage').textContent=z.name+' · '+z.label+' · '+fmt(z.area,3)+' m² · '+Math.min(2,z.passes)+'/2 pasos estables. '+
      (ready?(z.detail||'Propuesta local por cara.'): 'Armado pendiente de convergencia del anfitrión.');
   table('refChanges',['Paso','Control','Acción','Caso','Anterior','Actual','Límite Δ','Criterio','Uso de medias','Uso local'],z.history.map((e,i)=>[i+1,e.metric,e.field,e.case,fmt(e.before,5),fmt(e.after,5),fmt(e.threshold,5),e.absolute?'Absoluto':'Relativo',e.mean?usage(e.mean.error):'—',usage(e.error)]));
+  $('solidStudy').hidden=!z.solid;
+  if(z.solid){
+    const d=z.solid;
+    $('solidStatus').textContent='Sólido · '+Math.min(2,d.passes)+'/2 pasos completos · margen '+fmt(ref.solid.margin,2)+' espesores. '+
+      (d.reason||'')+(d.marker?' Sección crítica en U '+fmt(d.marker[0],3)+' m y V '+fmt(d.marker[1],3)+' m.':'');
+    table('solidSteps',['Divisiones','Nudos','HEX8','Traslaciones','Medias','Bandas','Control','Acción','Caso','Anterior','Actual','Límite Δ'],d.history.map(s=>
+      [s.divisions,s.nodes,s.cells,...(s.control?[usage(s.translation),usage(s.mean.error),usage(s.gauge.error),usage(s.control.error),
+      s.control.metric+' '+s.control.field,s.control.case,fmt(s.control.before,4),fmt(s.control.after,4),fmt(s.control.threshold,4)]:Array(9).fill('—'))]));
+  }
   $('refBars').replaceChildren();
   if(z.groups.length){
     const body=table('refBars',['Cara','Eje','Caso','Celda','Ancho mm','Demanda','Mínimo','Malla','Reposición','Adicional','Barras','As extra','ld mm','Revisión'],
@@ -304,12 +318,16 @@ if(m.shells?.length){
  }
  if(ref){
   $('refineStudy').hidden=false;
-  $('refSummary').textContent=ref.pending+' de '+ref.zones.length+' zonas pendientes · '+fmt(ref.percent,1)+' % · umbrales absolutos '+
+  $('refSummary').textContent=ref.pending+' de '+ref.zones.length+' zonas de lámina pendientes · '+fmt(ref.percent,1)+' % · umbrales absolutos '+
     fmt(ref.mm,4)+' mm, '+fmt(ref.force,3)+' kN/m y '+fmt(ref.moment,3)+' kN·m/m. '+ref.reason;
   if(ref.local){
    const last=ref.history.at(-1);
    $('refSummary').textContent+=' · Disperso · '+last.dofs+' grados de libertad · frente máximo '+last.front+
     ' · '+(ref.zones.length-ref.meanPending)+'/'+ref.zones.length+' medias estables · '+(ref.zones.length-ref.pending)+'/'+ref.zones.length+' controles completos. El acero requiere estabilizar también los extremos.';
+  }
+  if(ref.solid){
+    const d=ref.solid;
+    $('refSummary').textContent+=' · Sólidos 3D con medias estables '+d.means+'/'+d.count+' y controles completos '+(d.count-d.pending)+'/'+d.count+'.';
   }
   if(m.bearings){
    $('refSummary').textContent+=' · '+m.bearings.links+' enlaces rígidos. Las caras verdes muestran la superficie neta de unión monolítica.';
@@ -319,7 +337,7 @@ if(m.shells?.length){
   table('refHistory',['Paso','Nudos','Celdas','Frente','Uso global','Uso local máx.','Medias estables','Completas','Zona crítica'],ref.history.map((s,i)=>[i||'Base',s.nodes,s.cells,s.front??'—',
     i?usage(s.translation):'—',i?usage(s.error):'—',s.means??'—',s.verified??'—',i?ref.zones[s.worst].name+' · '+ref.zones[s.worst].label:'—']));
   opt('refZone','','Seleccionar zona');
-  ref.zones.forEach((z,i)=>opt('refZone',i,z.name+' · '+z.label+' · '+Math.min(2,z.passes)+'/2'));
+  ref.zones.forEach((z,i)=>opt('refZone',i,z.name+' · '+z.label+' · '+Math.min(2,z.passes)+'/2'+(z.solid?' · HEX8 '+Math.min(2,z.solid.passes)+'/2':'')));
   $('refZone').onchange=()=>{if($('refZone').value==='')$('refZone').value='0';zoneView()};
   $('refWorst').onclick=()=>{$('refZone').value=String(ref.history.at(-1).worst??0);zoneView()};
  }

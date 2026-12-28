@@ -61,6 +61,10 @@ class FrameOptions(bpy.types.PropertyGroup):
     refine_force: FloatProperty(name="N, Q y tracción · kN/m",default=.5,min=.001,max=2,precision=3,update=changed)
     refine_moment: FloatProperty(name="Momentos · kN·m/m",default=.05,min=.001,max=.2,precision=3,update=changed)
     refine_mm: FloatProperty(name="Traslaciones · mm",default=.001,min=.0001,max=.01,precision=4,update=changed)
+    solid_divisions: IntProperty(name="Divisiones por espesor", default=7, min=4, max=8,
+        description="Empieza con dos y aumenta de una en una. Cada recorte admite hasta 32.000 nudos dentro del límite global")
+    solid_margin: FloatProperty(name="Margen en espesores", default=1, min=1, max=3,
+        description="Distancia entre la zona y los cortes artificiales. Repite con otro margen para evaluar el contorno")
     refine_zone: IntProperty(name="Zona del anfitrión", min=1, default=1,options={"SKIP_SAVE"},
         description="Ubica la franja de control en el muro o losa seleccionados")
     preview_steel: BoolProperty(name="Vista previa del armado de lámina", default=False, options={"SKIP_SAVE"},
@@ -412,6 +416,42 @@ def solved(ctx):
     return m
 
 
+class LUMORA_OT_frame_solids(bpy.types.Operator):
+    bl_idname = "lumora.frame_solids"
+    bl_label = "Resolver pendientes con sólidos 3D"
+    bl_description = ("Continúa la malla solo en zonas pendientes y comprueba las uniones con hexaedros. "
+                      "Si cambia la malla, vuelve a comparar con el cálculo externo")
+    bl_options = {"UNDO"}
+
+    def execute(self, ctx):
+        from . import frame_refine
+
+        wm = ctx.window_manager
+        try:
+            previous = solved(ctx)
+            study = previous["result"].get("refinement")
+            if not study:
+                raise ValueError("Calcula primero con refinamiento y apoyos por superficie")
+            opts = ctx.scene.lumora_frame
+            settings = dict(margin=opts.solid_margin, divisions=opts.solid_divisions)
+            wm.progress_begin(0, 2 * study["limit"])
+            try:
+                result = frame_refine.solve(previous, progress=wm.progress_update, solid=settings)
+            finally:
+                wm.progress_end()
+            if previous.get("comparison") and not result.get("comparison"):
+                result["warnings"].append("Cambió la malla. Exporta y compara la nueva revisión.")
+            save(ctx, result)
+            opts.overlay = True
+            opts.preview_steel = True
+            ref = result["result"]["refinement"]
+            self.report({"INFO"}, f"Pendientes · {ref['pending']} de lámina y {ref['solid']['pending']} de sólido")
+            return {"FINISHED"}
+        except (ValueError, np.linalg.LinAlgError, MemoryError) as exc:
+            self.report({"WARNING"}, str(exc) or "Memoria insuficiente")
+            return {"CANCELLED"}
+
+
 class LUMORA_OT_frame_export(bpy.types.Operator, ExportHelper):
     bl_idname = "lumora.frame_export"
     bl_label = "Exportar análisis"
@@ -512,6 +552,13 @@ def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1):
             z = zones[min(zone, len(zones))-1]
             color = (.2, 1, .4, .7) if z["passes"] >= 2 else (1, .29, .02, .75)
             groups.append(("TRIS", [world(x) for x in patch(m, z)], color))
+            if z.get("solid"):
+                from .frame_solid import outline
+                rim, marker = outline(m, z, study["solid"])
+                if rim:
+                    groups.append(("LINES", [world(x) for x in rim], (.08,.85,1,.55)))
+                if marker:
+                    groups.append(("LINES", [world(x) for x in marker], (1,.85,.01,1)))
             if z.get("criticalCell"):
                 ids=m["shells"][z["criticalCell"]-1]["nodes"]
                 outline=[world(m["nodes"][ids[i]]["xyz"]) for i in (0,1,1,2,2,3,3,0)]
@@ -784,6 +831,21 @@ def draw(ui, ctx):
                     _line(box, f"Disperso · {last['dofs']} grados de libertad · frente máximo {last['front']}")
                     _line(box, f"Medias estables {len(study['zones'])-study['meanPending']}/{len(study['zones'])} · controles completos {len(study['zones'])-study['pending']}/{len(study['zones'])}")
                     _line(box, "Los picos locales también deben estabilizarse antes de dimensionar.")
+                if study.get("bearings") and (study["pending"] or study.get("solid")) and "fem" not in m:
+                    local = box.box()
+                    local.label(text="Submodelos sólidos · HEX8", icon="MESH_CUBE")
+                    local.prop(opts, "solid_divisions")
+                    local.prop(opts, "solid_margin")
+                    if m.get("comparison"):
+                        _line(local, "Una nueva malla requiere repetir el contraste externo.")
+                    local.operator("lumora.frame_solids")
+                    solid = study.get("solid")
+                    if solid:
+                        _line(local, f"Último estudio · margen {solid['margin']:g} · hasta {solid['divisions']} divisiones")
+                        _line(local, f"Medias {solid['means']}/{solid['count']} · completos {solid['count']-solid['pending']}/{solid['count']}")
+                        _line(local, "Selecciona el anfitrión y activa el resaltado. Cian muestra el sólido y amarillo su sección crítica.")
+                        if solid["pending"]:
+                            _line(local, "Armado pendiente de revisión de los sólidos afectados.", "ERROR")
                 box.prop(opts,"history_open")
                 for i, step in enumerate(study["history"][1:] if opts.history_open else [], 1):
                     use = 10000 / study["percent"]
@@ -796,6 +858,15 @@ def draw(ui, ctx):
                     at = min(opts.refine_zone, len(zones))
                     z = zones[at-1]
                     _line(box, f"{at}/{len(zones)} · {z['label']} · {min(z['passes'],2)}/2 pasos estables")
+                    if z.get("solid"):
+                        detail = z["solid"]
+                        _line(box, f"Sólido · {min(detail['passes'],2)}/2 · medias {min(detail['meanPasses'],2)}/2")
+                        if detail["reason"]:
+                            _line(box, detail["reason"], "ERROR")
+                        for row in detail["history"][1:] if opts.history_open else detail["history"][-1:]:
+                            if "control" in row:
+                                e = row["control"]
+                                _line(box, f"{row['divisions']} divisiones · {row['cells']} hexaedros · {e['field']} {e['case']} · variación {100*e['error']:.2f} %")
                     if z["history"]:
                         e = z["history"][-1]
                         if z.get("criticalCell"):
@@ -877,6 +948,7 @@ CLASSES = (
     FrameOptions,
     FramePart,
     LUMORA_OT_frame_generate,
+    LUMORA_OT_frame_solids,
     LUMORA_OT_frame_export,
     LUMORA_OT_frame_compare,
 )

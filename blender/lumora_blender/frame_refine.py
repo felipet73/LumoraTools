@@ -249,7 +249,7 @@ def generate(data, plan=None):
     return m
 
 
-def solve(m, progress=None):
+def solve(m, progress=None, *, solid=None):
     data = m["input"]
     opts = dict(dict(force=0.5, moment=0.05, mm=0.001), **data["refinement"])
     tolerance = opts["percent"] / 100
@@ -274,39 +274,70 @@ def solve(m, progress=None):
             nodes=len(model["nodes"]), cells=len(model["shells"]), **model["result"].get("sparse", {})
         )
 
-    run(m)
-    if opts.get("bearings"):
-        # The extra face cuts are mechanical boundaries, not new control zones.
-        zones = regions(generate(dict(data, refinement=dict(opts, bearings=False))))
+    if solid:
+        from copy import deepcopy
+
+        if "fem" in m or not opts.get("local") or not opts.get("bearings"):
+            raise ValueError("Usa láminas independientes con superficies de apoyo y sin el cálculo alternativo de muros")
+        existing = m["result"]["refinement"]
+        zones = deepcopy(existing["zones"])
+        history = existing["history"][:]
+        if not any(z["passes"] < 2 or z.get("solid") for z in zones):
+            raise ValueError("Sin zonas pendientes para el análisis local")
+        # Keep the saved model and its comparison intact on failure. A new
+        # mesh is a distinct revision and cannot inherit a comparison.
+        m = dict(m, result=dict(m["result"]), warnings=[w for w in m["warnings"]
+                 if not w.startswith(("Malla · ", "Sólidos · "))])
+        m.pop("revision", None)
+        for z in zones:
+            z["checkSolid"] = bool(z.pop("solid", None)) or z["passes"] < 2
+            z.pop("criticalCell", None)
+            z.pop("detail", None)
+            z["groups"] = []
     else:
-        zones = regions(m)
+        run(m)
+        if opts.get("bearings"):
+            # The extra face cuts are mechanical boundaries, not new control zones.
+            zones = regions(generate(dict(data, refinement=dict(opts, bearings=False))))
+        else:
+            zones = regions(m)
+        for z in zones:
+            z.update(passes=0, meanPasses=0, history=[])
+        history = [counts(m)]
     if not zones:
         raise ValueError("No hay zonas de lámina que refinar")
     plan = {}
-    history = [counts(m)]
     prev = list(_sample(m, zones))
     labels = list(_factors(m))
     reason = ""
-    for z in zones:
-        z.update(passes=0, meanPasses=0, history=[])
-    for step in range(1, steps + 1):
+    for step in range(len(history), steps + 1):
+        targets = [z for z in zones if z["passes"] < 2] if solid else zones
+        if not targets:
+            break
         try:
-            candidate = generate(data, _split(m, zones, plan, data["tolerance"]))
+            candidate = generate(data, _split(m, targets, plan, data["tolerance"]))
             if len(candidate["shells"]) <= len(m["shells"]):
                 raise ValueError("Sin nuevas subdivisiones")
             run(candidate)
             translation = _global(m, candidate, tolerance, opts)
+            # JSON exports can reorder the keys of the saved combinations.
+            candidate_cases = candidate["result"]["cases"]
+            if list(_factors(candidate)) != labels:
+                candidate["result"]["cases"] = {k: candidate_cases[k] for k in m["result"]["cases"]}
             current = list(_sample(candidate, zones))
             errors = []
             for z, (a, ca, _), (b, cb, _) in zip(zones, prev, current, strict=True):
                 # A local bisection may leave equally large neighbours. Check
                 # actual replacement of intersecting elements in every region.
                 new_ids = {c["id"] for _, c in cb}
-                if all(c["id"] in new_ids for _, c in ca):
+                changed = any(c["id"] not in new_ids for _, c in ca)
+                if not changed and (not solid or z["passes"] < 2):
                     raise ValueError("Sin subdivisión local en " + z["name"] + " · " + z["label"])
                 check = _difference(a, b, labels, tolerance, opts)
                 mean = _difference(a[:1], b[:1], labels, tolerance, opts)
                 check = dict(max((check, mean), key=lambda e: e["error"]), mean=mean)
+                if solid:
+                    check["subdivided"] = changed
                 errors.append(check)
         except MemoryError:
             reason = "Memoria insuficiente para el siguiente paso"
@@ -316,9 +347,14 @@ def solve(m, progress=None):
             break
         for z, e in zip(zones, errors, strict=True):
             z["history"].append(e)
-            z["meanPasses"] = z["meanPasses"] + 1 if max(translation, e["mean"]["error"]) <= tolerance else 0
+            # Recheck all zones. An untouched zone can lose stability, but
+            # never accrues a new pass without an actual subdivision.
+            increment = int(e.get("subdivided", True))
+            z["meanPasses"] = z["meanPasses"] + increment if max(translation, e["mean"]["error"]) <= tolerance else 0
             # A stable average must never mask a peak or a sign reversal.
-            z["passes"] = z["passes"] + 1 if max(translation, e["error"]) <= tolerance else 0
+            z["passes"] = z["passes"] + increment if max(translation, e["error"]) <= tolerance else 0
+            if solid and z["passes"] < 2:
+                z["checkSolid"] = True
         k = max(range(len(zones)), key=lambda i: errors[i]["error"])
         history.append(
             dict(
@@ -355,6 +391,11 @@ def solve(m, progress=None):
         meanPending=sum(z["meanPasses"] < 2 for z in zones),
         stable=sorted(stable),
     )
+    if solid:
+        from . import frame_solid
+
+        frame_solid.verify(m, solid, progress)
+        stable = set(result["refinement"]["stable"])
     result["surfaceSteel"] = steel.design(m, hosts_allowed=stable)
     for z, (_, cells, actions) in zip(zones, prev, strict=True):
         z["groups"] = []

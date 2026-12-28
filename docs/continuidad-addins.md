@@ -438,3 +438,9 @@ Se incorporó el [modelo de contacto monolítico](../structures/README.md) y la 
 El ensayo del motor en el edificio de 51 zonas, con gradación 8 y 47.745 nudos, dio 51 medias estables y 42 controles completos. De las 20 pendientes anteriores, 16 pasaron y cuatro siguen pendientes. Otras cinco antes estables cambiaron de estado. No se habilitó refuerzo local en ninguno de los tres anfitriones. Revisar físicamente los extremos de muro, la unión de borde y las esquinas de vanos. Contrastar con un modelo local de volumen, ensayar sensibilidad de rigidez y comprobar la misma revisión en CSI con licencia antes de emitir una verificación de proyecto.
 
 Seguir en paralelo [CIV-01 y CAD3D-01](plan-addins.md) con el piloto de implantación, pruebas de segunda revisión de sólidos y preservación de cambios locales. Continúan los demás frentes de la hoja de ruta.
+
+### ETA-01 · Fase 3 · Sólidos en extremos, encuentros y esquinas · 0.185
+
+La [continuación del refinamiento](../structures/README.md#fase-3--submodelos-sólidos-de-zonas-pendientes--0185) se aplica sobre la revisión abierta. Al cambiar la malla hay que repetir la comparación con el motor externo. En el edificio de 0.184 las dos subdivisiones dirigidas pasaron de 42 a 49 y 51 controles globales estables, con 48.538 nudos y 47.668 láminas. Las nueve zonas de origen conservan un control local adicional mediante sólidos, aun cuando se haya estabilizado la lámina correspondiente.
+
+Queda contrastar la sensibilidad a la posición de los cortes y los detalles de las esquinas con la geometría del proyecto. Revisar las aristas vivas, el apoyo físico, las concentraciones y la hipótesis de unión monolítica antes de dimensionar. El contraste global con OpenSees no valida los hexaedros. Mantener los pilotos de CSI, Civil 3D, AutoCAD 3D y Tekla en el [plan de complementos](plan-addins.md).

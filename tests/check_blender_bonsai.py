@@ -36,9 +36,27 @@ model = api.context.add_context(f,context_type="Model")
 body = api.context.add_context(f,context_type="Model",context_identifier="Body",target_view="MODEL_VIEW",parent=model)
 building = api.root.create_entity(f, ifc_class="IfcBuilding")
 api.aggregate.assign_object(f,products=[building],relating_object=root)
-registry = {}
-Ifc = SimpleNamespace(get=lambda:f, link=lambda e,o:registry.update({o:e}),get_entity=registry.get,
-                      get_object=lambda e:next((o for o,v in registry.items() if v==e),None))
+# Like Bonsai, keep numeric IDs. IFC wrappers for removed representations
+# are invalid after a body swap and must never be compared or dereferenced.
+registry, reverse = {}, {}
+
+
+def register_element(entity, obj):
+    registry[obj] = entity.id()
+    if isinstance(obj, bpy.types.Object):
+        reverse[entity.id()] = obj
+
+
+def get_entity(obj):
+    if obj in registry:
+        try:
+            return f.by_id(registry[obj])
+        except RuntimeError:
+            return None
+
+
+Ifc = SimpleNamespace(get=lambda:f, link=register_element, get_entity=get_entity,
+                      get_object=lambda e:reverse.get(e.id()))
 tool = SimpleNamespace(Ifc=Ifc, Geometry=SimpleNamespace(record_object_position=lambda o:None))
 floors = {}
 def make_collection(empty):
@@ -126,7 +144,7 @@ imports = {"bonsai.tool": tool, "bonsai.bim.ifc": SimpleNamespace(IfcStore=store
            "bonsai.bim.handler": SimpleNamespace(refresh_ui_data=lambda: None)}
 
 
-def flush():
+def flush(count=1):
     assert bridge.queued() and bpy.app.timers.is_registered(bridge.start_pending)
     bpy.app.timers.unregister(bridge.start_pending)
     bridge.start_pending()
@@ -134,7 +152,7 @@ def flush():
     assert bridge.REPORT in bpy.context.scene, bpy.context.scene.get(bridge.NOTICE)
     report = json.loads(bpy.context.scene[bridge.REPORT])
     print(report)
-    assert report["done"] == report["total"] == 1
+    assert report["done"] == report["total"] == count
     return report
 
 
@@ -223,7 +241,7 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     assert get_pset(source,"Qto_Revit")["Volume"] == 2.
     assert get_pset(source,"Revit_Tipo")["Sección"] == "Tipo B"
     # Recover a missing object mapping only by project, GUID and both source keys.
-    del registry[obj]
+    del reverse[registry.pop(obj)]
     job = bridge.Conversion(bpy.context, tool, f, [obj])
     job.step(bpy.context)
     assert job.existing == 1 and job.created == 0 and Ifc.get_entity(obj) == product
@@ -243,6 +261,25 @@ with patch.object(bridge, "import_module", imports.__getitem__):
     assert len(reloaded.by_type("IfcElement")) == 4
     assert reloaded.by_guid(guid).is_a("IfcBeam")
     assert get_pset(reloaded.by_guid(guid), "Qto_Revit")["Area"] == 8.75
+
+    # Cross several spatial relationship buckets and replace many bodies in one transaction.
+    size = 120
+    batch = [dict(piece, id=f"revit-group-{i}", name=f"Losa {i}") for i in range(size)]
+    assert link._publish(batch, "multi")["created"] == size
+    assert not flush(size)["issues"]
+    guids = {o[link.IDENTITY]: Ifc.get_entity(o).GlobalId for o in bridge.candidates(bpy.context.scene.objects)
+             if o[link.DOCUMENT] == "multi"}
+    bpy.data.objects["Losa 0"].location.x += 1.
+    revised = [dict(i, revision="v2", vertices=second["vertices"], revitData=changed) for i in batch]
+    result = link._publish(revised, "multi")
+    assert result["conflicts"] == 1 and result["updated"] == size-1
+    assert not flush(size-1)["issues"]
+    assert link._publish(revised, "multi")["kept"] == size-1 and not bridge.queued()
+    assert len(f.by_type("IfcElement")) == size+4
+    assert len(guids) == len(set(guids.values())) == size
+    assert sum(get_container(f.by_guid(g)).Name == "Segundo piso" for g in guids.values()) == size-1
+    assert all(Ifc.get_entity(o).GlobalId == guids[o[link.IDENTITY]]
+               for o in bridge.candidates(bpy.context.scene.objects) if o[link.DOCUMENT] == "multi")
 
 addon.unregister()
 print("PASS · IFC4 · automático, revisión parcial, sin duplicados y conflictos locales")

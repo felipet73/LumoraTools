@@ -52,6 +52,12 @@ def classify(vertices, faces):
     base = abs(p[:, 2]-low) < 1e-6
     if not np.all(base | (abs(p[:, 2]-high) < 1e-6)):
         return None
+    # Two heights alone also describe wedges. Check correspondence before
+    # inferring a footprint, including meshes with split face vertices.
+    bottom = {tuple(x) for x in np.round(p[base,:2], 6)}
+    top = {tuple(x) for x in np.round(p[~base,:2], 6)}
+    if bottom != top:
+        return None
     # Recover the perimeter from side triangles, independent of cap diagonals.
     adj = {}
     for tri in np.asarray(faces)[base[np.asarray(faces)].sum(axis=1)==2]:
@@ -67,8 +73,8 @@ def classify(vertices, faces):
         seen.add(v)
         ring.append(v)
         v = min(adj[v] - seen, default=v)
-    if len(seen) != len(adj):
-        return dict(shape="PROFILE", votes=0)  # nested contours
+    if len(ring)==3 or len(seen) != len(adj):
+        return dict(shape="PROFILE", votes=0)  # triangles and nested contours
     p = np.asarray(ring)
     edges = np.roll(p,-1,axis=0) - p
     x, y = edges[np.linalg.norm(edges,axis=1).argmax()]

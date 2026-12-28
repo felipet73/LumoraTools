@@ -41,6 +41,10 @@ def prism(ring):
 
 box = prism([(0,0),(2,0),(2,1),(0,1)])
 assert design.classify(**box)["shape"]=="BOX"
+assert design.classify(**prism([(0,0),(1,0),(0,1)]))["shape"]=="PROFILE"
+wedge = prism([(0,0),(1,0),(1,1),(0,1)])
+wedge["vertices"][4][0] = .25
+assert design.classify(**wedge) is None
 assert design.classify(**prism([(0,0),(2,2),(1,3),(-1,1)]))["shape"]=="BOX"
 assert design.classify(**prism([(0,0),(1,0),(1,.3),(.3,.3),(.3,1),(0,1)]))["shape"]=="PROFILE"
 assert design.classify(**prism([(math.cos(i*math.pi/8),math.sin(i*math.pi/8)) for i in range(16)]))["shape"]=="ROUND"

@@ -13,7 +13,8 @@ V19 = "lumora.blender.revitTransfer19"
 V20 = "lumora.blender.revitTransfer20"
 V21 = "lumora.blender.revitTransfer21"
 V22 = "lumora.blender.revitTransfer22"
-ACTION = "lumora.blender.revitTransfer23"
+V23 = "lumora.blender.revitTransfer23"
+ACTION = "lumora.blender.revitTransfer24"
 
 
 def scalar(v):
@@ -154,7 +155,7 @@ def _preferred(obj, entity, state, source, code):
     return "", ((assigned.Name or "").strip()[:255] if assigned else ""), None
 
 
-def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False, spatial=False, continuous=False, native=False, templates=False):
+def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, choose_type=False, sources=False, generate=False, adaptive=False, spatial=False, continuous=False, native=False, templates=False, angles=False):
     if not obj.get(bonsai_sync.KEY):
         return
     state = json.loads(obj[bonsai_sync.KEY])
@@ -204,6 +205,12 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
         if state.get("nativeId"):
             change["nativeId"] = state["nativeId"]
         source = obj.lm_bonsai_source if sources and obj.lm_bonsai_choose else "AUTO"
+        require_angles = (obj.lm_bonsai_choose and source in {"AUTO", "GENERATE"}
+                          and getattr(obj,"lm_bonsai_native",True)
+                          and getattr(obj,"lm_bonsai_surface","AUTO")!="MESH"
+                          and getattr(obj,"lm_bonsai_angles","AUTO")=="REQUIRE")
+        if require_angles:
+            source = "GENERATE"
         if source == "GENERATE" and not generate:
             problems.append("Actualiza Revit a 0.198 para generar familias")
             source = "PROJECT"
@@ -226,11 +233,15 @@ def attach(obj, entity, f, project, piece, document, scale, reconstruct=True, ch
             if generate and source in {"AUTO","GENERATE"}:
                 from .bonsai_design import design
                 try:
-                    proposal = design(obj, entity, piece, f, scale, adaptive=adaptive, spatial=spatial, continuous=continuous, templates=templates)
+                    proposal = design(obj, entity, piece, f, scale, adaptive=adaptive, spatial=spatial, continuous=continuous, templates=templates, angles=angles)
                 except Exception:
                     proposal = None
                 forced = getattr(obj,"lm_bonsai_surface","AUTO")=="SMOOTH" and obj.lm_bonsai_choose
-                if proposal and proposal["shape"]=="SMOOTH" and proposal.get("native") and not native:
+                if require_angles and not angles:
+                    problems.append("Actualiza Revit a 0.204 para editar la inclinación y el giro")
+                elif require_angles and not (proposal and proposal.get("angleControls")):
+                    problems.append("Revisa las secciones no paralelas y elige Superficie continua")
+                elif proposal and proposal["shape"]=="SMOOTH" and proposal.get("native") and not native:
                     problems.append("Actualiza Revit a 0.202 para crear familias nativas sin Lumora")
                 elif forced and not continuous:
                     problems.append("Actualiza Revit a 0.201 para superficies continuas")

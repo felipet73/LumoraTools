@@ -336,18 +336,24 @@ def _sizes(port, unit):
     raise ValueError("Unsupported connector")
 
 
-def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False, templates=False):
+def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False, templates=False, angles=False):
     from ifcopenshell.util.unit import calculate_unit_scale
     mode = getattr(obj,"lm_bonsai_surface","AUTO") if getattr(obj,"lm_bonsai_choose",False) else "AUTO"
     result = None
     if continuous and adaptive and mode!="MESH":
         from .bonsai_continuous import recognize, opening
-        result=recognize(piece["vertices"],piece["faces"],mode=="AUTO")
+        required = (getattr(obj,"lm_bonsai_choose",False) and getattr(obj,"lm_bonsai_native",True)
+                    and getattr(obj,"lm_bonsai_angles","AUTO")=="REQUIRE")
+        result=recognize(piece["vertices"],piece["faces"],mode=="AUTO" and not required)
         if result:
             result["native"]=not getattr(obj,"lm_bonsai_choose",False) or bool(getattr(obj,"lm_bonsai_native",True))
             if templates and result["native"]:
                 from .bonsai_continuous import template_hint
                 result["templateHint"] = template_hint(piece["vertices"], result["sections"])
+                if angles and (not getattr(obj,"lm_bonsai_choose",False) or getattr(obj,"lm_bonsai_angles","AUTO")!="FIXED"):
+                    from .bonsai_continuous import nonparallel
+                    if nonparallel(piece["vertices"],result["sections"]):
+                        result["angleControls"] = True
             result["toleranceMM"]=round(float(getattr(obj,"lm_bonsai_fit_mm",10)),2)
             if mode=="SMOOTH" and entity.is_a() in {"IfcDoor","IfcWindow"} and getattr(obj,"lm_bonsai_cut",""):
                 result["cut"]=opening(obj.lm_bonsai_cut,scale)

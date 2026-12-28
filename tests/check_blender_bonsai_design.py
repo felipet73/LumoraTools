@@ -192,3 +192,23 @@ assert r["templateHint"]=="BOTH" and r["native"] and len(r["cut"])==16
 obj.lm_bonsai_native=False
 assert "templateHint" not in design.design(obj,door,inclined,f,1,True,True,True,True)
 print("PASS · template hints for tilt, twist, combined geometry and legacy transport")
+
+from lumora_blender.bonsai_continuous import nonparallel
+assert "angleControls" not in r  # transfer 23
+assert "angleControls" not in design.design(obj,door,inclined,f,1,True,True,True,True,True)
+obj.lm_bonsai_native=True
+obj.lm_bonsai_angles="AUTO"
+angled=design.design(obj,door,inclined,f,1,True,True,True,True,True)
+assert angled["angleControls"] and angled["cut"]==r["cut"]
+obj.lm_bonsai_angles="FIXED"
+assert "angleControls" not in design.design(obj,door,inclined,f,1,True,True,True,True,True)
+obj.lm_bonsai_angles="REQUIRE"
+assert design.design(obj,door,inclined,f,1,True,True,True,True,True)["angleControls"]
+points=sample(.22,.4)
+assert not nonparallel(points,indices)
+for q in points[24:48]:
+    q[2]+=.02*(q[0]-4)
+assert nonparallel(points,indices)
+assert nonparallel(points,[s[::-1] for s in indices[::-1]])
+assert not nonparallel([[0,0,1]]*96,indices)
+print("PASS · adaptive angles, parallel ends, protected opening and v23 compatibility")

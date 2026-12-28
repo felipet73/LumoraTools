@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.204 · Inclinación y giro en familias adaptativas de Revit
+
+En **Generar con IA → Superficie → Continua** mantén activa **Familia nativa de Revit**. En **Inclinación y giro** elige **Detectar con IA** o **Exigir ángulos editables**. El [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) vuelve a comprobar los perfiles y prueba la variación angular con los extremos necesarios fijos. [Guía de revisión](docs/coordinar-terreno.md#secciones-no-paralelas-y-ángulos-editables).
+
 ### Blender 0.203 · Plantillas automáticas para perfiles inclinados y con giro
 
 En **Generar con IA → Superficie → Continua** deja activada **Familia nativa de Revit**. El análisis local distingue inclinación y giro. El [complemento Revit 0.203](https://github.com/felipet73/LumoraRevitAPI/pull/33) prueba bases compatibles y muestra la elegida antes de aplicar. [Alcance y configuración](docs/coordinar-terreno.md#plantillas-automáticas-en-revit).

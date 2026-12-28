@@ -182,3 +182,19 @@ def template_hint(vertices, sections):
                      for a, b in product(values, repeat=2))
     votes = [tag for _, tag in samples[:5]]
     return max(votes, key=votes.count)
+
+
+def nonparallel(vertices, sections):
+    """Inspect every station, including bends with two parallel end caps."""
+    import numpy as np
+    points = np.asarray(vertices, dtype=float)
+    normals = []
+    for station in sections:
+        local = points[station]
+        local = local - local.mean(0)
+        n = np.cross(local, np.roll(local, -1, axis=0)).sum(0)
+        length = np.linalg.norm(n)
+        if not np.isfinite(length) or length < 1e-12:
+            return False
+        normals.append(n / length)
+    return any(np.linalg.norm(np.cross(normals[0], n)) > 1e-4 for n in normals[1:])

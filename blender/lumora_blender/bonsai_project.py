@@ -49,6 +49,12 @@ def install(enable):
         bpy.types.Object.lm_bonsai_native = BoolProperty(
             name="Familia nativa de Revit",default=True,update=_new_type_request,
             description="Elige una plantilla o prepara una base desde las instaladas en Revit. Guarda cotas y fórmulas en la familia. Si Revit no admite el perfil, la propuesta quedará pendiente. Desactiva para regenerar con Lumora")
+        bpy.types.Object.lm_bonsai_angles = EnumProperty(
+            name="Inclinación y giro", default="AUTO", update=_new_type_request,
+            description="Controles de instancia de Revit para secciones no paralelas. El cero conserva la forma original",
+            items=(("AUTO","Detectar con IA","Activa los dos ángulos al detectar planos no paralelos en una superficie continua"),
+                   ("REQUIRE","Exigir ángulos editables","Solicita una propuesta con ángulos. Una superficie incompatible queda pendiente"),
+                   ("FIXED","Ángulos fijos","Mantiene la forma inicial y solicita únicamente las cotas lineales")))
         bpy.types.Object.lm_bonsai_fit_mm = FloatProperty(
             name="Tolerancia (mm)",default=10,min=.1,max=100,precision=1,update=_new_type_request,
             description="Máxima desviación admitida en las muestras de verificación del sólido en Revit")
@@ -70,6 +76,7 @@ def install(enable):
     else:
         del bpy.types.Object.lm_bonsai_choose
         del bpy.types.Object.lm_bonsai_source
+        del bpy.types.Object.lm_bonsai_angles
         del bpy.types.Object.lm_bonsai_native
         del bpy.types.Object.lm_bonsai_surface
         del bpy.types.Object.lm_bonsai_fit_mm
@@ -564,6 +571,11 @@ def draw(ui, context):
                         if obj.lm_bonsai_native:
                             box.label(text="Editar sin Lumora",icon="CHECKMARK")
                             box.label(text="Plantilla automática · IA",icon="FILE_BLEND")
+                            box.prop(obj, "lm_bonsai_angles")
+                            if obj.lm_bonsai_angles!="FIXED":
+                                box.label(text="0° conserva el perfil original")
+                                if obj.lm_bonsai_angles=="REQUIRE" and obj.lm_bonsai_source=="AUTO":
+                                    box.label(text="Se generará con IA",icon="INFO")
                             if entity.is_a() in {"IfcDoor","IfcWindow"}:
                                 box.label(text="Vano en muro")
                             elif entity.is_a("IfcDistributionElement"):

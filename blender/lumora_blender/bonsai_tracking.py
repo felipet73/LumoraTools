@@ -389,8 +389,21 @@ class LUMORA_OT_tracking(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def handle(message):
+def commit(view,store):
     global _pending
+    from . import bonsai_colors
+    if view.active.transaction is not None or store.current_transaction or _pending:
+        raise ValueError("Finaliza la edición de Bonsai antes de continuar.")
+    bonsai_colors.clear()
+    _pending = view, store
+    try:
+        if "FINISHED" not in bpy.ops.lumora.bonsai_tracking():
+            raise ValueError("Bonsai no aplicó los cambios.")
+    finally:
+        _pending = None
+
+
+def handle(message):
     tool, f = scene._bonsai_file()
     if not f:
         return {"error":"Abre un IFC en Bonsai antes de enviar el seguimiento."}
@@ -403,12 +416,7 @@ def handle(message):
             return view.summary
         if message["mode"]!="apply" or view.conflicts or message.get("token")!=view.summary["token"]:
             return {"error":"Cambió el IFC o hay ediciones locales. Vuelve a revisar."}
-        _pending = view, store
-        try:
-            if "FINISHED" not in bpy.ops.lumora.bonsai_tracking():
-                return {"error":"Bonsai no aplicó los cambios."}
-        finally:
-            _pending = None
+        commit(view,store)
         try:
             if hasattr(tool.Blender, "get_bim_props"):
                 tool.Blender.get_bim_props().is_dirty = True

@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.209 · Habitaciones y desviaciones de consumos
+
+En **N → Lumora**, abre **Habitaciones y departamentos** para administrar IfcSpace e IfcZone. **Desviaciones IFC · Bodega** colorea las piezas por consumo y permite revisar costos, actividades y respaldos. [Guía y criterios de comparación](docs/coordinar-terreno.md#habitaciones-y-departamentos).
+
 ### Blender 0.208 · Consumo real de Bodega
 
 En **Seguimiento**, abre la planificación de la obra y selecciona el modelo. Compara los recursos presupuestados y programados con el uso confirmado por rubro, tarea y elemento. Revisa y distribuye consumos compartidos antes de actualizar el IFC. [Guía de Bodega](docs/coordinar-terreno.md#consumo-real-de-bodega).

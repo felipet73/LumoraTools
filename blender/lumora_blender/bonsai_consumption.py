@@ -110,6 +110,7 @@ def build(view, data):
             for k,part in split(decimal(use["quantity"]),weights).items():
                 planned[k,tid][rid]=(part,len(weights)>1)
 
+    rates={key: decimal(r["price"]) for key,r in resources.items() if r.get("price") is not None}
     rows,choices,history,seen={},[],{},set()
     notes=set()
     decisions=warehouse.get("allocations",{})
@@ -269,6 +270,7 @@ def build(view, data):
                     missing|=not tid or not gid or not chosen
                     normalized.append(dict(task=tid,element=gid,quantity=string(q)))
                     audit=dict(event,quantity=string(q),cost=string(charge),task=tid,element=gid,
+                               activity=tasks[tid]["name"] if tid else None,
                                material=m["id"],origin="Revisión" if override else "Único" if tid or gid else "Rubro")
                     applicable=[comparison(rid,"line")]
                     if tid:
@@ -309,6 +311,11 @@ def build(view, data):
             Ejecutado=row["actual"],CostoEjecutadoUSD=row["cost"],Corte=through or "Total",
             OrigenPlan="Proporcional" if row["derived"] else "Directo",
             Estado="Registrado" if row["uses"] else "Sin uso asignado",Movimientos=row["uses"] or None)
+        if rid in rates:
+            values["PrecioUnitarioUSD"]=rates[rid]
+            for field,k in [("CostoPresupuestadoUSD","budgeted"),("CostoPlanificadoUSD","planned")]:
+                if row[k] is not None:
+                    values[field]=(row[k]*rates[rid]).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
         if row["actual"] is not None:
             for field,k in [("DesvioPlan","planned"),("DesvioPresupuesto","budgeted")]:
                 if row[k] is not None:
@@ -327,4 +334,4 @@ def build(view, data):
             properties(view,view.resources[rid],["resource",*ident],title,values)
         output.append({k:string(v) if isinstance(v,Decimal) else v for k,v in row.items() if k!="uses"})
     view.declare(plan,[inventory])
-    return dict(rows=output,choices=choices,pending=pending,warnings=sorted(notes),count=count)
+    return dict(mapId=view.guid("IfcRelDeclares","index"), rows=output,choices=choices,pending=pending,warnings=sorted(notes),count=count)

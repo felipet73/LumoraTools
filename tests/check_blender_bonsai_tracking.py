@@ -10,7 +10,7 @@ from ifcopenshell.util.element import get_pset
 assert bpy.app.background and "--factory-startup" in sys.argv
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"blender"))
 import lumora_blender as addon
-from lumora_blender import bonsai_tracking as tracking
+from lumora_blender import bonsai_tracking as tracking, bonsai_colors as colors, bonsai_variance as variance
 
 addon.register()
 def fixture(wall):
@@ -126,6 +126,48 @@ for schema in ["IFC4","IFC4X3"]:
     pset,=[v for k,v in get_psets(f.by_guid(gid)).items() if k.startswith("Lumora_Bodega")]
     assert (pset["Presupuestado"],pset["Planificado"],pset["Ejecutado"],pset["DesvioPlan"])==(12,11,4,-7)
     assert "F6" in pset["Movimientos"]
+    # Only product records participate, even though tasks and lines have
+    # copies. Use two Blender objects and the real solid view settings.
+    assert pset["CostoPresupuestadoUSD"]==60 and pset["CostoPlanificadoUSD"]==55
+    mapping=variance.read(f)[summary["mapId"]]["rows"]
+    assert set(mapping)=={gid,other} and len(mapping[gid])==1
+    move,=variance.movements(mapping[gid][0])
+    assert (move["invoice"],move["activity"])==("F6","Ejecución")
+    unchanged=f.to_string()
+    objects=[bpy.data.objects.new("Test",bpy.data.meshes.new("Test")) for _ in range(2)]
+    for obj in objects:
+        bpy.context.collection.objects.link(obj)
+        obj.color=(.3,.1,.4,.7)
+    bpy.context.view_layer.update()
+    code=dict(zip(objects,[gid,other]))
+    tool=SimpleNamespace(Ifc=SimpleNamespace(get_entity=lambda obj:f.by_guid(code[obj]) if obj in code else None))
+    tracking.scene._bonsai_file=lambda:(tool,f)
+    shade=next(a.spaces.active.shading for a in bpy.context.screen.areas if a.type=="VIEW_3D")
+    saved=(shade.type,shade.color_type,objects[0].color[:])
+    msg=dict(action="show",project=f.by_type("IfcProject")[0].GlobalId,mapId=summary["mapId"],
+             element=gid,mode="USE_PLAN",tolerance=0)
+    assert colors.handle(dict(msg,project="wrong")).get("error")
+    assert colors.handle(msg)=={"count":2}
+    assert bpy.context.active_object==objects[0] and objects[0].select_get()
+    assert shade.color_type=="OBJECT" and objects[0].color[2]>.98
+    settings=bpy.context.window_manager.lumora_variance
+    settings.mode="PLAN_BUDGET"
+    assert colors._session.counts=={"HIGH":1,"LOW":1}
+    assert bpy.ops.lumora.bonsai_variance(action="select",status="HIGH")=={"FINISHED"}
+    assert bpy.context.active_object==objects[1]
+    settings.tolerance=13
+    assert colors._session.counts=={"OK":2}
+    settings.query="OTHER"
+    assert colors._session.counts=={"OTHER":2}
+    settings.query="cemento"
+    assert colors._session.counts=={"OK":2}
+    assert colors.handle(dict(action="clear"))=={"count":0}
+    assert (shade.type,shade.color_type,objects[0].color[:])==saved
+    assert f.to_string()==unchanged
+    for obj in objects:
+        bpy.data.objects.remove(obj,do_unlink=True)
+    tracking.scene._bonsai_file=lambda:(SimpleNamespace(Blender=SimpleNamespace()), f)
+    print("PASS",schema,"Bodega · selection, direction, thresholds, filter, costs, view and IFC intact")
     wh["allocations"]={}
     n=len(f.by_type("IfcRoot"))
     assert apply(data)["warehouse"]["pending"]==0 and len(f.by_type("IfcRoot"))==n

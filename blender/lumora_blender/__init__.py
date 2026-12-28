@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 208, 0),
+    "version": (0, 209, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -18,7 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
 from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
-from . import bonsai_project, bonsai_tracking, site_review, bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
+from . import bonsai_project, bonsai_tracking, bonsai_colors, bonsai_rooms, site_review, bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -70,6 +70,8 @@ def start_link() -> LinkServer:
                 "revitTransfer24": revit_link.transfer, "revitTransfer25": revit_link.transfer,
                 "revitTransfer26": revit_link.transfer, "revitTransfer27": revit_link.transfer,
                 "bonsaiTracking": bonsai_tracking.handle,
+                "bonsaiColors": bonsai_colors.handle,
+                "bonsaiRooms": bonsai_rooms.handle,
                 "revitTransfer12": revit_link.transfer, "revitTransfer13": revit_link.transfer,
                 "revitRetriangulate": revit_link.transfer,
                 "bimParameters": bim_parameters.sync,
@@ -536,6 +538,8 @@ class LUMORA_PT_panel(bpy.types.Panel):
         if revit_review.applying():
             return
         bonsai_project.draw(self.layout, context)
+        bonsai_rooms.draw(self.layout, context)
+        bonsai_colors.draw(self.layout, context)
         col = self.layout.column(align=True)
         if web_pane.executable():
             col.operator(LUMORA_OT_open.bl_idname, text="Lumora en Blender", icon="WINDOW")
@@ -632,6 +636,8 @@ classes = (
     LUMORA_OT_stop,
     *bonsai_project.CLASSES,
     bonsai_tracking.LUMORA_OT_tracking,
+    *bonsai_colors.CLASSES,
+    *bonsai_rooms.CLASSES,
     LUMORA_OT_export_ifc,
     LUMORA_OT_export_glb,
     cad_live.LUMORA_OT_cad_refresh,
@@ -682,6 +688,7 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bonsai_project.install(True)
+    bonsai_colors.install(True)
     revit_review.install(True)
     structural_panel.install(True)
     native_guide.install(True)
@@ -695,6 +702,7 @@ def unregister():
     from . import cad_route_view
     cad_route_view.clear()
     bonsai_project.install(False)
+    bonsai_colors.install(False)
     revit_review.install(False)
     native_guide.install(False)
     structural_panel.install(False)

@@ -572,12 +572,12 @@ def _publish_steps(items, document, *, reviewed=False, resources=None, remove=()
                 raise error
             unused = [obj for obj in created if obj not in installed]
             created = [obj for obj in created if obj in installed]
-            for obj in unused:
-                bpy.data.objects.remove(obj, do_unlink=True)
+            if unused:
+                bpy.data.batch_remove(ids=unused)
             unused = [mesh for mesh in meshes if not mesh.users]
             meshes = [mesh for mesh in meshes if mesh.users]
-            for mesh in unused:
-                bpy.data.meshes.remove(mesh)
+            if unused:
+                bpy.data.batch_remove(ids=unused)
             for key, mat in list(materials.items()):
                 if not mat.users:
                     bpy.data.materials.remove(mat)
@@ -617,31 +617,28 @@ def _publish_steps(items, document, *, reviewed=False, resources=None, remove=()
         for collection, obj in detached:
             collection.objects.link(obj)
         restore(undo)
-        for obj in created:
-            bpy.data.objects.remove(obj, do_unlink=True)
+        # Free only this transaction's new data. Removing thousands of IDs
+        # one at a time repeatedly scans Blender's entire dependency graph.
+        discard = [*created, *meshes, *materials.values()]
         if made_collection:
-            bpy.data.collections.remove(target)
-        for mesh in meshes:
-            bpy.data.meshes.remove(mesh)
-        for mat in materials.values():
-            bpy.data.materials.remove(mat)
+            discard.append(target)
+        if discard:
+            bpy.data.batch_remove(ids=discard)
         resources.cleanup()
         raise
-    for mesh in set(previous):
-        if mesh.users == 0:
-            old_materials = list(mesh.materials)
-            bpy.data.meshes.remove(mesh)
-            for mat in old_materials:
-                if mat and mat.users == 0 and mat.get("_lumora_revit_material"):
-                    images = {n.image for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"
-                              and n.image and n.image.get("_lumora_texture")} if mat.use_nodes else set()
-                    bpy.data.materials.remove(mat)
-                    for image in images:
-                        if not image.users:
-                            bpy.data.images.remove(image)
-    for _, obj in detached:
-        if obj.users == 0:
-            bpy.data.objects.remove(obj)
+    orphan_meshes = {mesh for mesh in previous if mesh.users == 0}
+    old_materials = {mat for mesh in orphan_meshes for mat in mesh.materials if mat}
+    discard = [*orphan_meshes, *(obj for _, obj in detached if obj.users == 0)]
+    if discard:
+        bpy.data.batch_remove(ids=discard)
+    for mat in old_materials:
+        if mat.users == 0 and mat.get("_lumora_revit_material"):
+            images = {n.image for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"
+                      and n.image and n.image.get("_lumora_texture")} if mat.use_nodes else set()
+            bpy.data.materials.remove(mat)
+            for image in images:
+                if not image.users:
+                    bpy.data.images.remove(image)
     for obj in ctx.selected_objects:
         obj.select_set(False)
     active = None

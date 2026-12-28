@@ -114,6 +114,35 @@ def main():
     assert len(set(r["id"] for r in sent)) == len(sent)
     assert [r["id"] for r in sent] == [r["id"] for r in revit_link._export(export,doc,True)]
     assert any(r["name"]=="Plataforma" and abs(r["vertices"][0][2]-.25)<1e-5 for r in sent)
+    def solids(v):
+        path = fixtures/f"Pilares-R{v}.lmcad"
+        return dict(name=path.name, source="Pilares", revision=v, frame="local",
+                    base64=base64.b64encode(path.read_bytes()).decode())
+
+    first = preview(solids(1))
+    assert first["info"]["ignored"] == 1
+    assert commit(solids(1), first)["created"] == 3
+    first_send = list(revit_link._export(export, doc, True))
+    assert len(first_send)==n+10
+    rows = [dict(id=p["id"], before=None, revision="r1", stamp=p["stamp"], deleted=False)
+            for p in first_send if "Lumora.Elemento" in p["properties"]]
+    assert len(rows)==10
+    revit_link.history.control(dict(format=revit_link.FORMAT, batch=dict(op="commit", document=doc,
+                               scope=revit_link.scene_scope(bpy.context.scene), rows=rows)))
+    mesh("SOLID/10/BB").location.y += 50
+    bpy.context.view_layer.update()
+    second = preview(solids(2))
+    assert [r["state"] for r in second["rows"]]==["update","conflict","update"]
+    assert commit(solids(2), second)["updated"]==2
+    assert mesh("SOLID/10/BB").location.y==150
+    assert [r["state"] for r in preview(solids(2))["rows"]]==["same","conflict","same"]
+    returned = list(revit_link._export(export, doc, True))
+    assert len(returned)==len(first_send)
+    assert {p["id"] for p in returned}=={p["id"] for p in first_send}
+    changed=[p for p in returned if p["properties"].get("Lumora.Elemento","").startswith("SOLID/")]
+    assert len(changed)==3 and all(p["edited"] and p["revision"]=="r1" for p in changed)
+    assert sum("Lumora.Xref" in p["properties"] for p in changed)==2
+    print("PASS · 12 IDs estables · 2 referencias, 1 edición local y acuse de Revit")
     print("PASS · Revit + planta + LandXML + DXF 3D, dos revisiones, tres hitos y edición conservada")
 
 

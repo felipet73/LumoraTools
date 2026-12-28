@@ -53,7 +53,7 @@ def assign(owner, requested=None, reserved=None, fallback=None):
     return value
 
 
-def blender_ids(scene, bonsai):
+def blender_ids(scene, bonsai, tool=None):
     # Reserve hidden objects too. Exporting a subset must not let a duplicate
     # take over an existing ID while the original is temporarily hidden.
     project = assign(scene)
@@ -68,6 +68,12 @@ def blender_ids(scene, bonsai):
     # collection. Prefer the older datablock, then its unsuffixed name.
     meshes = (o for o in scene.objects if o.type == "MESH")
     for obj in sorted(meshes, key=lambda o: (getattr(o, "session_uid", 0), o.name_full)):
+        if tool is not None and bonsai is not None:
+            from .bim import linked_entity
+            entity = linked_entity(obj, tool)
+            if entity is not None and getattr(entity, "Representation", None):
+                result[obj] = getattr(entity, "GlobalId", None)
+                continue
         source = source_id(obj)
         if not source and obj.get("_lumora_revit_id") and obj.get("_lumora_revit_document"):
             source = derived(obj["_lumora_revit_document"], obj["_lumora_revit_id"])

@@ -75,3 +75,26 @@ class Coordination(unittest.TestCase):
         for x,y,z in ((0,0,0), (123,-500,.25), (30,40,-3)):
             q = geo.local(frame,(813415+c*x-s*y,9876124+s*x+c*y,2813+z))
             self.assertLess(math.dist(q,(x,y,z)),1e-8)
+
+    def test_native_instance_paths_and_unloaded_reference(self):
+        reader = importlib.import_module("site_test_addon.site_solids")
+        parts, info = reader.read((data/"Pilares-R1.lmcad").read_bytes())
+        self.assertEqual(info["ignored"],1)
+        self.assertEqual([p.key for p in parts],["SOLID/AA","SOLID/10/BB","SOLID/20/BB"])
+        self.assertEqual(info["references"][parts[1].key],info["references"][parts[2].key])
+        for part in parts:
+            self.assertAlmostEqual(part.measure()["volume"], .36)
+        later, _ = reader.read((data/"Pilares-R2.lmcad").read_bytes())
+        self.assertEqual([p.key for p in parts],[p.key for p in later])
+
+    def test_reject_tampered_mesh(self):
+        import json
+        reader = importlib.import_module("site_test_addon.site_solids")
+        old = json.loads((data/"Pilares-R1.lmcad").read_bytes())
+        old["solids"][1]["path"]="aa"
+        with self.assertRaisesRegex(ValueError, "SITE_ID"):
+            reader.read(json.dumps(old).encode())
+        old["solids"][1]["path"]="AB"
+        old["solids"][0]["faces"][0][1]=-1
+        with self.assertRaises(ValueError):
+            reader.read(json.dumps(old).encode())

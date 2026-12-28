@@ -1,4 +1,28 @@
-# Terreno y CAD 3D · 0.191
+# Sólidos de AutoCAD, terreno y Revit · 0.192
+
+## AutoCAD y Civil 3D 2027
+
+1. Compila con `dotnet build civil3d/src/Lumora.Cad3D -c Release` o usa el ZIP de Lumora.Cad3D. El paquete independiente requiere el manifiesto de `civil3d/bundle/Lumora.Cad3D.bundle` y la DLL dentro de `Contents/Windows`. Instala la carpeta .bundle en `%APPDATA%\Autodesk\ApplicationPlugins`. Es compatible con el complemento de planos.
+2. En el DWG guardado comprueba INSUNITS, carga las Xref y ejecuta **LUMORASOLIDOS**. El comando recorre el espacio modelo, incluidos bloques y referencias resueltas. Lee Solid3d con el facetador de Autodesk y transforma sus vértices al sistema mundial del DWG en metros. Se incluye el contenido de las capas ocultas. Revisa qué puedes compartir. Se omiten otros tipos de entidades. El paquete .lmcad conserva la huella del DWG, las rutas de inserción y los identificadores de dibujos referenciados. No contiene las rutas locales a los DWG.
+3. Para los terrenos usa también el LandXML de Civil 3D. Abre cada archivo en **N → Lumora → Terreno y CAD 3D**. Los dos vínculos pueden proceder del mismo DWG. Contrasta el datum y al menos tres hitos. Al actualizar conserva el vínculo, aumenta la revisión y revisa los conflictos. Una referencia descargada queda pendiente. Una referencia sustituida con los mismos identificadores se marca en conflicto. Un cambio de identificadores requiere conciliación manual.
+4. Guarda el .blend y recibe las mallas en Revit con el conector de Lumora. Revisa antes de confirmar. La identidad persistente sirve para actualizar DirectShape por elemento. Una coincidencia sin acuse previo exige revisión. El DWG y el LandXML siguen siendo los originales. El retorno no crea sólidos paramétricos ACIS, referencias vivas de AutoCAD ni Toposolid editable. Los volúmenes de malla son aproximados.
+
+Los archivos Pilares-R1 y Pilares-R2 son ejemplos sintéticos generados con el serializador .NET. Contienen tres sólidos de 0,36 m³, dos instancias de la misma referencia (una reflejada) y una referencia pendiente. La prueba de Blender simula el acuse del receptor y comprueba 12 identificadores únicos y un cambio local. Queda validar el facetado de DWG y la recepción de RVT reales en Windows. Límites por archivo de 32 MB, 250.000 triángulos y 2.000 piezas.
+
+## De Revit a un proyecto abierto de Bonsai
+
+Instala [el emisor de Revit 2027](https://github.com/felipet73/LumoraRevitAPI/pull/33) y activa Bonsai. Abre o crea un proyecto IFC4 con contexto Model / Body. Guarda copia del .blend y del IFC. Usa una ubicación sin desplazamiento local adicional en Bonsai.
+
+- **Primera carga.** Aplica la revisión de Revit. En modo Objeto, pulsa **N → Lumora → Vincular Revit a Bonsai**. Confirma todas las mallas de Revit o solo la selección. Si falta un proyecto el operador llama al creador de Bonsai. El indicador muestra piezas procesadas y avisos. Esc conserva lo realizado. Repetir completa lo pendiente.
+- **Ya asignaste la clase.** Se conserva la entidad IFC, su clase, representación y valores. Si Bonsai la asignó al piso equivocado, activa **Usar niveles de Revit en piezas ya clasificadas**. Sin esta opción se conservan los niveles existentes. Para niveles nuevos se usa la elevación del proyecto de Revit cuando está disponible. En cargas antiguas se estima a partir de las piezas.
+- **Ya tenías el .blend.** Reenvía desde Revit. Con la comparación abierta pulsa **Solo datos Revit → Bonsai**. Se leen las fichas de piezas existentes del mismo documento, sin aplicar geometría ni bajas. Puedes cancelar la revisión geométrica después. Evita reemplazar una malla editada directamente en Bonsai. La sincronización automática de su representación editada queda pendiente.
+- **Verificación.** Selecciona una pieza. El panel identifica la entidad activa y su número. Busca Revit_Instancia, Revit_Tipo, Lumora_Revit, Lumora_Propiedades y Qto_Revit en las propiedades y cantidades de Bonsai. Guarda el IFC desde Bonsai y el .blend por separado. El botón Crear IFC genera una exportación independiente.
+
+La ficha contiene los parámetros con valor legibles por la API, incluidos los compartidos y de solo lectura. Se conserva su representación de pantalla y en Blender también la información interna de unidad, identificador y valor. Puede incluir información privada. Los tipos se documentan en la ocurrencia sin alterar tipos compartidos. Los valores diferentes ya existentes se avisan y se conservan. Las medidas nativas disponibles (longitud, área, volumen, altura de muro, diámetro y longitud de armadura) se convierten a las unidades del proyecto IFC. Qto_LumoraCantidades corresponde al cálculo geométrico. Evita sumar ambas fuentes. Una pieza genérica, un parámetro inaccesible, una malla con modificadores, una clase ambigua o un vínculo ocupado requieren revisión. No se reconstruyen fórmulas de tablas ni parámetros sin valor.
+
+La prueba `tests/check_blender_bonsai.py` usa Blender e IfcOpenShell y simula el registro de objetos de Bonsai. Sigue pendiente un ensayo en la interfaz completa de Bonsai con un proyecto real.
+
+## Piloto LandXML y DXF de la versión 0.191
 
 ## En el proyecto
 
@@ -33,4 +57,4 @@ Los [archivos de ensayo](../tests/coordination) son sintéticos. El exportador d
 
 La planta proviene de datos ya interpretados por el flujo CAD 2D. El piloto verifica el contrato de malla Revit en ambos sentidos y la ejecución en Blender. Falta ejecutar los tres programas Autodesk con dibujos reales. Las caras DXF se agrupan por ruta de identificadores de inserción y capa. Renombrar capas o regenerar identificadores requiere conciliación manual. Los volúmenes son geométricos orientativos de mallas cerradas y coherentes. Verifica solapes y autointersecciones antes de cuantificar.
 
-Quedan pendientes los sólidos ACIS nativos, las matrices de inserciones, los ejes de extrusión inclinados, las referencias externas sin incorporar, las líneas de quiebre como objetos independientes, los alineamientos editables, la comparación entre triangulaciones diferentes, la publicación de cantidades aprobadas en Mediciones y la restitución paramétrica en Revit y Civil 3D. El límite por archivo es de 32 MB, 250.000 triángulos y 2.000 grupos. Revisa por sectores los modelos grandes.
+En DXF quedan pendientes los sólidos ACIS nativos, las matrices de inserciones, los ejes de extrusión inclinados, las referencias externas sin incorporar, las líneas de quiebre como objetos independientes, los alineamientos editables, la comparación entre triangulaciones diferentes, la publicación de cantidades aprobadas en Mediciones y la restitución paramétrica en Revit y Civil 3D. El límite por archivo es de 32 MB, 250.000 triángulos y 2.000 grupos. Revisa por sectores los modelos grandes.

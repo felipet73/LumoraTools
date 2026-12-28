@@ -32,7 +32,7 @@ CLASS_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("IfcPlate", ("placa", "plate")),
     ("IfcMember", ("perfil", "correa", "member")),
 ]
-IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy", "IfcReinforcingBar", "IfcMechanicalFastener"}
+IFC_CLASSES = {c for c, _ in CLASS_RULES} | {"IfcBuildingElementProxy", "IfcGeographicElement", "IfcReinforcingBar", "IfcMechanicalFastener"}
 IFC_CLASSES.update({"IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableSegment", "IfcCableCarrierSegment", "IfcOutlet", "IfcSwitchingDevice", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSanitaryTerminal", "IfcPump", "IfcValve", "IfcTank"})
 
 
@@ -42,6 +42,8 @@ def classify(name: str, explicit: Optional[str] = None) -> str:
         wanted = explicit.strip()
         if not wanted.lower().startswith("ifc"):
             wanted = "Ifc" + wanted
+        if wanted == "IfcFurnishingElement":
+            return "IfcFurniture"
         for known in IFC_CLASSES:
             if known.lower() == wanted.lower():
                 return known
@@ -295,29 +297,46 @@ def merge_bonsai(source, objects, changes=None):
     return append_meshes(f, items, body or contexts[0], storeys)
 
 
-def append_meshes(f, items, body, storeys):
+def append_meshes(f, items, body, storeys, *, live=None):
     import numpy as np
     from . import cad_ports, ifc_texture, ifc_identity
-    reserved = {root.GlobalId for root in f.by_type("IfcRoot")}
+    reserved = {root.GlobalId for root in f.by_type("IfcRoot")} if live is None else live["reserved"]
     products = []
     if f.schema != "IFC2X3":
         ifc_texture.prepare(items)
     images = {}
     api = _api().api
-    materials: Dict[str, Any] = {}
-    styles = {}
+    materials: Dict[str, Any] = {} if live is None else live["materials"]
+    styles = {} if live is None else live["styles"]
     for o in items:
         element = api.root.create_entity(f, ifc_class=o["ifc_class"], name=o["name"][:255])
+        if live is not None:
+            live["product"] = element
         if ifc_identity.valid(o.get("ifcGlobalId")):
             if o["ifcGlobalId"] in reserved:
                 raise RuntimeError("IFC_INVALID_GEOMETRY")
             element.GlobalId = o["ifcGlobalId"]
             reserved.add(element.GlobalId)
         storey = storeys.get(o.get("storey") or "Nivel 0") or next(iter(storeys.values()))
-        api.spatial.assign_container(f, relating_structure=storey, products=[element])
+        if live is None:
+            api.spatial.assign_container(f, relating_structure=storey, products=[element])
+        else:
+            # A transaction records every previous RelatedElements list for undo.
+            # Keep it bounded even for thousands of new meshes on a single floor.
+            buckets = live.setdefault("buckets", {})
+            rel = buckets.get(storey.id())
+            if rel is None or len(rel.RelatedElements) >= 32:
+                import ifcopenshell.guid
+                buckets[storey.id()] = f.create_entity("IfcRelContainedInSpatialStructure",
+                    GlobalId=ifcopenshell.guid.new(), RelatingStructure=storey, RelatedElements=[element])
+            else:
+                rel.RelatedElements = (*rel.RelatedElements, element)
         verts = o["vertices"]
         # Place the element at its lowest-left corner; the mesh keeps world shape.
         origin = (min(v[0] for v in verts), min(v[1] for v in verts), min(v[2] for v in verts))
+        if live is not None:
+            # A live Bonsai mesh must keep its Blender pivot on subsequent edits.
+            origin = live["origin"]
         local = [[v[0] - origin[0], v[1] - origin[1], v[2] - origin[2]] for v in verts]
         matrix = np.eye(4)
         matrix[0][3], matrix[1][3], matrix[2][3] = origin
@@ -388,7 +407,10 @@ def append_meshes(f, items, body, storeys):
         if o.get("sync"):
             sync = api.pset.add_pset(f, product=element, name="Lumora_Sync")
             api.pset.edit_pset(f, pset=sync, properties={k:f.createIfcText(v) for k,v in o["sync"].items()})
-        if revit := ifc_identity.revit_fields(extra):
+        if o.get("revit_data") or live is not None:
+            from . import revit_ifc_data
+            revit_ifc_data.fill(f, element, o)
+        elif revit := ifc_identity.revit_fields(extra):
             source = api.pset.add_pset(f, product=element, name="Lumora_Revit")
             api.pset.edit_pset(f, pset=source, properties=revit)
         if extra:

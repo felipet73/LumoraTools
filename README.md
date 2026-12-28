@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.192 · Revit y Bonsai, AutoCAD y Civil 3D
+
+Usa **N → Lumora → Vincular Revit a Bonsai** para crear las entidades IFC y completar propiedades de piezas clasificadas. Para un modelo previamente importado reenvía las piezas con el complemento actualizado y elige **Solo datos Revit → Bonsai**. En AutoCAD 2027, **LUMORASOLIDOS** extrae mallas de sólidos y referencias cargadas. [Instalación, pruebas, cantidades y límites](docs/coordinar-terreno.md).
+
 ### Blender 0.191 · Terreno y CAD 3D
 
 En **N → Lumora → Terreno y CAD 3D**, compara el LandXML de Civil 3D o el DXF ASCII con caras 3D desde Archivos o desde tu equipo. Selecciona el marco de Revit si el dibujo está en coordenadas compartidas. Revisa la planta y aplica únicamente las piezas marcadas. [Piloto de dos revisiones, cantidades y límites](docs/coordinar-terreno.md).

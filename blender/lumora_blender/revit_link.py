@@ -16,7 +16,7 @@ from mathutils import Vector
 
 from . import revit_exchange as exchange, revit_history as history
 from . import revit_rfa, revit_feedback, revit_mesh, revit_retessellate
-from . import connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
+from . import revit_ifc_data, connector_resume, bim, revit_relations as relations, revit_branches, revit_preview
 from .connector_sync import BLOCK, LINE, LIMIT, MAX_ITEMS, Snapshot, SourceIndex, SyncError
 from .link import LinkError
 
@@ -113,6 +113,8 @@ def _validate(message, *, single=False):
         rev = item.get("revision")
         _check(rev is None or isinstance(rev, str) and len(rev) <= 64 and "\0" not in rev)
         _check(type(item.get("deleted", False)) is bool)
+        if item.get("revitData") is not None:
+            _check(not item.get("deleted") and revit_ifc_data.valid(item["revitData"]))
         if item.get("deleted"):
             _check(single and rev and item.get("faces") == [] and item.get("vertices") == []
                    and item.get("properties") == {} and all(item.get(k) is None for k in
@@ -445,8 +447,10 @@ def _publish_steps(items, document, *, reviewed=False, resources=None, remove=()
                     revit_branches.ROLE: (it.get("relations") or {}).get("role") or "",
                     relations.KEY: relations.store(it, mesh, origin / scale, scale),
                     FIELDS: json.dumps(list(it["properties"])),
+                    revit_ifc_data.KEY: json.dumps(it["revitData"], ensure_ascii=False, separators=(",", ":"))
+                    if it.get("revitData") else "",
                     "ifc_class": it["category"],
-                    "ifc_storey": it["level"],
+                    "ifc_storey": (it.get("revitData") or {}).get("level") or it["level"],
                 }
                 if it.get("customParameters"):
                     values = _custom_values(it["customParameters"])

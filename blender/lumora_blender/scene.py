@@ -42,21 +42,22 @@ def _document() -> str:
     return os.path.basename(bpy.data.filepath) or "Sin guardar.blend"
 
 
-def collect(context=None, *, skip_represented=False, changes=None, ifc_only=False, textures=False, for_ifc=False) -> Dict[str, Any]:
+def collect(context=None, *, skip_represented=False, changes=None, ifc_only=False, textures=False, for_ifc=False, only=None) -> Dict[str, Any]:
     """Visible mesh objects with world vertices in metres, collections as storeys."""
     context = context or bpy.context
     scene = context.scene
-    cad_live.sync(scene)
+    if only is None:
+        cad_live.sync(scene)
     scale = scene.unit_settings.scale_length or 1.0
     depsgraph = context.evaluated_depsgraph_get()
     tool, source = _bonsai_file()
-    project_id, product_ids = ifc_identity.blender_ids(scene, source if skip_represented else None) if for_ifc else (None, {})
-    from . import technical, structural_panel, bim_parameters
+    project_id, product_ids = ifc_identity.blender_ids(scene, source if skip_represented else None, tool if skip_represented else None) if for_ifc else (None, {})
+    from . import technical, structural_panel, bim_parameters, revit_ifc_data
     objects: List[Dict[str, Any]] = []
     surfaces = {}
     images = {}
-    for obj in scene.objects:
-        if obj.type != "MESH" or not obj.visible_get():
+    for obj in (scene.objects if only is None else only):
+        if obj.type != "MESH" or (only is None and not obj.visible_get()):
             continue
         entity = None
         if tool is not None:
@@ -118,6 +119,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
                 "material": material,
                 "ifc_class": explicit if isinstance(explicit, str) else None,
                 "properties": props,
+                "revit_data": revit_ifc_data.read(obj) if for_ifc or only is not None else {},
                 **({"sync": bim_parameters.metadata(obj)} if for_ifc else {}),
                 "technical": technical.stored(obj),
             }
@@ -128,7 +130,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
         "site": scene.name,
         "building": scene.name,
         "objects": objects,
-        "lights": list(appearance.lights(scene, scale)),
+        "lights": list(appearance.lights(scene, scale)) if only is None else [],
     }
 
 

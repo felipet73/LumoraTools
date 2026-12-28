@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 191, 0),
+    "version": (0, 192, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -18,7 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
 from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
-from . import site_review, bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
+from . import bonsai_project, site_review, bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -39,7 +39,7 @@ def _web_url() -> str:
 
 
 def _drain():
-    if revit_review.applying():
+    if revit_review.applying() or bonsai_project.running():
         return 0.1
     revit_link.expire()
     _queue.drain()
@@ -520,10 +520,14 @@ class LUMORA_PT_panel(bpy.types.Panel):
     bl_category = "Lumora"
 
     def draw(self, context):
+        if bonsai_project.running():
+            bonsai_project.draw(self.layout, context)
+            return
         native_guide.draw(self.layout, context)
         revit_review.draw(self.layout, context)
         if revit_review.applying():
             return
+        bonsai_project.draw(self.layout, context)
         col = self.layout.column(align=True)
         if web_pane.executable():
             col.operator(LUMORA_OT_open.bl_idname, text="Lumora en Blender", icon="WINDOW")
@@ -618,6 +622,7 @@ classes = (
     LUMORA_OT_toggle_panel,
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
+    *bonsai_project.CLASSES,
     LUMORA_OT_export_ifc,
     LUMORA_OT_export_glb,
     cad_live.LUMORA_OT_cad_refresh,
@@ -660,6 +665,7 @@ def register():
     bpy.app.handlers.load_pre.append(bim_draft.new_file)
     bpy.app.handlers.load_pre.append(bim_blend.reset_recovery)
     for handlers in _review_handlers():
+        handlers.append(bonsai_project.stop)
         handlers.append(bim_ai.restore_view)
         handlers.append(bim_compare.reset)
         handlers.append(bim_restore.reset)
@@ -675,6 +681,7 @@ def register():
 
 
 def unregister():
+    bonsai_project.stop()
     from . import cad_route_view
     cad_route_view.clear()
     revit_review.install(False)
@@ -697,6 +704,8 @@ def unregister():
             handlers.remove(bim_restore.reset)
         if bim_compare.reset in handlers:
             handlers.remove(bim_compare.reset)
+        if bonsai_project.stop in handlers:
+            handlers.remove(bonsai_project.stop)
         if bim_ai.restore_view in handlers:
             handlers.remove(bim_ai.restore_view)
     for cls in reversed(classes):

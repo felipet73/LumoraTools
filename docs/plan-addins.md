@@ -1,6 +1,8 @@
 # Plan de los complementos de Lumora
 
-**Actualización 0.191 · Fase 3 en curso.** El [primer piloto transversal](coordinar-terreno.md) reúne en Blender el terreno LandXML de Civil 3D, una estructura DXF 3D, una planta ya interpretada y una losa del conector Revit. Próximo paso del piloto en Windows. Abrir la devolución en Revit 2027, comprobar tres hitos sobre un DWG real, revisar el datum vertical y validar la publicación en Archivos desde dos contextos. [Historial, versiones y límites de cada entrega](continuidad-addins.md).
+**Actualización 0.192 · Fase 3 en curso.** [Sólidos y Xref de AutoCAD, retorno de superficies y datos de Revit en Bonsai](coordinar-terreno.md). Próxima validación en Windows con AutoCAD y Civil 3D 2027, un RVT real y la interfaz instalada de Bonsai. Comprobar dos empresas, las cantidades contra la tabla de Revit y la preservación de ediciones. Queda pendiente el retorno paramétrico ACIS y Toposolid.
+
+**Piloto 0.191.** El [primer piloto transversal](coordinar-terreno.md) reúne en Blender el terreno LandXML de Civil 3D, una estructura DXF 3D, una planta ya interpretada y una losa del conector Revit. Próximo paso del piloto en Windows. Abrir la devolución en Revit 2027, comprobar tres hitos sobre un DWG real, revisar el datum vertical y validar la publicación en Archivos desde dos contextos. [Historial, versiones y límites de cada entrega](continuidad-addins.md).
 
 En la fase 3 ya se pueden ensayar los encuentros volumétricos y contrastar el borde con OpenSees, ETABS o SAP2000. Siguen pendientes la validación de las tensiones locales, las dimensiones reales de obra y el cotejo con una formulación 3D independiente. [Alcance de 0.190](../structures/README.md#encuentro-completo-3d-y-contraste-de-borde).
 

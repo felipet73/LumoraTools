@@ -11,6 +11,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../../src/Lumora.Cad3D/CadPackage.cs" Link="CadPackage.cs" />
     <ProjectReference Include="../../src/Lumora.Civil3D.Core/Lumora.Civil3D.Core.csproj" />
   </ItemGroup>
 </Project>

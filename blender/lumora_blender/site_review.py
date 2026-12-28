@@ -7,7 +7,7 @@ from xml.etree.ElementTree import ParseError
 import bpy
 from mathutils import Vector
 
-from . import model_files, revit_exchange, revit_link, revit_review, site_dxf
+from . import model_files, revit_exchange, revit_link, revit_review, site_dxf, site_solids
 from .link import LinkError
 from .site_geometry import MAX_BYTES, earthwork, landxml, local, require, triple
 
@@ -100,9 +100,16 @@ def _inspect(scene, message):
     require(type(revision) is int and 0 < revision <= 2147483647)
     require(isinstance(message["base64"], str) and len(message["base64"]) <= 4*((MAX_BYTES+2)//3), "SITE_LIMIT")
     raw = model_files.decode(message["base64"])
-    kind = "dxf" if name.lower().endswith(".dxf") else "tin"
-    require(kind == "dxf" or name.lower().endswith((".xml", ".landxml")))
-    items, info = site_dxf.read(raw, message.get("unit")) if kind == "dxf" else landxml(raw)
+    if name.lower().endswith(".lmcad"):
+        kind = "solid"
+        items, info = site_solids.read(raw)
+    elif name.lower().endswith(".dxf"):
+        kind = "dxf"
+        items, info = site_dxf.read(raw, message.get("unit"))
+    else:
+        require(name.lower().endswith((".xml", ".landxml")))
+        kind = "tin"
+        items, info = landxml(raw)
     require(len(items) <= 2000, "SITE_LIMIT")
     parts = {item.key: item for item in items}
     frame = _frame(message, scene, info)
@@ -111,7 +118,7 @@ def _inspect(scene, message):
     ledger = "_lm_terrain_" + namespace[:32]
     history = json.loads(scene.get(ledger, "{}"))
     if info["drawing"]:
-        require(not any(s["drawing"] == info["drawing"] and s["key"] != ledger for s in _sources(scene)), "SITE_ID")
+        require(not any(s["kind"] == kind and s["drawing"] == info["drawing"] and s["key"] != ledger for s in _sources(scene)), "SITE_ID")
     file_hash = sha256(raw).hexdigest()
     version = _digest([file_hash, frame, info["unit"], scale])
     require(not history or history["frame"] == frame and history["scale"] == scale, "SITE_FRAME")
@@ -132,16 +139,22 @@ def _inspect(scene, message):
         remote = _digest([item.name, item.points, item.faces])
         stamp = _stamp(obj) if obj else None
         safe = baseline and obj and stamp and baseline["stamp"] == stamp
+        references = info.get("references", {}).get(key, [])
         if not baseline:
             state = "create"
+        elif references != baseline.get("references", []):
+            # A different external DWG can reuse all of the original handles.
+            state = "conflict"
         elif not obj:
             state = "deletedLocal"
         elif baseline["remote"] == remote:
             state = "same" if safe else "local"
         else:
             state = "update" if safe else "conflict"
-        snapshots[key] = dict(stamp=stamp, remote=remote, name=item.name)
+        snapshots[key] = dict(stamp=stamp, remote=remote, name=item.name, references=references)
         row = dict(key=key, name=item.name, state=state, **item.measure())
+        if references:
+            row["xref"] = references
         item.points = [local(frame, p) for p in item.points]
         require(all(max(map(abs, p)) <= 100000 for p in item.points), "SITE_DISTANCE")
         # Bounded XY linework in the same metric frame as the existing scene.
@@ -181,6 +194,7 @@ def _apply(scene, message, result, data):
             and set(selected) <= allowed, "SITE_STALE")
     scale = record["scale"]
     meshes, created, swaps = [], [], []
+    taken = {o.get(revit_link.IDENTITY) for o in scene.objects}
     collection = next((c for c in scene.collection.children if c.get(SOURCE) == namespace and not c.library), None)
     new_collection = collection is None
     try:
@@ -202,6 +216,15 @@ def _apply(scene, message, result, data):
                 created.append(obj)
                 objects[key] = obj
                 obj[SOURCE], obj[PART] = namespace, key
+                # Keep IDs through another import, a renamed file and the Revit DirectShape return.
+                identity = "blend-" + _digest([record["kind"], record["drawing"] or namespace, key])[:32]
+                require(identity not in taken, "SITE_ID")
+                taken.add(identity)
+                obj[revit_link.IDENTITY] = identity
+                if record["drawing"]:
+                    obj["Lumora.DWG"] = record["drawing"]
+                if snapshots[key]["references"]:
+                    obj["Lumora.Xref"] = "/".join(snapshots[key]["references"])
                 obj["ifc_class"] = "IfcGeographicElement" if part.terrain else "IfcBuildingElementProxy"
                 obj["Lumora.Origen"] = result["source"]
                 obj["Lumora.Elemento"] = key
@@ -253,5 +276,5 @@ def review(message):
         require(action in ("preview", "apply"))
         result, data = _inspect(scene, message)
         return result if action == "preview" else _apply(scene, message, result, data)
-    except (ValueError, TypeError, IndexError, KeyError, ParseError, OverflowError) as exc:
+    except (ValueError, TypeError, IndexError, KeyError, ParseError, OverflowError, RecursionError) as exc:
         raise LinkError(str(exc) if str(exc).startswith("SITE_") else "SITE_INVALID") from exc

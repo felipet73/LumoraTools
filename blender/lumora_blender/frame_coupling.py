@@ -81,7 +81,7 @@ def _lines(outer, domains, members, h):
         )
 
 
-def _element(m, b, p, axes, size, mid, transition=False, band_limits=None):
+def _element(m, b, p, axes, size, mid, transition=False, band_limits=None, section=None):
     name = p["name"]
     dx = size[axes[0]]
     if len(axes) == 2:
@@ -127,6 +127,12 @@ def _element(m, b, p, axes, size, mid, transition=False, band_limits=None):
     f = T.T @ frame_solver.equivalent(bar, {})[0]
     if d == 2 and abs(mid[2] + dx / 2 - p["hi"][2]) < EPS:
         _top(f.reshape(2, 6, 9)[1:], p, 1)
+    if section is not None:
+        from . import frame_joint
+
+        # Self-weight has already been reduced by union in frame_geometry.
+        # Keep the project load line for equality of all six resultants.
+        return frame_joint.stiffness(bar, factor, section), f
     return T.T @ k @ T, f
 
 
@@ -157,11 +163,20 @@ def _locate(points, axes, vertices, ids):
 
 def _geometry(m, b, grid, zone, preview=False):
     t = grid["host"]["size"][grid["axes"][2]]
-    domains = [patch.parts_in(m, zone, x, True)[2] for x in zone["coupledMargins"]]
+    patches = [patch.parts_in(m, zone, x, True) for x in zone["coupledMargins"]]
+    domains = [item[2] for item in patches]
+    width = 2 * t
+    if zone.get("joint"):
+        # Same remote perimeter for all three cuts. Add one physical beam
+        # depth to let the eccentric web and the shell distribute forces.
+        width += max(
+            (p["size"][2] for item in patches for p in item[3] if p["kind"] == "IfcBeam"),
+            default=0,
+        )
     outer = np.round(
         [
-            np.min(np.array(domains)[:, 0], axis=0) - 2 * t,
-            np.max(np.array(domains)[:, 1], axis=0) + 2 * t,
+            np.min(np.array(domains)[:, 0], axis=0) - width,
+            np.max(np.array(domains)[:, 1], axis=0) + width,
         ],
         8,
     )
@@ -173,6 +188,10 @@ def _geometry(m, b, grid, zone, preview=False):
     cells = defaultdict(list)
     counts = [0, 0]
     inner = np.asarray(grid["domain"])
+    slabs = [p for p, _, _ in members if p["kind"] == "IfcSlab"] if zone.get("joint") else []
+    joints = {}
+    if preview and slabs:
+        grid["webLines"] = []
     for p, axes, box in members:
         name = p["name"]
         ranges = []
@@ -207,13 +226,40 @@ def _geometry(m, b, grid, zone, preview=False):
             if len(nodes) > 12000:
                 raise ValueError("Demasiados nudos en la franja exterior")
             cells[name].append(ids)
+            if preview and slabs and p["kind"] == "IfcBeam":
+                from . import frame_joint
+
+                grid["webLines"].extend(frame_joint.outline(p, slabs, pair, inner))
             if not preview:
+                section = None
+                if slabs and p["kind"] == "IfcBeam":
+                    from . import frame_joint
+
+                    section = frame_joint.web(p, slabs, mid)
+                    if section is not None:
+                        a = joints.setdefault(
+                            name, dict(name=name, segments=0, sharedM3=0.0, minWebM2=section["area"])
+                        )
+                        a["segments"] += 1
+                        a["sharedM3"] += float(
+                            section["shared"] * (pair[1, p["axis"]] - pair[0, p["axis"]])
+                        )
+                        a["minWebM2"] = min(a["minWebM2"], section["area"])
                 k, f = _element(
-                    m, b, p, axes, (pair[1] - pair[0]).round(10), mid,
-                    zone.get("transition", False), (inner, outer)
+                    m,
+                    b,
+                    p,
+                    axes,
+                    (pair[1] - pair[0]).round(10),
+                    mid,
+                    zone.get("transition", False),
+                    (inner, outer),
+                    section,
                 )
                 elements.append(((np.array(ids)[:, None] * 6 + np.arange(6)).ravel(), k, f))
             counts[len(axes) - 1] += 1
+    if zone.get("joint") and not preview:
+        grid["joints"] = list(joints.values())
     if not edges or not counts[1]:
         raise ValueError("Se necesita una lámina y un contorno exterior recuperable")
     xyz = np.array(list(nodes))
@@ -244,8 +290,13 @@ def band(m, b, grid, zone):
     )
     fixed = {}
     ties = {}
-    # Shared shell and bar nodes have a single set of six DOFs. Over the
-    # coincident portion of a cut use the full beam cross-section once.
+    # The slab owns the flange in the composite section. Retain its trace
+    # in the overlap instead of making the entire strip a rigid beam end.
+    flange = set()
+    if zone.get("joint"):
+        for p in grid["parts"]:
+            if p["kind"] == "IfcSlab":
+                flange.update(grid["cuts"].get(p["name"], ()))
     for p, axes, box in sorted(members, key=lambda item: -len(item[1])):
         name = p["name"]
         if not cells[name]:
@@ -259,7 +310,8 @@ def band(m, b, grid, zone):
         for i, weights in zip(cuts, _locate(grid["points"][cuts], axes, verts, ids)):
             if weights is None:
                 raise ValueError("Sin lámina o barra adyacente en el corte · " + name)
-            ties[i] = weights
+            if not (i in flange and i in ties and p["kind"] == "IfcBeam"):
+                ties[i] = weights
         ix = np.flatnonzero(seismic & patch.inside(b.xyz, dict(lo=box[0], hi=box[1])))
         for i, weights in zip(ix, _locate(b.xyz[ix], axes, verts, ids)):
             if weights is None:

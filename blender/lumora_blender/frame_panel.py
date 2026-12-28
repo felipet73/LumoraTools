@@ -71,6 +71,8 @@ class FrameOptions(bpy.types.PropertyGroup):
         description="Resuelve fuerzas, giros y desplazamientos en conjunto. Solo el perímetro exterior sigue al edificio")
     solid_transition: BoolProperty(name="Optimizar apoyos y muros",default=True,
         description="Ensayo elástico local con sección bruta junto al sólido y rigidez de proyecto al exterior. Incluye excentricidad, cortante y dos capas finas")
+    solid_joint: BoolProperty(name="Sección losa–viga y tensiones equilibradas",default=True,
+        description="Descuenta la porción de viga incluida en la losa y recupera las tracciones desde las fuerzas nodales. Conserva los controles originales")
     solid_span: FloatProperty(name="Aumento total · espesores",default=.75,min=.2,max=2,
         description="Se estudian el margen inicial, el intermedio y el final, con un máximo de tres espesores")
     solid_radius: FloatProperty(name="Radio de vanos · mm",default=0,min=0,max=1000,
@@ -454,7 +456,7 @@ class LUMORA_OT_frame_solids(bpy.types.Operator):
             if opts.solid_sweep:
                 settings.update(cutSpan=round(opts.solid_span,5),radiusMm=round(opts.solid_radius,4),
                                 source=opts.solid_source,transferKN=opts.solid_force,coupled=opts.solid_coupled,
-                                transition=opts.solid_transition)
+                                transition=opts.solid_transition, joint=opts.solid_joint)
             wm.progress_begin(0, 2 * study["limit"])
             try:
                 result = frame_refine.solve(previous, progress=wm.progress_update, solid=settings)
@@ -582,6 +584,13 @@ def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1, cut="BASE
                     from .frame_solid import recreate
                     mesh = recreate(m,preview_zone,settings)
                     band, perimeter = wire(m,mesh,preview_zone)
+                    if mesh.get("webLines"):
+                        groups.append(("LINES",[world(x) for x in mesh["webLines"]],(.05,1,.42,1)))
+                    eq=preview_zone["solid"]["history"][-1].get("equilibrated")
+                    if eq:
+                        delta=np.eye(3)*mesh["host"]["size"][mesh["axes"][2]]*.23
+                        cross=[world(eq["pointM"]+sign*axis) for axis in delta for sign in (-1,1)]
+                        groups.append(("LINES",cross,(1,1,1,1)))
                     groups.append(("LINES",[world(x) for x in band],(.56,.43,1,.45)))
                     groups.append(("LINES",[world(x) for x in perimeter],(1,.48,.06,1)))
                 face=interface_geometry(m, preview_zone, settings)
@@ -873,6 +882,8 @@ def draw(ui, ctx):
                         local.prop(opts,"solid_coupled")
                         if opts.solid_coupled:
                             local.prop(opts,"solid_transition")
+                            if opts.solid_transition:
+                                local.prop(opts,"solid_joint")
                         local.prop(opts,"solid_span")
                         local.prop(opts,"solid_radius")
                         local.prop(opts,"solid_force")
@@ -928,7 +939,20 @@ def draw(ui, ctx):
                                 _line(box,"Sin redondeo de referencia. Se muestra el margen inicial.")
                             _line(box,f"Margen {cfg['margin']:g} · radio de vanos {selected['radiusMm']:g} mm")
                         if displayed["history"]:
-                            layers=displayed["history"][-1].get("layersMm")
+                            last=displayed["history"][-1]
+                            eq=last.get("equilibrated")
+                            if eq:
+                                _line(box,"Sección conjunta · verde. Pico local · cruz blanca.")
+                                for rib in last["joints"]:
+                                    _line(box,f"{rib['name']} · área neta mín. {rib['minWebM2']:.4f} m² · solape descontado {rib['sharedM3']:.4f} m³")
+                                _line(box,f"Cara equilibrada · {eq['nodes']} nudos · {eq['case']}")
+                                for label,values,unit in (("F",eq["forceKN"],"kN"),("M",eq["momentKNm"],"kN·m"),("Media",eq["meanKPa"],"kPa")):
+                                    _line(box,label+" XYZ · "+" / ".join(f"{v:.2f}" for v in values)+" "+unit)
+                                _line(box,f"Pico {eq['component']} · {eq['peakKPa']:.1f} kPa · {eq['peakCase']}")
+                                _line(box,f"Residuo {eq['residualKN']:.2e} kN · corrección máx. {eq['correctionKN']:.3f} kN")
+                                if last.get("balancedTransfer"):
+                                    _line(box,f"Variación equilibrada al refinar · {100*last['balancedTransfer']['error']:.2f} %")
+                            layers=last.get("layersMm")
                             if layers:
                                 _line(box,f"Capas bajo y sobre la cara · {layers[0]:.2f} / {layers[1]:.2f} mm")
                             cp=displayed["history"][-1].get("coupling")

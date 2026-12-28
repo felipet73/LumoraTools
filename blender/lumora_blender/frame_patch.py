@@ -193,6 +193,7 @@ def mesh(m, zone, margin, divisions, limit, *, radius=0, surfaces=False):
         lines=lines,
         domain=domain,
         surfaces=surfaces,
+        joint=bool(zone.get("joint")),
     )
     if arcs:
         frame_fillet.apply(grid, zone, arcs, radius)
@@ -266,6 +267,8 @@ class Boundary:
         loads = np.zeros((len(points), 3, 9))
         volume = np.prod(sizes, axis=1)
         weights = grid.get("weights", volume[:, None] / 8)
+        if grid.get("joint"):
+            grid["gravity"] = np.zeros((len(cells),5))
         for p in grid["parts"]:
             name = p["name"]
             mask = grid["masks"][name]
@@ -287,6 +290,8 @@ class Boundary:
                 density[0] = sum(
                     (b["weight"] + (b["extra"] if b["axis"] != 2 else 0)) * b["length"] for b in bars
                 ) / np.prod(p["size"])
+            if grid.get("joint"):
+                grid["gravity"][mask] += density
             np.add.at(loads[:, 2, :5], cells[mask], -weights[mask, :, None] * density)
             if p["kind"] in ("IfcWall", "IfcColumn"):
                 top = mask & (abs(points[cells[:, -1], 2] - p["hi"][2]) < EPS)

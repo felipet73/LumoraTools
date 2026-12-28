@@ -206,7 +206,10 @@ def cuts_csv(model):
            "laminas","barras","nudos_exteriores","nudos_maestros","nudos_hex8_en_corte",
            "compatibilidad_mm","desequilibrio_kN","desequilibrio_kNm","trabajo_virtual_kNm","ajuste_mm",
            "ext_x_min","ext_y_min","ext_z_min","ext_x_max","ext_y_max","ext_z_max",
-           "capa_inferior_mm","capa_superior_mm"]
+           "capa_inferior_mm","capa_superior_mm","solape_descontado_m3","nudos_cara","caso_equilibrado",
+           "Fx_eq_kN","Fy_eq_kN","Fz_eq_kN","Mx_eq_kNm","My_eq_kNm","Mz_eq_kNm","cx_m","cy_m","cz_m",
+           "media_XZ_kPa","media_YZ_kPa","media_ZZ_kPa","pico","pico_kPa","caso_pico","px_m","py_m","pz_m",
+           "residuo_cara_kN","residuo_ajuste_kN","carga_nodal_cara_kN","correccion_max_kN","variacion_equilibrada_pct"]
     for z in study["zones"]:
         d=z.get("solid")
         if not d or "cuts" not in d: continue
@@ -215,6 +218,7 @@ def cuts_csv(model):
             for r in group["history"] or [{}]:
                 face=r.get("interface") or {}
                 cp=r.get("coupling",{})
+                eq=r.get("equilibrated",{})
                 yield [rev,safe(z["name"]),z["label"],safe(config["source"]) or "Hipótesis",
                        group.get("margin",d["margin"]),0 if group is d.get("sharp") else z["radiusMm"],
                        r.get("arcs",0),*[r.get(k,"") for k in ("divisions","nodes","cells","area")],
@@ -225,7 +229,12 @@ def cuts_csv(model):
                        *[cp.get(k,"") for k in ("shells","bars","remote","masters","slaves","gapMm",
                                               "forceKN","momentKNm","workKNm","correctionMm")],
                        *[v for pt in cp.get("outer",[[""]*3]*2) for v in pt],
-                       *r.get("layersMm",["",""])]
+                       *r.get("layersMm",["",""]),sum(j["sharedM3"] for j in r["joints"]) if eq else "",
+                       eq.get("nodes",""),eq.get("case",""),
+                       *[v for k in ("forceKN","momentKNm","centerM","meanKPa") for v in eq.get(k,[""]*3)],
+                       eq.get("component",""),eq.get("peakKPa",""),eq.get("peakCase",""),*eq.get("pointM",[""]*3),
+                       *[eq.get(k,"") for k in ("residualKN","fitKN","nodalLoadKN","correctionKN")],
+                       100*r["balancedTransfer"]["error"] if r.get("balancedTransfer") else ""]
 
 
 def sensitivity_csv(model):
@@ -241,10 +250,10 @@ def sensitivity_csv(model):
         for pair in [*d["sensitivity"],d.get("radiusEffect")]:
             if not pair: continue
             straight="start" not in pair
-            for key in ("control","mean","gauge","transfer"):
+            for key in ("control","mean","gauge","transfer","balancedTransfer"):
                 row=pair.get(key)
                 if not row: continue
-                unit="kN" if key=="transfer" else "kN·m/m" if row["field"].startswith("M") else "kN/m"
+                unit="kN" if key in ("transfer","balancedTransfer") else "kN·m/m" if row["field"].startswith("M") else "kN/m"
                 yield [rev,name,z["label"],"Radio" if straight else "Cortes",
                        pair.get("start",d["margin"]),pair.get("end",d["margin"]),
                        0 if straight else z["radiusMm"],z["radiusMm"],pair.get("divisions",study["solid"]["divisions"]),

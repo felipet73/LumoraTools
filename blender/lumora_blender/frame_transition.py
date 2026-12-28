@@ -103,7 +103,10 @@ def compare(previous, current):
     old, new = previous.get("solid", {}), current["solid"]
     if not new.get("transition"):
         return
-    comparable = not old.get("transition") and all(
+    comparable = (
+        (new.get("joint") and old.get("transition") and not old.get("joint"))
+        or (not new.get("joint") and not old.get("transition"))
+    ) and all(
         old.get(key) == new.get(key)
         for key in ("coupled", "margins", "divisions", "radiusMm", "source", "transferKN")
     )

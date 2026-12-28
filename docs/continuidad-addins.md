@@ -464,3 +464,7 @@ Ninguna de las nueve zonas resultó independiente de la posición del corte dent
 ### ETA-01 · Transmisión en apoyos y esquinas de muro · 0.188
 
 [Ensayo de transición y lectura de resultados](../structures/README.md#fase-3--transferencia-en-apoyos-y-muros--0188). Se conservan el estudio de referencia y las comprobaciones de equilibrio, compatibilidad y sensibilidad. El operador permite ensayar el encuentro de piso completo, la excentricidad y el cortante de las barras y capas finas a cada lado de la interfaz. Contrastar las hipótesis con secciones levantadas, uniones reales y un cálculo sólido independiente. Mantener pendientes los anfitriones sin convergencia o sin respaldo de obra.
+
+### ETA-01 · Sección conjunta y tensiones equilibradas · 0.189
+
+[Repetir y auditar el ensayo](../structures/README.md#fase-3--sección-conjunta-y-tensiones-equilibradas--0189). Se ensaya la sección neta de la viga en la franja, con ala representada por la lámina. Se contrastan las fuerzas extrapoladas y recuperadas por equilibrio nodal. Antes de cerrar la fase se necesitan la verificación independiente del detalle y la convergencia de las bandas, picos y tracciones. Continúa el plan de intercambio con ETABS, OpenSees y los demás complementos.

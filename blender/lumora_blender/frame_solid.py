@@ -41,6 +41,16 @@ def step(m, boundary, zone, margin, divisions, limit):
     field = ref._fields(actions @ np.array(list(factors.values())).T, t)
     if mesh.get("surfaces"):
         face, transferred = frame_transfer.section(mesh, zone, U, recovery, factors)
+        if zone.get("joint"):
+            from . import frame_equilibrated
+
+            pairs = list(frame_transfer.faces(mesh, zone))
+            if not pairs:
+                raise ValueError("Sin interfaz para recuperar tensiones equilibradas")
+            stats["joints"] = mesh["joints"]
+            stats["equilibrated"], mesh["balanced"] = frame_equilibrated.recover(
+                mesh, pairs, U, recovery, factors, loads
+            )
         mesh["force"] = transferred
         stats.update(
             interface=face,
@@ -223,6 +233,10 @@ def compare(m, zone, margin, levels, limit, boundary, progress=None, observation
                 transfer = frame_transfer.difference(previous.get("force"), force, names, tol, floor)
                 if transfer:
                     stats["transfer"] = transfer
+                if zone.get("joint"):
+                    stats["balancedTransfer"] = frame_transfer.difference(
+                        previous["balanced"], grid["balanced"], names, tol, floor
+                    )
                 stats.update(translation=delta, control=control, mean=mean, gauge=gauge)
                 mean_passes = mean_passes + 1 if max(delta, mean["error"]) <= tol else 0
                 band_passes = band_passes + 1 if max(delta, gauge["error"]) <= tol else 0
@@ -235,6 +249,7 @@ def compare(m, zone, margin, levels, limit, boundary, progress=None, observation
                         control["error"],
                         (transfer or {}).get("error", 0),
                         stats.get("jumpControl", {}).get("error", 0),
+                        stats.get("balancedTransfer", {}).get("error", 0),
                     )
                     <= tol
                     else 0
@@ -247,7 +262,7 @@ def compare(m, zone, margin, levels, limit, boundary, progress=None, observation
                     if "polygons" in grid:
                         prism = grid["polygons"][j].tolist()
             if observations is not None:
-                observations[level] = (sample, gauges, force)
+                observations[level] = (sample, gauges, force, grid.get("balanced"))
         except (ValueError, np.linalg.LinAlgError, MemoryError, FloatingPointError) as exc:
             reason = str(exc) or "Memoria insuficiente para el sólido"
             break
@@ -307,6 +322,7 @@ def contrast(a, b, m, floor, *, geometry=False):
         mean=ref._difference(a[0][:1], b[0][:1], names, tol, opts),
         gauge=gauge_change(a[1], b[1], names, tol, opts, geometry=geometry),
         transfer=frame_transfer.difference(a[2], b[2], names, tol, floor),
+        balancedTransfer=frame_transfer.difference(a[3], b[3], names, tol, floor) if len(a)>3 else None,
     )
 
 
@@ -367,8 +383,8 @@ def sweep(m, z, margins, levels, limit, boundary, advance, source):
             (
                 dict(measure=key, start=r["start"], end=r["end"], divisions=r["divisions"], **r[key])
                 for r in first["sensitivity"]
-                for key in ("control", "mean", "gauge", "transfer")
-                if r[key]
+                for key in ("control", "mean", "gauge", "transfer", "balancedTransfer")
+                if r.get(key)
             ),
             key=lambda v: v["error"],
         )
@@ -434,6 +450,7 @@ def verify(m, settings, progress):
     for z in targets:
         z.pop("coupledMargins", None)
         z.pop("transition", None)
+        z.pop("joint", None)
         if span:
             if settings.get("coupled"):
                 z["coupledMargins"] = margins
@@ -443,6 +460,8 @@ def verify(m, settings, progress):
                     )
                 ):
                     z["transition"] = True
+                    if settings.get("joint") and z["kind"] in ("corner","support"):
+                        z["joint"] = True
             z.update(cutTest=True, radiusMm=radius, transferKN=floor)
             detail = sweep(m, z, margins, levels, limit, boundary, advance, source)
         else:
@@ -467,6 +486,7 @@ def verify(m, settings, progress):
             coupled=bool(settings.get("coupled")),
             transition=bool(settings.get("coupled") and settings.get("transition")),
             transitions=sum(bool(z.get("transition")) for z in targets),
+            joint=any(z.get("joint") for z in targets),
             radiusMm=radius,
             source=source,
             transferKN=floor,

@@ -86,7 +86,7 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <div id="contacts" class="scroll"></div><p id="refMessage"></p><div class="scroll" id="refChanges"></div>
 <div id="solidStudy" hidden><h3>Submodelo sólido · HEX8</h3>
 <p id="solidStatus"></p><p id="cutsStatus"></p>
-<div class="scroll" id="cutTests"></div><div class="scroll" id="coupledTest"></div><div class="scroll" id="facesTest"></div><div id="solidSteps" class="scroll"></div>
+<div class="scroll" id="cutTests"></div><div class="scroll" id="coupledTest"></div><div class="scroll" id="balancedTest"></div><div class="scroll" id="facesTest"></div><div id="solidSteps" class="scroll"></div>
 <small>Uso de la tolerancia por control. Las medias y las bandas de ancho máximo igual al espesor
 complementan la revisión de los máximos y mínimos de cada sección. El contraste de láminas
 con otro motor no valida los sólidos.</small></div>
@@ -302,7 +302,7 @@ if(m.shells?.length){
     $('solidStatus').textContent='Sólido · '+Math.min(2,d.passes)+'/2 pasos completos · margen '+fmt(ref.solid.margin,2)+' espesores. '+
       (d.reason||'')+(d.prism?' Vértices UV (m) · '+d.prism.map(p=>p.map(n=>fmt(n,4)).join(' / ')).join(' · '):d.marker?' Sección crítica en U '+fmt(d.marker[0],3)+' m y V '+fmt(d.marker[1],3)+' m.':'');
     $('cutsStatus').textContent='';
-    $('coupledTest').replaceChildren();$('cutTests').replaceChildren();$('facesTest').replaceChildren();
+    $('balancedTest').replaceChildren();$('coupledTest').replaceChildren();$('cutTests').replaceChildren();$('facesTest').replaceChildren();
     if(d.cuts){
       const f=ref.solid, e=d.radiusEffect?.control;
       $('cutsStatus').textContent='Radio de vanos '+fmt(z.radiusMm,2)+' mm · '+(f.source||'Hipótesis sin respaldo de obra')+
@@ -314,8 +314,8 @@ if(m.shells?.length){
           'Ahora '+show(d.transition.current)+'. Máximos en los tres cortes.';
       }
       const rate=x=>x?fmt(x.error*100,2)+' %':'—';
-      table('cutTests',['Márgenes (e)','Divisiones','Medias','Bandas','Control','Componente','Caso','Fuerzas de cara'],
-        d.sensitivity.map(x=>[x.start+' → '+x.end,x.divisions,rate(x.mean),rate(x.gauge),rate(x.control),x.control.field,x.control.case,rate(x.transfer)]));
+      table('cutTests',['Márgenes (e)','Divisiones','Medias','Bandas','Control','Componente','Caso','Fuerzas de cara','Fuerzas equilibradas'],
+        d.sensitivity.map(x=>[x.start+' → '+x.end,x.divisions,rate(x.mean),rate(x.gauge),rate(x.control),x.control.field,x.control.case,rate(x.transfer),rate(x.balancedTransfer)]));
       if(f.coupled) {
         const rows=[d,...d.cuts].flatMap(c=>c.history.flatMap(r=>{
           const x=r.coupling;
@@ -324,6 +324,13 @@ if(m.shells?.length){
         }));
         table('coupledTest',['Margen','Divisiones','Láminas','Barras','Nudos HEX8 unidos','Nudos maestros','Salto (mm)','Residuo (kN)','Residuo (kN·m)','Trabajo virtual (kN·m)','Ajuste (mm)','Capa inferior (mm)','Capa superior (mm)'],rows);
       }
+      const balanced=[d,...d.cuts].flatMap(c=>c.history.filter(r=>r.equilibrated).map(r=>{
+        const q=r.equilibrated,xyz=values=>values.map(x=>fmt(x,3)).join(' / ');
+        return [c.margin,r.divisions,fmt(r.joints.reduce((sum,j)=>sum+j.sharedM3,0),4),q.case,xyz(q.forceKN),xyz(q.momentKNm),
+         xyz(q.centerM),xyz(q.meanKPa),q.component,fmt(q.peakKPa,2),q.peakCase,xyz(q.pointM),q.residualKN.toExponential(2),fmt(q.correctionKN,3),rate(r.balancedTransfer)];
+      }));
+      if(balanced.length) table('balancedTest',['Margen','Divisiones','Solape descontado (m³)','Caso','F XYZ (kN)','M XYZ (kN·m)',
+        'Centro (m)','Media XZ/YZ/ZZ (kPa)','Pico','kPa','Caso pico','Punto (m)','Residuo (kN)','Corrección (kN)','Variación equilibrada'],balanced);
       table('facesTest',['Margen','Área de control (m²)','Cara (m²)','Caso de N','N (kN)','V (kN)','Salto máx. (kN)','Motivo'],
         [d,...d.cuts].map(c=>{const r=c.history.at(-1),face=r?.interface;
          return [c.margin,r?fmt(r.area,5):'—',...(face?[fmt(face.area,4),face.case,fmt(face.normal,3),fmt(face.shear,3),fmt(face.jump,3)]:Array(5).fill('—')),c.reason];}));

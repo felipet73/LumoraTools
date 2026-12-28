@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.189 · Sección conjunta losa–viga
+
+En **Estructuras → Pórtico**, activa el acoplamiento y **Optimizar apoyos y muros**. La opción **Sección losa–viga y tensiones equilibradas** descuenta el hormigón común de la rigidez de las vigas y comprueba la transferencia mediante las reacciones de ambos lados de cada cara. [Procedimiento y límites](structures/README.md#fase-3--sección-conjunta-y-tensiones-equilibradas--0189).
+
 ### Blender 0.188 · Transferencia en apoyos y muros
 
 En **Estructuras → Pórtico → Analizar sensibilidad de cortes → Acoplar láminas y sólidos**, usa **Optimizar apoyos y muros** para comparar la sensibilidad y los saltos de fuerza antes y después del ajuste. [Procedimiento, hipótesis y controles previos al armado](structures/README.md#fase-3--transferencia-en-apoyos-y-muros--0188).

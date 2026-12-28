@@ -49,10 +49,11 @@ def review_limits(ctx):
 class FrameOptions(bpy.types.PropertyGroup):
     refine: BoolProperty(name="Refinar vanos, apoyos y esquinas", update=changed,
         description="Recalcula el edificio y espera dos pasos estables antes de predimensionar el armado de cada lámina")
+    history_open: BoolProperty(name="Ver pasos del refinamiento")
     refine_percent: FloatProperty(name="Variación relativa · %", default=5, min=0.1, max=10, update=changed)
-    refine_steps: IntProperty(name="Pasos máximos", default=4, min=2, max=6, update=changed)
-    refine_limit: IntProperty(name="Máximo de nudos", default=800, min=50, max=800, update=changed,
-        description="La matriz densa puede ocupar varios GB. Reduce el límite si dispones de poca memoria")
+    refine_steps: IntProperty(name="Pasos máximos", default=20, min=2, max=32, update=changed)
+    refine_limit: IntProperty(name="Máximo de nudos", default=24000, min=50, max=50000, update=changed,
+        description="Presupuesto de nudos para la resolución dispersa. Reduce este límite en equipos con poca memoria")
     refine_force: FloatProperty(name="N, Q y tracción · kN/m",default=.5,min=.001,max=2,precision=3,update=changed)
     refine_moment: FloatProperty(name="Momentos · kN·m/m",default=.05,min=.001,max=.2,precision=3,update=changed)
     refine_mm: FloatProperty(name="Traslaciones · mm",default=.001,min=.0001,max=.01,precision=4,update=changed)
@@ -279,6 +280,7 @@ def inputs(ctx):
     if opts.refine and any(p.get("shell") for p in parts):
         settings["refinement"] = {k: getattr(opts, "refine_" + k)
                                   for k in ("percent", "steps", "limit", "force", "moment", "mm")}
+        settings["refinement"]["local"] = True
     return dict(
         **settings,
         parts=parts,
@@ -347,7 +349,12 @@ def calculate(ctx, solve):
     model = frame_refine.generate(data)
     if solve:
         if "refinement" in data:
-            model = frame_refine.solve(model)
+            wm=ctx.window_manager
+            wm.progress_begin(0,data["refinement"]["limit"])
+            try:
+                model = frame_refine.solve(model,progress=wm.progress_update)
+            finally:
+                wm.progress_end()
         else:
             frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"])
         from .frame_exchange import reference, revision
@@ -438,8 +445,9 @@ class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
 
             m = solved(ctx)
             f = Path(self.filepath)
-            if f.stat().st_size > 12000000:
-                raise ValueError("Archivo mayor de 12 MB")
+            limit = frame_exchange.result_limit(m)
+            if f.stat().st_size > limit:
+                raise ValueError(f"Archivo mayor de {limit // 1_000_000} MB")
             comparison = frame_exchange.review(
                 m, json.loads(f.read_text(encoding="utf-8-sig")), review_limits(ctx)
             )
@@ -496,6 +504,10 @@ def overlay_geometry(m, scale, view="NONE", gain=1, host=None, zone=1):
             z = zones[min(zone, len(zones))-1]
             color = (.2, 1, .4, .7) if z["passes"] >= 2 else (1, .29, .02, .75)
             groups.append(("TRIS", [world(x) for x in patch(m, z)], color))
+            if z.get("criticalCell"):
+                ids=m["shells"][z["criticalCell"]-1]["nodes"]
+                outline=[world(m["nodes"][ids[i]]["xyz"]) for i in (0,1,1,2,2,3,3,0)]
+                groups.append(("LINES",outline,(1,.03,.12,1)))
     return groups + [
         ("TRIS", faces[0], (0.05, 0.64, 1, 0.24)),
         ("TRIS", faces[1], (0.78, 0.39, 1, 0.26)),
@@ -629,7 +641,7 @@ def draw(ui, ctx):
     ui.prop(opts, "refine")
     if opts.refine:
         box = ui.box()
-        _line(box, "Activa Lámina en los muros y losas. Dos pasos estables por anfitrión para habilitar el armado.")
+        _line(box, "Activa Lámina en los muros y losas. Refinamiento local disperso. Dos pasos estables en medias y extremos para habilitar el armado.")
         for key in ("refine_steps", "refine_limit", "refine_percent"):
             box.prop(opts, key)
         _line(box, "Umbrales absolutos para respuestas pequeñas")
@@ -735,7 +747,13 @@ def draw(ui, ctx):
                 _line(box, f"Malla · {len(study['history'])-1} pasos · {study['pending']}/{len(study['zones'])} pendientes")
                 if study["reason"]:
                     _line(box, study["reason"] + ". Se conserva el último cálculo válido.", "ERROR")
-                for i, step in enumerate(study["history"][1:], 1):
+                last = study["history"][-1]
+                if "front" in last:
+                    _line(box, f"Disperso · {last['dofs']} grados de libertad · frente máximo {last['front']}")
+                    _line(box, f"Medias estables {len(study['zones'])-study['meanPending']}/{len(study['zones'])} · controles completos {len(study['zones'])-study['pending']}/{len(study['zones'])}")
+                    _line(box, "Los picos locales también deben estabilizarse antes de dimensionar.")
+                box.prop(opts,"history_open")
+                for i, step in enumerate(study["history"][1:] if opts.history_open else [], 1):
                     use = 10000 / study["percent"]
                     _line(box, f"{i} · {step['nodes']} nudos · Uso de tolerancia global {use*step['translation']:.1f} % · local {use*step['error']:.1f} %")
                 if opts.overlay:
@@ -748,6 +766,10 @@ def draw(ui, ctx):
                     _line(box, f"{at}/{len(zones)} · {z['label']} · {min(z['passes'],2)}/2 pasos estables")
                     if z["history"]:
                         e = z["history"][-1]
+                        if z.get("criticalCell"):
+                            _line(box,f"Extremo actual · L{z['criticalCell']} · contorno rojo")
+                        if "meanPasses" in z:
+                            _line(box, f"Medias {min(2,z['meanPasses'])}/2 · control completo {min(2,z['passes'])}/2")
                         _line(box, f"{e['metric']} {e['field']} · {e['case']} · {e['before']:.3f} → {e['after']:.3f}")
                     if z["name"] not in study["stable"]:
                         _line(box, "Armado pendiente de convergencia del anfitrión.", "INFO")

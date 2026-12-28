@@ -7,6 +7,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from .frame_sparse import add
+
 GAUSS = (-1 / sqrt(3), 1 / sqrt(3))
 MAX_NODES = 1050
 
@@ -233,7 +235,7 @@ class Panel:
 
     def assemble(self, K, F, weights):
         idx = self.global_dof
-        K[np.ix_(idx, idx)] += self.K * np.outer(self.sign, self.sign)
+        add(K, idx, self.K * np.outer(self.sign, self.sign))
         F[idx, 0] += self.f * self.sign
         weights[self.ids, 0] += self.weights
 

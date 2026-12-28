@@ -5,6 +5,8 @@ from math import sqrt
 
 import numpy as np
 
+from .frame_sparse import add
+
 
 def mesh(slabs, surfaces, bars, nodes, joint, identity, tol):
     """Conforming subdivisions. Existing beams retain their physical end releases."""
@@ -133,7 +135,7 @@ def assemble(cells, K, F, weights):
             transform = np.kron(np.eye(8), np.array([u,v,np.cross(u,v)]))
             k = transform.T @ k @ transform
             average = average @ transform
-        K[np.ix_(dofs, dofs)] += k
+        add(K, dofs, k)
         lump = np.array(cell["loads"]) * (cell["dx"] * cell["dy"] / 4)
         F[indices*6+2, :5] -= lump
         weights[indices,0] += lump[0]

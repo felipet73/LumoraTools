@@ -359,7 +359,7 @@ def _panels(slab, bars, tol):
 
 
 def generate(parts, tol=0.01, assume=False, *, refinement=None, node_limit=400):
-    if not 1 <= node_limit <= 800:
+    if not 1 <= node_limit <= 50000:
         raise ValueError("Límite de nudos fuera de rango")
     checked(tol, "tolerancia", 0.0001, 0.10)
     if not 1 <= len(parts) <= 800:

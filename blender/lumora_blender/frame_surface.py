@@ -113,7 +113,9 @@ def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None):
     floors.update(z for p in parts if p["kind"] == WALL and p.get("shell") for z in p["ends"])
     grids = [_grid(p, nodes, floors) for p in parts if p.get("shell")]
     _conform(grids, tol)
-    if refinement:
+    from .frame_local import Partitions
+    local=isinstance(refinement,Partitions)
+    if refinement and not local:
         # Preserve the original optional divisions even close to a targeted cut.
         for g in grids:
             for axis, values in refinement.get(g["part"]["name"], {}).items():
@@ -135,41 +137,40 @@ def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None):
             xyz[u], xyz[v] = x, y
             return joint(xyz)
 
-        for y, b in zip(ys, ys[1:]):
-            for x, a in zip(xs, xs[1:]):
-                if any(
-                    h["lo"][u] < (x + a) / 2 < h["hi"][u] and h["lo"][v] < (y + b) / 2 < h["hi"][v]
-                    for h in g["holes"]
-                ):
-                    continue
-                dx, dy = a - x, b - y
-                if min(dx, dy) <= tol or max(dx, dy) > 20 * min(dx, dy):
-                    raise ValueError(
-                        "Subdivisión muy estrecha en " + name + ". Ajusta divisiones o alinea los bordes."
-                    )
-                ids = [point(i, j) for i, j in ((x, y), (a, y), (a, b), (x, b))]
-                if tuple(ids) in occupied:
-                    raise ValueError("Láminas superpuestas · " + name)
-                occupied.add(tuple(ids))
-                used.update(ids)
-                for i in ids:
-                    n = nodes[i]
-                    n["_plate"] = True
-                    if name not in n["members"]:
-                        n["members"].append(name)
-                    n["neighbors"].extend(j for j in ids if j != i)
-                cells.append(
-                    dict(
-                        id=identity("shell", name, *(nodes[i]["id"] for i in ids)),
-                        name=name,
-                        nodes=ids,
-                        plane="XYZ"[u] + "XYZ"[v],
-                        t=p["size"][w],
-                        fc=p.get("fc", 28.0),
-                        dx=dx,
-                        dy=dy,
-                    )
+        rectangles = refinement[name] if local else (
+            (x,a,y,b) for y,b in zip(ys,ys[1:]) for x,a in zip(xs,xs[1:])
+            if not any(h["lo"][u] < (x+a)/2 < h["hi"][u] and h["lo"][v] < (y+b)/2 < h["hi"][v]
+                       for h in g["holes"])
+        )
+        for x,a,y,b in rectangles:
+            dx, dy = a - x, b - y
+            if min(dx, dy) <= tol or max(dx, dy) > 20 * min(dx, dy):
+                raise ValueError(
+                    "Subdivisión muy estrecha en " + name + ". Ajusta divisiones o alinea los bordes."
                 )
+            ids = [point(i, j) for i, j in ((x, y), (a, y), (a, b), (x, b))]
+            if tuple(ids) in occupied:
+                raise ValueError("Láminas superpuestas · " + name)
+            occupied.add(tuple(ids))
+            used.update(ids)
+            for i in ids:
+                n = nodes[i]
+                n["_plate"] = True
+                if name not in n["members"]:
+                    n["members"].append(name)
+                n["neighbors"].extend(j for j in ids if j != i)
+            cells.append(
+                dict(
+                    id=identity("shell", name, *(nodes[i]["id"] for i in ids)),
+                    name=name,
+                    nodes=ids,
+                    plane="XYZ"[u] + "XYZ"[v],
+                    t=p["size"][w],
+                    fc=p.get("fc", 28.0),
+                    dx=dx,
+                    dy=dy,
+                )
+            )
         area = sum(c["dx"] * c["dy"] for c in cells[start:])
         if not area:
             raise ValueError("Superficie sin material · " + name)
@@ -177,6 +178,15 @@ def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None):
             mass = p["volume"] * p.get("density", 24.0)
             loads = [mass / area, 0.0, 0.0, 0.0, 0.0]
             zlevels = sorted(z for z in floors if ys[0] <= z <= ys[-1])
+            # Index each storey once. Refined walls can have thousands
+            # of interior points sharing the same nearest mass destinations.
+            rows={level:[] for level in zlevels}
+            for i in used:
+                z=nodes[i]["xyz"][2]
+                if z in rows:
+                    rows[z].append((nodes[i]["xyz"][u],i))
+            for row in rows.values():
+                row.sort()
             for i in sorted(used):
                 node = nodes[i]
                 z = node["xyz"][2]
@@ -187,10 +197,10 @@ def mesh(parts, surfaces, bars, nodes, joint, identity, tol, refinement=None):
                     lower, upper = zlevels[j - 1 : j + 1]
                     targets = []
                     for level in (lower, upper):
-                        nearest = min(
-                            (k for k in used if nodes[k]["xyz"][2] == level),
-                            key=lambda k: (abs(nodes[k]["xyz"][u] - node["xyz"][u]), k),
-                        )
+                        row=rows[level]
+                        x=node["xyz"][u]
+                        at=bisect_left(row,(x,))
+                        nearest=min(row[max(0,at-1):at+1],key=lambda p:(abs(p[0]-x),p[1]))[1]
                         targets.append([nearest, 1 - abs(level - z) / (upper - lower)])
                     node["wallMassTo"] = targets
             top = point(p["center"][u], ys[-1])

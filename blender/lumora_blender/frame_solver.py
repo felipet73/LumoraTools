@@ -6,6 +6,8 @@ import math
 
 import numpy as np
 
+from .frame_sparse import Assembly, add
+
 from .structural_loads import checked, seismic
 from . import frame_components
 
@@ -213,6 +215,8 @@ def _solve(K, F, nodes, floors, rigid):
                 free[6 * i : 6 * i + 2] = False
             groups.append(floor)
     idx = np.flatnonzero(free)
+    if isinstance(K, Assembly):
+        return K.solve(F, nodes, idx, groups)
     if groups:
         P = np.zeros((len(K), len(idx) + 3 * len(groups)))
         P[idx, np.arange(len(idx))] = 1.0
@@ -376,7 +380,8 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
     bars = model["bars"]
     for factor in (beam_factor, column_factor):
         checked(factor, "factor de inercia", 0.05, 1.0)
-    K = np.zeros((6 * len(nodes), 6 * len(nodes)))
+    sparse = len(nodes) > 300 or model.get("input", {}).get("refinement", {}).get("local")
+    K = Assembly(len(nodes)) if sparse else np.zeros((6 * len(nodes), 6 * len(nodes)))
     F = np.zeros((len(K), len(CASES)))
     weights = np.zeros((len(nodes), 2))
     elements = []
@@ -406,7 +411,7 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         if bar["axis"] == 2 and bar["top"]:
             F[6 * j + 2, 0] -= bar["extra"]
             weights[j, 0] += bar["extra"]
-        K[np.ix_(dof, dof)] += t.T @ k @ t
+        add(K, dof, t.T @ k @ t)
         F[dof] += t.T @ fe
         elements.append((dof, k, t, fe))
     for p in model["parts"]:
@@ -508,6 +513,8 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         beamFactor=beam_factor,
         columnFactor=column_factor,
     )
+    if isinstance(K, Assembly):
+        model["result"]["sparse"] = K.stats
     if design and model.get("shells") and model.get("input",{}).get("refinement"):
         model["warnings"].append("Armado de láminas pendiente. Este cálculo alternativo requiere su propia verificación de convergencia.")
     elif design and model.get("shells"):

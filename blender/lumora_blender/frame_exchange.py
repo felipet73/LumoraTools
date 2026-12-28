@@ -61,6 +61,11 @@ def exchange_data(model):
     return data
 
 
+def result_limit(model):
+    n = len(model["nodes"])
+    return (12 if n <= 800 else 100 if n <= 24000 else 180) * 1_000_000
+
+
 def review(model, incoming, limits=None):
     return benchmark.register(reference(model), incoming, revision(model), limits)
 
@@ -125,7 +130,7 @@ def refinement_csv(model, local=False):
                     "malla_mm2","reposicion_mm2","adicional_mm2","cantidad","diametro_mm","propuesto_mm2","ld_mm"]
     else:
         yield base+["paso","nudos","celdas","uso_global_pct","uso_local_pct","control","accion","combinacion",
-                    "anterior","actual","limite_delta","criterio","tolerancia_pct","umbral_kN_m","umbral_kNm_m","umbral_mm","estado"]
+                    "anterior","actual","limite_delta","criterio","tolerancia_pct","umbral_kN_m","umbral_kNm_m","umbral_mm","estado","uso_media_pct","medias_estables","zonas_estables","gdl","frente_max","residuo","celda_extremo_final"]
     for z in study["zones"]:
         name=z["name"]
         text="'"+name if name.lstrip().startswith(("=", "+", "-", "@")) else name
@@ -145,7 +150,9 @@ def refinement_csv(model, local=False):
                 yield row+[i,s["nodes"],s["cells"]]+([s["translation"]*scale,e["error"]*scale,e["metric"],
                     e["field"],e["case"],e["before"],e["after"],e["threshold"],
                     "Absoluto" if e["absolute"] else "Relativo"] if e else [""]*9)+[
-                    study["percent"],study["force"],study["moment"],study["mm"],state]
+                    study["percent"],study["force"],study["moment"],study["mm"],state,
+                    e["mean"]["error"]*scale if e and "mean" in e else "",s.get("means",""),s.get("verified",""),
+                    s.get("dofs",""),s.get("front",""),s.get("residual",""),z.get("criticalCell","") if i==len(study["history"])-1 else ""]
 
 
 def _write_csv(archive, name, rows):

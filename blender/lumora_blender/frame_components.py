@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from .frame_sparse import add
+
 from .frame_geometry import identity
 from .wall_membrane import element
 
@@ -70,7 +72,7 @@ def slabs(model, K):
                     raise ValueError("Subdivide la losa para conectar todos sus nudos · " + name)
             dofs = [6 * i + j for i in ids for j in (0, 1)]
             k, _ = element(x2-x1, y2-y1, part["size"][2], 4.7e6 * np.sqrt(part.get("fc",28)))
-            K[np.ix_(dofs, dofs)] += k
+            add(K, dofs, k)
             yield block(name, "slab", ids, dofs, k, np.zeros(8))
 
 

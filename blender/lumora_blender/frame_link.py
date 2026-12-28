@@ -97,7 +97,7 @@ def inspect(message):
         ref = result.get("refinement")
         if ref:
             info["frame"]["refinement"] = {**ref, "zones":[
-                dict(name=z["name"], label=z["label"], passes=z["passes"], detail=z.get("detail",""),
+                dict(name=z["name"], label=z["label"], passes=z["passes"], meanPasses=z.get("meanPasses"), criticalCell=z.get("criticalCell"), detail=z.get("detail",""),
                      control=z["history"][-1] if z["history"] else None,
                      groups=[g for g in z["groups"] if g["count"]]) for z in ref["zones"]]}
         study = model.get("comparison", {})
@@ -221,7 +221,7 @@ def review_summary(study):
 def compare(message):
     model = current(message)
     text = message.get("json")
-    if not isinstance(text, str) or len(text) > 12_000_000:
+    if not isinstance(text, str) or len(text) > frame_exchange.result_limit(model):
         raise LinkError("CSI_RESULTS")
     try:
         data = json.loads(text.lstrip("\ufeff"))

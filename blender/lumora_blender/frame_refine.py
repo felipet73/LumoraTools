@@ -112,6 +112,10 @@ def regions(m):
 
 
 def _split(m, zones, plan, tol):
+    if m.get("input", {}).get("refinement", {}).get("local"):
+        from .frame_local import split
+
+        return split(m, zones, tol)
     for name, cells in _hosts(m).items():
         axes = _axes(cells[0][1])
         boxes = _boxes(m, cells)
@@ -137,6 +141,28 @@ def _factors(m):
     return {k: v for k, v in m["result"]["cases"].items() if k[0].isdigit()}
 
 
+def _fields(actions, thickness):
+    # Fixed e/2 reference for face tensions, independent of bar selection.
+    forces = np.stack(
+        [np.maximum(0, steel.tension(actions, k, sign, 500 * thickness)) for sign in (1, -1) for k in (0, 1)],
+        axis=1,
+    )
+    return np.concatenate([actions, forces], axis=1)
+
+
+def locate(zone, cells, actions, labels):
+    """Trace the controlling final extreme to a physical cell, never a mean."""
+    if not zone["history"]:
+        return
+    control = zone["history"][-1]
+    if control.get("metric") not in ("Mínimo", "Máximo"):
+        return
+    field = _fields(actions, cells[0][1]["t"])
+    values = field[:, FIELDS.index(control["field"]), labels.index(control["case"])]
+    index = values.argmax() if control["metric"] == "Máximo" else values.argmin()
+    zone["criticalCell"] = cells[index][0]
+
+
 def _sample(m, zones):
     stacks = {}
     labels = _factors(m)
@@ -153,13 +179,7 @@ def _sample(m, zones):
             raise ValueError("Cambió el área de " + z["label"])
         indices = np.flatnonzero(area > 1e-12)
         a = actions[indices]
-        # A constant reference lever across meshes captures shifts in concurrent
-        # membrane + bending peaks before selecting a reinforcement diameter.
-        lever = 500 * cells[0][1]["t"]
-        forces = np.stack(
-            [np.maximum(0, steel.tension(a, k, s, lever)) for s in (1, -1) for k in (0, 1)], axis=1
-        )
-        field = np.concatenate([a, forces], axis=1)
+        field = _fields(a, cells[0][1]["t"])
         mean = np.einsum("i,ijk->jk", area[indices] / z["area"], field)
         yield (np.stack([mean, field.min(axis=0), field.max(axis=0)]), [cells[i] for i in indices], a)
 
@@ -223,14 +243,14 @@ def generate(data, plan=None):
     return m
 
 
-def solve(m):
+def solve(m, progress=None):
     data = m["input"]
     opts = dict(dict(force=0.5, moment=0.05, mm=0.001), **data["refinement"])
     tolerance = opts["percent"] / 100
     steps = opts["steps"]
     if not (
         0 < tolerance <= 0.10
-        and 2 <= steps <= 6
+        and 2 <= steps <= 32
         and m.get("shells")
         and 0 < opts["force"] <= 2.01
         and 0 < opts["moment"] <= 0.201
@@ -239,10 +259,14 @@ def solve(m):
         raise ValueError("Revisa tolerancia, pasos y láminas para refinar")
 
     def run(model):
+        if progress:
+            progress(len(model["nodes"]))
         frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"], design=False)
 
     def counts(model):
-        return dict(nodes=len(model["nodes"]), cells=len(model["shells"]))
+        return dict(
+            nodes=len(model["nodes"]), cells=len(model["shells"]), **model["result"].get("sparse", {})
+        )
 
     run(m)
     zones = regions(m)
@@ -254,7 +278,7 @@ def solve(m):
     labels = list(_factors(m))
     reason = ""
     for z in zones:
-        z.update(passes=0, history=[])
+        z.update(passes=0, meanPasses=0, history=[])
     for step in range(1, steps + 1):
         try:
             candidate = generate(data, _split(m, zones, plan, data["tolerance"]))
@@ -265,17 +289,38 @@ def solve(m):
             current = list(_sample(candidate, zones))
             errors = []
             for z, (a, ca, _), (b, cb, _) in zip(zones, prev, current, strict=True):
-                if max(c["dx"] * c["dy"] for _, c in cb) >= 0.999999 * max(c["dx"] * c["dy"] for _, c in ca):
+                # A local bisection may leave equally large neighbours. Check
+                # actual replacement of intersecting elements in every region.
+                new_ids = {c["id"] for _, c in cb}
+                if all(c["id"] in new_ids for _, c in ca):
                     raise ValueError("Sin subdivisión local en " + z["name"] + " · " + z["label"])
-                errors.append(_difference(a, b, labels, tolerance, opts))
+                check = _difference(a, b, labels, tolerance, opts)
+                mean = _difference(a[:1], b[:1], labels, tolerance, opts)
+                check = dict(max((check, mean), key=lambda e: e["error"]), mean=mean)
+                errors.append(check)
+        except MemoryError:
+            reason = "Memoria insuficiente para el siguiente paso"
+            break
         except (ValueError, np.linalg.LinAlgError) as exc:
             reason = str(exc)
             break
         for z, e in zip(zones, errors, strict=True):
             z["history"].append(e)
+            z["meanPasses"] = z["meanPasses"] + 1 if max(translation, e["mean"]["error"]) <= tolerance else 0
+            # A stable average must never mask a peak or a sign reversal.
             z["passes"] = z["passes"] + 1 if max(translation, e["error"]) <= tolerance else 0
         k = max(range(len(zones)), key=lambda i: errors[i]["error"])
-        history.append(dict(**counts(candidate), translation=translation, worst=k, **errors[k]))
+        history.append(
+            dict(
+                **counts(candidate),
+                translation=translation,
+                worst=k,
+                means=sum(z["meanPasses"] >= 2 for z in zones),
+                verified=sum(z["passes"] >= 2 for z in zones),
+                meanError=max(e["mean"]["error"] for e in errors),
+                **errors[k],
+            )
+        )
         m, prev = candidate, current
         if all(z["passes"] >= 2 for z in zones):
             break
@@ -292,11 +337,18 @@ def solve(m):
         )
     result = m["result"]
     result["refinement"] = dict(
-        **opts, history=history, zones=zones, reason=reason, pending=pending, stable=sorted(stable)
+        **opts,
+        history=history,
+        zones=zones,
+        reason=reason,
+        pending=pending,
+        meanPending=sum(z["meanPasses"] < 2 for z in zones),
+        stable=sorted(stable),
     )
     result["surfaceSteel"] = steel.design(m, hosts_allowed=stable)
     for z, (_, cells, actions) in zip(zones, prev, strict=True):
         z["groups"] = []
+        locate(z, cells, actions, labels)
         if z["name"] in stable:
             steel.local(m, z, cells, actions, labels)
     return m

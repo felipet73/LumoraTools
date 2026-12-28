@@ -161,7 +161,7 @@ function draw(){
  const line=svg('line',{x1,y1,x2,y2,stroke:picked?'#ffab51':'#56d8c5','stroke-width':picked?6:3.5,tabindex:0,role:'button','aria-label':'B'+(i+1)+' '+b.name});
  line.onclick=()=>choose(i);line.onkeydown=e=>{if(e.key==='Enter')choose(i)};if(!all){const txt=svg('text',{x:(x1+x2)/2+5,y:(y1+y2)/2-6,fill:'#fff','font-size':12});txt.textContent='B'+(i+1)}
  })
- nodes.forEach((n,i)=>{if(!all&&n.xyz[2]!==+z)return;const [x,y]=at(n.xyz);if(n.support)svg('rect',{x:x-5,y:y-5,width:10,height:10,fill:'#ffae66'});else svg('circle',{cx:x,cy:y,r:4,fill:'#def4ff'});if(nodes.length<32||!all){const t=svg('text',{x:x+6,y:y-6,fill:'#c4deee','font-size':11});t.textContent='N'+(i+1)}})
+ nodes.forEach((n,i)=>{if(!all&&n.xyz[2]!==+z)return;const [x,y]=at(n.xyz);if(n.support)svg('rect',{x:x-5,y:y-5,width:10,height:10,fill:'#ffae66'});else if(nodes.length<1000)svg('circle',{cx:x,cy:y,r:4,fill:'#def4ff'});if(nodes.length<32||(!all&&nodes.length<250)){const t=svg('text',{x:x+6,y:y-6,fill:'#c4deee','font-size':11});t.textContent='N'+(i+1)}})
 }
 function actions(){
  const b=bars[+$('member').value],co=r.cases[$('case').value],calc=M=>M.map(row=>fmt(row.reduce((v,x,i)=>v+x*co[i],0)));
@@ -289,7 +289,7 @@ if(m.shells?.length){
   const ready=ref.stable.includes(z.name);
   $('refMessage').textContent=z.name+' · '+z.label+' · '+fmt(z.area,3)+' m² · '+Math.min(2,z.passes)+'/2 pasos estables. '+
      (ready?(z.detail||'Propuesta local por cara.'): 'Armado pendiente de convergencia del anfitrión.');
-  table('refChanges',['Paso','Control','Acción','Caso','Anterior','Actual','Límite Δ','Criterio','Uso local'],z.history.map((e,i)=>[i+1,e.metric,e.field,e.case,fmt(e.before,5),fmt(e.after,5),fmt(e.threshold,5),e.absolute?'Absoluto':'Relativo',usage(e.error)]));
+  table('refChanges',['Paso','Control','Acción','Caso','Anterior','Actual','Límite Δ','Criterio','Uso de medias','Uso local'],z.history.map((e,i)=>[i+1,e.metric,e.field,e.case,fmt(e.before,5),fmt(e.after,5),fmt(e.threshold,5),e.absolute?'Absoluto':'Relativo',e.mean?usage(e.mean.error):'—',usage(e.error)]));
   $('refBars').replaceChildren();
   if(z.groups.length){
     const body=table('refBars',['Cara','Eje','Caso','Celda','Ancho mm','Demanda','Mínimo','Malla','Reposición','Adicional','Barras','As extra','ld mm','Revisión'],
@@ -299,14 +299,20 @@ if(m.shells?.length){
      selected=g.cell-1;$('plateLoad').value=g.case;$('plateField').value=g.axis==='U'?'0':'1';$('plateSource').value='0';plot();
     });
   }
-  selected=null;$('plateSource').value='0';plot();
+  if(z.criticalCell)$('refMessage').textContent+=' Extremo actual en L'+z.criticalCell+' · '+last.field+'.';
+  selected=z.criticalCell?z.criticalCell-1:null;$('plateSource').value='0';plot();
  }
  if(ref){
   $('refineStudy').hidden=false;
   $('refSummary').textContent=ref.pending+' de '+ref.zones.length+' zonas pendientes · '+fmt(ref.percent,1)+' % · umbrales absolutos '+
     fmt(ref.mm,4)+' mm, '+fmt(ref.force,3)+' kN/m y '+fmt(ref.moment,3)+' kN·m/m. '+ref.reason;
-  table('refHistory',['Paso','Nudos','Celdas','Uso global','Uso local máx.','Zona crítica'],ref.history.map((s,i)=>[i||'Base',s.nodes,s.cells,
-    i?usage(s.translation):'—',i?usage(s.error):'—',i?ref.zones[s.worst].name+' · '+ref.zones[s.worst].label:'—']));
+  if(ref.local){
+   const last=ref.history.at(-1);
+   $('refSummary').textContent+=' · Disperso · '+last.dofs+' grados de libertad · frente máximo '+last.front+
+    ' · '+(ref.zones.length-ref.meanPending)+'/'+ref.zones.length+' medias estables · '+(ref.zones.length-ref.pending)+'/'+ref.zones.length+' controles completos. El acero requiere estabilizar también los extremos.';
+  }
+  table('refHistory',['Paso','Nudos','Celdas','Frente','Uso global','Uso local máx.','Medias estables','Completas','Zona crítica'],ref.history.map((s,i)=>[i||'Base',s.nodes,s.cells,s.front??'—',
+    i?usage(s.translation):'—',i?usage(s.error):'—',s.means??'—',s.verified??'—',i?ref.zones[s.worst].name+' · '+ref.zones[s.worst].label:'—']));
   opt('refZone','','Seleccionar zona');
   ref.zones.forEach((z,i)=>opt('refZone',i,z.name+' · '+z.label+' · '+Math.min(2,z.passes)+'/2'));
   $('refZone').onchange=()=>{if($('refZone').value==='')$('refZone').value='0';zoneView()};

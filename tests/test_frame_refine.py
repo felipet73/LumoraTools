@@ -81,7 +81,7 @@ class Refinement(unittest.TestCase):
         data = window(steps=2, percent=10)
         with (
             patch.object(ref, "_global", side_effect=[0.11, 0.01]),
-            patch.object(ref, "_difference", return_value={"error": 0.01}),
+            patch.object(ref, "_difference", side_effect=lambda *_: {"error": 0.01}),
             patch.object(ref.steel, "local") as proposal,
         ):
             m = ref.solve(ref.generate(data))

@@ -1,0 +1,148 @@
+"""Block sparse assembly and static condensation using Blender's NumPy.
+
+Cut the element graph spatially, eliminating only DOFs whose contributions
+are entirely inside a subtree. Assemble loads at elimination, then recover
+the internal displacements top down. A single solve per front covers all
+simultaneous load cases. No dense global stiffness or constraint matrix.
+"""
+
+import numpy as np
+
+ERROR = "Modelo inestable o mal condicionado. Revisa apoyos, conectividad y dimensiones."
+
+
+def add(K, dofs, block):
+    if isinstance(K, Assembly):
+        K.blocks.append((np.asarray(dofs), block))
+    else:
+        K[np.ix_(dofs, dofs)] += block
+
+
+class Assembly:
+    def __init__(self, count):
+        self.size = count * 6
+        self.blocks = []
+        self.stats = dict(method="Frontal disperso", dofs=self.size, front=0)
+
+    def __len__(self):
+        return self.size
+
+    def __matmul__(self, values):
+        result = np.zeros_like(values)
+        for ids, block in self.blocks:
+            result[ids] += block @ values[ids]
+        return result
+
+    def solve(self, F, nodes, free, groups):
+        # Selection plus up to two non-zeros per row for the rigid diaphragm.
+        index = np.full(self.size, -1, dtype=int)
+        index[free] = np.arange(len(free))
+        rotations = np.full(self.size, -1, dtype=int)
+        arms = np.zeros(self.size)
+        for g, f in enumerate(groups):
+            j = len(free) + 3 * g
+            for i in f["ids"]:
+                dx, dy = np.array(nodes[i]["xyz"][:2]) - f["center"]
+                index[6 * i : 6 * i + 2] = [j, j + 1]
+                rotations[6 * i : 6 * i + 2] = j + 2
+                arms[6 * i : 6 * i + 2] = [-dy, dx]
+        size = len(free) + 3 * len(groups)
+        primary = np.flatnonzero(index >= 0)
+        extra = np.flatnonzero(rotations >= 0)
+
+        def reduce_loads(values):
+            out = np.zeros((size, F.shape[1]))
+            np.add.at(out, index[primary], values[primary])
+            np.add.at(out, rotations[extra], arms[extra, None] * values[extra])
+            return out
+
+        if not size:
+            return np.zeros_like(F)
+        forces = reduce_loads(F)
+        diagonal = np.zeros(size)
+        count = np.zeros(size, dtype=int)
+        xyz = np.array([n["xyz"] for n in nodes])
+        blocks = []
+        centers = []
+        for dofs, k in self.blocks:
+            ids = index[dofs]
+            if groups and (rotations[dofs] >= 0).any():
+                idx = np.unique(np.r_[ids, rotations[dofs]])
+                idx = idx[idx >= 0]
+                p = np.zeros((len(ids), len(idx)))
+                for row, i in enumerate(dofs):
+                    if index[i] >= 0:
+                        p[row, np.searchsorted(idx, index[i])] = 1
+                    if rotations[i] >= 0:
+                        p[row, np.searchsorted(idx, rotations[i])] = arms[i]
+                ids, k = idx, p.T @ k @ p
+            elif (ids < 0).any():
+                valid = ids >= 0
+                ids, k = ids[valid], k[np.ix_(valid, valid)]
+            if len(ids):
+                blocks.append((ids, k))
+                diagonal[ids] += k.diagonal()
+                count[ids] += 1
+                centers.append(xyz[dofs // 6].mean(axis=0))
+        if not np.isfinite(diagonal).all() or np.min(diagonal) <= 0:
+            raise ValueError(ERROR)
+        scale = np.sqrt(diagonal)
+        centers = np.array(centers)
+        recovery = []
+
+        def eliminate(order):
+            if len(order) > 12:
+                points = centers[order]
+                axis = np.ptp(points, axis=0).argmax()
+                mid = len(order) // 2
+                perm = order[np.argsort(points[:, axis], kind="stable")]
+                parts = (eliminate(perm[:mid]), eliminate(perm[mid:]))
+            else:
+                parts = [(*blocks[i], 1) for i in order]
+            unique = np.unique(np.concatenate([p[0] for p in parts]))
+            if len(unique) > 4800:
+                raise ValueError("Frente disperso demasiado grande. Revisa la conectividad.")
+            self.stats["front"] = max(self.stats["front"], len(unique))
+            k = np.zeros((len(unique), len(unique)))
+            seen = np.zeros(len(unique), dtype=int)
+            for ids, block, occurrences in parts:
+                ix = np.searchsorted(unique, ids)
+                k[np.ix_(ix, ix)] += block
+                seen[ix] += occurrences
+            interior = seen == count[unique]
+            inside, edge = unique[interior], unique[~interior]
+            if not len(inside):
+                return unique, k, seen
+            a = k[np.ix_(interior, interior)]
+            b = k[np.ix_(interior, ~interior)]
+            s = scale[inside]
+            a /= s[:, None] * s[None, :]
+            try:
+                if np.linalg.cholesky(a).diagonal().min() < 1e-5:
+                    raise ValueError(ERROR)
+                r = np.linalg.solve(a, np.column_stack((forces[inside], b)) / s[:, None]) / s[:, None]
+            except np.linalg.LinAlgError as exc:
+                raise ValueError(ERROR) from exc
+            v, t = r[:, : F.shape[1]], r[:, F.shape[1] :]
+            recovery.append((inside, edge, v, t))
+            # Each child contributes once to its parent. The force vector is
+            # shared, so disjoint interiors may accumulate into a common edge.
+            forces[edge] -= b.T @ v
+            schur = k[np.ix_(~interior, ~interior)] - b.T @ t
+            return edge, schur, seen[~interior]
+
+        eliminate(np.arange(len(blocks)))
+        solution = np.zeros_like(forces)
+        for inside, edge, v, t in reversed(recovery):
+            solution[inside] = v - t @ solution[edge]
+        U = np.zeros_like(F)
+        U[primary] = solution[index[primary]]
+        U[extra] += arms[extra, None] * solution[rotations[extra]]
+        if not np.isfinite(U).all():
+            raise ValueError(ERROR)
+        residual = np.max(abs(reduce_loads(self @ U - F)), axis=0)
+        norm = np.maximum(1, np.max(abs(reduce_loads(F)), axis=0))
+        self.stats["residual"] = float(np.max(residual / norm))
+        if not self.stats["residual"] <= 1e-6:
+            raise ValueError("Residuo excesivo en el sistema disperso")
+        return U

@@ -262,3 +262,14 @@ assert all(x["nesting"]=="CONTINUOUS" and x["native"] for x in [window,fitting,c
 obj.lm_bonsai_angles="FIXED"
 assert "nesting" not in continuous_request(door)
 print("PASS · continuous nested request, exact opening and nominal port, v25 compatibility")
+
+obj.lm_bonsai_nesting="NATIVE_SIZE"
+assert "nesting" not in continuous_request(door)
+def sized(target):
+    return design.design(obj,target,inclined,f,1,True,True,True,True,True,True,True,True)
+assert sized(door)["cut"]==r["cut"] and "angleControls" not in sized(door)
+obj.lm_bonsai_angles="AUTO"
+obj.lm_bonsai_scale_ports=True
+assert sized(valve)["ports"]==steps["ports"] and sized(valve)["scalePorts"]
+assert all(sized(x)["nesting"]=="NATIVE_SIZE" and sized(x)["angleControls"] for x in [door,valve,free])
+print("PASS · independent native dimensions, protected v26, scalable connectors")

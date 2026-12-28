@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 206, 0),
+    "version": (0, 207, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -18,7 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
 from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
-from . import bonsai_project, site_review, bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
+from . import bonsai_project, bonsai_tracking, site_review, bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
 _queue = MainThreadQueue()
@@ -68,7 +68,8 @@ def start_link() -> LinkServer:
                 "revitTransfer20": revit_link.transfer, "revitTransfer21": revit_link.transfer,
                 "revitTransfer22": revit_link.transfer, "revitTransfer23": revit_link.transfer,
                 "revitTransfer24": revit_link.transfer, "revitTransfer25": revit_link.transfer,
-                "revitTransfer26": revit_link.transfer,
+                "revitTransfer26": revit_link.transfer, "revitTransfer27": revit_link.transfer,
+                "bonsaiTracking": bonsai_tracking.handle,
                 "revitTransfer12": revit_link.transfer, "revitTransfer13": revit_link.transfer,
                 "revitRetriangulate": revit_link.transfer,
                 "bimParameters": bim_parameters.sync,
@@ -630,6 +631,7 @@ classes = (
     LUMORA_OT_copy_code,
     LUMORA_OT_stop,
     *bonsai_project.CLASSES,
+    bonsai_tracking.LUMORA_OT_tracking,
     LUMORA_OT_export_ifc,
     LUMORA_OT_export_glb,
     cad_live.LUMORA_OT_cad_refresh,

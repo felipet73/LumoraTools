@@ -338,25 +338,27 @@ def _sizes(port, unit):
 
 def nesting_mode(obj):
     if (not getattr(obj,"lm_bonsai_choose",False) or not getattr(obj,"lm_bonsai_native",True)
-            or getattr(obj,"lm_bonsai_angles","AUTO")=="FIXED" or getattr(obj,"lm_bonsai_surface","AUTO")=="MESH"):
+            or (getattr(obj,"lm_bonsai_angles","AUTO")=="FIXED" and getattr(obj,"lm_bonsai_nesting","AUTO")!="NATIVE_SIZE") or getattr(obj,"lm_bonsai_surface","AUTO")=="MESH"):
         return "AUTO"
     return getattr(obj,"lm_bonsai_nesting","AUTO")
 
 
-def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False, templates=False, angles=False, nesting=False, continuous_nesting=False):
+def design(obj, entity, piece, f, scale, adaptive=False, spatial=False, continuous=False, templates=False, angles=False, nesting=False, continuous_nesting=False, native_sizes=False):
     from ifcopenshell.util.unit import calculate_unit_scale
     mode = getattr(obj,"lm_bonsai_surface","AUTO") if getattr(obj,"lm_bonsai_choose",False) else "AUTO"
     result = None
     if continuous and adaptive and mode!="MESH":
         from .bonsai_continuous import recognize, opening
         required = (getattr(obj,"lm_bonsai_choose",False) and getattr(obj,"lm_bonsai_native",True)
-                    and (getattr(obj,"lm_bonsai_angles","AUTO")=="REQUIRE" or nesting_mode(obj) in {"ADAPTIVE","STEPS","CONTINUOUS"}))
+                    and (getattr(obj,"lm_bonsai_angles","AUTO")=="REQUIRE" or nesting_mode(obj) in {"ADAPTIVE","STEPS","CONTINUOUS","NATIVE_SIZE"}))
         result=recognize(piece["vertices"],piece["faces"],mode=="AUTO" and not required)
         if result:
             result["native"]=not getattr(obj,"lm_bonsai_choose",False) or bool(getattr(obj,"lm_bonsai_native",True))
             if templates and result["native"]:
                 from .bonsai_continuous import template_hint
                 result["templateHint"] = template_hint(piece["vertices"], result["sections"])
+                if native_sizes and nesting_mode(obj)=="NATIVE_SIZE":
+                    result["nesting"]="NATIVE_SIZE"
                 if angles and (not getattr(obj,"lm_bonsai_choose",False) or getattr(obj,"lm_bonsai_angles","AUTO")!="FIXED"):
                     from .bonsai_continuous import nonparallel
                     if nonparallel(piece["vertices"],result["sections"]):

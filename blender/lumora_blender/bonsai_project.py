@@ -62,7 +62,8 @@ def install(enable):
                    ("ADAPTIVE","Exigir anidada adaptativa","Vincula dimensiones, inclinación y giro al cuerpo interior. Requiere una plantilla compatible"),
                    ("STEPS","Anidada · 9 posiciones","Alternativa para bases convencionales. Dimensiones fijas y tres pasos por ángulo. Solo al elegir esta opción"),
                    ("DIRECT","Sin anidar","Usa únicamente la generación directa de la versión 0.204"),
-                   ("CONTINUOUS","Continua · plantillas restrictivas","Prueba la anidación nativa y, si la plantilla la rechaza, recalcula el cuerpo interior con Lumora al cambiar los ángulos en Revit. Mantiene el vano y las bocas fijas")))
+                   ("CONTINUOUS","Continua · plantillas restrictivas","Prueba la anidación nativa y, si la plantilla la rechaza, recalcula el cuerpo interior con Lumora al cambiar los ángulos en Revit. Mantiene el vano y las bocas fijas"),
+                   ("NATIVE_SIZE","Medidas nativas · sin Lumora","Exige largo X, ancho Y y altura Z en la familia principal. Revit probará el cuerpo, el vano y las bocas. Si no son compatibles, conserva el original")))
         bpy.types.Object.lm_bonsai_fit_mm = FloatProperty(
             name="Tolerancia (mm)",default=10,min=.1,max=100,precision=1,update=_new_type_request,
             description="Máxima desviación admitida en las muestras de verificación del sólido en Revit")
@@ -583,9 +584,13 @@ def draw(ui, context):
                                 box.label(text="Editar sin Lumora",icon="CHECKMARK")
                             box.label(text="Plantilla automática · IA",icon="FILE_BLEND")
                             box.prop(obj, "lm_bonsai_angles")
+                            box.prop(obj, "lm_bonsai_nesting")
+                            if obj.lm_bonsai_nesting=="NATIVE_SIZE":
+                                box.label(text="Largo X · Ancho Y · Altura Z",icon="DRIVER_DISTANCE")
+                                box.label(text="Vano y bocas según perfil")
+                                box.label(text="Si falla, se conserva el original")
                             if obj.lm_bonsai_angles!="FIXED":
                                 box.label(text="0° conserva el perfil original")
-                                box.prop(obj, "lm_bonsai_nesting")
                                 if restrictive:
                                     box.label(text="Ángulos continuos · bocas fijas",icon="INFO")
                                     box.label(text="Si Revit limita la plantilla,",icon="INFO")
@@ -594,7 +599,7 @@ def draw(ui, context):
                                 if obj.lm_bonsai_nesting=="STEPS":
                                     box.label(text="Medidas fijas · pasos −1, 0, 1",icon="INFO")
                                     box.label(text="Inclinación ±2° · Giro ±4°")
-                                if (obj.lm_bonsai_angles=="REQUIRE" or obj.lm_bonsai_nesting in {"ADAPTIVE","STEPS","CONTINUOUS"}) and obj.lm_bonsai_source=="AUTO":
+                                if (obj.lm_bonsai_angles=="REQUIRE" or obj.lm_bonsai_nesting in {"ADAPTIVE","STEPS","CONTINUOUS","NATIVE_SIZE"}) and obj.lm_bonsai_source=="AUTO":
                                     box.label(text="Se generará con IA",icon="INFO")
                             if entity.is_a() in {"IfcDoor","IfcWindow"}:
                                 box.label(text="Vano en muro")

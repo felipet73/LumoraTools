@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.207 · Seguimiento en Bonsai y medidas nativas
+
+Desde **Lumora en Blender → Seguimiento**, revisa y lleva presupuestos, APU, recursos, tareas y avance al IFC de Bonsai. En el retorno a Revit se puede exigir una familia anidada con dimensiones editables sin el complemento. [Guía y límites](docs/coordinar-terreno.md#seguimiento-desde-lumora).
+
 ### Blender 0.206 · Inclinación y giro continuos en familias anidadas
 
 En **Cuerpo de la familia → Continua · plantillas restrictivas**, el [receptor de Revit](https://github.com/felipet73/LumoraRevitAPI/pull/33) busca una solución anidada nativa. Si Revit impide la deformación por fórmulas, puede recalcular la pieza con el complemento al editar los ángulos de instancia. Comprueba la modalidad en la revisión antes de aceptar. [Configuración y límites](docs/coordinar-terreno.md#ángulos-continuos-en-plantillas-restrictivas).

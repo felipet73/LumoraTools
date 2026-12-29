@@ -5,4 +5,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Lumora.Civil3D</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../../blender/lumora_blender/road_roll.json" LogicalName="road_roll.json" />
+  </ItemGroup>
 </Project>

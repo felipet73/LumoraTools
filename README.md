@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Peraltes y transiciones · 0.222](docs/peraltes.md) · Curvas circulares, estabilidad lateral y drenaje.
+
 [Visibilidad de parada en 3D · 0.221](docs/visibilidad-3d.md) · Revisión por sentido con obstáculos de la escena y terreno.
 
 [Rasante vial de Ecuador · 0.220](docs/rasante-nevi.md) · Parábolas, parada, cunetas, taludes y estratos.

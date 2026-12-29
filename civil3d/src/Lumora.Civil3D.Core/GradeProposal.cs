@@ -6,6 +6,7 @@ public record GradePoint(double Station, double Original, double Offset);
 public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hours, double MaxSlope, double MaxChange)
 {
     public Dictionary<int,double> Curves { get; } = new();
+    public RollReport? Roll { get; private set; }
     public SightReport? Visibility { get; private set; }
     public bool HasRoadChecks { get; private set; }
 
@@ -52,6 +53,8 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
         {
             var report=grade.GetProperty("nevi");
             result.VerifyRoad(criteria,report,locked);
+            if (criteria.TryGetProperty("roll",out _)) result.Roll=new RollReport(criteria,report,result);
+            else Check(!report.TryGetProperty("roll",out _));
             if (criteria.TryGetProperty("sight",out _))
                 result.Visibility=SightReport.Parse(root,drawing,true);
             else Check(!report.TryGetProperty("sight",out _));
@@ -148,6 +151,7 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
         Visibility?.VerifySections(sections,metresPerUnit);
         var current = sections.Where(s => s.Region == Chart.Region).ToArray();
         Check(current.Length == Points.Count && metresPerUnit > 0);
+        Roll?.VerifySections(current,metresPerUnit);
         for (int i = 0; i < current.Length; i++)
         {
             var s = current[i];

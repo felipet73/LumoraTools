@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Peraltes · 0.222](../docs/peraltes.md) · LUMORARASANTE crea perfiles de borde y eje al confirmar la propuesta.
+
 [Visuales desde Blender · 0.221](../docs/visibilidad-3d.md) · LUMORAVISIBILIDAD muestra las líneas temporales en el dibujo.
 
 [Criterios NEVI-12 · 0.220](../docs/rasante-nevi.md) · Perfil alternativo con parábolas verticales.

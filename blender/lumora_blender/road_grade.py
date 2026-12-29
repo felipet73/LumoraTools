@@ -228,6 +228,7 @@ def assess(rows, sections, offsets, config, z0, nevi=None):
     sight = (nevi or {}).get("sight", {})
     # Prefer a rebuilt candidate over a diagnostic with no usable geometry.
     unavailable = int("sight" in g.get("nevi", {}) and not sight)
+    unavailable += int("roll" in g.get("nevi", {}) and not (nevi or {}).get("roll"))
     score = (
         unavailable,
         faults,
@@ -355,6 +356,10 @@ def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False):
         fresh, nevi, moved = road_nevi.analyse(
             src, ground, offsets, g, rows, z0, build=True, obstacles=obstacles
         )
+        if "roll" in g["nevi"] or "roll" in plan["grade"]["nevi"]:
+            from . import road_roll
+
+            road_roll.verify(plan["grade"]["nevi"].get("roll"), nevi.get("roll"))
         if "sight" in g["nevi"]:
             from . import road_sight
 

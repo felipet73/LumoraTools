@@ -29,6 +29,11 @@ def validate(g):
         "Revisa la velocidad y la orografía NEVI-12.",
     )
 
+    if "roll" in v:
+        from . import road_roll
+
+        road_roll.validate(v)
+
     if "sight" in v:
         from . import road_sight
 
@@ -170,9 +175,13 @@ def at(curve, pvi, pk):
     )
 
 
-def sections(src, z, r):
+def sections(src, z, r, v=None):
     pks = [s["pk"] for s in src]
     stations = set(pks)
+    if v and "roll" in v:
+        from . import road_roll
+
+        stations.update(road_roll.plan(src, v, r))
     for c in r["curves"]:
         # Chord error <= 5 mm on each parabola, always include the PVI and extremum.
         n = max(8, math.ceil(math.sqrt(abs(c["g2"] - c["g1"]) * c["length"] / 4)))
@@ -205,6 +214,8 @@ def sections(src, z, r):
                 )
                 section[key] = [road.lerp(x, y, f) for x, y in zip(a[key], b[key])]
         moved.append(shifted(section, height - centre(section)))
+        if r.get("roll", {}).get("applied"):
+            road_roll.bend(moved[-1], a, b, f, r["roll"])
     return moved
 
 
@@ -263,7 +274,11 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None):
     issues = r["issues"]
     if "OVERLAP" in issues or "STOP" in issues:
         return rows, r, []
-    moved = sections(src, z, r)
+    moved = sections(src, z, r, g["nevi"])
+    if "roll" in r:
+        from . import road_roll
+
+        road_roll.drainage(moved, r, g["nevi"], z0)
     points, cells = road.loft(moved)
     patches = []
     facets = []
@@ -285,7 +300,8 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None):
             d, _, _, h = s["top"][k]
             if abs(d) < 1e-6 or not 1.5 - 1e-6 <= 100 * (c - h) / abs(d) <= 3 + 1e-6:
                 crown = False
-            cross[s["pk"]] = min(cross[s["pk"]], 100 * (c - h) / abs(d) if abs(d) > 1e-6 else 0)
+            fall = 100 * (c - h) / abs(d) if abs(d) > 1e-6 else 0
+            cross[s["pk"]] = min(cross[s["pk"]], abs(fall) if "roll" in r else fall)
     for cell in cells:
         a, b = moved[cell.index : cell.index + 2]
         i = bisect_right(pks, a["pk"]) - 1
@@ -339,7 +355,7 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None):
             cuts.add(i)
     if road.overlaps(patches):
         issues.append("SECTION")
-    if not crown:
+    if not crown and "roll" not in r:
         r["warnings"].append("CROWN")
     if cuts:
         issues.append("DRAIN")

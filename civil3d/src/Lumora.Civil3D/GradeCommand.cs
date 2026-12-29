@@ -41,8 +41,9 @@ public sealed partial class CivilApplication
             var source = tx.GetObject(profileId, OpenMode.ForRead);
             var axis = tx.GetObject(axisId, OpenMode.ForRead);
             var name = $"Lumora-{chart.Handle:X}-{chart.Region.Replace('/','-')}-R{chart.Revision}";
+            string[] names = proposal.Roll == null ? [name] : [name,name+"-Izq",name+"-Der"];
             if (CivilGeometry.Invoke(axis,"GetProfileIds") is not IEnumerable ids ||
-                ids.Cast<ObjectId>().Any(id => string.Equals(CivilGeometry.Property(tx.GetObject(id,OpenMode.ForRead),"Name") as string,name,StringComparison.OrdinalIgnoreCase)))
+                ids.Cast<ObjectId>().Any(id => names.Contains(CivilGeometry.Property(tx.GetObject(id,OpenMode.ForRead),"Name") as string,StringComparer.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("Verifica los perfiles del eje. Conserva o renombra la propuesta anterior antes de repetirla.");
             var z = proposal.Points.Select(p =>
                 CivilGeometry.Invoke(source,"ElevationAt",p.Station/unit) is double level ? unit*level+p.Offset :
@@ -56,8 +57,10 @@ public sealed partial class CivilApplication
                 CivilGeometry.Property(source,"LayerId") is not ObjectId layer ||
                 labels?.GetType().GetProperty("Item",new[]{typeof(int)})?.GetValue(labels,new object[]{0}) is not ObjectId labelSet)
                 throw new InvalidOperationException("Revisa los estilos de perfil y conjuntos de etiquetas.");
+            var roll = proposal.Roll;
+            var extra = roll == null ? "" : $" y dos perfiles de borde con {roll.Count} curvas horizontales";
             var answer = editor.GetKeywords(
-                $"\n{name} · {z.Length} puntos · {proposal.Hours:0.##} h · USD {chart.Cost:0.00}. ¿Crear perfil alternativo con {proposal.Curves.Count} parábolas sin cambiar el corredor? [Si/No] <No>: ","Si No");
+                $"\n{name} · {z.Length} puntos · {proposal.Hours:0.##} h · USD {chart.Cost:0.00}. ¿Crear perfil alternativo con {proposal.Curves.Count} parábolas{extra} sin cambiar el corredor? [Si/No] <No>: ","Si No");
             if (answer.Status != PromptStatus.OK || answer.StringResult != "Si") return;
             var profileType = Type.GetType("Autodesk.Civil.DatabaseServices.Profile, AeccDbMgd",true)!;
             var oid = typeof(ObjectId);
@@ -80,7 +83,30 @@ public sealed partial class CivilApplication
                 if (CivilGeometry.Invoke(profile,"ElevationAt",station/unit) is not double actual ||
                     !(Math.Abs(actual*unit-elevation)<.001))
                     throw new InvalidOperationException($"La curva en PK {station:0.###} no reproduce la propuesta.");
+            if (roll != null)
+            {
+                // Independent native layout profiles, never overwrite a baseline or its targets.
+                var offset=z[0]-proposal.Points[0].Original;
+                foreach (int side in new[]{1,2})
+                {
+                    if (create!.Invoke(null,new object[]{names[side],axisId,layer,style,labelSet}) is not ObjectId edgeId)
+                        throw new InvalidOperationException("No se pudo crear el perfil de borde.");
+                    var edge = tx.GetObject(edgeId,OpenMode.ForWrite);
+                    var pv = CivilGeometry.Property(edge,"PVIs") ?? throw new InvalidOperationException("Faltan PVI de borde.");
+                    foreach (var point in roll.Edges)
+                    {
+                        var elevation = (side==1 ? point.Left : point.Right)+offset;
+                        if (CivilGeometry.Invoke(pv,"AddPVI",point.Station/unit,elevation/unit)==null)
+                            throw new InvalidOperationException($"Error en {names[side]} PK {point.Station:0.###}");
+                    }
+                    foreach (var point in roll.Edges)
+                        if (CivilGeometry.Invoke(edge,"ElevationAt",point.Station/unit) is not double actual ||
+                            !(Math.Abs(actual*unit-offset-(side==1 ? point.Left : point.Right))<.001))
+                            throw new InvalidOperationException($"Verifica el borde en PK {point.Station:0.###}.");
+                }
+            }
             tx.Commit();
+            if (roll != null) editor.WriteMessage($"\nBordes {names[1]} y {names[2]} creados. Revisa los objetivos del corredor.");
             editor.WriteMessage($"\nPerfil {name} creado. Revisa curvas verticales, drenaje y gálibos antes de asignarlo.");
         }
         catch (System.Exception ex)

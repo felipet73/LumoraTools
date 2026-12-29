@@ -3,7 +3,7 @@
                     AutodeskProduct="AutoCAD"
                     Name="Lumora para Civil 3D"
                     Description="Panel de LumoraNet en Civil 3D: alineamientos, superficies, corte y relleno, LandXML"
-                    AppVersion="0.221.0"
+                    AppVersion="0.222.0"
                     ProductCode="{8F2A51C3-6E0D-4B7A-9C41-2D3B5E7F9A10}"
                     UpgradeCode="{3C7E9B21-4A5F-4D86-B0E2-71A9C4D3F5B6}">
   <CompanyDetails Name="Lumora" />

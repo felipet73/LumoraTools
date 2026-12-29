@@ -1,0 +1,24 @@
+# CIV-02 · Visibilidad de parada en 3D · 0.221
+
+## Recorrido de revisión
+
+1. Exporta la obra lineal y la superficie desde Civil 3D con **LUMORAOBRALINEAL**. En el panel de Blender selecciona el marco de coordenadas adecuado en **Terreno y CAD 3D**. Usa las [instrucciones de rasante vial](rasante-nevi.md) para preparar los perfiles.
+2. En Blender selecciona las mallas de obstáculos relevantes, por ejemplo un cerramiento, una pantalla o una estructura de puente. En **N → Lumora → Coordinación 3D · Hitos y cotas → Visibilidad vial · selección** pulsa **Incluir**. **Retirar** las excluye. La marca se guarda en el objeto con el .blend. El cálculo usa las mallas evaluadas con transformaciones y modificadores en el fotograma actual, incluidas las marcadas que se oculten. Las superficies TIN, los corredores del vínculo y los gráficos de Lumora se procesan aparte. Revisa los objetos marcados de toda la escena antes de calcular.
+3. En **Diagrama de masas → Optimizar rasante → Criterios NEVI-12** activa **Visibilidad 3D**. Confirma el paso de muestreo, el desplazamiento de carril y las alturas de ojo y objetivo. Para el sentido creciente de progresivas se usa el desplazamiento positivo de la sección Top. Para el sentido contrario se usa el negativo. Las alturas iniciales de 1,08 y 0,60 m y la separación son ejemplos de proyecto.
+4. Calcula y revisa el resumen por sentido y las progresivas afectadas. Las visuales con obstrucción o sin cobertura, o una región sin una sola visual de longitud completa, dejan la alternativa para corrección. Si hay una más económica que obstruye la vista, se prefiere la que cumple las restricciones. Cuando la alternativa queda pendiente se puede descargar su diagnóstico sin aplicarla ni enviar costos parciales a Presupuestos.
+5. Aplica al vínculo la revisión del XML correspondiente. Con el corredor activo y el terreno natural seleccionado, usa **Visuales 3D desde JSON**. Admite el diagnóstico o el JSON completo de masas. Blender comprueba de nuevo la propuesta y reconstruye las líneas sobre el diseño. En sombreado sólido usa color de objeto o material. Verde indica línea libre, amarillo indica visual parcial o sin cobertura y rojo marca el segmento hasta la primera obstrucción, señalada con una cruz. Los objetos de visuales contienen los datos por PK y permanecen fuera del render. Para dibujar la rasante viable usa **Masas y rasante desde JSON**. Tras modificar un obstáculo vuelve a calcular.
+6. En Civil 3D abre el DWG de origen y usa **Lumora Civil → Visibilidad 3D** o **LUMORAVISIBILIDAD**. El complemento muestra los rayos temporales del cálculo de Blender con el marco y unidades del dibujo. La línea de comandos identifica bloqueos por PK. **REGEN** limpia la vista. **LUMORARASANTE** exige una propuesta viable. Se comprueban identidad, progresivas, cotas Top, posición de los extremos y coherencia del resumen. Los obstáculos nuevos del DWG requieren actualizar el modelo de cálculo.
+
+## Alcance y verificaciones
+
+Se toma la distancia de parada de los [controles longitudinales de NEVI-12](rasante-nevi.md), con la pendiente de descenso más desfavorable. El paso es un máximo entre 0,5 y 20 m con hasta 400 intervalos por sentido. Cada observador mira el objetivo de parada a esa distancia de progresiva. Cuando el tramo termina primero, se revisa hasta su límite y se declara la porción no estudiada. Amplía la región para cubrir ambos extremos.
+
+Se interpolan puntos de carril entre secciones medidas y las generadas en las parábolas. La cuerda visual se recorta contra los triángulos de calzada y taludes. En su huella se sustituye el terreno natural por la superficie de proyecto. Fuera de la huella se comprueba la continuidad del TIN y la intersección con su relieve. Se contrasta el primer contacto con las mallas marcadas en Blender. El cálculo de rasante conserva costos y tiempos por tramo. Al aplicar, Blender vuelve a verificar los rayos y la huella de las mallas.
+
+Este muestreo es una revisión preliminar. Comprueba la densidad de secciones en curvas horizontales, disponibilidad de los carriles, vegetación, gálibos y obstáculos omitidos. Las líneas entre estaciones de observación, objetivos a distancias intermedias, adelantamiento y visibilidad nocturna requieren evaluación adicional. Verifica los datos del contrato y repite con un paso menor en zonas críticas. Queda la prueba nativa en Civil 3D 2027 sobre un DWG real.
+
+## Pruebas repetibles
+
+- `python -m unittest discover -s tests -p 'test_road*.py'` cubre cortes, TIN parcial, taludes, cambios de dirección, altura y costo.
+- `blender -b --factory-startup --python-exit-code 1 -P tests/check_blender_mass.py -- --nevi` agrega una pantalla en un solo carril, comprueba el diagnóstico, cambia la malla, invalida las visuales antiguas y recalcula.
+- `dotnet test civil3d/tests/Lumora.Civil3D.Tests -c Release` cubre el giro de ejes, unidades y rechazo de informes inconsistentes.

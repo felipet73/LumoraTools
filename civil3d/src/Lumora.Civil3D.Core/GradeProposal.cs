@@ -6,6 +6,7 @@ public record GradePoint(double Station, double Original, double Offset);
 public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hours, double MaxSlope, double MaxChange)
 {
     public Dictionary<int,double> Curves { get; } = new();
+    public SightReport? Visibility { get; private set; }
     public bool HasRoadChecks { get; private set; }
 
     private static void Check(bool valid)
@@ -48,7 +49,13 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
         var result = new GradeProposal(chart, points, hours, slope, change);
         result.VerifyGrades(points.Select(p => p.Original + p.Offset).ToArray());
         if (config.TryGetProperty("nevi",out var criteria))
-            result.VerifyRoad(criteria,grade.GetProperty("nevi"),locked);
+        {
+            var report=grade.GetProperty("nevi");
+            result.VerifyRoad(criteria,report,locked);
+            if (criteria.TryGetProperty("sight",out _))
+                result.Visibility=SightReport.Parse(root,drawing,true);
+            else Check(!report.TryGetProperty("sight",out _));
+        }
         else Check(!grade.TryGetProperty("nevi",out _));
         return result;
     }
@@ -72,6 +79,8 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
             Value(report,"capacity")>=Value(report,"flow") && Value(report,"flow")>0);
         double distance = Math.Max(new double[]{20,35,50,65,85,105,130,160}[row],.278*v*2.5+v*v/(254*friction));
         Check(Math.Abs(distance-Value(report,"required"))<1e-5);
+        bool spatial=criteria.TryGetProperty("sight",out var settings);
+        double eye=spatial?Value(settings,"eye"):1.08, target=spatial?Value(settings,"target"):.60;
         var curves = report.GetProperty("curves").EnumerateArray().ToArray();
         double previous = Points[0].Station;
         for (int i=1; i<slopes.Length; i++)
@@ -82,7 +91,7 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
             var c=curves[Curves.Count];
             var minK = delta<0 ? new double[]{.6,1.9,3.8,6.4,11,17,26,39}[row] :
                                  new double[]{3,6,9,13,18,23,30,38}[row];
-            var envelope = delta<0 ? Math.Pow(Math.Sqrt(1.08)+Math.Sqrt(.60),2) :
+            var envelope = delta<0 ? Math.Pow(Math.Sqrt(eye)+Math.Sqrt(target),2) :
                 .60+distance*Math.Tan(Math.PI/180);
             double length=Value(c,"length"), pk=Points[i].Station;
             Check(Value(c,"index")==i && Math.Abs(Value(c,"g1")-a)<1e-6 && Math.Abs(Value(c,"g2")-b)<1e-6 &&
@@ -136,6 +145,7 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
 
     public void VerifySections(IReadOnlyList<CrossSection> sections, double metresPerUnit)
     {
+        Visibility?.VerifySections(sections,metresPerUnit);
         var current = sections.Where(s => s.Region == Chart.Region).ToArray();
         Check(current.Length == Points.Count && metresPerUnit > 0);
         for (int i = 0; i < current.Length; i++)

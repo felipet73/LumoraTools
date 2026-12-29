@@ -6,6 +6,7 @@ import math
 import bpy
 from bpy_extras.io_utils import ExportHelper
 
+from .road_visibility import LUMORA_OT_sight_review, LUMORA_OT_sight_obstacle, FLAG, TAG, eligible
 from .mass_chart import LUMORA_OT_mass_chart
 from .site_civil import station_index
 from . import coordination as coord, coordination_check as check, member_sync, site_review
@@ -285,6 +286,7 @@ def draw_road(box, ctx, meta):
     box.prop(p, "road_tin")
     box.operator("lumora.control_action", text="Medir y seleccionar cruces", icon="VIEWZOOM").action = "road"
     box.operator("lumora.mass_chart", text="Masas y rasante desde JSON", icon="GRAPH")
+    box.operator("lumora.sight_review", text="Visuales 3D desde JSON", icon="HIDE_OFF")
     box.operator("lumora.road_csv", text="Tramos y cruces CSV", icon="EXPORT")
     if not p.road_result:
         return
@@ -409,6 +411,19 @@ def draw(layout, ctx):
     if not p.expanded:
         return
     box = layout.box()
+    if eligible(ctx.active_object):
+        box.label(text="Visibilidad vial · selección")
+        row=box.row(align=True)
+        row.operator("lumora.sight_obstacle",text="Incluir",icon="ADD").include=True
+        row.operator("lumora.sight_obstacle",text="Retirar",icon="REMOVE").include=False
+        if ctx.active_object.get(FLAG):
+            box.label(text="Obstáculo incluido",icon="CHECKMARK")
+    if ctx.active_object and ctx.active_object.get(TAG):
+        obj=ctx.active_object
+        box.label(text=f"{obj['Lumora.Estado']} · {obj['Visuales']} visuales")
+        for ray in json.loads(obj["Lumora.Rayos"])[:5]:
+            box.label(text=f"PK {ray['pk']:.1f} → {ray['to']:.1f}")
+            if ray.get("obstacle"):box.label(text=ray["obstacle"])
     box.prop(p, "source")
     if p.source != "SITE":
         box.prop(p, "model")
@@ -458,4 +473,6 @@ CLASSES = (
     LUMORA_OT_road_factors,
     LUMORA_OT_road_csv,
     LUMORA_OT_mass_chart,
+    LUMORA_OT_sight_obstacle,
+    LUMORA_OT_sight_review,
 )

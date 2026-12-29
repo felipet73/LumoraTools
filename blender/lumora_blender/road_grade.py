@@ -225,11 +225,23 @@ def assess(rows, sections, offsets, config, z0, nevi=None):
         faults = len(set(nevi["issues"]))
         if faults:
             result["complete"] = False
-    score = (faults, excess, incomplete, delay, round(result["cost"], 7), sum(map(abs, offsets)))
+    sight = (nevi or {}).get("sight", {})
+    # Prefer a rebuilt candidate over a diagnostic with no usable geometry.
+    unavailable = int("sight" in g.get("nevi", {}) and not sight)
+    score = (
+        unavailable,
+        faults,
+        sight.get("blocked", 0) + sight.get("missing", 0),
+        excess,
+        incomplete,
+        delay,
+        round(result["cost"], 7),
+        sum(map(abs, offsets)),
+    )
     return score, result
 
 
-def optimise(sections, tin, config, z0, intervals):
+def optimise(sections, tin, config, z0, intervals, obstacles=None):
     region = config["region"]
     rows = [r for r in intervals if r["region"] == region]
     n = len(rows)
@@ -259,7 +271,7 @@ def optimise(sections, tin, config, z0, intervals):
         if "nevi" in g:
             from . import road_nevi
 
-            updated, nevi, _ = road_nevi.analyse(src, tin, offsets, g, rows, z0)
+            updated, nevi, _ = road_nevi.analyse(src, tin, offsets, g, rows, z0, obstacles=obstacles)
         else:
             updated = []
             for i, (a, b) in enumerate(zip(path, path[1:])):
@@ -305,7 +317,7 @@ def optimise(sections, tin, config, z0, intervals):
     return result
 
 
-def replay(obj, tin, scale, intervals, plan):
+def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False):
     """Check the requested stations against the linked, intact scene before creating an alternative."""
     import json
 
@@ -340,10 +352,16 @@ def replay(obj, tin, scale, intervals, plan):
     if "nevi" in g:
         from . import road_nevi
 
-        fresh, nevi, moved = road_nevi.analyse(src, ground, offsets, g, rows, z0, build=True)
+        fresh, nevi, moved = road_nevi.analyse(
+            src, ground, offsets, g, rows, z0, build=True, obstacles=obstacles
+        )
+        if "sight" in g["nevi"]:
+            from . import road_sight
+
+            road_sight.verify(plan["grade"]["nevi"]["sight"], nevi["sight"])
         curves = plan["grade"]["nevi"]["curves"]
         check(
-            not nevi["issues"]
+            (not nevi["issues"] or diagnostic)
             and moved
             and len(curves) == len(nevi["curves"])
             and all(
@@ -359,7 +377,8 @@ def replay(obj, tin, scale, intervals, plan):
     mass.solve(fresh, config)
     _, verified = assess(fresh, src, offsets, config, z0, nevi)
     check(
-        verified["complete"] and abs(verified["cost"] - plan["cost"]) <= max(0.01, plan["cost"] * 0.0001),
+        (verified["complete"] or diagnostic)
+        and abs(verified["cost"] - plan["cost"]) <= max(0.01, plan["cost"] * 0.0001),
         "Verifica el costo, las restricciones y el terreno del archivo.",
     )
     return verified, moved

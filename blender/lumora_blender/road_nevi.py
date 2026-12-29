@@ -29,6 +29,11 @@ def validate(g):
         "Revisa la velocidad y la orografía NEVI-12.",
     )
 
+    if "sight" in v:
+        from . import road_sight
+
+        road_sight.validate(v["sight"])
+
     def within(value, low, high):
         return type(value) in (int, float) and low <= value <= high
 
@@ -111,7 +116,8 @@ def vertical(pks, z, g):
     if required > pks[-1] - pks[0]:
         result["warnings"].append("EXTENT")
     # Additional long-curve sight envelopes. Conservative even when D > L.
-    eye = 200 * (math.sqrt(1.08) + math.sqrt(0.60)) ** 2
+    sight = v.get("sight", {})
+    eye = 200 * (math.sqrt(sight.get("eye", 1.08)) + math.sqrt(sight.get("target", 0.60))) ** 2
     beam = math.tan(math.radians(1))
     previous = pks[0]
     for i, (a, b) in enumerate(zip(slopes, slopes[1:]), 1):
@@ -250,7 +256,7 @@ def integrate(triangle, tin, layer):
     return cut, fill, deep, depth, height
 
 
-def analyse(src, tin, offsets, g, rows, z0, build=False):
+def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None):
     pks = [s["pk"] for s in src]
     z = [centre(s) + d for s, d in zip(src, offsets)]
     r = vertical(pks, z, g)
@@ -260,6 +266,7 @@ def analyse(src, tin, offsets, g, rows, z0, build=False):
     moved = sections(src, z, r)
     points, cells = road.loft(moved)
     patches = []
+    facets = []
     outputs = [
         dict(
             row, cut=0.0, fill=0.0, deep=0.0, sideCut=0.0, sideFill=0.0, depth=0.0, fillHeight=0.0, reach=0.0
@@ -289,6 +296,8 @@ def analyse(src, tin, offsets, g, rows, z0, build=False):
             return rows, r, []
         faces = [tuple(points[k + 1] for k in tri) for tri in cell.triangles]
         platform = len(faces)
+        if "sight" in v:
+            facets.extend((tuple(points[k] for k in tri), "TOP") for tri in cell.triangles)
         for side in (0, -1):
             u, dist = daylight(a["datum"], side, tin, soil)
             w, other = daylight(b["datum"], side, tin, soil)
@@ -316,6 +325,8 @@ def analyse(src, tin, offsets, g, rows, z0, build=False):
             out["depth"] = max(depth, out["depth"])
             out["fillHeight"] = max(height, out["fillHeight"])
             if j >= platform:
+                if "sight" in v:
+                    facets.append((tri, "SIDE"))
                 out["sideCut"] += cut
                 out["sideFill"] += fill
                 if build:
@@ -339,5 +350,20 @@ def analyse(src, tin, offsets, g, rows, z0, build=False):
             issues.append("FILL")
         for key in ("depth", "reach", "fillHeight"):
             r[key] = max(r[key], out[key])
+    if "sight" in v and "SECTION" not in issues:
+        from . import road_sight
+
+        sight = road_sight.analyse(moved, facets, tin, v["sight"], r["required"], obstacles)
+        r["sight"] = sight
+        if sight["blocked"]:
+            issues.append("SIGHT_BLOCKED")
+        if sight["missing"]:
+            issues.append("SIGHT_GAP")
+        if sight["partial"] == len(sight["rays"]):
+            issues.append("SIGHT_SHORT")
+        elif sight["partial"]:
+            r["warnings"].append("SIGHT_END")
+        if not sight["objects"]:
+            r["warnings"].append("SIGHT_SCENE")
     r["issues"] = sorted(set(issues))
     return outputs, r, moved

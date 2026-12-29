@@ -7,7 +7,7 @@ import bpy
 from bpy_extras.io_utils import ImportHelper
 
 
-def draw(ctx, plan):
+def draw(ctx, plan, diagnostic=False):
     from . import road_control, site_review as site, mass_haul
 
     obj = ctx.active_object
@@ -31,13 +31,28 @@ def draw(ctx, plan):
     if "grade" in plan["config"]:
         from . import road_grade
 
-        if not current["valid"] or not plan["complete"]:
+        obstacles = None
+        if "sight" in plan["config"]["grade"].get("nevi", {}):
+            from .road_visibility import Obstacles
+
+            obstacles = Obstacles(ctx)
+        if not current["valid"] or (not plan["complete"] and not diagnostic):
             raise ValueError("Revisa el corredor y la viabilidad de la propuesta.")
         verified, proposed = road_grade.replay(
-            obj, tin, ctx.scene.unit_settings.scale_length, current["intervals"], plan
+            obj,
+            tin,
+            ctx.scene.unit_settings.scale_length,
+            current["intervals"],
+            plan,
+            obstacles=obstacles,
+            diagnostic=diagnostic,
         )
     else:
         verified = mass_haul.solve(current["intervals"], plan["config"])
+    if diagnostic:
+        from .road_visibility import render
+
+        return render(ctx, obj, verified, ledger["revision"])
     rows = verified["parts"]
     if (
         not verified["complete"]

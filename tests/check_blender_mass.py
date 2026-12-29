@@ -137,6 +137,32 @@ for msg in [one] if vial else [one, two]:
         from test_road_nevi import settings
 
         request_grade = settings()
+        request_grade["grade"]["nevi"]["sight"] = dict(spacing=5, lane=1, eye=1.08, target=0.6)
+        bpy.ops.object.select_all(action="DESELECT")
+        obstacle = base("Pantalla", (3500, -100, 80), 90)
+        obstacle.scale.z = 700
+        assert bpy.ops.lumora.sight_obstacle(include=True) == {"FINISHED"}
+        ctx.view_layer.objects.active = obj
+        test = site.review(dict(msg, road={**req, "mass": request_grade}))["road"]["mass"]
+        r = test["grade"]["nevi"]["sight"]
+        assert not test["complete"] and r["objects"] == 1 and r["blocked"] > 0, r["rays"][0]
+        assert all(ray["to"] > ray["pk"] for ray in r["rays"] if "hit" in ray)
+        assert all(ray["obstacle"] == "BIM · Pantalla" for ray in r["rays"] if "hit" in ray)
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "rays.json"
+            file.write_text(json.dumps(test))
+            for _ in range(2):
+                assert bpy.ops.lumora.sight_review(filepath=str(file)) == {"FINISHED"}
+        assert len([o for o in ctx.scene.objects if o.get("Lumora.Estado") == "Bloqueada"]) == 1
+        assert not any(o.get("Lumora.Rasante") for o in ctx.scene.objects)
+        obstacle.location.y = -900
+        ctx.view_layer.update()
+        try:
+            mass_chart.draw(ctx, test, diagnostic=True)
+            assert False
+        except ValueError as exc:
+            assert "obstáculos" in str(exc)
+
     preview = site.review(dict(msg, road={**req, "mass": request_grade}))
     proposal = preview["road"]["mass"]
     assert proposal["complete"]
@@ -149,6 +175,11 @@ for msg in [one] if vial else [one, two]:
     assert designs[0].data.polygons
     if vial:
         assert len(designs[0].data.polygons) > 40 and proposal["grade"]["nevi"]["curves"]
+        checked = mass_chart.draw(ctx, proposal, diagnostic=True)
+        assert len(checked["rays"]) == 40 and checked["blocked"] == 0 and checked["partial"] == 18
+        assert not any(
+            o.get("Lumora.Estado") == "Bloqueada" and not o.hide_viewport for o in ctx.scene.objects
+        )
         print("Blender NEVI OK")
 designs[0].data.vertices[0].co.x += 1
 try:

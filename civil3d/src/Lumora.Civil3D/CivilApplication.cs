@@ -128,6 +128,9 @@ public sealed partial class CivilApplication : IExtensionApplication
         source.Items.Add(new RibbonButton { Id=TabId+".Grade", Text="Rasante optimizada", ShowText=true,
             ToolTip="Crear un perfil de diseño alternativo desde el JSON de masas.",
             CommandHandler=new Run(() => Acad.DocumentManager.MdiActiveDocument?.SendStringToExecute("LUMORARASANTE ",true,false,false)) });
+        source.Items.Add(new RibbonButton { Id=TabId+".Sight", Text="Visibilidad 3D", ShowText=true,
+            ToolTip="Revisar visuales temporales y obstáculos del JSON de Blender.",
+            CommandHandler=new Run(() => Acad.DocumentManager.MdiActiveDocument?.SendStringToExecute("LUMORAVISIBILIDAD ",true,false,false)) });
         var tab = new RibbonTab { Id = TabId, Title = "Lumora Civil" };
         tab.Panels.Add(new RibbonPanel { Source = source });
         ribbon.Tabs.Add(tab);

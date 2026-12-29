@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+**Actualización 0.221 · CIV-02.** [Visibilidad en 3D](visibilidad-3d.md) por carril y sentido contra la calzada, los taludes, el TIN y obstáculos marcados. Pendientes el contraste en DWG y en campo, peraltes y transiciones, estabilidad de taludes y redes de drenaje.
+
 **Actualización 0.220 · CIV-02.** [Controles NEVI-12](rasante-nevi.md) para rasantes pavimentadas. Pendientes la prueba de creación en Civil 3D, visibilidad con obstáculos en 3D, estabilidad de laderas, peraltes y redes completas de drenaje.
 
 **Actualización 0.219 · CIV-02.** [Optimización de rasante](rasante.md) con aprovechamiento por suelo, equipos y ventana de obra. Pendientes de validación en Civil 3D, curvas verticales, estratos y nivelación de flotas.

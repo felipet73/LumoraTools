@@ -191,7 +191,15 @@ def preview(namespace, parts, frame, request, identity):
             config=request["mass"]
             if isinstance(config,dict) and "grade" in config:
                 from .road_grade import optimise
-                plan=optimise(sections,tin,config,frame["origin"][2],rows)
+                obstacles = None
+                if isinstance(config["grade"],dict) and isinstance(config["grade"].get("nevi"),dict) and "sight" in config["grade"]["nevi"]:
+                    from .road_visibility import Obstacles
+                    obstacles = Obstacles(bpy.context)
+                plan=optimise(sections,tin,config,frame["origin"][2],rows,obstacles=obstacles)
+                sight = plan["grade"].get("nevi",{}).get("sight")
+                if sight:
+                    sight["origin"]=frame["origin"]
+                    sight["axis"]=frame["x"]
                 result["mass"]=dict(plan,schema="Lumora.Mass.1",drawing=drawing,
                                     corridor=corridor.key,revision=revision,hash=signature,terrain=terrain)
             else:

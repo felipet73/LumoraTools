@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Visuales desde Blender · 0.221](../docs/visibilidad-3d.md) · LUMORAVISIBILIDAD muestra las líneas temporales en el dibujo.
+
 [Criterios NEVI-12 · 0.220](../docs/rasante-nevi.md) · Perfil alternativo con parábolas verticales.
 
 [Rasante alternativa · 0.219](../docs/rasante.md) · LUMORARASANTE crea un perfil de diseño para revisión.

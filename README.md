@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Visibilidad de parada en 3D · 0.221](docs/visibilidad-3d.md) · Revisión por sentido con obstáculos de la escena y terreno.
+
 [Rasante vial de Ecuador · 0.220](docs/rasante-nevi.md) · Parábolas, parada, cunetas, taludes y estratos.
 
 [Rasante alternativa · 0.219](docs/rasante.md) · Suelos, maquinaria y plazo de Planificación.

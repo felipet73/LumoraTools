@@ -175,6 +175,10 @@ def _inspect(scene, message):
             cells = road_geometry.loft(sections)[1]
             solid = sum(bool(c.triangles) for c in cells)
             snapshots[key]["solidSpans"] = solid
+            snapshots[key]["layerStations"] = sum(bool(s.get("layers")) for s in sections)
+            if (state == "update" and baseline.get("layerStations")
+                    and (not sections or snapshots[key]["layerStations"] < len(sections))):
+                row["state"] = "conflict"
             if (state == "update" and baseline.get("solidSpans") and
                     (not solid or solid < len(cells) or any(not s["top"] or not s["datum"] for s in sections))):
                 row["state"] = "conflict"

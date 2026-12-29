@@ -4,6 +4,10 @@
 
 Complemento .NET para Civil 3D 2027 (AutoCAD R26, .NET 10). Abre el panel de LumoraNet en una **paleta WebView2** y lee el modelo de obra civil.
 
+## Materiales · 0.217
+
+**LUMORAOBRALINEAL** exporta el área transversal de las formas por código de material en cada ensamblaje aplicado. [Preparar las formas y comparar las mediciones](../docs/materiales-corredor.md).
+
 ## Corredores · 0.216
 
 **LUMORAOBRALINEAL** incluye las secciones calculadas de cada región con códigos Top y Datum. [Preparación, medición en Blender y límites de cobertura](../docs/secciones-corredores.md).

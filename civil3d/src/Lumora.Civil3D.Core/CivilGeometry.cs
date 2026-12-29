@@ -119,6 +119,73 @@ public static class CivilGeometry
         return path;
     }
 
+    // Some releases expose only the calculated links. Reconstruct one closed ring
+    // in section coordinates, never an area projected onto the horizontal plane.
+    private static double? ShapeArea(object shape)
+    {
+        if (Number(shape, "Area") is double area) return area;
+        var edges = new List<(Point3 A, Point3 B)>();
+        foreach (var link in Each(Property(shape, "CalculatedLinks") ?? Property(shape, "Links")))
+        {
+            Point3? from = null;
+            foreach (var point in Each(Property(link, "CalculatedPoints")))
+            {
+                if (Point(Property(point, "StationOffsetElevationToBaseline")) is not { } p) return null;
+                if (from is { } last) edges.Add((last, p));
+                from = p;
+            }
+        }
+        if (edges.Count < 3 || edges.Count > 1000) return null;
+        static bool Near(Point3 a, Point3 b) =>
+            Math.Abs(a.Y-b.Y) < 1e-6 && Math.Abs(a.Z-b.Z) < 1e-6 && Math.Abs(a.X-b.X) < 1e-4;
+        var (origin, tail) = edges[0];
+        edges.RemoveAt(0);
+        double twice = 0;
+        while (edges.Count > 0)
+        {
+            if (Near(origin, tail)) return null;
+            var index = edges.FindIndex(e => Near(e.A,tail) || Near(e.B,tail));
+            if (index < 0) return null;
+            var (a, b) = edges[index];
+            edges.RemoveAt(index);
+            var next = Near(tail,a) ? b : a;
+            twice += (tail.Y-origin.Y)*(next.Z-origin.Z) - (next.Y-origin.Y)*(tail.Z-origin.Z);
+            tail = next;
+        }
+        return Near(origin,tail) ? Math.Abs(twice)/2 : null;
+    }
+
+    public static IReadOnlyList<LayerArea>? ReadLayers(object assembly)
+    {
+        var totals = new Dictionary<string, LayerArea>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            // Read each physical shape once. Secondary codes describe the same shape.
+            var shapes = Property(assembly, "Shapes");
+            var sources = shapes is not null ? new[] { assembly } : Each(Property(assembly, "AppliedSubassemblies"));
+            foreach (var source in sources)
+            {
+                var collection = shapes ?? Property(source, "Shapes");
+                if (collection is null) return null;
+                foreach (var shape in Each(collection))
+                {
+                    var code = Each(Property(shape, "CorridorCodes")).Select(c => c.ToString()?.Trim())
+                        .FirstOrDefault(c => !string.IsNullOrEmpty(c));
+                    if (string.IsNullOrEmpty(code) || code.Length > 80 || code.Any(char.IsControl)
+                        || ShapeArea(shape) is not double area || !double.IsFinite(area) || area <= 0) return null;
+                    var prior = totals.GetValueOrDefault(code) ?? new LayerArea(code, 0, 0);
+                    totals[code] = prior with { Area = prior.Area + area, Shapes = prior.Shapes + 1 };
+                }
+            }
+            return totals.Count == 0 ? null : totals.Values.OrderBy(x => x.Code, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Missing material data must not suppress the feature lines or the solid.
+            return null;
+        }
+    }
+
     private static void ReadSections(object baseline, int index, List<CrossSection> result)
     {
         int group = 0;
@@ -130,7 +197,7 @@ public static class CivilGeometry
                 double? station = Number(assembly, "Station");
                 var top = Chain(assembly, "Top", ref station);
                 var datum = Chain(assembly, "Datum", ref station);
-                result.Add(new(regionId, station, top, datum));
+                result.Add(new(regionId, station, top, datum) { Layers = ReadLayers(assembly) });
             }
         }
     }

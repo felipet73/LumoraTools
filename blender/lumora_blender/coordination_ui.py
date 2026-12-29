@@ -211,6 +211,73 @@ class LUMORA_OT_road_csv(bpy.types.Operator, ExportHelper):
             return {"CANCELLED"}
 
 
+class LUMORA_OT_road_factors(bpy.types.Operator):
+    bl_idname = "lumora.road_factors"
+    bl_label = "Material y transporte"
+    bl_description = "Guardar factores de este material para el corredor en este archivo de Blender"
+    bl_options = {"UNDO"}
+    key: bpy.props.StringProperty(options={"HIDDEN"})
+    swell: bpy.props.FloatProperty(
+        name="Esponjamiento %",
+        default=0,
+        min=0,
+        max=1000,
+        precision=3,
+        description="Aumento del volumen en banco al pasar a estado suelto",
+    )
+    ratio: bpy.props.FloatProperty(
+        name="Compactado / banco",
+        default=1,
+        min=0.0001,
+        max=10,
+        precision=4,
+        description="Volumen compactado por m³ en banco. No es el porcentaje Proctor",
+    )
+    km: bpy.props.FloatProperty(name="Recorrido cargado (km)", default=0, min=0, max=100000, precision=3)
+
+    def invoke(self, ctx, event):
+        from . import road_control
+
+        obj = ctx.active_object
+        values = road_control.rules(ctx.scene, obj[site_review.SOURCE], obj[site_review.PART]).get(
+            self.key, {}
+        )
+        self.swell = values.get("swell", 0)
+        self.ratio = values.get("ratio", 1)
+        self.km = values.get("km", 0)
+        return ctx.window_manager.invoke_props_dialog(self, width=370)
+
+    def draw(self, ctx):
+        self.layout.label(text=self.key)
+        for prop in ("swell", "ratio", "km"):
+            self.layout.prop(self, prop)
+        self.layout.label(text="Transporte = volumen suelto × km cargados")
+
+    def execute(self, ctx):
+        from . import road_control, road_materials
+
+        try:
+            obj = ctx.active_object
+            source, part = obj[site_review.SOURCE], obj[site_review.PART]
+            result, _ = road_control.analyse(ctx)
+            if not any(m["key"] == self.key for m in result.get("materials", [])):
+                raise ValueError("Vuelve a medir el corredor.")
+            rules = road_control.rules(ctx.scene, source, part)
+            rules[self.key] = dict(
+                swell=round(self.swell, 3), ratio=round(self.ratio, 4), km=round(self.km, 3)
+            )
+            road_materials.breakdown(json.loads(obj.data["Lumora.Civil"])["sections"], result, rules)
+            ctx.scene[road_control.rules_key(source, part)] = json.dumps(rules)
+            p = ctx.scene.lumora_control
+            p.road_result = json.dumps(
+                dict(result, object=obj.name, tin=p.road_tin.name if p.road_tin else "")
+            )
+            return {"FINISHED"}
+        except ERRORS as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+
 def draw_road(box, ctx, meta):
     p = ctx.scene.lumora_control
     box.label(text=f"{len(meta['sections'])} secciones transversales")
@@ -233,6 +300,18 @@ def draw_road(box, ctx, meta):
         box.label(text=f"Sólidos {result['solid']}/{total} · Tierra {result['covered']}/{total}")
         if result["covered"] != total or not total:
             box.label(text="Medición parcial · revisa el CSV", icon="INFO")
+        box.label(text=f"Capas · {result['layerSpans']}/{total} tramos")
+        if result["layerSpans"] < total:
+            box.label(text="Revisa códigos y áreas en Civil 3D", icon="INFO")
+        for item in result["materials"]:
+            material = box.box()
+            material.operator("lumora.road_factors", text=item["code"], icon="PREFERENCES").key = item["key"]
+            if not item["configured"]:
+                material.label(text="Factores neutros · revisar")
+            material.label(text=f"Banco {item['bank']:.3f} m³")
+            material.label(text=f"Suelto {item['loose']:.3f} m³")
+            material.label(text=f"Compactado {item['compacted']:.3f} m³")
+            material.label(text=f"{item['km']:g} km · {item['haul']:.3f} m³·km")
     clashes = result["clashes"]
     box.label(text=f"{len(clashes['hits'])} cruces · {len(clashes['unchecked'])} sin evaluar")
     for hit in clashes["hits"][:5]:
@@ -370,4 +449,10 @@ def draw(layout, ctx):
     box.operator("lumora.control_csv", text="Exportar control CSV", icon="EXPORT")
 
 
-CLASSES = (LUMORA_PG_control, LUMORA_OT_control_action, LUMORA_OT_control_csv, LUMORA_OT_road_csv)
+CLASSES = (
+    LUMORA_PG_control,
+    LUMORA_OT_control_action,
+    LUMORA_OT_control_csv,
+    LUMORA_OT_road_factors,
+    LUMORA_OT_road_csv,
+)

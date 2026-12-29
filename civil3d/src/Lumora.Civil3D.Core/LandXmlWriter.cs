@@ -85,7 +85,11 @@ public static class LandXmlWriter
                         diameter = item.Diameter * factor, start = item.Start, end = item.End, codes = item.Codes,
                         sections = item.Sections.Select(s => new
                         {
-                            region = s.Region, pk = s.Station*factor, top = Section(s.Top), datum = Section(s.Datum)
+                            region = s.Region, pk = s.Station*factor, top = Section(s.Top), datum = Section(s.Datum),
+                            layers = s.Layers?.Select(layer => new
+                            {
+                                code = layer.Code, area = layer.Area * factor * factor, shapes = layer.Shapes
+                            })
                         }),
                         paths = item.Paths.Select(path => path.Select(p => new[] { p.X * factor, p.Y * factor, p.Z * factor }))
                     }));
@@ -96,7 +100,7 @@ public static class LandXmlWriter
             w.WriteStartElement("Application", Ns);
             w.WriteAttributeString("name", "Lumora para Civil 3D");
             w.WriteAttributeString("manufacturer", "Lumora");
-            w.WriteAttributeString("version", "0.216.0");
+            w.WriteAttributeString("version", "0.217.0");
             w.WriteEndElement();
 
             var tins = drawing.Surfaces.Where(s => s.Triangles.Count > 0).ToList();

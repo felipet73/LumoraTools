@@ -17,7 +17,12 @@ public sealed record LongSection(string Handle, string Name, string Kind, IReadO
 
 public readonly record struct SectionPoint(double Offset, Point3 XYZ);
 public sealed record CrossSection(string Region, double? Station,
-    IReadOnlyList<SectionPoint> Top, IReadOnlyList<SectionPoint> Datum);
+    IReadOnlyList<SectionPoint> Top, IReadOnlyList<SectionPoint> Datum)
+{
+    // Null means unsupported or incomplete shapes, never an area of zero.
+    public IReadOnlyList<LayerArea>? Layers { get; init; }
+}
+public sealed record LayerArea(string Code, double Area, int Shapes);
 
 // A path is independent of its neighbours. A missing section never becomes a connector.
 public sealed record CivilItem(string Kind, string Handle, string Name, string Parent,

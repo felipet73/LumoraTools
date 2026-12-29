@@ -56,6 +56,8 @@ internal static class CivilReader
                                 if (kind == "corridor" && (item.Sections.Count < 2 || item.Sections.Any(s =>
                                     s.Station == null || s.Top.Count < 2 || s.Datum.Count < 2)))
                                     warnings.Add($"{item.Name} · revisar estaciones y enlaces Top / Datum");
+                                if (kind == "corridor" && item.Sections.Any(s => s.Layers is null))
+                                    warnings.Add($"{item.Name} · hay secciones sin áreas de formas codificadas. Revisa las capas.");
                             }
                         }
                         catch (System.Exception e) when (e is not OutOfMemoryException)

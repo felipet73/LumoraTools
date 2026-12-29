@@ -9,7 +9,7 @@ import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import bim, road_geometry as road, site_civil, site_review as site
+from . import bim, road_geometry as road, road_materials, site_civil, site_review as site
 from .scene import _bonsai_file
 from .site_geometry import require
 
@@ -144,6 +144,14 @@ def conflicts(body, others):
     return dict(hits=alerts, unchecked=unknown, networks=len(networks), foundations=len(foundations)), names
 
 
+def rules_key(namespace, key):
+    return "_lm_road_" + site._digest([namespace, key])[:32]
+
+
+def rules(scene, namespace, key):
+    return json.loads(scene.get(rules_key(namespace, key), "{}"))
+
+
 def preview(namespace, parts, frame, request):
     require(isinstance(request, dict))
     corridor = parts[request["key"]]
@@ -158,6 +166,8 @@ def preview(namespace, parts, frame, request):
     index = request.get("index", 0)
     require(type(index) is int and 0 <= index < len(sections))
     result = road.quantities(sections, tin)
+    road_materials.breakdown(sections, result, rules(bpy.context.scene, namespace, corridor.key))
+    result["layerAreas"] = list(sections[index].get("layers", {}).values())
 
     def body(part, kind):
         points, _, faces = site_civil.geometry(part)
@@ -222,6 +232,8 @@ def analyse(ctx):
         if valid
         else dict(solid=0, covered=0, intervals=[], volume=None, cut=None, fill=None)
     )
+    if valid:
+        road_materials.breakdown(src, result, rules(ctx.scene, obj[site.SOURCE], obj[site.PART]))
     evaluated = obj.evaluated_get(ctx.evaluated_depsgraph_get())
     body = Body(
         obj[site.PART],
@@ -279,11 +291,21 @@ def write_csv(path, ctx, result):
                 "Objeto A",
                 "ID B",
                 "Objeto B",
+                "Material",
+                "Tipo",
+                "Esponjamiento %",
+                "Compactado / banco",
+                "Transporte km",
+                "Banco m³",
+                "Suelto m³",
+                "Compactado m³",
+                "Transporte m³·km",
+                "Factores",
             ]
         )
 
         def line(data):
-            writer.writerow([cell(v) for v in source + data + [""] * (12 - len(data))])
+            writer.writerow([cell(v) for v in source + data + [""] * (22 - len(data))])
 
         if not result["valid"]:
             line(["Edición local · cantidades pendientes"])
@@ -295,6 +317,21 @@ def write_csv(path, ctx, result):
                 "section": "Sección incompleta",
             }.get(row.get("warning"), "Medido")
             line([state] + [row.get(k) for k in ("region", "start", "end", "area", "volume", "cut", "fill")])
+        settings = rules(ctx.scene, obj[site.SOURCE], obj[site.PART])
+        if settings or any(s.get("layers") for s in json.loads(obj.data["Lumora.Civil"])["sections"]):
+            for row in result["intervals"]:
+                location = [row[k] for k in ("region", "start", "end")]
+                if row.get("layerWarning"):
+                    line(["Capas pendientes · " + row["layerWarning"]] + location)
+                for m in row["materials"]:
+                    line(
+                        ["Detalle"]
+                        + location
+                        + [""] * 8
+                        + [m["code"], m["key"]]
+                        + [m[k] for k in ("swell", "ratio", "km", "bank", "loose", "compacted", "haul")]
+                        + ["Configurados" if m["key"] in settings else "Neutros · revisar"]
+                    )
         for hit in result["clashes"]["hits"]:
             line(["Interferencia"] + [""] * 7 + [hit[k] for k in ("idA", "a", "idB", "b")])
         for name in result["clashes"]["unchecked"]:

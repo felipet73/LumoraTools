@@ -3,6 +3,7 @@
 import math
 from bisect import bisect_right
 from dataclasses import dataclass
+from . import road_materials
 from .site_geometry import require, local, _positive
 
 
@@ -17,6 +18,9 @@ def decode(source, unit):
         pk = item.get("pk")
         require(pk is None or type(pk) in (float, int) and abs(pk) < 1e9)
         section = dict(region=region, pk=None if pk is None else pk * unit)
+        if item.get("layers") is not None:
+            section["layers"] = road_materials.decode(item["layers"], unit)
+            total += len(section["layers"])
         for name in ("top", "datum"):
             path = item[name]
             require(isinstance(path, list) and len(path) <= 1000, "SITE_LIMIT")

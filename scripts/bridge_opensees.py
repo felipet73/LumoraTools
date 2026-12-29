@@ -229,6 +229,10 @@ def section_values(d, boundaries, xs, ys, slab, web):
     return boxes, np.asarray(result)
 
 
+class GridLimit(ValueError):
+    """A finer grid no longer fits the independent solver."""
+
+
 def solve(d, boundaries, stations, divisions, edge_steps):
     import openseespy.opensees as ops
 
@@ -288,7 +292,9 @@ def solve(d, boundaries, stations, divisions, edge_steps):
     ys = np.array(sorted(axis))
     marks = [int(np.searchsorted(ys, y + r * b / 4)) for y in centers for r in (-1, 1)]
     nx, ny = len(xs), len(ys)
-    if nx * ny > 2200 or min(np.diff(xs)) <= 1e-10 or min(np.diff(ys)) <= 1e-10:
+    if nx * ny > 2200:
+        raise GridLimit("Máximo 2200 nudos por dominio.")
+    if min(np.diff(xs)) <= 1e-10 or min(np.diff(ys)) <= 1e-10:
         raise ValueError("Revisa placas, luces y densidad de malla (máximo 2200 nudos por dominio).")
     ops.wipe()
     ops.model("basic", "-ndm", 3, "-ndf", 6)
@@ -360,7 +366,8 @@ def solve(d, boundaries, stations, divisions, edge_steps):
     if transfer:
         active = np.union1d(active, np.array(pads) - 1)
     if len(active) * (len(beams) * 5 + len(panels) * 12) > 32_000_000:
-        raise ValueError("Reduce las divisiones por vano para el contraste independiente.")
+        ops.wipe()
+        raise GridLimit("Reduce las divisiones por vano para el contraste independiente.")
     # One impulse at each active node. Time advances one unit per impulse with the same tangent.
     for j, index in enumerate(active):
         ops.timeSeries("Path", j + 1, "-time", j, j + 1, j + 2, "-values", 0.0, 1.0, 0.0)
@@ -502,7 +509,7 @@ def independent(d, divisions, edge_steps=1):
         and 1 <= d["samples"] <= (336 if s["review"].get("transfer") else 240) // (len(marks) - 1)
         and 2 <= d["structure"]["girders"] <= 16
         and 1 <= d["structure"]["lanes"] <= 6
-        and 1 <= edge_steps <= 8
+        and 1 <= edge_steps <= 12
         and 2 <= divisions <= 32
         and 0 < d["slab"] < d["depth"]
         and 0 < d["web"] < d["width"] / d["structure"]["girders"]
@@ -575,6 +582,57 @@ def independent(d, divisions, edge_steps=1):
     return out
 
 
+def refine_cuts(d, divisions, edges, refine):
+    """Retain the last two independent grids and bound overhang refinement.
+
+    Stop early only with two successful increments, including the point peak.
+    Keep the two previous valid grids if the next one exceeds the solver budget.
+    """
+    tol = d["shell"]["contact"]["tol"]
+    first = edges - 2 if edges > 2 else 1
+    previous = independent(d, divisions, first)
+    streak = 0
+    last = None
+    while True:
+        try:
+            current = independent(d, divisions, edges)
+        except GridLimit:
+            if last is None:
+                raise
+            print("Se alcanzó el límite de la malla exterior. Verificación pendiente.")
+            return last, previous, edges - 2
+        if not refine:
+            return previous, current, edges
+
+        def delta(x, y):
+            return abs(x - y) / max(x, y, 1e-12)
+
+        errors = [
+            max(delta(a, b) for a, b in zip(old[3:], new[3:], strict=True))
+            for old, new in zip(previous["cuts"], current["cuts"], strict=True)
+        ]
+        peak = delta(previous["details"][0]["damage"], current["details"][0]["damage"])
+        twist = max(
+            delta(previous[k][1]["value"], current[k][1]["value"])
+            for k in ("strengthCells", "fatigueCells")
+        )
+        closed = not previous["loss"] and not current["loss"]
+        streak = streak + 1 if closed and max(max(errors), peak, twist) <= tol else 0
+        print(
+            f"Voladizo {edges} · cambio máximo en cortes {max(errors):.3%} · "
+            f"{sum(e>tol for e in errors)}/{len(errors)} por revisar · "
+            f"daño puntual {peak:.3%} · torsión puntual {twist:.3%} · incrementos estables {streak}/2",
+            flush=True,
+        )
+        if streak == 2 or edges == 12 or not closed:
+            if streak < 2:
+                print("Verificación externa pendiente. Revisar refinamiento y contacto.")
+            return previous, current, edges
+        last = previous
+        previous = current
+        edges += 2
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -582,6 +640,11 @@ def main():
     parser.add_argument("--alternative", type=int, default=1, help="Alternativa desde 1 en Lumora Masas")
     parser.add_argument("--divisions", type=int, default=10)
     parser.add_argument("--edges", type=int, default=6, help="Subdivisiones de cada voladizo exterior")
+    parser.add_argument(
+        "--refine-cuts",
+        action="store_true",
+        help="Refinar el voladizo hasta dos incrementos estables o 12 subdivisiones",
+    )
     args = parser.parse_args()
     data = json.loads(args.source.read_text(encoding="utf-8-sig"))
     if args.output.exists():
@@ -601,16 +664,17 @@ def main():
         parser.error("Activa el control de resistencia y vida a fatiga y vuelve a calcular.")
     import openseespy.opensees as ops
 
-    if args.edges not in (2, 4, 6, 8):
-        parser.error("Usa 2, 4, 6 u 8 divisiones del voladizo")
-    prior = independent(d, args.divisions, args.edges - 2 if args.edges > 2 else 1)
-    result = independent(d, args.divisions, args.edges)
+    if args.edges not in (2, 4, 6, 8, 10, 12):
+        parser.error("Usa 2, 4, 6, 8, 10 o 12 divisiones del voladizo")
+    if args.refine_cuts and not d["shell"]["review"].get("transfer"):
+        parser.error("Activa transferencia y cortes equivalentes en el caso de entrada.")
+    prior, result, edges = refine_cuts(d, args.divisions, args.edges, args.refine_cuts)
     out = dict(
         format="lumora-bridge-opensees-2",
         engine=ops.version(),
         input=d,
         divisions=args.divisions,
-        edges=args.edges,
+        edges=edges,
         prior=prior,
         result=result,
     )

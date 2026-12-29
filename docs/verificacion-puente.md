@@ -7,12 +7,14 @@
 1. En el estudio de rasante, activa la lámina del puente, contacto, barrido vehicular y **Resistencia y vida a fatiga**. Para la verificación adicional selecciona los cortes físicos, la lámina Q9 y **Transferencia losa–viga–apoyo y cortes equivalentes**. Activa el refinamiento dirigido y el submodelo para concentrar el cálculo en las uniones críticas. El bloque opcional `shell.review` mantiene la lectura de intercambios anteriores.
 2. Revisa las cargas, los factores, la rigidez fisurada y los apoyos. Indica el tránsito pesado diario del carril de diseño, el crecimiento anual como fracción, el horizonte y la curva S-N del detalle. El ejemplo usa 100 pasos diarios, crecimiento del 1 %, 50 años y 150 MPa a 2 millones de ciclos con exponente 3. La separación entre los ejes traseros del camión de fatiga es 9,144 m, el incremento dinámico es 0,15, el factor de fatiga es 1, se aplica un ciclo equivalente por paso y el límite ilustrativo de rango es 120 MPa. Sustituye estos valores por los contractuales y documenta la fuente. El factor 1 representa una prueba de servicio.
 3. Recalcula en Blender. En **MEF · Lámina** consulta las propiedades personalizadas de resistencia, daño, vida, apoyos contiguos y estabilidad. En Civil 3D 2027 usa **LUMORARASANTE** sobre el intercambio. El complemento recalcula los resultados y muestra el resumen en la línea de comandos antes de crear el perfil. Los campos nuevos son informativos y mantienen la clasificación previa de alternativas.
-4. En Lumora abre **Lámina y fatiga → Resistencia y vida a fatiga → Contraste independiente**. Descarga el caso. En un entorno de cálculo con NumPy y OpenSeesPy ejecuta desde LumoraTools una de las siguientes órdenes. Cada ejecución utiliza dos mallas y conserva el archivo de salida si ya existe.
+4. En Lumora abre **Lámina y fatiga → Resistencia y vida a fatiga → Contraste independiente**. Descarga el caso. En un entorno de cálculo con NumPy y OpenSeesPy ejecuta desde LumoraTools una de las siguientes órdenes. Cada ejecución conserva las dos últimas mallas y protege los archivos de salida existentes.
 
 ```sh
 python scripts/bridge_opensees.py Puente.json Resultado.json --divisions 10 --edges 8
 python scripts/bridge_opensees.py Masas-R1.json Resultado-R1.json --alternative 4 --divisions 10 --edges 8
 ```
+
+   Con transferencia, añade `--refine-cuts` a la orden para conservar todas las cargas y aumentar las subdivisiones del voladizo de dos en dos. Se requieren dos incrementos estables, sin tracción y con cambio dentro de la tolerancia en cada corte, en el daño puntual y en la torsión puntual de losa. Al alcanzar 12 subdivisiones o el límite de memoria se conservan las dos últimas mallas resueltas y se avisa si el control queda pendiente. Para repetir un solo par utiliza `--edges 12` sin esa opción.
 
 5. Importa el resultado en la misma alternativa. Se comprueban dimensiones, trayectoria, armado, cargas, controles de la curva, número de casos y suma de reacciones permanentes. Los resultados externos se consultan en memoria. Guarda el JSON junto con el caso y la revisión que lo originó. El umbral visual inicial del 10 % es editable. La diferencia de cada par usa como denominador el mayor valor absoluto. La coincidencia de los datos comprueba compatibilidad, no acredita la autoría del archivo.
 
@@ -40,7 +42,20 @@ El indicador opcional `shell.review.transfer = 1` cambia la matriz de apoyo dura
 
 ## Piloto R1, alternativa 4
 
-Se estudia el puente continuo de 16 m de longitud total y 9 m de ancho con tres vanos, seis vigas, radio de 75 m y esviaje de 12°. Se conservan cortes de 0,60 × 0,45 m y placas de 0,30 × 0,32 m. El control Q9 de 2.653 nudos alcanzó 104 intervalos por vano. En los dos últimos incrementos del barrido de resistencia la variación máxima fue de 2,38 % y 2,85 %. El control espacial con las mismas posiciones finales dio 0,0045 % y 0,3745 %. El 5 % es una tolerancia numérica del estudio. Se deben revisar por separado el camión de fatiga, las discrepancias entre motores y las exigencias de resistencia.
+Se estudia el puente continuo de 16 m de longitud total y 9 m de ancho con tres vanos, seis vigas, radio de 75 m y esviaje de 12°. Se conservan cortes de 0,60 × 0,45 m y placas de 0,30 × 0,32 m. El control Q9 de 2.653 nudos alcanzó 104 intervalos por vano. En los dos últimos incrementos del barrido de resistencia la variación máxima fue de 2,38 % y 2,85 %. El control espacial con las mismas posiciones finales dio 0,0045 % y 0,3745 %. Se evaluaron 9.390 casos de resistencia y 5.634 del camión de fatiga por malla final. La mayor variación relativa en los 90 cortes Q9 fue del 0,00154 % entre las dos últimas mallas y del 3,01 % al cambiar la discretización de las posiciones del camión.
+
+Con las mismas estaciones se comparó el modelo de tres vanos con ShellMITC4. Para cada par se muestra el mayor cambio relativo por magnitud en los 90 cortes, en porcentaje. Se fijaron 10 divisiones longitudinales de base. La primera columna indica las subdivisiones de cada voladizo. Los porcentajes se redondean a dos decimales.
+
+| Mallas o motores | T | Mxy | ΔT | ΔMxy | ΔM | Daño D | Cambio de D puntual de losa |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 6 → 8 | 1,37 | 2,15 | 1,76 | 1,47 | 1,83 | 5,40 | 32,56 |
+| 8 → 10 | 0,84 | 1,20 | 1,08 | 1,34 | 1,01 | 3,00 | 22,02 |
+| 10 → 12 | 0,56 | 0,74 | 0,73 | 0,93 | 0,84 | 2,51 | 15,58 |
+| Q9 frente a MITC4 con 12 | 50,83 | 64,43 | 48,49 | 66,31 | 35,59 | 73,27 | 33,28 |
+
+Los 90 cortes integrados se estabilizaron en los dos últimos incrementos del voladizo al 5 %. La malla final externa tiene 1.599 nudos y no registró tracción en los apoyos. El máximo puntual de torsión de losa varió 3,03 % en resistencia y 1,56 % en rango de fatiga. Sin embargo, el rango de flexión sigue concentrándose en los últimos 0,15 m del extremo de X positiva junto a la viga exterior. El daño puntual a 50 años pasó de 0,07523 a 0,08911 en el modelo externo frente a 0,13355 en Q9. La relación demanda/capacidad interna máxima de 0,99912 en el primer fuste interior requiere revisar también el margen de resistencia.
+
+**Contraste independiente pendiente.** El daño por corte difiere más del 10 % en las 90 posiciones y Mxy en 89. Para aislar la causa se debe contrastar la rigidez y excentricidad de las dos franjas con la sección integrada del alma, refinar en sentido longitudinal y transversal en los extremos y revisar allí la distribución de presiones. Mantener el máximo puntual y la discrepancia entre motores en la revisión aunque los promedios por corte se estabilicen. Las tolerancias del 5 % y del 10 % corresponden al estudio.
 
 ## Alcance normativo
 

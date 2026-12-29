@@ -283,3 +283,35 @@ class IndependentBridgeTests(unittest.TestCase):
             self.assertEqual(result["cases"], [270, 162] if continuous else [300, 180])
             self.assertLess(result["balance"], 1e-5)
             np.testing.assert_allclose(cuts, cuts[::-1], atol=1e-8)
+
+    def test_external_refinement_requires_two_stable_increments_and_keeps_limits(self):
+        from unittest.mock import patch
+        from scripts import bridge_opensees as solver
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        d = {"shell": {"contact": {"tol": 0.05}}}
+
+        def grid(value):
+            cells = [{}, {"value": 2}]
+            return dict(
+                loss=False,
+                details=[dict(damage=value)],
+                cuts=[[0, 1, 0, 1, 1, 1, 1, 1, 1]],
+                strengthCells=cells,
+                fatigueCells=cells,
+            )
+
+        with patch.object(
+            solver, "independent", side_effect=[grid(0.3), grid(0.2), grid(0.2), grid(0.2)]
+        ) as run, redirect_stdout(StringIO()):
+            self.assertEqual(solver.refine_cuts(d, 10, 6, True)[-1], 10)
+            self.assertEqual([k.args[-1] for k in run.call_args_list], [4, 6, 8, 10])
+        with patch.object(
+            solver, "independent", side_effect=[grid(0.3), grid(0.2), solver.GridLimit()]
+        ), redirect_stdout(StringIO()):
+            self.assertEqual(solver.refine_cuts(d, 10, 8, True)[-1], 8)
+        with patch.object(solver, "independent", side_effect=solver.GridLimit()), self.assertRaises(
+            solver.GridLimit
+        ):
+            solver.refine_cuts(d, 10, 8, True)

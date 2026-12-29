@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+**Actualización 0.224 · CIV-02.** [Alineamiento y articulados](eje-articulado.md). Pendientes pruebas en Civil 3D 2027, ejes asimétricos, doble articulación, optimización con predios y servicios, drenaje por lado y estabilidad de taludes.
+
 **Actualización 0.223 · CIV-02.** [Clotoides, sobreanchos y camión rígido](clotoides.md). Se incorporan espirales del eje original y objetivos por región. Pendientes el contraste en DWG y en campo, diseño de nuevos ejes, semirremolques, drenaje por lado y estabilidad de taludes.
 
 **Actualización 0.222 · CIV-02.** [Peraltes y transiciones](peraltes.md) en arcos circulares. Pendientes prueba nativa en DWG, clotoides, sobreanchos, objetivos automáticos, drenaje por lado y estabilidad de taludes.

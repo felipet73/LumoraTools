@@ -34,15 +34,40 @@ def _truck_lines(ctx, uid, plan, sections, previous, site):
             + 0.03
         )
 
+    from .road_roll import frame
+    from math import cos, sin
+
+    frames = [frame(s) for s in sections]
+
+    def projected_height(pk, x, y):
+        # Trailer PK records the position of the leading axle. Locate each
+        # following point independently on the banked, graded pavement.
+        for _ in range(4):
+            i = max(0, min(len(stations)-1, bisect_right(stations, pk)-1))
+            j = min(i+1, len(stations)-1)
+            i = min((i, j), key=lambda k: abs(pk-stations[k]))
+            u, v, angle = frames[i]
+            pk = stations[i] - (x-u)*sin(angle) + (y-v)*cos(angle)
+        return height(max(stations[0], min(pk, stations[-1])), (x-u)*cos(angle) + (y-v)*sin(angle))
+
     for sweep in report["sweeps"]:
         origin = len(verts)
         for pk, shift, _, x, y in sweep["track"]:
             verts.append((x / scale, y / scale, height(pk, shift) / scale))
         edges.extend((j, j + 1) for j in range(origin, len(verts) - 1))
-        z = height(sweep["pk"], 0)
-        origin = len(verts)
-        verts.extend((x / scale, y / scale, z / scale) for x, y in sweep["footprint"])
-        edges.extend((origin + i, origin + (i + 1) % 4) for i in range(4))
+        if "rearTrack" in sweep:
+            origin = len(verts)
+            for pk, x, y, _ in sweep["rearTrack"]:
+                verts.append((x / scale, y / scale, projected_height(pk, x, y) / scale))
+            edges.extend((j, j + 1) for j in range(origin, len(verts) - 1))
+        for field in ("footprint", "rearFootprint"):
+            if field in sweep:
+                origin = len(verts)
+                verts.extend(
+                    (x / scale, y / scale, projected_height(sweep["pk"], x, y) / scale)
+                    for x, y in sweep[field]
+                )
+                edges.extend((origin + i, origin + (i + 1) % 4) for i in range(4))
     mesh = bpy.data.meshes.new("Barrido de camión")
     mesh.from_pydata(verts, edges, [])
     mesh.update()
@@ -62,6 +87,8 @@ def _truck_lines(ctx, uid, plan, sections, previous, site):
     for s in report["sweeps"]:
         side = "Ida" if s["direction"] == 1 else "Vuelta"
         line[side + " · PK"] = s["pk"]
+        if "joint" in s:
+            line[side + " · Articulación °"] = s["joint"]
         line[side + " · Holgura m"] = s["gap"]
     ctx.view_layer.update()
     line["Lumora.Sello"] = site._stamp(line)

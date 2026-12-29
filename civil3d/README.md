@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Alineamiento alternativo · 0.224](../docs/eje-articulado.md) · LUMORARASANTE crea tangentes y clotoides nativas en un eje independiente.
+
 [Bordes y objetivos · 0.223](../docs/clotoides.md) · LUMORARASANTE permite asignar la propuesta y verificar el corredor reconstruido.
 
 [Peraltes · 0.222](../docs/peraltes.md) · LUMORARASANTE crea perfiles de borde y eje al confirmar la propuesta.

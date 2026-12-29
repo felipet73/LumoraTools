@@ -6,6 +6,7 @@ public record BankStation(double Station, double Left, double Right, double Left
 public sealed partial class RollReport
 {
     public List<BankStation> Edges { get; } = new();
+    public AlternativeAxis? Alignment { get; }
     public int Count => arcs.Count;
     private readonly List<Arc> arcs = new();
     private record Arc(double PC, double PT, double Radius, int Side, double E, double Run, double Start, double End,
@@ -172,6 +173,19 @@ public sealed partial class RollReport
             Edges.Add(new(pk,z+l*wl/100,z+h*wr/100,wl,wr));
             before=a;
         }
+        Check(p.TryGetProperty("alignment",out var spec)==r.TryGetProperty("alignment",out var generated));
+        if (generated.ValueKind!=JsonValueKind.Undefined)
+        {
+            Check(HasTruck && arcs.Count is >=1 and <=12 && points[^1].Station-points[0].Station<=6000);
+            double jerk=D(spec,"jerk"), step=D(spec,"step");
+            Check(jerk is >=.3 and <=1 && step is >=1 and <=50 && D(spec,"shift") is >=.01 and <=50);
+            foreach(var c in arcs)
+                Check(c.In>0 && Near(c.In,c.Out) && Near(c.In/step,Math.Round(c.In/step)) &&
+                    c.In+1e-6>=Math.Max(minRun,Math.Pow(speed/3.6,3)/(jerk*c.Radius)) &&
+                    (c.Width==0 || c.In>=30-1e-6) && (c.PT-c.PC+c.In)/c.Radius<=Math.PI/2+1e-6);
+            Alignment = new AlternativeAxis(generated,D(spec,"shift"),
+                arcs.Select(c=>new AxisBend(c.PC-c.In,c.PC,c.PT,c.PT+c.Out,c.Side/c.Radius)).ToArray());
+        }
         Check(required.All(pk=>Edges.Any(x=>Near(x.Station,pk))));
     }
 
@@ -189,6 +203,11 @@ public sealed partial class RollReport
             return (pk:s.Station!.Value*unit,x:(a.XYZ.X-dx*a.Offset)*unit,
                 y:(a.XYZ.Y-dy*a.Offset)*unit,t:Math.Atan2(dy,dx));
         }).ToArray();
+        if (Alignment!=null)
+        {
+            Alignment.Verify(frames);
+            return;
+        }
         foreach (var c in arcs)
             Check(frames.Any(x=>Near(x.pk,c.PC)) && frames.Any(x=>Near(x.pk,c.PT)) &&
                 frames.Any(x=>Near(x.pk,c.PC-c.In)) && frames.Any(x=>Near(x.pk,c.PT+c.Out)));

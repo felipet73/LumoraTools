@@ -16,6 +16,16 @@ public sealed partial class RollReport
             D(truck,"nose") is >=0 and <=4 && D(truck,"tail") is >=0 and <=6 &&
             D(truck,"base")+D(truck,"nose")+D(truck,"tail")<=20 &&
             D(truck,"steer") is >=5 and <=65 && D(truck,"margin") is >=0 and <=1 && D(truck,"minimum") is >=0 and <=6);
+        bool articulated = truck.TryGetProperty("trailer",out var trailer);
+        if (articulated)
+        {
+            var kind=trailer.GetProperty("kind").GetString();
+            Check(D(trailer,"base") is >=2 and <=15 && D(trailer,"width") is >=1 and <=4 &&
+                D(trailer,"nose") is >=0 and <=4 && D(trailer,"tail") is >=0 and <=6 &&
+                D(trailer,"joint") is >=5 and <=85 && D(trailer,"hitch") is >=-1.5 and <=5 &&
+                (kind=="semi" && D(trailer,"hitch")<=D(truck,"tail") ||
+                 kind=="drawbar" && D(trailer,"hitch")>=D(truck,"tail")));
+        }
         var paths=report.GetProperty("sweeps");
         Check(paths.GetArrayLength()==2 && report.GetProperty("widths").GetArrayLength()==report.GetProperty("stations").GetArrayLength());
         int dir=1;
@@ -38,6 +48,26 @@ public sealed partial class RollReport
                 last=station;
             }
             Check(Near(last,dir==1?end:start));
+            Check(articulated==path.TryGetProperty("rearTrack",out var rear));
+            if (articulated)
+            {
+                double joint=D(path,"joint"), station=D(path,"jointPk");
+                Check(joint>=0 && joint<=D(trailer,"joint")+1e-6 && station>=start-1e-6 && station<=end+1e-6 &&
+                    rear.GetArrayLength()==track.GetArrayLength() && path.GetProperty("rearFootprint").GetArrayLength()==4);
+                for(int i=0; i<rear.GetArrayLength(); i++)
+                {
+                    var a=rear[i];
+                    var front=track[i];
+                    Check(front.GetArrayLength()==5);
+                    Check(a.GetArrayLength()==4 && a.EnumerateArray().All(x=>double.IsFinite(x.GetDouble())) &&
+                          Near(a[0].GetDouble(),track[i][0].GetDouble()) && a[3].GetDouble()>=0 && a[3].GetDouble()<=joint+1e-6);
+                    // Recover the hitch triangle from both axle paths independently.
+                    double tractor=D(truck,"base")+D(trailer,"hitch"), wheelbase=D(trailer,"base");
+                    double chord=double.Hypot(a[1].GetDouble()-front[3].GetDouble(),a[2].GetDouble()-front[4].GetDouble());
+                    Check(Near(chord,Math.Sqrt(tractor*tractor+wheelbase*wheelbase+
+                        2*tractor*wheelbase*Math.Cos(a[3].GetDouble()*Math.PI/180))));
+                }
+            }
             dir=-dir;
         }
     }
@@ -62,6 +92,15 @@ public sealed partial class RollReport
         Check(inside>axle+half);
         var rear=Math.Sqrt(inside*inside-axle*axle);
         var need=double.Hypot(rear+half,axle+D(truck,"nose"))-rear+half+2*D(truck,"margin");
+        if (truck.TryGetProperty("trailer",out var trailer))
+        {
+            double len=D(trailer,"base"), w=D(trailer,"width")/2;
+            double axle2=inside*inside-axle*axle+Math.Pow(D(trailer,"hitch"),2)-len*len;
+            Check(axle2>0);
+            var inner=Math.Sqrt(axle2);
+            var outer=double.Hypot(inner+w,Math.Max(len+D(trailer,"nose"),D(trailer,"tail")));
+            need=Math.Max(need,2*(D(truck,"margin")+Math.Max(inside-inner+w,outer-inside)));
+        }
         var width=Math.Max(Math.Max(table??0,minimum),Math.Ceiling(20*(need-Math.Min(left,right)))/10);
         Check(width<=6 && Near(width,D(c,"width")));
         return width;

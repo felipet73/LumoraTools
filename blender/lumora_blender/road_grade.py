@@ -242,7 +242,7 @@ def assess(rows, sections, offsets, config, z0, nevi=None):
     return score, result
 
 
-def optimise(sections, tin, config, z0, intervals, obstacles=None):
+def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=None):
     region = config["region"]
     rows = [r for r in intervals if r["region"] == region]
     n = len(rows)
@@ -252,6 +252,14 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None):
     src = sections[rows[0]["index"] : rows[-1]["index"] + 2]
     check(tin and len(src) == n + 1 and all(s["region"] == region for s in src))
     g = config["grade"]
+    criteria = g.get("nevi", {})
+    if _layout is None and "alignment" in criteria.get("roll", {}):
+        from . import road_axis
+
+        def solve(layout):
+            return optimise(sections, tin, config, z0, intervals, obstacles, _layout=layout)
+
+        return road_axis.search(solve, src, criteria)
     count = int(g["limit"] / g["step"] + 1e-8)
     free = [i for i in range(1, n) if i not in g["locked"]]
     levels = range(-count, count + 1)
@@ -262,7 +270,9 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None):
     if "nevi" in g:
         cap = max(50, min(250, 3000 // n))
 
-    horizontal = {}
+    horizontal = {} if _layout is None else {"layout": _layout}
+    if _layout is not None:
+        cap = min(cap, 30)
 
     def visit(path):
         nonlocal best
@@ -357,8 +367,14 @@ def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False):
     if "nevi" in g:
         from . import road_nevi
 
+        layout = None
+        if "alignment" in g["nevi"].get("roll", {}):
+            from . import road_axis
+
+            layout = road_axis.layout(src, g["nevi"], plan["grade"]["alignment"]["selected"])
+            check(layout, "El nuevo eje ya no cierra. Recalcula las alternativas.")
         fresh, nevi, moved = road_nevi.analyse(
-            src, ground, offsets, g, rows, z0, build=True, obstacles=obstacles
+            src, ground, offsets, g, rows, z0, build=True, obstacles=obstacles, horizontal={'layout':layout}
         )
         if "roll" in g["nevi"] or "roll" in plan["grade"]["nevi"]:
             from . import road_roll

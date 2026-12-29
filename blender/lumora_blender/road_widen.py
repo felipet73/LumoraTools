@@ -41,6 +41,45 @@ def validate(v):
         check(type(x) in (int, float) and lo <= x <= hi, "Revisa las dimensiones y holguras del camión.")
     check(truck["base"] + truck["nose"] + truck["tail"] <= 20, "Usa un camión rígido de hasta 20 m.")
 
+    if "trailer" in truck:
+        a = truck["trailer"]
+        check(isinstance(a, dict) and a.get("kind") in ("semi", "drawbar"), "Revisa el tipo de remolque.")
+        for key, low, high in (
+            ("base", 2, 15),
+            ("width", 1, 4),
+            ("nose", 0, 4),
+            ("tail", 0, 6),
+            ("hitch", -1.5, 5),
+            ("joint", 5, 85),
+        ):
+            check(
+                type(a.get(key)) in (int, float) and low <= a[key] <= high,
+                "Revisa las medidas de la articulación.",
+            )
+        if a["kind"] == "drawbar":
+            check(a["hitch"] >= truck["tail"], "Sitúa el enganche detrás del camión.")
+        else:
+            check(a["hitch"] <= truck["tail"], "Sitúa la quinta rueda dentro del tractor.")
+
+
+def allowance(truck, radius, left, right, table):
+    inside = max(radius - max(left, right), truck["base"] + truck["width"] / 2 + 1e-6)
+    rear2 = inside**2 - truck["base"] ** 2
+    rear = math.sqrt(rear2)
+    outside = math.hypot(rear + truck["width"] / 2, truck["base"] + truck["nose"])
+    need = outside - rear + truck["width"] / 2 + 2 * truck["margin"]
+    if "trailer" in truck:
+        a = truck["trailer"]
+        axle2 = rear2 + a["hitch"] ** 2 - a["base"] ** 2
+        if axle2 <= 0:
+            return 7.0
+        # Front axle follows the lane centre. Reserve space for inward
+        # offtracking as well as the larger swing of either trailer end.
+        axle = math.sqrt(axle2)
+        corner = math.hypot(axle + a["width"] / 2, max(a["base"] + a["nose"], a["tail"]))
+        need = max(need, 2 * (truck["margin"] + max(inside - axle + a["width"] / 2, corner - inside)))
+    return max(table or 0, truck["minimum"], math.ceil(20 * (need - min(left, right))) / 10)
+
 
 def tabular(radius, speed, road_class):
     # Table 2A.204-09. An empty cell is different from a specified zero.
@@ -136,12 +175,15 @@ def widths(b, pk):
     return left, right
 
 
-def design(src, frames, v, r, b, peralte):
+def design(src, frames, v, r, b, peralte, layout=None):
     p = v["roll"]
     truck = p["truck"]
     issues = r["issues"]
     pks = [s["pk"] for s in src]
-    arcs = recover(pks, frames, issues)
+    if layout is not None:
+        b["alignment"], arcs = layout
+    else:
+        arcs = recover(pks, frames, issues)
     b.update(curves=arcs, widths=[], sweeps=[])
     knots = set()
     last = pks[0]
@@ -160,11 +202,7 @@ def design(src, frames, v, r, b, peralte):
         inside = radius - half
         if inside <= truck["base"] + truck["width"] / 2:
             issues.append("ROLL_RADIUS")
-            inside = truck["base"] + truck["width"]
-        rear = math.sqrt(inside**2 - truck["base"] ** 2)
-        outside = math.hypot(rear + truck["width"] / 2, truck["base"] + truck["nose"])
-        need = outside - rear + truck["width"] / 2 + 2 * truck["margin"]
-        width = max(table or 0.0, truck["minimum"], math.ceil(20 * (need - min(b["left"], b["right"]))) / 10)
+        width = allowance(truck, radius, b["left"], b["right"], table)
         c.update(width=width, table=table)
         c.update(peralte(radius, v, half + (width / 2 if c["spiralIn"] else width)))
         if radius + 1e-6 < c["minimum"] or abs(c["f"]) > c["limit"] + 1e-8:
@@ -214,6 +252,8 @@ def design(src, frames, v, r, b, peralte):
     b["sweeps"] = sweep(pks, frames, b, truck)
     r["warnings"].append("TRUCK_END")
     for s in b["sweeps"]:
+        if "trailer" in truck and s["joint"] > truck["trailer"]["joint"] + 1e-6:
+            issues.append("TRUCK_JOINT")
         if s["gap"] < truck["margin"] - 1e-6:
             issues.append("TRUCK_SPACE")
         if s["angle"] > truck["steer"] + 1e-6:
@@ -223,6 +263,10 @@ def design(src, frames, v, r, b, peralte):
 
 
 def point(pks, frames, b, pk):
+    if "alignment" in b:
+        from .road_axis import pose
+
+        return pose(b["alignment"], pk)
     i = max(0, min(len(pks) - 2, bisect_right(pks, pk) - 1))
     a, h = pks[i : i + 2]
     arc = next((c for c in b["curves"] if c["ts"] <= a and h <= c["st"]), None)
@@ -230,7 +274,7 @@ def point(pks, frames, b, pk):
 
 
 def sweep(pks, frames, b, t):
-    """Rigid bicycle model driven at front axle, both lanes, independent of the vertical search."""
+    """Coupled bicycle model driven at front axle, both lanes, independent of the vertical search."""
     start, end = pks[0], pks[-1]
     n = math.ceil((end - start) / 0.5)
     check(2 <= n <= 12000, "El barrido requiere una región de 1 a 6000 m.")
@@ -241,6 +285,7 @@ def sweep(pks, frames, b, t):
         x, y, a = point(pks, frames, b, pk)
         l, h = widths(b, pk)
         path.append((x, y, math.cos(a), math.sin(a), -l, (h - l) / 2, h))
+    trailer = t.get("trailer")
     base = t["base"]
     body = base + t["nose"] + t["tail"]
     count = math.ceil(body)
@@ -253,6 +298,9 @@ def sweep(pks, frames, b, t):
         gap = math.inf
         first = True
         track = []
+        joint = 0.0
+        rear_track = []
+        joint_pk = start
         for j in range(n + 1) if direction > 0 else range(n, -1, -1):
             x, y, u, v, *_ = path[j]
             pk = start + step * j
@@ -274,36 +322,63 @@ def sweep(pks, frames, b, t):
             prev_x, prev_y = x, y
             ux, uy = math.cos(theta), math.sin(theta)
             low = math.inf
-            for d in edge:
-                for offset in (-t["width"] / 2, t["width"] / 2):
-                    px = x + ux * d - uy * offset
-                    py = y + uy * d + ux * offset
-                    # Orthogonal projection onto the nearest local transverse section.
-                    f = j + direction * d / step
-                    for _ in range(2):
-                        ix = max(0, min(n, round(f)))
-                        a = path[ix]
-                        f = ix + ((py - a[1]) * a[2] - (px - a[0]) * a[3]) / step
-                    if not 0 <= f <= n:
-                        continue
-                    ix = min(n - 1, int(f))
-                    a, w = path[ix : ix + 2]
-                    k = f - ix
-                    radial = (px - a[0]) * a[2] + (py - a[1]) * a[3]
-                    radial += k * ((px - w[0]) * w[2] + (py - w[1]) * w[3] - radial)
-                    lower = a[lane] + k * (w[lane] - a[lane])
-                    upper = a[lane + 1] + k * (w[lane + 1] - a[lane + 1])
-                    low = min(low, radial - lower, upper - radial)
+            bodies = [(x, y, ux, uy, t, edge)]
+            if trailer:
+                hx = x - ux * (base + trailer["hitch"])
+                hy = y - uy * (base + trailer["hitch"])
+                if j == (0 if direction == 1 else n):
+                    phi = theta
+                    span = trailer["base"] + trailer["nose"] + trailer["tail"]
+                    steps = math.ceil(span)
+                    rear_edge = [trailer["nose"] - k * span / steps for k in range(steps + 1)]
+                else:
+                    dhx, dhy = hx - old_hx, hy - old_hy
+                    heading = math.atan2(dhy, dhx)
+                    ratio = math.hypot(dhx, dhy) / trailer["base"]
+                    mid = phi + ratio * math.sin(heading - phi) / 2
+                    phi += ratio * math.sin(heading - mid)
+                old_hx, old_hy = hx, hy
+                vx, vy = math.cos(phi), math.sin(phi)
+                bend = abs(math.degrees(math.remainder(theta - phi, math.tau)))
+                if bend > joint:
+                    joint, joint_pk = bend, pk
+                bodies.append((hx, hy, vx, vy, trailer, rear_edge))
+                if j % 4 == 0 or j == n:
+                    rear_track.append([pk, hx - vx * trailer["base"], hy - vy * trailer["base"], bend])
+            for bx, by, fx, fy, unit, samples in bodies:
+                for d in samples:
+                    for offset in (-unit["width"] / 2, unit["width"] / 2):
+                        px = bx + fx * d - fy * offset
+                        py = by + fy * d + fx * offset
+                        # Orthogonal projection onto the nearest local transverse section.
+                        f = j + ((py - path[j][1]) * u - (px - path[j][0]) * v) / step
+                        for _ in range(2):
+                            ix = max(0, min(n, round(f)))
+                            a = path[ix]
+                            f = ix + ((py - a[1]) * a[2] - (px - a[0]) * a[3]) / step
+                        if not 0 <= f <= n:
+                            continue
+                        ix = min(n - 1, int(f))
+                        a, w = path[ix : ix + 2]
+                        k = f - ix
+                        radial = (px - a[0]) * a[2] + (py - a[1]) * a[3]
+                        radial += k * ((px - w[0]) * w[2] + (py - w[1]) * w[3] - radial)
+                        lower = a[lane] + k * (w[lane] - a[lane])
+                        upper = a[lane + 1] + k * (w[lane + 1] - a[lane + 1])
+                        low = min(low, radial - lower, upper - radial)
             if low < gap:
                 gap, critical = low, pk
-                box = [
-                    [x + ux * d - uy * offset, y + uy * d + ux * offset]
-                    for d, offset in (
-                        (t["nose"], -t["width"] / 2),
-                        (t["nose"], t["width"] / 2),
-                        (-base - t["tail"], t["width"] / 2),
-                        (-base - t["tail"], -t["width"] / 2),
-                    )
+                boxes = [
+                    [
+                        [bx + fx * d - fy * o, by + fy * d + fx * o]
+                        for d, o in (
+                            (ds[0], -unit["width"] / 2),
+                            (ds[0], unit["width"] / 2),
+                            (ds[-1], unit["width"] / 2),
+                            (ds[-1], -unit["width"] / 2),
+                        )
+                    ]
+                    for bx, by, fx, fy, unit, ds in bodies
                 ]
             if j % 4 == 0 or j == n:
                 track.append([pk, shift, low, x, y])
@@ -317,7 +392,9 @@ def sweep(pks, frames, b, t):
                 gap=gap,
                 partial=True,
                 track=track,
-                footprint=box,
+                footprint=boxes[0],
             )
         )
+        if trailer:
+            result[-1].update(joint=joint, jointPk=joint_pk, rearTrack=rear_track, rearFootprint=boxes[1])
     return result

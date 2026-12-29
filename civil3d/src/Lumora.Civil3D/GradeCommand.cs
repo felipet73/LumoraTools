@@ -60,9 +60,13 @@ public sealed partial class CivilApplication
                 throw new InvalidOperationException("Revisa los estilos de perfil y conjuntos de etiquetas.");
             var roll = proposal.Roll;
             var extra = roll == null ? "" : $" y dos perfiles de borde con {roll.Count} curvas horizontales";
+            if (roll?.Alignment is { } design)
+                extra += $" sobre un eje nuevo · desplazamiento máx. {design.Shift:0.###} m";
             var answer = editor.GetKeywords(
                 $"\n{name} · {z.Length} puntos · {proposal.Hours:0.##} h · USD {chart.Cost:0.00}. ¿Crear perfil alternativo con {proposal.Curves.Count} parábolas{extra} sin cambiar el corredor? [Si/No] <No>: ","Si No");
             if (answer.Status != PromptStatus.OK || answer.StringResult != "Si") return;
+            if (roll?.Alignment!=null)
+                axisId=CreateDesignAxis(tx,civil!,axis,name+"-Eje",roll,unit);
             var profileType = Type.GetType("Autodesk.Civil.DatabaseServices.Profile, AeccDbMgd",true)!;
             var oid = typeof(ObjectId);
             var create = profileType.GetMethod("CreateByLayout",new[]{typeof(string),oid,oid,oid,oid});
@@ -113,6 +117,11 @@ public sealed partial class CivilApplication
             if (roll != null)
             {
                 editor.WriteMessage($"\nBordes {names[1]} y {names[2]} creados · {roll.SpiralCount} clotoides.");
+                if (roll.Alignment!=null)
+                {
+                    editor.WriteMessage("\nEje alternativo y perfiles independientes. Se mantiene la línea base original.");
+                    return;
+                }
                 try { ConnectEdges(db,editor,corridorId,axisId,newId,edgeIds,proposal,unit,z[0]-proposal.Points[0].Original); }
                 catch (System.Exception ex)
                 {

@@ -184,9 +184,9 @@ def sections(src, z, r, v=None, horizontal=None):
         if horizontal is None or "truck" not in v["roll"]:
             stations.update(road_roll.plan(src, v, r))
         else:
-            if not horizontal:
+            if "report" not in horizontal:
                 report = dict(issues=[], warnings=[])
-                horizontal.update(knots=road_roll.plan(src, v, report), report=report)
+                horizontal.update(knots=road_roll.plan(src, v, report, horizontal.get("layout")), report=report)
             report = horizontal["report"]
             stations.update(horizontal["knots"])
             for k in ("issues", "warnings"):

@@ -55,6 +55,9 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
             result.VerifyRoad(criteria,report,locked);
             if (criteria.TryGetProperty("roll",out _)) result.Roll=new RollReport(criteria,report,result);
             else Check(!report.TryGetProperty("roll",out _));
+            Check((result.Roll?.Alignment!=null)==grade.TryGetProperty("alignment", out var selection));
+            if (result.Roll?.Alignment is { } axis)
+                Check(selection.GetProperty("selected").GetInt32()==axis.Option);
             if (criteria.TryGetProperty("sight",out _))
                 result.Visibility=SightReport.Parse(root,drawing,true);
             else Check(!report.TryGetProperty("sight",out _));

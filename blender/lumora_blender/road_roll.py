@@ -28,6 +28,10 @@ def validate(v):
         and 0 <= p["minRun"] <= 2000,
         "Peraltes · Selecciona 40–90 km/h, zona, carriles sin mediana, bombeo y transición.",
     )
+    if "alignment" in p:
+        from . import road_axis
+
+        road_axis.validate(p)
     if "truck" in p:
         from . import road_widen
 
@@ -75,7 +79,7 @@ def frame(s):
     return x, y, math.atan2(dy, dx)
 
 
-def plan(src, v, r):
+def plan(src, v, r, layout=None):
     p = v["roll"]
     frames = list(map(frame, src))
     problems = r["issues"]
@@ -105,7 +109,7 @@ def plan(src, v, r):
         b = r["roll"] = dict(
             left=left, right=right, cap=CAP[p["zone"]], crown=p["crown"], stations=[], drain=[]
         )
-        return road_widen.design(src, frames, v, r, b, design)
+        return road_widen.design(src, frames, v, r, b, design, layout)
     for j, ((x, y, t), (u, w, h)) in enumerate(zip(frames, frames[1:])):
         a, b = src[j]["pk"], src[j + 1]["pk"]
         turn = math.remainder(h - t, math.tau)

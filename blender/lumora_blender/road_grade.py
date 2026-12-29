@@ -273,7 +273,12 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=No
         def solve(layout):
             return optimise(sections, tin, config, z0, intervals, obstacles, _layout=layout, context=context)
 
-        return road_axis.search(solve, src, criteria)
+        result = road_axis.search(solve, src, criteria)
+        if project and "network" in project.get("works", {}):
+            from .road_storm import simulate
+
+            simulate(result["grade"]["nevi"], project, context)
+        return result
     count = int(g["limit"] / g["step"] + 1e-8)
     free = [i for i in range(1, n) if i not in g["locked"]]
     levels = range(-count, count + 1)
@@ -450,6 +455,10 @@ def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False, c
             obstacles=obstacles,
             horizontal={"layout": layout, "site": site},
         )
+        if project and "network" in project.get("works", {}):
+            from .road_storm import simulate
+
+            simulate(nevi, project, site)
         if "roll" in g["nevi"] or "roll" in plan["grade"]["nevi"]:
             from . import road_roll
 

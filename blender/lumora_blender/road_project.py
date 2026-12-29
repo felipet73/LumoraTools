@@ -279,6 +279,8 @@ class Impact:
         length = math.dist(x[:2], y[:2])
         check(length > 1e-7, "Revisa las progresivas del borde.")
         d["channel"] += math.dist(x, y)
+        if self.works and "network" in self.works.spec:
+            return
         grade = (y[2] - x[2]) / length
         v = self.v
         area = v["water"] * (v["bottom"] + v["bank"] * v["water"])
@@ -308,6 +310,7 @@ class Impact:
             works = self.works.finish()
         elif self.fs is not None and self.fs < p["fs"] - 1e-7:
             self.flags.add("SLOPE_FS")
+        scale = self.works.summary.get("network", {}).get("scale", 1) if self.works else 1
         if misaligned(self.r["curves"], self.r["roll"]["curves"]):
             self.flags.add("CURVE_PAIR")
         uncovered = sum(max(0, d["area"] - d["covered"]) for d in self.parts)
@@ -325,7 +328,7 @@ class Impact:
         for i, d in enumerate(self.parts):
             d["costs"] = dict(
                 paving=d["paved"] * p["paving"],
-                drainage=d["channel"] * p["ditch"] + d.get("pipes", 0),
+                drainage=d["channel"] * p["ditch"] * scale**2 + d.get("pipes", 0),
                 protection=d["slope"] * p["protection"] + d.get("walls", 0) + d.get("stabilization", 0),
                 utilities=d["services"] * p["utility"],
                 acquisition=d["land"],

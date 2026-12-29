@@ -78,6 +78,10 @@ def barrier(row):
 
 
 def geometry(w, works, ground):
+    if "network" in works:
+        from .road_runoff_mesh import network
+
+        yield from network(works["culverts"], works["network"])
     for row in works["culverts"]:
         h = row["hydrology"]
         pk = row["pk"]
@@ -202,9 +206,15 @@ def install(ctx, uid, revision, site, prepared):
         obj.show_in_front = True
         obj.color = (
             (0.1, 0.65, 1, 1)
-            if label.startswith(("Alcantarilla", "Cuenca", "Subdrén"))
+            if label.startswith(("Alcantarilla", "Cuenca", "Subdrén", "Cuneta", "Bajante"))
             else (0.94, 0.46, 0.12, 1)
         )
+        if label.startswith("Inundación"):
+            obj.color = {
+                0.01: (0.15, 0.75, 1, 0.6),
+                0.1: (0.04, 0.34, 0.92, 0.7),
+                0.3: (0.66, 0.1, 0.6, 0.8),
+            }[info["threshold"]]
         current.append(obj)
     for obj in found.values():
         old = obj.data

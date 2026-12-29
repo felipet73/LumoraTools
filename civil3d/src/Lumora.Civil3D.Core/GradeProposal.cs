@@ -62,7 +62,7 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
                 Check(selection.GetProperty("selected").GetInt32()==axis.Option);
             if(criteria.TryGetProperty("roll",out var bank) && bank.TryGetProperty("alignment",out var axisSpec)
                 && axisSpec.TryGetProperty("project",out var project))
-                result.Project=new RoadProject(project,report,root.GetProperty("parts"),chart.Cost);
+                result.Project=new RoadProject(project,report,root.GetProperty("parts"),chart.Cost,criteria);
             else Check(!report.TryGetProperty("project",out _));
             if(result.Project?.TerrainChecks.Count>0) result.Terrain=root.GetProperty("terrain").GetString();
             if (criteria.TryGetProperty("sight",out _))
@@ -88,8 +88,10 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
             100*(b.Original+b.Offset-a.Original-a.Offset)/(b.Station-a.Station)).ToArray();
         double peak = slopes.Max(x=>Math.Abs(x));
         var friction = Value(criteria,"friction")-peak/100;
+        bool coupled=criteria.TryGetProperty("roll",out var bank)&&bank.TryGetProperty("alignment",out var alignment)
+            &&alignment.TryGetProperty("project",out var spec)&&spec.TryGetProperty("works",out var w)&&w.TryGetProperty("network",out _);
         Check(peak<=max+1e-7 && friction>0 && report.GetProperty("issues").GetArrayLength()==0 &&
-            Value(report,"capacity")>=Value(report,"flow") && Value(report,"flow")>0);
+            (coupled || Value(report,"capacity")>=Value(report,"flow")) && Value(report,"flow")>0);
         double distance = Math.Max(new double[]{20,35,50,65,85,105,130,160}[row],.278*v*2.5+v*v/(254*friction));
         Check(Math.Abs(distance-Value(report,"required"))<1e-5);
         bool spatial=criteria.TryGetProperty("sight",out var settings);

@@ -1,5 +1,7 @@
 # Cuencas y obras físicas de drenaje · 0.227
 
+Para repartir el aporte de la calzada por ambas cunetas, dimensionar descargas y simular inundación, consulta [Red de drenaje](drenaje-integral.md). En ese modo cada cruce recibe únicamente el caudal que llega a su captación.
+
 ## Flujo de anteproyecto
 
 1. Exporta el corredor y la superficie TIN del DWG. Incluye las divisorias aguas arriba y el tramo receptor. Conserva el marco local, las unidades y el datum vertical. Usa [el flujo de obras transversales](obras-transversales.md) en el panel de Lumora para Blender.

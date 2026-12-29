@@ -113,7 +113,9 @@ def vertical(pks, z, g, bends=()):
     issues = result["issues"]
     if peak > maximum + 1e-7:
         issues.append("GRADE")
-    if flow > capacity:
+    if flow > capacity and "network" not in v.get("roll", {}).get("alignment", {}).get("project", {}).get(
+        "works", {}
+    ):
         issues.append("FLOW")
     if required is None or required > 1e5:
         issues.append("STOP")
@@ -320,7 +322,7 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizon
             from .road_hydrology import Watershed
 
             w = impact.works.spec
-            if any(x["auto"] for x in w["crossings"]):
+            if "network" in w or any(x["auto"] for x in w["crossings"]):
                 site["watershed"] = Watershed(tin, w["hydro"]["grid"])
     facets = []
     outputs = [

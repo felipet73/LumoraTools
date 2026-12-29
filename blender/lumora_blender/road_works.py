@@ -60,6 +60,10 @@ def validate(w):
         from . import road_hydrology
 
         road_hydrology.validate(w, fields)
+    if "network" in w:
+        from . import road_drainage
+
+        road_drainage.validate(w, fields)
     for x in w["crossings"]:
         fields(
             x,
@@ -120,7 +124,7 @@ def distance(a, b, c, d):
     return min(math.hypot(*(x + s * y - t * z for x, y, z in zip(r, u, v))) for s, t in pts)
 
 
-def culvert(w, x, section, ends, z0, ditch, limit, site, p):
+def culvert(w, x, section, ends, z0, ditch, limit, site, p, feed=None):
     ends = list(reversed(ends)) if x["reverse"] else ends
     a, b = [(*e[:2], x[k] - z0) for e, k in zip(ends, ("inlet", "outlet"))]
     span = math.dist(a[:2], b[:2])
@@ -139,7 +143,9 @@ def culvert(w, x, section, ends, z0, ditch, limit, site, p):
         rain = hyd.intensity(h["idf"], x["period"], x["duration"])
     else:
         area, rain = x["area"], x["rain"]
-    flow = rain * area * x["runoff"] / 360 + (ditch if x["gutter"] else 0)
+    flow = rain * area * x["runoff"] / 360 * w.get("network", {}).get("reserve", 1) + (
+        ditch if x["gutter"] else 0
+    )
     # Linear invert vs each break of the datum section.
     bury = min(v[3] - a[2] + grade * math.dist(a[:2], v[1:3]) for v in section["datum"])
     usable = 1 - w["blockage"] / 100
@@ -212,7 +218,12 @@ def culvert(w, x, section, ends, z0, ditch, limit, site, p):
                     concrete=concrete,
                     extra=concrete * h["footRate"],
                 )
-            score = (cost, d, count)
+            if feed is not None:
+                from .road_drainage import option
+
+                if not option(w, x, item, feed):
+                    continue
+            score = (item["cost"], d, count)
             if not best or score < best[0]:
                 best = score, item
     return best[1] if best else None
@@ -371,6 +382,11 @@ class Works:
 
         if not w["crossings"]:
             impact.r["warnings"].append("NO_CROSSINGS")
+        proposals = None
+        if "network" in w:
+            from .road_drainage import design
+
+            proposals = design(self)
         pours = set()
         for x in sorted(w["crossings"], key=lambda x: x["pk"]):
             if not self.sections:
@@ -378,7 +394,9 @@ class Works:
             pk = min(self.sections, key=lambda pk: abs(pk - x["pk"]))
             section, i, ends = self.sections[pk]
             item = None
-            if abs(pk - x["pk"]) <= 1e-6:
+            if proposals is not None:
+                item = proposals.get(pk)
+            elif abs(pk - x["pk"]) <= 1e-6:
                 item = culvert(
                     w,
                     x,

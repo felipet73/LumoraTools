@@ -68,6 +68,54 @@ public sealed partial class CivilApplication
             var r=pipe.Diameter/2;
             Tube(Point(pipe.A,r),Point(pipe.B,r),r/unit,(r+pipe.Thickness)/unit,pipe.Header/unit,pipe.Cutoff/unit);
         }
+        foreach(var pipe in project.Downpipes)
+        {
+            var r=pipe.Diameter/2;
+            Tube(Point(pipe.Points[0],r),Point(pipe.Points[1],r),r/unit,r*1.1/unit,0,0);
+        }
+        foreach(var channel in project.Channels)
+        {
+            var pts=channel.Points;
+            Point3d[]? previous=null;
+            for(int i=0;i<pts.Length;i++)
+            {
+                var delta=Point(pts[Math.Min(i+1,pts.Length-1)])-Point(pts[Math.Max(0,i-1)]);
+                var normal=Vector3d.ZAxis.CrossProduct(delta).GetNormal();
+                Point3d At(double offset,double rise)=>Point(pts[i],rise)+normal*(offset/unit);
+                double h=channel.Height,b=channel.Bottom/2,w=b+h*channel.Bank;
+                Point3d[] ring=b>0?[At(-w,h),At(-b,0),At(b,0),At(w,h)]:[At(-w,h),At(0,0),At(w,h)];
+                if(previous!=null)
+                {
+                    for(int k=1;k<ring.Length;k++)
+                    {
+                        using var face=new Face(previous[k-1],previous[k],ring[k],ring[k-1],true,true,true,true);
+                        Add(face,4);
+                    }
+                }
+                previous=ring;
+            }
+        }
+        foreach(var piece in project.Protections)
+        {
+            var delta=Point(piece.B)-Point(piece.A);
+            var direction=new Vector3d(delta.X,delta.Y,0).GetNormal();
+            var side=Vector3d.ZAxis.CrossProduct(direction);
+            Point3d Edge(double f,double t)=>Point(piece.B,-piece.Drop)+direction*(f/unit)+side*(t/unit);
+            var start=piece.Offset;
+            var end=start+piece.Length;
+            using var ring=new Polyline3d(Poly3dType.SimplePoly,new Point3dCollection([
+                Edge(start,-piece.StartWidth/2),Edge(start,piece.StartWidth/2),
+                Edge(end,piece.EndWidth/2),Edge(end,-piece.EndWidth/2)]),true);
+            using var solid=new Solid3d();
+            var options=new SweepOptionsBuilder { Align=SweepOptionsAlignOption.NoAlignment };
+            solid.CreateExtrudedSolid(ring,-Vector3d.ZAxis*(piece.Depth/unit),options.ToSweepOptions());
+            Add(solid,piece.Stone?(short)32:(short)9);
+        }
+        foreach(var (corners,depth) in project.FloodCells)
+        {
+            using var face=new Face(Point(corners[0]),Point(corners[1]),Point(corners[2]),Point(corners[3]),true,true,true,true);
+            Add(face,depth>=.3?(short)6:depth>=.1?(short)5:(short)4);
+        }
         foreach(var item in project.Supports)
         {
             for(int i=1;i<item.Toe.Length;i++)

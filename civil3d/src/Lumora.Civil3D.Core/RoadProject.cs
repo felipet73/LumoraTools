@@ -27,12 +27,12 @@ public sealed partial class RoadProject
     static void Match(double a,double b) => Check(Math.Abs(a-b)<.005);
     static double[] Vector(JsonElement row) => row.EnumerateArray().Select(x=>x.GetDouble()).ToArray();
 
-    internal RoadProject(JsonElement spec,JsonElement report,JsonElement parts,double total)
+    internal RoadProject(JsonElement spec,JsonElement report,JsonElement parts,double total,JsonElement criteria=default)
     {
         data=report.GetProperty("project").Clone();
         Warnings=report.GetProperty("warnings").EnumerateArray().Select(x=>x.GetString()!).ToArray();
         Unmapped=Value(data,"uncovered");
-        var quantities=VerifyWorks(spec,report,parts);
+        var quantities=VerifyWorks(spec,report,parts,criteria);
         var fs=data.GetProperty("fs");
         if (fs.ValueKind!=JsonValueKind.Null)
         {
@@ -48,7 +48,7 @@ public sealed partial class RoadProject
         {
             Check(data.GetProperty(key).GetArrayLength()==2);
             foreach(var item in data.GetProperty(key).EnumerateArray())
-                Check(key=="capacities" ? item.GetDouble()+1e-8>=Value(report,"flow") :
+                Check(key=="capacities" ? item.GetDouble()+1e-8>=(Coupled?0:Value(report,"flow")) :
                     item.GetDouble()>=0 && item.GetDouble()<=Value(spec,"maxVelocity")+1e-6);
         }
         var lots=spec.GetProperty("parcels").EnumerateArray().ToDictionary(x=>x.GetProperty("id").GetString()!);
@@ -82,7 +82,7 @@ public sealed partial class RoadProject
             var d=spans[i];
             var costs=d.GetProperty("costs");
             Match(Value(costs,"paving"),Value(d,"paved")*Value(spec,"paving"));
-            Match(Value(costs,"drainage"),Value(d,"channel")*Value(spec,"ditch")+quantities[i].Pipes);
+            Match(Value(costs,"drainage"),Value(d,"channel")*Value(spec,"ditch")*ChannelScale*ChannelScale+quantities[i].Pipes);
             Match(Value(costs,"protection"),Value(d,"slope")*Value(spec,"protection")+quantities[i].Slopes);
             Match(Value(costs,"fixed"),i==0?Value(spec,"fixed"):0);
             Match(Value(costs,"utilities"),Value(spec,"utility")*hits.Count(h=>h.GetProperty("index").GetInt32()==i));

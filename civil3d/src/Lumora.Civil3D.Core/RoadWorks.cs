@@ -24,7 +24,7 @@ public sealed partial class RoadProject
         });
     }
 
-    private Quantities[] VerifyWorks(JsonElement spec,JsonElement report,JsonElement parts)
+    private Quantities[] VerifyWorks(JsonElement spec,JsonElement report,JsonElement parts,JsonElement criteria)
     {
         var q=Enumerable.Range(0,parts.GetArrayLength()).Select(_=>new Quantities()).ToArray();
         if (!spec.TryGetProperty("works",out var w))
@@ -51,6 +51,13 @@ public sealed partial class RoadProject
         }
         static double Length(Point3 a, Point3 b) => double.Hypot(a.X-b.X,a.Y-b.Y);
         var advanced=w.TryGetProperty("hydro",out var hydroSpec);
+        Coupled=w.TryGetProperty("network",out var config);
+        Check(result.TryGetProperty("network",out var network)==Coupled);
+        if(Coupled)
+        {
+            Check(advanced);
+            VerifyDrainage(network,config,criteria,report,spec,result,Path,o,x,y);
+        }
         var streams=w.GetProperty("crossings").EnumerateArray().ToDictionary(e=>e.GetProperty("pk").GetDouble());
         foreach(var row in result.GetProperty("culverts").EnumerateArray())
         {
@@ -74,8 +81,11 @@ public sealed partial class RoadProject
             Match(Value(row,"cover"),Value(row,"bury")-d-Value(pipe,"thickness"));
             Check(Value(row,"cover")+1e-8>=W("cover"));
             Check(row.TryGetProperty("hydrology",out var hydro)==advanced);
+            Check(row.TryGetProperty("outfall",out var outfall)==Coupled);
+            double incoming=Coupled?Value(outfall,"incoming"):Value(report,"flow");
+            if(Coupled && !stream.GetProperty("gutter").GetBoolean()) Check(incoming==0);
             var flow=(advanced?Runoff(hydroSpec,stream,hydro,a,o,x,y):Value(stream,"rain")*Value(stream,"area")*Value(stream,"runoff")/360)
-                +(stream.GetProperty("gutter").GetBoolean()?Value(report,"flow"):0);
+                *(Coupled?Value(config,"reserve"):1)+(stream.GetProperty("gutter").GetBoolean()?incoming:0);
             var slope=(a.Z-b.Z)/Length(a,b);
             double Capacity(double ratio,out double velocity)
             {
@@ -96,6 +106,7 @@ public sealed partial class RoadProject
             Match(head,Value(row,"head"));
             Check(velocity<=P("maxVelocity")+1e-6 && head<=Value(stream,"head")+1e-6 && head<Value(row,"bury"));
             var cost=(length*Value(pipe,"rate")+W("headwalls"))*count+extra;
+            if(Coupled) cost+=VerifyOutlet(config,w,stream,row,outfall,a,b,Path,P("maxVelocity"));
             Match(cost,Value(row,"cost"));
             q[i].Pipes+=cost;
             for (int j=0;j<count;j++)

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 213, 0),
+    "version": (0, 214, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -18,6 +18,7 @@ from bpy.props import BoolProperty, IntProperty, StringProperty  # noqa: E402
 from bpy_extras.io_utils import ExportHelper  # noqa: E402
 
 from . import frame_link, structural_panel, technical, bim_sheets, revit_link, revit_review, cad_plan, cad_live, cad_fabrication, cad_water, cad_protection, bim, bim_ai, bim_blend, bim_compare, bim_draft, bim_restore, catalog, character, docs, interior, interior_plan, model_files, scene, scene_edit, lumora_scene, scene_preview, studio, web_pane  # noqa: E402
+from . import coordination_ui  # noqa: E402
 from . import bonsai_project, bonsai_tracking, bonsai_colors, bonsai_rooms, site_review, bim_parameters, native_guide, cad_balance, cad_balance_place, cad_water_trial  # noqa: E402
 from .link import LinkServer, MainThreadQueue  # noqa: E402
 
@@ -554,6 +555,7 @@ class LUMORA_PT_panel(bpy.types.Panel):
                 col.label(text="Panel integrado no instalado", icon="INFO")
             col.operator(LUMORA_OT_open.bl_idname, icon="URL")
             col.operator(LUMORA_OT_open_interior.bl_idname, icon="SHADING_RENDERED")
+        coordination_ui.draw(col, context)
         col.operator(LUMORA_OT_open.bl_idname, text="Terreno y CAD 3D", icon="WORLD").site = True
         col.operator(LUMORA_OT_open.bl_idname, text="Subir a Autodesk · SVF2", icon="EXPORT").autodesk = True
         col.operator(LUMORA_OT_open.bl_idname, text="Abrir IFC de Autodesk Docs", icon="IMPORT").docs_open = True
@@ -621,6 +623,7 @@ classes = (
     studio.LUMORA_OT_studio,
     character.LUMORA_OT_motion,
     scene_edit.LUMORA_OT_apply_ai_edits,
+    *coordination_ui.CLASSES,
     *native_guide.CLASSES,
     bim_ai.LUMORA_OT_apply_bim,
     bim_ai.LUMORA_OT_restore_bim_view,
@@ -687,6 +690,7 @@ def register():
         handlers.append(scene_preview.reset)
     for cls in classes:
         bpy.utils.register_class(cls)
+    bpy.types.Scene.lumora_control = bpy.props.PointerProperty(type=coordination_ui.LUMORA_PG_control)
     bonsai_project.install(True)
     bonsai_colors.install(True)
     revit_review.install(True)
@@ -701,6 +705,7 @@ def unregister():
     bonsai_project.stop()
     from . import cad_route_view
     cad_route_view.clear()
+    del bpy.types.Scene.lumora_control
     bonsai_project.install(False)
     bonsai_colors.install(False)
     revit_review.install(False)

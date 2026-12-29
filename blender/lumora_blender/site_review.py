@@ -9,6 +9,7 @@ from mathutils import Vector
 
 from . import model_files, revit_exchange, revit_link, revit_review, site_dxf, site_solids
 from .link import LinkError
+from .coordination import SITE_PREFIX, survey_sites
 from .site_geometry import MAX_BYTES, earthwork, landxml, local, require, triple
 
 SOURCE = "_lumora_site_link"
@@ -29,6 +30,7 @@ def _label(value, limit=240):
 
 
 def _sites(scene):
+    yield from survey_sites(scene)
     documents = sorted({o[revit_link.DOCUMENT] for o in scene.objects if o.get(revit_link.DOCUMENT)})
     for document in documents:
         site = revit_exchange.read_site(scene, document)
@@ -77,7 +79,7 @@ def _frame(message, scene, info):
         site = dict(origin=list(origin), x=[1.,0.], y=[0.,1.], epsg=info["epsg"])
     else:
         site = dict(_sites(scene)).get(document)
-        require(site, "SITE_FRAME")
+        require(site and site.get("scale", scene.unit_settings.scale_length) == scene.unit_settings.scale_length, "SITE_FRAME")
     require(not (site["epsg"] > 0 and info["epsg"] and site["epsg"] != info["epsg"]), "SITE_CRS")
     return dict(document=document, **{k: site[k] for k in ("origin", "x", "y", "epsg")})
 
@@ -169,7 +171,7 @@ def _inspect(scene, message):
     context = []
     for obj in scene.objects:
         if obj.type == "MESH" and (obj.get(revit_link.DOCUMENT) or obj.get("CAD.Handle") or obj.get(SOURCE)):
-            if obj.get(revit_link.DOCUMENT) and frame["document"] not in ("local", "origin", obj[revit_link.DOCUMENT]):
+            if obj.get(revit_link.DOCUMENT) and not frame["document"].startswith(SITE_PREFIX) and frame["document"] not in ("local", "origin", obj[revit_link.DOCUMENT]):
                 continue
             corners = [(obj.matrix_world @ Vector(v))*scale for v in obj.bound_box]
             xs, ys = [v.x for v in corners], [v.y for v in corners]
@@ -270,7 +272,8 @@ def review(message):
         raise LinkError("SITE_BUSY")
     action = message.get("action")
     if action == "frames":
-        return {"sources": list(_sources(scene)), "frames": [dict(id=k, name=s["location"] or s["name"], epsg=s["epsg"], origin=s["origin"])
+        return {"sources": list(_sources(scene)), "frames": [dict(id=k, name=s["location"] or s["name"], epsg=s["epsg"], origin=s["origin"],
+                                  **({"control": s["control"]} if "control" in s else {}))
                            for k,s in _sites(scene)]}
     try:
         require(action in ("preview", "apply"))

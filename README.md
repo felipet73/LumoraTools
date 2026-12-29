@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Blender 0.214 · Coordinación 3D
+
+[Implanta AutoCAD 3D, Civil 3D, Tekla y ETABS por tres hitos](docs/hitos-y-cotas.md). Compara las cotas de barras y sólidos con la superficie de Civil 3D y exporta los puntos pendientes en CSV.
+
 ### Blender 0.213 · Partes diarios
 
 En el corte de Presupuestos consulta horas de personal y equipos junto al costo ejecutado por rubro, habitación y departamento.

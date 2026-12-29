@@ -74,6 +74,16 @@ public sealed partial class RoadProject
             if(contact.local is {} detail)
             {
                 var end=detail.final;
+                if(end.cuts is {} cuts)
+                {
+                    for(int i=0;i<cuts.rows.Length;i++)
+                    {
+                        var v=cuts.rows[i];
+                        string id=$"{i/5/a.girders+1}.{i/5%a.girders+1}.{i%5+1}";
+                        Outline($"MEF · Corte {id} · {v[8]:0.###} MPa · Δ {v[9]:0.###} MPa",(v[0]+v[1])/2,v[2],deck-a.slabDepth,v[1]-v[0],cuts.width,0);
+                    }
+                    HydraulicResults.Add($"Cortes · {cuts.rows.Length} de {cuts.length:0.###} × {cuts.width:0.###} m · tensión {cuts.rows.Max(v=>v[8]):0.###} MPa · rango {cuts.rows.Max(v=>v[9]):0.###} MPa");
+                }
                 HydraulicResults.Add($"Unión losa–viga · {end.masters} nudos independientes · residuo {end.equilibrium:E2} kNm · tensión {end.joints.Max(v=>v[0]):0.###} MPa · rango {end.joints.Max(v=>v[1]):0.###} MPa");
             }
             if(contact.nonlinear is {} reviewSteps){

@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 import numpy as np
+from . import road_sections as section
 from .road_shell import panel, plan, web
 
 UNIT = 64
@@ -126,6 +127,10 @@ class Sparse:
 
 class Mesh:
     def __init__(self, cells, xs, ys, s):
+        self.spec = s
+        self.ys = ys
+        self.sections = None
+        self.trace = {}
         self.cells = cells
         self.boxes = []
         nodes = {p for c in cells for p in corners(c)}
@@ -169,10 +174,19 @@ class Mesh:
         self.unions = []
         self.moments = {}
         self.degree = {}
-        for _, _, _, i, j in self.segments:
-            for node in (i, j):
+        if "cut" in self.spec["contact"]:
+            self.sections = section.Sections(self.spec, loc, self.ys, width, self.boxes)
+        for g, x, z, i, j in self.segments:
+            for node, station in ((i, x), (j, z)):
+                if node not in self.trace:
+                    self.trace[node] = (
+                        section.trace(self.boxes, station, self.ys[g], width, loc[-1])
+                        if self.sections
+                        else {node: 1.0}
+                    )
+                    for master in self.trace[node]:
+                        self.moments[master] = {}
                 self.degree[node] = self.degree.get(node, 0) + 1
-                self.moments[node] = {}
 
         def assemble(idx, k):
             self.K.add(idx, k)
@@ -192,13 +206,17 @@ class Mesh:
             assemble(idx, A.T @ k @ A)
             panels.append((idx, r @ A))
         for g, x, z, i, j in self.segments:
-            idx = [v * 5 + d for v in (i, j) for d in range(5)]
-            xy = self.xy[[i, j]]
+            nodes, P = section.projection(self.trace[i], self.trace[j])
+            idx = [v * 5 + d for v in nodes for d in range(5)]
+            xy = P @ self.xy[nodes]
             k, r = web(xy, E, width, depth - h, depth / 2)
+            if self.sections:
+                A = np.kron(P, np.eye(5))
+                k, r = A.T @ k @ A, r @ A
             assemble(idx, k)
             b = bisect_right(loc, x) - 1
             beams[b].append((idx, r))
-            self.unions.append((b, g, idx, r, float(np.linalg.norm(xy[1] - xy[0]))))
+            self.unions.append((b, g, idx, r, xy, i, j, x, z))
         return panels, beams
 
     def line(self, F, y, col, load):
@@ -243,14 +261,17 @@ class Mesh:
         for i, row in self.moments.items():
             gaps[i] = np.array(list(row.values())).T @ U[list(row)]
             err = max(err, float(abs(gaps[i]).max()))
-        for span, g, idx, r, L in self.unions:
-            left, right, V, _, N = r @ U[idx]
+        projected = {node: sum(w * gaps[k] for k, w in row.items()) for node, row in self.trace.items()}
+        for span, g, idx, r, xy, i, j, x, z in self.unions:
+            L = float(np.linalg.norm(xy[1] - xy[0]))
+            left, right, V, T, N = r @ U[idx]
             err = max(err, float(abs(left - right - V * L).max()))
-            i, j = idx[0] // 5, idx[5] // 5
-            direction = (self.xy[j] - self.xy[i]) / L
-            left = left - direction @ gaps[i] / self.degree[i]
-            right = right + direction @ gaps[j] / self.degree[j]
+            direction = (xy[1] - xy[0]) / L
+            left = left - direction @ projected[i] / self.degree[i]
+            right = right + direction @ projected[j] / self.degree[j]
             mid = (left + right) / 2
+            if self.sections:
+                self.sections.beam(span, g, x, z, mid + V * L / 2, mid - V * L / 2, V, T, N)
             peak, ran = joints.get((span, g), (0.0, 0.0))
             for M in (mid + V * L / 2, mid - V * L / 2):
                 # Same sign as the eccentric axial row. At the top z=-h/2, curvature=-M/EI.
@@ -258,7 +279,10 @@ class Mesh:
                 peak = max(peak, float(pos), float(neg))
                 ran = max(ran, float(swing))
             joints[span, g] = peak, ran
-        return dict(masters=len(self.xy), equilibrium=err, joints=[list(joints[k]) for k in sorted(joints)])
+        data = dict(masters=len(self.xy), equilibrium=err, joints=[list(joints[k]) for k in sorted(joints)])
+        if self.sections:
+            data["cuts"] = self.sections.finish(extrema, h)
+        return data
 
 
 def merge(items):
@@ -266,4 +290,9 @@ def merge(items):
         masters=sum(x["masters"] for x in items),
         equilibrium=max(x["equilibrium"] for x in items),
         joints=[v for x in items for v in x["joints"]],
+        **(
+            dict(cuts=dict(items[0]["cuts"], rows=[v for x in items for v in x["cuts"]["rows"]]))
+            if "cuts" in items[0]
+            else {}
+        ),
     )

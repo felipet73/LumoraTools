@@ -4,7 +4,11 @@ using Inputs=System.Collections.Generic.Dictionary<string,double>;
 namespace Lumora.Civil3D;
 public sealed partial class RoadProject
 {
-    internal sealed record JointBalance(int masters,double equilibrium,double[][] joints);
+    internal sealed record JointBalance(int masters,double equilibrium,double[][] joints)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public CutReview? cuts {get;init;}
+    }
     internal sealed record LocalReview(int[][] cells,int[][] splits,JointBalance[] history,JointBalance final);
     private const int UnitCell=64;
     private const int LocalLimit=1800;
@@ -94,12 +98,12 @@ public sealed partial class RoadProject
         }
     }
 
-    private sealed class LocalMesh
+    private sealed partial class LocalMesh
     {
         private sealed record Box(double[] X,double[] Y,int[] Nodes,double[,] T);
         private readonly List<Box> boxes=new();
         private readonly List<(int g,double x,double z,int i,int j)> segments=new();
-        private readonly List<(int span,int g,ResponseMatrix beam,double length)> joints=new();
+        private readonly List<(int span,int g,ResponseMatrix beam,double length,int i,int j,double start,double end,double dx,double dy)> joints=new();
         private readonly Dictionary<int,int> degree=new();
         private readonly Dictionary<int,Dictionary<int,double>> moments=new();
         private readonly (double x,double y)[] xy;
@@ -108,6 +112,7 @@ public sealed partial class RoadProject
         public ProfileMatrix Matrix {get;}
         public LocalMesh(Tile[] cells,double[] xs,double[] ys,Inputs s)
         {
+            spec=s;offsets=ys;
             var nodes=cells.SelectMany(t=>t.Corners()).ToHashSet();
             Count=nodes.Count;
             var slaves=new Dictionary<(int,int),((int,int) a,(int,int) b,double r)>();
@@ -150,7 +155,6 @@ public sealed partial class RoadProject
                         foreach(int i in new[]{prior,j})
                         {
                             degree[i]=degree.GetValueOrDefault(i)+1;
-                            moments[5*i+3]=new();moments[5*i+4]=new();
                         }
                     }
                     prior=j;
@@ -171,40 +175,52 @@ public sealed partial class RoadProject
 
         public void Build(double e,double h,double width,double depth,double[] loc,List<ResponseMatrix> blocks)
         {
-            foreach(var (_,_,nodes,t) in boxes)
+            Prepare(width,loc);
+            // Panel corners and web end sections both use the same work-conjugate mapping.
+            double[,] Coordinates(int[] nodes,double[,] t)
             {
-                var coords=new double[4,2];
-                int[] ids=nodes.SelectMany(i=>Enumerable.Range(5*i,5)).ToArray();
-                for(int r=0;r<4;r++)for(int i=0;i<nodes.Length;i++)
+                var coords=new double[t.GetLength(0),2];
+                for(int r=0;r<coords.GetLength(0);r++)for(int i=0;i<nodes.Length;i++)
                 {
                     coords[r,0]+=t[r,i]*xy[nodes[i]].x;coords[r,1]+=t[r,i]*xy[nodes[i]].y;
                 }
-                var (k,response)=ShellPanel(coords,e,h);
-                // T maps master displacements to the four Q4 corners.
+                return coords;
+            }
+            ResponseMatrix Assemble(int[] nodes,double[,] t,(double[,] k,double[,] response) block,int span)
+            {
+                int[] ids=nodes.SelectMany(i=>Enumerable.Range(5*i,5)).ToArray();
                 double[,] Project(double[,] src)
                 {
                     var v=new double[src.GetLength(0),ids.Length];
                     for(int r=0;r<v.GetLength(0);r++)for(int j=0;j<ids.Length;j++)
-                    for(int a=0;a<4;a++)v[r,j]+=src[r,a*5+j%5]*t[a,j/5];
+                    for(int a=0;a<t.GetLength(0);a++)v[r,j]+=src[r,a*5+j%5]*t[a,j/5];
                     return v;
                 }
-                var kt=Project(k);
+                var kt=Project(block.k);
                 var local=new double[ids.Length,ids.Length];
                 for(int i=0;i<ids.Length;i++)for(int j=0;j<ids.Length;j++)
-                for(int a=0;a<4;a++)local[i,j]+=t[a,i/5]*kt[5*a+i%5,j];
+                for(int a=0;a<t.GetLength(0);a++)local[i,j]+=t[a,i/5]*kt[5*a+i%5,j];
                 Add(ids,local);
-                blocks.Add(new(ids,Project(response),-1));
+                var result=new ResponseMatrix(ids,Project(block.response),span);
+                blocks.Add(result);
+                return result;
             }
-            foreach(var (g,x,_,i,j) in segments)
+            foreach(var (_,_,nodes,t) in boxes)
+                Assemble(nodes,t,ShellPanel(Coordinates(nodes,t),e,h),-1);
+            foreach(var (g,x,z,i,j) in segments)
             {
-                var coords=new double[,]{{xy[i].x,xy[i].y},{xy[j].x,xy[j].y}};
-                int[] ids=[..Enumerable.Range(5*i,5),..Enumerable.Range(5*j,5)];
-                var (k,r)=ShellWeb(coords,e,width,depth-h,depth/2);
-                Add(ids,k);
+                var nodes=trace[i].Keys.Union(trace[j].Keys).Order().ToArray();
+                var t=new double[2,nodes.Length];
+                for(int a=0;a<nodes.Length;a++)
+                {
+                    t[0,a]=trace[i].GetValueOrDefault(nodes[a]);
+                    t[1,a]=trace[j].GetValueOrDefault(nodes[a]);
+                }
+                var coords=Coordinates(nodes,t);
                 int span=Array.FindLastIndex(loc,y=>y<=x);
-                var block=new ResponseMatrix(ids,r,span);
-                blocks.Add(block);
-                joints.Add((span,g,block,Sqrt(Pow(xy[j].x-xy[i].x,2)+Pow(xy[j].y-xy[i].y,2))));
+                var block=Assemble(nodes,t,ShellWeb(coords,e,width,depth-h,depth/2),span);
+                double dx=coords[1,0]-coords[0,0],dy=coords[1,1]-coords[0,1];
+                joints.Add((span,g,block,Sqrt(dx*dx+dy*dy),i,j,x,z,dx,dy));
             }
         }
 
@@ -212,8 +228,8 @@ public sealed partial class RoadProject
         {
             foreach(var (_,x,z,i,j) in segments)
             {
-                f[5*i+2][0]+=weight*(z-x)/2;
-                f[5*j+2][0]+=weight*(z-x)/2;
+                foreach(var (id,w) in trace[i])f[5*id+2][0]+=w*weight*(z-x)/2;
+                foreach(var (id,w) in trace[j])f[5*id+2][0]+=w*weight*(z-x)/2;
             }
         }
 
@@ -284,37 +300,43 @@ public sealed partial class RoadProject
             }
             var result=new SortedDictionary<(int,int),double[]>();
             var stress=new double[n];
-            double[][] r=[new double[n],new double[n],new double[n],new double[n]];
-            int[] components=[0,1,2,4];
-            foreach(var (span,g,beam,l) in joints)
+            double[][] r=Enumerable.Range(0,5).Select(_=>new double[n]).ToArray();
+            var projected=new Dictionary<int,double[]>();
+            foreach(var (node,weights) in trace)
+            for(int d=3;d<=4;d++)
             {
-                int i=beam.ids[0]/5,j=beam.ids[5]/5;
-                double x=(xy[j].x-xy[i].x)/l,y=(xy[j].y-xy[i].y)/l;
+                var row=projected[5*node+d]=new double[n];
+                foreach(var (id,w) in weights)AddScaled(row,gaps[5*id+d],w);
+            }
+            foreach(var (span,g,beam,l,i,j,start,end,dx,dy) in joints)
+            {
+                double x=dx/l,y=dy/l;
                 if(!result.TryGetValue((span,g),out var pair))pair=result[(span,g)]=new double[2];
-                for(int a=0;a<4;a++)
+                for(int a=0;a<5;a++)
                 {
                     Array.Clear(r[a]);
-                    for(int b=0;b<10;b++)AddScaled(r[a],u[beam.ids[b]],beam.result[components[a],b]);
+                    for(int b=0;b<beam.ids.Length;b++)AddScaled(r[a],u[beam.ids[b]],beam.result[a,b]);
                 }
                 for(int q=0;q<n;q++)
                 {
                     error=Max(error,Abs(r[0][q]-r[1][q]-r[2][q]*l));
-                    double Gap(int v)=>(x*gaps[5*v+3][q]+y*gaps[5*v+4][q])/degree[v];
+                    double Gap(int v)=>(x*projected[5*v+3][q]+y*projected[5*v+4][q])/degree[v];
                     r[0][q]=(r[0][q]-Gap(i)+r[1][q]+Gap(j))/2;
                 }
+                RecordWeb(span,g,start,end,l,r);
                 foreach(int sign in new[]{1,-1})
                 {
                     for(int q=0;q<n;q++)
                     {
                         double m=r[0][q]+sign*r[2][q]*l/2;
-                        stress[q]=(r[3][q]+6*m/h)/(1000*width*h);
+                        stress[q]=(r[4][q]+6*m/h)/(1000*width*h);
                     }
                     var envelope=bounds(stress);
                     pair[0]=Max(pair[0],envelope.Peak);
                     pair[1]=Max(pair[1],envelope.range);
                 }
             }
-            return new(xy.Length,error,result.Values.ToArray());
+            return new(xy.Length,error,result.Values.ToArray()){cuts=FinishCuts(bounds,width,h)};
         }
     }
 }

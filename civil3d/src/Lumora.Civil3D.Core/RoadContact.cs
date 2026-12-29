@@ -35,6 +35,7 @@ public sealed partial class RoadProject
         Field("samples",2,10);
         if(c.TryGetProperty("sweeps",out _)){Field("sweeps",2,4);Check(s["sweeps"]%1==0);}
         if(c.TryGetProperty("local",out _)){Field("local",5,30);Check(s.ContainsKey("sweeps") && s["local"]%1==0);}
+        if(c.TryGetProperty("cut",out _)){Field("cut",.1,2);Check(s.ContainsKey("local"));}
         Field("passes",2,6);
         Field("tol",0.005,0.15);
         double tire=s["wheelW"]*(s["dualGap"]>0?2:1)+s["dualGap"];
@@ -330,6 +331,7 @@ public sealed partial class RoadProject
         double plate=0,twist=0,membrane=0,swing=0,torsion=0;
         var field=new double[cells?.Length??(nx-1)*(ny-1)];
         int panelId=0;
+        mesh?.StartCuts(u[0].Length);
         if(springs!=null && forces==null)residual=Combinations(residual,a);
         var response=new double[u[0].Length];
         foreach(var (ids,result,index) in blocks)
@@ -339,6 +341,7 @@ public sealed partial class RoadProject
             {
                 Array.Clear(response);
                 for(int j=0;j<ids.Length;j++)AddScaled(response,u[ids[j]],result[r,j]);
+                if(index<0)mesh?.RecordPanel(panelId,r,response);
                 var z=Bounds(response);
                 if(index<0)
                 {
@@ -384,7 +387,10 @@ public sealed partial class RoadProject
             items.Max(x=>x.plate),items.Max(x=>x.membrane),items.Max(x=>x.plateSwing),items.Select(x=>x.girders[0]).ToArray(),reactions),
             parts.SelectMany(t=>t.Pads).ToArray(),parts.SelectMany(t=>t.Field).ToArray(),parts[0].Loss==null?null:parts.SelectMany(t=>t.Loss!).ToArray(),parts.Max(t=>t.Iterations),parts.Max(t=>t.Residual),
             cells==null?null:new JointBalance(parts.Sum(t=>t.Local!.masters),parts.Max(t=>t.Local!.equilibrium),
-                parts.SelectMany(t=>t.Local!.joints).ToArray()));
+                parts.SelectMany(t=>t.Local!.joints).ToArray())
+            {
+                cuts=parts[0].Local!.cuts is {} first?first with {rows=parts.SelectMany(t=>t.Local!.cuts!.rows).ToArray()}:null
+            });
     }
 
     private static double[] Refine(double[] axis,double[] values,double[] marks,int divisor,double[]? edges=null)
@@ -418,7 +424,9 @@ public sealed partial class RoadProject
             pass.Pads.Select(b=>b[3]).ToArray(),pass.Pads.Select(b=>b[4]).ToArray(),
             [Pow(r.plateSwing,slope)],Web(g=>Pow(g.swing+.4*h*g.axialSwing,slope))];
         if(pass.Local is not {} d)return values;
-        return [..values,d.joints.Select(x=>x[0]).ToArray(),d.joints.Select(x=>Pow(x[1],slope)).ToArray()];
+        values=[..values,d.joints.Select(x=>x[0]).ToArray(),d.joints.Select(x=>Pow(x[1],slope)).ToArray()];
+        if(d.cuts is not {} cuts)return values;
+        return [..values,..Enumerable.Range(3,10).Select(i=>cuts.rows.Select(r=>i is 9 or 12?Pow(r[i],slope):r[i]).ToArray())];
     }
 
     private static double[] Changes(double[][] x,double[][] y)
@@ -426,6 +434,12 @@ public sealed partial class RoadProject
         var e=x.Zip(y,RelativeChange).ToArray();
         if(e.Length==14)return e;
         e[2]=Max(e[2],e[14]);e[12]=Max(e[12],e[15]);
+        if(e.Length>16)
+        {
+            e[0]=Max(e[0],Max(e[23],e[24]));
+            e[2]=Max(e[2],e[16..22].Max());
+            e[12]=Max(e[12],Max(e[22],e[25]));
+        }
         return e[..14];
     }
 

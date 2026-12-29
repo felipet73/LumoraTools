@@ -68,6 +68,30 @@ public class RoadRiverTests
         Assert.Equal(90,independent.nodes);
         Assert.Equal(1.79148344,independent.plate,6);
         Assert.Equal(160,independent.bearings.Sum(v=>v.dead),6);
+        Assert.Null(mesh.final.cuts);
+        s["cut"]=.6;
+        foreach(int continuity in new[]{1,0})
+        {
+            s["continuous"]=continuity;
+            var physical=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+            var local=physical.contact!.local!;
+            var cuts=local.final.cuts!;
+            Assert.Equal(continuity==1?83:90,physical.nodes);
+            Assert.Equal(continuity==1?1.32475251:1.50916092,physical.plate,6);
+            Assert.InRange(local.final.equilibrium,0,1e-7);
+            Assert.InRange(physical.balance,0,1e-7);
+            Assert.Equal(160,physical.bearings.Sum(v=>v.dead),6);
+            Assert.Equal(.6,cuts.length);
+            Assert.Equal(.45,cuts.width);
+            Assert.Equal(20,cuts.rows.Length);
+            Assert.All(local.history,z=>Assert.Equal(cuts.rows.SelectMany(v=>v.Take(3)),z.cuts!.rows.SelectMany(v=>v.Take(3))));
+            if(continuity==1)
+            {
+                double[] expected=[-4,-3.40594191,-.75,0,1.0251331,25.446976,.14306214,32.2743354,.15750247,.13444181,.28442483,20.5074387,.48025861];
+                for(int j=0;j<expected.Length;j++)Assert.InRange(Math.Abs(expected[j]-cuts.rows[0][j]),0,1e-6);
+            }
+        }
+        s.Remove("cut");
         s["continuous"]=1;s.Remove("local");
         a["front"]=a["rear"]=a["tandem"]=0;
         var zero=RoadProject.ShellSolve(s,a,p,3,.8,0,[-2,2]);

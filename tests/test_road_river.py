@@ -508,7 +508,47 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(split["nodes"], 90)
         self.assertAlmostEqual(split["plate"], 1.79148344, places=6)
         self.assertAlmostEqual(sum(x["dead"] for x in split["bearings"]), 160, places=6)
+        self.assertNotIn("cuts", mesh["final"])
+        c["cut"] = 0.6
+        for continuous, nodes, plate in [(1, 83, 1.32475251), (0, 90, 1.50916092)]:
+            physical = sh.adaptive(dict(s, continuous=continuous), a, p, 3, 0.8, 20, [-4, 0, 4])
+            detail = physical["contact"]["local"]
+            cuts = detail["final"]["cuts"]
+            self.assertEqual(
+                (physical["nodes"], len(cuts["rows"]), cuts["width"], cuts["length"]), (nodes, 20, 0.45, 0.6)
+            )
+            self.assertAlmostEqual(physical["plate"], plate, places=6)
+            self.assertLess(detail["final"]["equilibrium"], 1e-7)
+            self.assertLess(physical["balance"], 1e-7)
+            self.assertAlmostEqual(sum(x["dead"] for x in physical["bearings"]), 160, places=6)
+            gauges = np.array(cuts["rows"])
+            for step in detail["history"]:
+                np.testing.assert_allclose(np.array(step["cuts"]["rows"])[:, :3], gauges[:, :3])
+            self.assertEqual((gauges[9, 1], gauges[10, 0], gauges[-1, 1]), (0, 0, 4))
+            u = gauges[:, 2] / 75
+            np.testing.assert_allclose(
+                (gauges[:, 1] - gauges[:, 0]) * np.hypot(1 - u, u * np.tan(np.radians(12))), 0.6
+            )
+            if continuous:
+                np.testing.assert_allclose(
+                    gauges[0, 3:],
+                    [
+                        0,
+                        1.0251331,
+                        25.446976,
+                        0.14306214,
+                        32.2743354,
+                        0.15750247,
+                        0.13444181,
+                        0.28442483,
+                        20.5074387,
+                        0.48025861,
+                    ],
+                    atol=1e-6,
+                )
         a.update(front=0, rear=0, tandem=0)
+        self.assertTrue(sh.adaptive(s, a, p, 3, 0.8, 0, [-2, 2])["contact"]["converged"])
+        del c["cut"]
         self.assertTrue(sh.adaptive(s, a, p, 3, 0.8, 0, [-2, 2])["contact"]["converged"])
         del c["local"]
         r = sh.adaptive(s, a, p, 3, 0.8, 0, [-2.0, 2.0])
@@ -534,6 +574,27 @@ class FoundationTests(unittest.TestCase):
         f = mesh.wheel(0.04, 0.02, dict(wheelL=0.25, wheelW=0.22), 0, sh.footprint)
         self.assertAlmostEqual(sum(f.values()), 1.0)
         np.testing.assert_allclose(sum(v * mesh.xy[k // 5] for k, v in f.items()), [0.04, 0.02], atol=1e-11)
+
+        for x in [-1, 0, 0.22, 1]:
+            weights = sh.local.section.trace(mesh.boxes, x, 0.2, 0.9, 1)
+            self.assertAlmostEqual(sum(weights.values()), 1.0)
+            np.testing.assert_allclose(sum(v * mesh.xy[i] for i, v in weights.items()), [x, 0.2], atol=1e-11)
+
+    def test_fixed_cut_integrates_signed_cases_and_detects_independent_changes(self):
+        sh = importlib.import_module(project.__package__ + ".road_contact")
+        sec = sh.local.section
+        # Partial segment overlaps integrate the same linear moment after subdivision.
+        for stops in [[0, 2], [0, 0.6, 0.7, 1.4, 2]]:
+            total = 0
+            for x, z in zip(stops, stops[1:]):
+                w, t = sec.moment_weight(x, z, 0.5, 1.25)
+                total += w * (2 + 3 * (x + t * (z - x)))
+            self.assertAlmostEqual(total, 2 + 3 * 0.875)
+        for index, group in [(16, 2), (21, 2), (22, 12), (23, 0), (24, 0), (25, 12)]:
+            before = [[1.0]] * 26
+            after = before.copy()
+            after[index] = [0.5]
+            self.assertEqual(sh.changes(before, after)[group], 0.5)
 
     def test_shell_patch_and_continuity(self):
         sh = importlib.import_module(project.__package__ + ".road_shell")

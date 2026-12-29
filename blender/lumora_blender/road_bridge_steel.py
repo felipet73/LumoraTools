@@ -107,6 +107,36 @@ def contact_guides(row, deck, depth, point, spec):
         ]
         return name, (vertices, []), [(0, 1), (1, 2), (2, 3), (3, 0)], dict(**info, length=L, width=W)
 
+    cuts = data.get("local", {}).get("final", {}).get("cuts")
+    if cuts:
+        n = len(data["y"]) - 2
+        for i, (start, end, y, pos, neg, V, T, N, peak, delta, m, membrane, swing) in enumerate(cuts["rows"]):
+            span, g = divmod(i // 5, n)
+            yield rectangle(
+                f"MEF · Corte {span + 1}.{g + 1}.{i % 5 + 1}",
+                (start + end) / 2,
+                y,
+                deck - row["structure"]["slabDepth"],
+                end - start,
+                cuts["width"],
+                0,
+                dict(
+                    ok=data["converged"] and data["compression"],
+                    gaugeLength=cuts["length"],
+                    start=start,
+                    end=end,
+                    positiveKNm=pos,
+                    negativeKNm=neg,
+                    shearKN=V,
+                    torqueKNm=T,
+                    axialKN=N,
+                    stressMPa=peak,
+                    rangeMPa=delta,
+                    slabKNmPerM=m,
+                    membraneKNPerM=membrane,
+                    slabRangeKNmPerM=swing,
+                ),
+            )
     for i, (line, x, y, low, high) in enumerate(data["pads"]):
         loss = data["nonlinear"]["loss"][i] if "nonlinear" in data else 0.0
         yield rectangle(

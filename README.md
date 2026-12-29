@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Cortes físicos de la unión · 0.238](docs/cortes-union.md) · Acoplamiento sobre el ancho del alma y recuperación de esfuerzos y rangos en cinco cortes por viga y vano.
+
 [Uniones losa–viga · 0.237](docs/lamina-local.md) · Matrices dispersas, refinamiento local independiente y recuperación equilibrada para comparar esfuerzos y fatiga.
 
 [Apoyo parcial y barrido vehicular · 0.236](docs/apoyo-parcial.md) · Contacto sin tracción, refinamiento por bordes y verificación conjunta.

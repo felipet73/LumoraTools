@@ -29,6 +29,11 @@ def validate(r, fields):
     fields(c, BOUNDS)
     if "sweeps" in c:
         check(type(c["sweeps"]) is int and 2 <= c["sweeps"] <= 4, "Usa de 2 a 4 refinamientos del barrido.")
+    if "cut" in c:
+        check(
+            "local" in c and type(c["cut"]) in (float, int) and 0.1 <= c["cut"] <= 2,
+            "Usa malla local y un corte de 0,10 a 2 m.",
+        )
     if "local" in c:
         check(
             "sweeps" in c and type(c["local"]) is int and 5 <= c["local"] <= 30,
@@ -117,7 +122,9 @@ def forces(s, a, p, w, dead, loc, xs, ys, webs, mesh=None):
     k = tan(radians(s["skew"]))
     if mesh:
         for _, x, z, i, j in mesh.segments:
-            F[[5 * i + 2, 5 * j + 2], 0] += dead * (z - x) / (2 * len(webs))
+            for node in (i, j):
+                for master, v in mesh.trace[node].items():
+                    F[5 * master + 2, 0] += v * dead * (z - x) / (2 * len(webs))
     for i, x in enumerate([] if mesh else xs):
         length = (xs[min(len(xs) - 1, i + 1)] - xs[max(0, i - 1)]) / 2
         for j in webs:
@@ -424,9 +431,17 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
             )
         )
 
+    sections = mesh.sections if mesh else None
+    if sections:
+        sections.start(U.shape[1])
+
     def panel_groups():
         for i in range(0, len(panels), 32):
-            yield extrema(np.array([r @ U[idx] for idx, r in panels[i : i + 32]]))[:3]
+            responses = np.array([r @ U[idx] for idx, r in panels[i : i + 32]])
+            if sections:
+                for j, response in enumerate(responses):
+                    sections.panel(i + j, response)
+            yield extrema(responses)[:3]
 
     pos, neg, swing = (np.concatenate(parts) for parts in zip(*panel_groups()))
     peak = np.maximum(pos, neg)
@@ -507,6 +522,11 @@ def metrics(report, pads, s, h):
     if "_local" in report:
         joints = report["_local"]["joints"]
         data.extend([[v[0] for v in joints], [v[1] ** s["slope"] for v in joints]])
+        cuts = report["_local"].get("cuts")
+        if cuts:
+            data.extend(
+                [[r[i] ** (s["slope"] if i in (9, 12) else 1) for r in cuts["rows"]] for i in range(3, 13)]
+            )
     return data
 
 
@@ -515,6 +535,10 @@ def changes(previous, current):
     if len(errors) > 14:
         errors[2] = max(errors[2], errors[14])
         errors[12] = max(errors[12], errors[15])
+    if len(errors) > 16:
+        errors[0] = max(errors[0], errors[23], errors[24])
+        errors[2] = max(errors[2], *errors[16:22])
+        errors[12] = max(errors[12], errors[22], errors[25])
     return errors[:14]
 
 

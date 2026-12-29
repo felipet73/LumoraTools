@@ -41,6 +41,13 @@ public sealed partial class RoadProject
                 Check((Shell.contact!=null)==shell.TryGetProperty("contact",out _));
                 if(Shell.contact!=null)Check((Shell.contact.local!=null)==shell.GetProperty("contact").TryGetProperty("local",out _));
                 if(Shell.contact!=null)Check((Shell.contact.nonlinear!=null)==shell.GetProperty("contact").TryGetProperty("nonlinear",out _));
+                if(Shell.contact?.local is {} review)
+                {
+                    var saved=shell.GetProperty("contact").GetProperty("local");
+                    Check((review.final.cuts!=null)==saved.GetProperty("final").TryGetProperty("cuts",out _));
+                    foreach(var step in saved.GetProperty("history").EnumerateArray())
+                        Check((review.final.cuts!=null)==step.TryGetProperty("cuts",out _));
+                }
                 CheckFoundation(JsonSerializer.SerializeToElement(Shell),shell);
             }
             if(Spatial!=null)CheckFoundation(JsonSerializer.SerializeToElement(Spatial),spatial);

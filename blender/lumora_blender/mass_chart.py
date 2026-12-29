@@ -223,7 +223,15 @@ def draw(ctx, plan, diagnostic=False):
             .get("works", {})
         )
         proposal = verified["grade"].get("nevi", {}).get("project", {}).get("works")
-        bodies = road_bodies.prepare(ctx, uid, config.get("hydro"), proposal, tin, site)
+        bodies = road_bodies.prepare(
+            ctx,
+            uid,
+            config.get("hydro"),
+            proposal,
+            tin,
+            site,
+            shell=config.get("network", {}).get("river", {}).get("shell"),
+        )
         guides = [o for o in ctx.scene.objects if o.get("Lumora.ObrasViales") == uid]
         if (
             len(guides) > 1

@@ -23,7 +23,7 @@ def apron(a, b, offset, length, start, end, drop, depth):
     return vertices, faces
 
 
-def network(rows, net):
+def network(rows, net, *, shell=None):
     from .road_bodies import sleeve
 
     for side in (0, -1):
@@ -86,7 +86,7 @@ def network(rows, net):
             dict(volume=p["rock"], d50=p["d50"]),
         )
     if "river" in net:
-        yield from river(net["river"])
+        yield from river(net["river"], shell=shell)
     f = net["flood"]
     x, y = f["origin"]
     for low, high in ((0.01, 0.1), (0.1, 0.3), (0.3, float("inf"))):
@@ -107,7 +107,7 @@ def network(rows, net):
             )
 
 
-def river(r):
+def river(r, *, shell=None):
     """Selected water envelope and bridge reference plane for physical review."""
     a, b, deck = r["center"]
     x, y = r["axis"]
@@ -117,7 +117,7 @@ def river(r):
         return (a + x * s - y * t, b + y * s + x * t, z)
 
     ground = point
-    spec = r.get("shell")
+    spec = shell or r.get("shell")
 
     def seat(at):
         if not spec:

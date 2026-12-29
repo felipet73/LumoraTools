@@ -640,6 +640,31 @@ class FoundationTests(unittest.TestCase):
         self.assertFalse(tight["structure"]["ok"])
         self.assertGreater(tight["spatial"]["history"][1]["slab"], a["slab"])
         self.assertEqual(a["web"], 0.35)
+        # The computed report only contains responses. The geometry comes from the proposal inputs.
+        bodies = importlib.import_module(project.__package__ + ".road_bodies")
+        report = dict(
+            bridge=True,
+            along=5,
+            across=12,
+            span=16,
+            beam=0.8,
+            step=1,
+            center=[0, 0, 3],
+            axis=[1, 0],
+            bed=[0.0] * 240,
+            cases=[dict(wet=[])],
+            selected=0,
+            search=dict(winner=0, rows=[tight]),
+        )
+        net = dict(channels=[], height=0.5, bottom=1, river=report, flood=dict(origin=(0, 0), wet=[]))
+        works = dict(culverts=[], treatments=[], network=net)
+        parts = {name: shape for name, shape, _, _ in bodies.geometry({}, works, None, shell=r["shell"])}
+        self.assertEqual(len([k for k in parts if k.startswith("MEF · Lámina")]), 3)
+        deck = parts["Sección de puente 2D"][0]
+        self.assertEqual(len(deck), 52)
+        self.assertGreater(abs(deck[0][1] - deck[1][1]), 0.5)
+        self.assertGreater(abs(deck[24][0] - (deck[0][0] + deck[-4][0]) / 2), 0.1)
+        self.assertNotIn("shell", report)
         del r["shell"]
         z = run(modes=1)
         self.assertFalse(z["spatial"]["massOK"])

@@ -77,11 +77,11 @@ def barrier(row):
     return verts, faces
 
 
-def geometry(w, works, ground):
+def geometry(w, works, ground, *, shell=None):
     if "network" in works:
         from .road_runoff_mesh import network
 
-        yield from network(works["culverts"], works["network"])
+        yield from network(works["culverts"], works["network"], shell=shell)
     for row in works["culverts"]:
         h = row["hydrology"]
         pk = row["pk"]
@@ -139,7 +139,7 @@ def geometry(w, works, ground):
             yield "Subdrén · " + label, (verts, faces), [], info
 
 
-def prepare(ctx, uid, w, works, tin, site):
+def prepare(ctx, uid, w, works, tin, site, *, shell=None):
     from .road_geometry import terrain
 
     found = {}
@@ -157,7 +157,7 @@ def prepare(ctx, uid, w, works, tin, site):
             [tuple(v * scale for v in tin.matrix_world @ pt.co) for pt in tin.data.vertices],
             [tuple(poly.vertices) for poly in tin.data.polygons],
         )
-        rows = list(geometry(w, works, ground))
+        rows = list(geometry(w, works, ground, shell=shell))
     return found, rows
 
 

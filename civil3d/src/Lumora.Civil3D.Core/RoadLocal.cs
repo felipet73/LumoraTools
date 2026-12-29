@@ -5,7 +5,7 @@ namespace Lumora.Civil3D;
 public sealed partial class RoadProject
 {
     internal sealed record JointBalance(int masters,double equilibrium,double[][] joints);
-    internal sealed record LocalReview(int[][] cells,JointBalance[] history,JointBalance final);
+    internal sealed record LocalReview(int[][] cells,int[][] splits,JointBalance[] history,JointBalance final);
     private const int UnitCell=64;
     private const int LocalLimit=1800;
     private readonly record struct Tile(int X,int Y,int D)

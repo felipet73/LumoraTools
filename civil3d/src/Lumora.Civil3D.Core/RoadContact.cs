@@ -487,7 +487,11 @@ public sealed partial class RoadProject
         }
         current.Report.contact=new(levels,lines,ys,current.Pads,tracks,reason,reason==0,current.Loss!.Max()==0)
         {
-            local=cells==null?null:new(cells.Select(c=>new[]{c.X,c.Y,c.D}).ToArray(),history,current.Local!),
+            local=cells==null?null:new(cells.Select(c=>new[]{c.X,c.Y,c.D}).ToArray(),
+                grids.Zip(grids.Skip(1),(prior,next)=>{
+                    var survivors=next.Cells!.ToHashSet();
+                    return Enumerable.Range(0,prior.Cells!.Length).Where(i=>!survivors.Contains(prior.Cells[i])).ToArray();
+                }).ToArray(),history,current.Local!),
             nonlinear=new(current.Loss!,meshReason,rows.ToArray(),coupled.ToArray(),streak>=2)
         };
         return current.Report;

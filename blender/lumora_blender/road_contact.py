@@ -602,6 +602,7 @@ def _adaptive(s, a, p, w, depth, dead, loc):
     meshes = []
     cells = local.initial(lines, ys) if "local" in c else None
     history = []
+    splits = []
     previous = None
     streak = 0
     for step in range(c["passes"] + 1):
@@ -658,6 +659,8 @@ def _adaptive(s, a, p, w, depth, dead, loc):
             if local.node_count(refined, m, s["continuous"]) > local.LIMIT:
                 reason = 2
                 break
+            survivors = set(refined)
+            splits.append([i for i, cell in enumerate(cells) if cell not in survivors])
             cells = refined
             continue
         new_x = []
@@ -694,7 +697,9 @@ def _adaptive(s, a, p, w, depth, dead, loc):
         **(dict(nonlinear=detail) if advanced else {}),
     )
     if cells:
-        report["contact"]["local"] = dict(cells=cells, history=history, final=report.pop("_local"))
+        report["contact"]["local"] = dict(
+            cells=cells, splits=splits, history=history, final=report.pop("_local")
+        )
     return report
 
 

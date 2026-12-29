@@ -55,6 +55,7 @@ public class RoadRiverTests
         Assert.Equal(84,graded.nodes);
         Assert.Equal(60,mesh.cells.Length);
         Assert.Equal(67,mesh.final.masters);
+        Assert.Equal(new[]{5,7},mesh.splits.Select(x=>x.Length));
         Assert.InRange(mesh.final.equilibrium,0,1e-7);
         Assert.InRange(graded.balance,0,1e-7);
         Assert.Equal(1.70903293,graded.plate,6);

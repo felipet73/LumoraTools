@@ -12,9 +12,15 @@ En el estudio de cauces activa el tablero de lámina, [contacto sin tracción y 
 
 ## Intercambio y control
 
-`contact.local.cells` almacena [índice longitudinal, índice transversal, lado] en unidades de 1/64 de cada intervalo de la malla inicial `x`, `y`. Los índices longitudinales recorren los vanos en orden. `history` contiene un registro por malla al paso vehicular inicial. `final` corresponde al último barrido. Cada registro incluye nudos independientes, residuo en kN·m y pares [tensión, rango] por vano y por viga de menor a mayor coordenada transversal.
+`contact.local.cells` almacena [índice longitudinal, índice transversal, lado] en unidades de 1/64 de cada intervalo de la malla inicial `x`, `y`. Los índices longitudinales recorren los vanos en orden. `splits` identifica en cada pasada los índices de los paneles divididos en la lista anterior, comenzando por cero. Los hijos se recorren primero por estación y después por coordenada transversal. Lumora reconstruye la malla para comprobar los nudos geométricos y los independientes de cada paso. `history` contiene un registro por malla al paso vehicular inicial. `final` corresponde al último barrido. Cada registro incluye nudos independientes, residuo en kN·m y pares [tensión, rango] por vano y por viga de menor a mayor coordenada transversal.
 
 En la prueba curva de dos vanos de 4 m, radio 75 m, esviaje 12° y refinamiento del 17 % durante dos pasadas, se obtienen 60 paneles, 84 nudos, 67 independientes y 12,5 % de apertura máxima. Se comparan también vanos separados, carga en arista con nudo dependiente, factorización frente a solución densa y un control estacionario. El caso móvil queda en revisión.
+
+### Piloto del corredor
+
+Las dos revisiones sintéticas conservan la geometría del cruce. Cada una compara ocho alternativas con seis refinamientos del 17 %, cuatro intervalos iniciales por vano y tolerancia del 5 %. Las alternativas 3, 4 y 7 estabilizan el barrido. Las ocho agotan las pasadas de malla antes de acreditar la convergencia conjunta.
+
+En la alternativa 4 de tres vanos y 16 m, la malla alcanza 1 128 nudos geométricos y 1 030 independientes. El último cambio de lámina es 1,77 %, el de vigas 19,21 % y el del indicador de fatiga 34,40 %. En el segundo vano gobiernan las vigas 1 y 2 respectivamente para tensión recuperada y fatiga. Estos porcentajes miden sensibilidad entre mallas, sin indicar el porcentaje de resistencia consumida. Contrastar las concentraciones en los apoyos mediante cortes a distancias físicas fijas y una referencia independiente antes de aceptar el dimensionamiento.
 
 ## Alcance
 

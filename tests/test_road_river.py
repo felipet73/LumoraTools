@@ -496,6 +496,7 @@ class FoundationTests(unittest.TestCase):
         graded = sh.adaptive(s, a, p, 3, 0.8, 20, [-4, 0, 4])
         mesh = graded["contact"]["local"]
         self.assertEqual((graded["nodes"], graded["elements"], mesh["final"]["masters"]), (84, 60, 67))
+        self.assertEqual([len(v) for v in mesh["splits"]], [5, 7])
         self.assertLess(mesh["final"]["equilibrium"], 1e-7)
         self.assertLess(graded["balance"], 1e-7)
         self.assertAlmostEqual(graded["plate"], 1.70903293, places=6)

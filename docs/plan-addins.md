@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Contacto y refinamiento adaptativo · 0.235](contacto-tablero.md) · Huellas de neumáticos, placas de apoyo y convergencia por alternativa.
+
 [Tablero de lámina · 0.234](tablero-lamina.md) · Continuidad, radio, esviaje, fatiga y redimensionamiento de apoyos y cimentaciones.
 
 [Parrilla espacial de puentes · 0.233](puente-espacial.md) · Cargas móviles, torsión, espectro multimodal CQC y redimensionamiento de vigas y cabezales.

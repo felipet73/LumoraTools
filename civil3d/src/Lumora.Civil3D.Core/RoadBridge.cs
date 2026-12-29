@@ -36,7 +36,11 @@ public sealed partial class RoadProject
             if(Structure!=null)CheckFoundation(JsonSerializer.SerializeToElement(Structure),structure);
             Check((Spatial!=null)==row.TryGetProperty("spatial",out var spatial));
             Check((Shell!=null)==row.TryGetProperty("shell",out var shell));
-            if(Shell!=null)CheckFoundation(JsonSerializer.SerializeToElement(Shell),shell);
+            if(Shell!=null)
+            {
+                Check((Shell.contact!=null)==shell.TryGetProperty("contact",out _));
+                CheckFoundation(JsonSerializer.SerializeToElement(Shell),shell);
+            }
             if(Spatial!=null)CheckFoundation(JsonSerializer.SerializeToElement(Spatial),spatial);
             var offsets=Vector(row.GetProperty("offsets"));
             Check(offsets.Length==Offsets.Length && Ok==row.GetProperty("ok").GetBoolean() &&
@@ -73,6 +77,7 @@ public sealed partial class RoadProject
                 double d=initial+variant*(spec?["pierStep"]??0);
                 var bay=(span-count*d)/(count+1);
                 if(bay<step || bay>bayLimit) continue;
+                if(spec!=null && spec.TryGetValue("padL",out var length))Check(2*length<=bay+(count==0?0:d/2));
                 var offsets=Enumerable.Range(0,count).Select(j=>-span/2+bay*(j+1)+(j+.5)*d).ToArray();
                 rows.Add(new(span,bay,offsets,d,deck*span+pier*count*Math.Pow(d/initial,2),limit){ShellSpec=spec});
             }

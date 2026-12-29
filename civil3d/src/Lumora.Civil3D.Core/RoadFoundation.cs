@@ -105,6 +105,8 @@ public sealed partial class RoadProject
         double top=Math.Min(bed-Math.Max(scour,armor.thickness+armor.filter/1000)-f["bury"],
             soffit-(side!=0?Math.Max(f["retained"],f["water"]):.25));
         double height=soffit-top,horizontal=lateralForce??reaction*f["horizontal"],moment=horizontal*height;
+        if(side==0 && row.ShellSpec is {} spec && spec["continuous"]==0)
+            moment+=reaction*spec.GetValueOrDefault("padL")/2;
         double stem=row.Diameter,volume=Math.PI*stem*stem/4*height;
         if(side!=0)
         {
@@ -115,7 +117,7 @@ public sealed partial class RoadProject
             moment+=earth*height/3+extra*height/2+pressure*f["water"]/3;
             stem=Math.Max(.35,Up(Math.Sqrt(6*moment/(width*f["stress"]*1000)),.05))+f.GetValueOrDefault("wallAdd");
             volume=height*width*stem;
-            moment+=reaction*stem/2;
+            moment+=reaction*(stem+(row.ShellSpec?.GetValueOrDefault("padL")??0))/2;
         }
         BridgeSupport? best=null;
         (bool,double,double) key=default;

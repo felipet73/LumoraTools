@@ -52,6 +52,24 @@ public sealed partial class RoadProject
                 Axis(label,s,p(e,y,e),p(b-e,y,e),p(b-e,y,h-e),p(e,y,h-e),p(e,y,e));
         }
 
+        if(row.Shell?.contact is {} contact && row.ShellSpec is {} spec)
+        {
+            void Outline(string tag,double x,double y,double z,double length,double width,double skew)
+            {
+                Point3 P(int i,int j)=>world(y+width*j/2,x+length*i/2-skew*(y+width*j/2),z);
+                Guides.Add((tag,[P(-1,-1),P(1,-1),P(1,1),P(-1,1),P(-1,-1)]));
+            }
+            foreach(var pad in contact.pads)
+                Outline($"MEF · Apoyo {pad[0]+1} · {pad[3]:0.#} a {pad[4]:0.#} kPa",pad[1],pad[2],deck-depth,spec["padL"],spec["padW"],0);
+            double k=Tan(spec["skew"]*PI/180);
+            foreach(var stations in contact.x)foreach(var tire in contact.tracks)
+                if(Abs(tire[1]*k)+(spec["wheelL"]+Abs(k)*spec["wheelW"])/2<=(stations[^1]-stations[0])/2)
+                    Outline("MEF · Huella de referencia",(stations[0]+stations[^1])/2,tire[1],deck+.01,spec["wheelL"],spec["wheelW"],k);
+            var final=contact.levels[^1];
+            HydraulicResults.Add($"Lámina · {final.nodes} nudos · {final.elements} paneles · variación {final.error:P2} · presión media máxima {final.peak:0.#} kPa · "+
+                (contact.converged?"convergencia numérica":contact.reason==2?"revisar límite de nudos":"revisar refinamiento"));
+            if(!contact.compression)HydraulicResults.Add("Revisar posible levantamiento en los apoyos.");
+        }
         int segments=row.Shell==null?1:panels*a.beams.Length;
         if(row.Shell!=null)Strip(0,-l/2,l/2,deck,w,a.slabDepth,segments);
         Mat("Losa",a.slab,w,l,a.slabDepth,(x,y,z)=>world(x-w/2,y-l/2,deck-a.slabDepth+z),segments);
@@ -73,10 +91,12 @@ public sealed partial class RoadProject
                 {
                     string tag=$"MEF · Lámina {i+1} · M− {sh.girders[i].negative:0.##} kNm · D {sh.fatigue[i].damage:0.###}";
                     double mid=deck-a.slabDepth/2;
-                    foreach(double t in Steps(at,at+b.length,panels))
+                    var stations=sh.contact?.x[i]??Steps(at,at+b.length,panels).ToArray();
+                    if(sh.contact!=null)tag+=sh.contact.converged?" · convergente":" · revisar malla";
+                    foreach(double t in stations)
                         Guides.Add((tag,[world(-w/2,t,mid),world(w/2,t,mid)]));
-                    foreach(double x in new[]{-w/2,w/2}.Concat(Enumerable.Range(0,a.girders).Select(g=>w*((g+.5)/a.girders-.5))))
-                        Guides.Add((tag,Steps(at,at+b.length,panels).Select(t=>world(x,t,mid)).ToArray()));
+                    foreach(double x in sh.contact?.y??new[]{-w/2,w/2}.Concat(Enumerable.Range(0,a.girders).Select(g=>w*((g+.5)/a.girders-.5))))
+                        Guides.Add((tag,stations.Select(t=>world(x,t,mid)).ToArray()));
                 }
                 for(int j=0;j<=m;j++)
                 {

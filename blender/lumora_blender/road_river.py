@@ -55,6 +55,12 @@ def validate(w, fields):
         from .road_shell import validate as validate_shell
 
         validate_shell(r, fields)
+        if "contact" in r["shell"]:
+            length = r["shell"]["contact"]["padL"]
+            check(
+                all(2 * length <= x["bay"] + (x["diameter"] / 2 if x["offsets"] else 0) for x in options),
+                "Revisa la longitud de los apoyos respecto a la menor luz del puente.",
+            )
     receivers = r.get("receivers")
     check(
         type(r.get("bridge")) is bool

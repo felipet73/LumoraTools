@@ -413,6 +413,70 @@ class FoundationTests(unittest.TestCase):
         self.assertAlmostEqual(design.train_reaction(5, 5, [(0, 100), (1, 100)]), 180)
         self.assertAlmostEqual(design.train_reaction(0, 3, [(0, 90), (5, 100)]), 100)
 
+    def test_shell_contact_and_refinement(self):
+        sh = importlib.import_module(project.__package__ + ".road_contact")
+        a = dict(
+            fc=35,
+            cracked=0.45,
+            slab=0.2,
+            web=0.45,
+            girders=2,
+            lanes=1,
+            firstGap=6,
+            rearGap=6,
+            front=100,
+            rear=50,
+            tandem=10,
+            tandemGap=1.2,
+            lane=0,
+            impact=0,
+            deadFactor=1,
+            liveFactor=1,
+        )
+        p = dict(track=1.5, edge=0.75)
+        c = {
+            "wheelL": 0.25,
+            "wheelW": 0.22,
+            "dualGap": 0.06,
+            "padL": 0.3,
+            "padW": 0.32,
+            "bedK": 2500000,
+            "samples": 4,
+            "passes": 3,
+            "tol": 0.05,
+        }
+        s = dict(continuous=1, radius=0, skew=0, panels=4, slope=3, contact=c)
+
+        axis = [-1, 0, 1]
+        f = sh.footprint(axis, axis, 0.1, 0.02, c, 0.3)
+        self.assertAlmostEqual(sum(f.values()), 1)
+        self.assertAlmostEqual(sum(axis[i // 5 // 3] * v for i, v in f.items()), 0.094)
+        self.assertAlmostEqual(sum(axis[i // 5 % 3] * v for i, v in f.items()), 0.02)
+        self.assertAlmostEqual(sum(sh.footprint(axis, axis, 1.0, 0.0, c, 0).values()), 0.5)
+        for simple in (True, False):
+            tires = list(sh.tires(c, 0.0, 1.5, simple))
+            self.assertEqual(len(tires), 2 if simple else 4)
+            self.assertEqual(sum(v for _, v in tires), 1.0)
+        r = sh.adaptive(s, a, p, 3, 0.8, 20, [-4.0, 0.0, 4.0])
+        self.assertEqual((r["cases"], r["nodes"]), (270, 184))
+        self.assertAlmostEqual(sum(x["dead"] for x in r["bearings"]), 160, places=6)
+        self.assertEqual(len(r["contact"]["pads"]), 6)
+        self.assertFalse(r["contact"]["converged"])
+        self.assertEqual(r["contact"]["reason"], 1)
+        self.assertEqual([x["nodes"] for x in r["contact"]["levels"]], [36, 65, 102, 184])
+        c.update(passes=6)
+        s.update(continuous=0, skew=15)
+        r = sh.adaptive(s, a, p, 3, 0.8, 20, [-4.0, 0.0, 4.0])
+        self.assertEqual((r["cases"], r["nodes"]), (300, 546))
+        self.assertLess(r["balance"], 1e-6)
+        self.assertEqual(len(r["contact"]["pads"]), 8)
+        self.assertEqual(r["contact"]["reason"], 2)
+        # A null excitation is stationary from the first mesh, still needs two checks.
+        a.update(front=0, rear=0, tandem=0)
+        r = sh.adaptive(s, a, p, 3, 0.8, 0, [-2.0, 2.0])
+        self.assertEqual(len(r["contact"]["levels"]), 3)
+        self.assertTrue(r["contact"]["converged"])
+
     def test_shell_patch_and_continuity(self):
         sh = importlib.import_module(project.__package__ + ".road_shell")
         xy = np.array([[0.0, 0.0], [3.0, 0.0], [3.5, 2.0], [0.5, 2.0]])

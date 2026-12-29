@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Contacto y refinamiento adaptativo · 0.235](../docs/contacto-tablero.md) · Huellas de neumáticos, placas de apoyo y convergencia por alternativa.
+
 [Tablero de lámina · 0.234](../docs/tablero-lamina.md) · Continuidad, radio, esviaje, fatiga y redimensionamiento de apoyos y cimentaciones.
 
 [Parrilla espacial de puentes · 0.233](../docs/puente-espacial.md) · Cargas móviles, torsión, espectro multimodal CQC y redimensionamiento de vigas y cabezales.

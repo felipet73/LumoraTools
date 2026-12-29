@@ -199,7 +199,7 @@ def river(r, *, shell=None):
             from .road_bridge_steel import reinforcement
 
             yield from reinforcement(
-                row, deck, r["beam"], point, seat if spec else None, spec["panels"] if spec else 1
+                row, deck, r["beam"], point, seat if spec else None, spec["panels"] if spec else 1, spec
             )
     point = ground
     for lo, hi in ((0.01, 0.1), (0.1, 0.3), (0.3, float("inf"))):

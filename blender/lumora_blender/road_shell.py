@@ -32,6 +32,10 @@ def validate(r, fields):
         "Activa la parrilla espacial y usa valores enteros en paneles, años y diámetros adicionales.",
     )
     f, a, b = r["foundation"], r["structure"], r["search"]
+    if "contact" in s:
+        from .road_contact import validate as validate_contact
+
+        validate_contact(r, fields)
     w = f["width"]
     length = r["span"] + b["increment"] * (b["sizes"] - 1)
     check(
@@ -251,6 +255,10 @@ def analyze(s, a, p, w, depth, dead, loc):
 
 
 def solve(s, a, p, w, depth, dead, locations):
+    if "contact" in s:
+        from .road_contact import adaptive
+
+        return adaptive(s, a, p, w, depth, dead, locations)
     if s["continuous"] or len(locations) == 2:
         return analyze(s, a, p, w, depth, dead, locations)
     parts = [analyze(s, a, p, w, depth, dead, [x, y]) for x, y in zip(locations, locations[1:])]
@@ -289,5 +297,8 @@ def fatigue(s, a, depth, report, beams, slab):
         fatigue=bars,
         deck=deck,
         damage=peak,
-        ok=peak <= 1 and report["balance"] <= 1e-5 and all(x["minimum"] >= -1e-5 for x in report["bearings"]),
+        ok=peak <= 1
+        and ("contact" not in report or (report["contact"]["converged"] and report["contact"]["compression"]))
+        and report["balance"] <= 1e-5
+        and all(x["minimum"] >= -1e-5 for x in report["bearings"]),
     )

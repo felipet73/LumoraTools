@@ -94,7 +94,52 @@ def axes(label, s, paths):
     )
 
 
-def reinforcement(row, deck, depth, point, seat=None, steps=1):
+def contact_guides(row, deck, depth, point, spec):
+    from math import radians, tan
+
+    c = spec["contact"]
+    data = row["shell"]["contact"]
+
+    def rectangle(name, x, y, z, L, W, k, info):
+        vertices = [
+            point(y + b * W / 2, x + a * L / 2 - k * (y + b * W / 2), z)
+            for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        ]
+        return name, (vertices, []), [(0, 1), (1, 2), (2, 3), (3, 0)], dict(**info, length=L, width=W)
+
+    for i, (line, x, y, low, high) in enumerate(data["pads"]):
+        yield rectangle(
+            f"MEF · Apoyo {line + 1} · placa {i + 1}",
+            x,
+            y,
+            deck - depth,
+            c["padL"],
+            c["padW"],
+            0,
+            dict(ok=low >= -1e-5, minimumKPa=low, peakKPa=high, bedK=c["bedK"]),
+        )
+    for i, line in enumerate(data["x"]):
+        for j, (x, y) in enumerate(data["tracks"]):
+            t = (line[0] + line[-1]) / 2
+            k = tan(radians(spec["skew"]))
+            if abs(y * k) + (c["wheelL"] + abs(k) * c["wheelW"]) / 2 > (line[-1] - line[0]) / 2:
+                continue
+            yield rectangle(
+                f"MEF · Huella de referencia {i + 1}.{j + 1}",
+                t,
+                y,
+                deck + 0.01,
+                c["wheelL"],
+                c["wheelW"],
+                k,
+                dict(ok=True, share=x),
+            )
+
+
+def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
+    contact = row.get("shell", {}).get("contact")
+    if contact and spec:
+        yield from contact_guides(row, deck, depth, point, spec)
     a = row["structure"]
     c = a["cover"] / 1000
     w = row["foundation"]["width"]
@@ -122,7 +167,19 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1):
                 n = a["girders"]
                 at = length0 + (0.15 if i == 0 else 0)
                 cuts = [-w / 2, *[w * ((g + 0.5) / n - 0.5) for g in range(n)], w / 2]
-                vs = [point(x, t, deck - h / 2) for t in between(at, at + b["length"], steps) for x in cuts]
+                stations = between(at, at + b["length"], steps)
+                info = {}
+                if contact:
+                    stations = contact["x"][i]
+                    cuts = contact["y"]
+                    info = dict(
+                        refinements=len(contact["levels"]) - 1,
+                        converged=contact["converged"],
+                        change=contact["levels"][-1]["error"],
+                        compression=contact["compression"],
+                        reason=contact["reason"],
+                    )
+                vs = [point(x, t, deck - h / 2) for t in stations for x in cuts]
                 es = [(j, j + 1) for j in range(len(vs)) if (j + 1) % len(cuts)]
                 es.extend((j, j + len(cuts)) for j in range(len(vs) - len(cuts)))
                 yield (
@@ -130,6 +187,7 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1):
                     (vs, []),
                     es,
                     dict(
+                        **info,
                         **sh["girders"][i],
                         **sh["fatigue"][i],
                         deckDamage=sh["deck"]["damage"],

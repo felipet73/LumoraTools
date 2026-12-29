@@ -5,6 +5,39 @@ using Xunit;
 public class RoadRiverTests
 {
     [Fact]
+    public void ContactPreservesWheelMomentsAndChecksTheMeshIndependentlyOfTraffic()
+    {
+        var s=new Dictionary<string,double>{{"wheelL",0.25},{"wheelW",0.22},{"dualGap",0.06},{"padL",0.3},{"padW",0.32},{"bedK",2500000},{"samples",4},{"passes",3},{"tol",0.05},{"panels",4},{"skew",0},{"radius",0},{"continuous",1},{"slope",3}};
+        double[] axis=[-1,0,1];
+        var loads=RoadProject.Footprint(axis,axis,.1,.02,s,.3);
+        Assert.Equal(1,loads.Values.Sum(),9);
+        Assert.Equal(.094,loads.Sum(v=>axis[v.Key/5/3]*v.Value),9);
+        Assert.Equal(.02,loads.Sum(v=>axis[v.Key/5%3]*v.Value),9);
+        Assert.Equal(.5,RoadProject.Footprint(axis,axis,1,0,s,0).Values.Sum(),9);
+        var a=new Dictionary<string,double>
+        {
+            ["fc"]=35,["cracked"]=.45,["slab"]=.2,["web"]=.45,["girders"]=2,["lanes"]=1,
+            ["firstGap"]=6,["rearGap"]=6,["front"]=100,["rear"]=50,["tandem"]=10,["tandemGap"]=1.2,
+            ["lane"]=0,["impact"]=0,["deadFactor"]=1,["liveFactor"]=1
+        };
+        var p=new Dictionary<string,double>{{"track",1.5},{"edge",.75}};
+        var r=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+        Assert.Equal(270,r.cases);
+        Assert.Equal(184,r.nodes);
+        Assert.Equal(160,r.bearings.Sum(b=>b.dead),6);
+        Assert.Equal(6,r.contact!.pads.Length);
+        Assert.Equal(4,r.contact.tracks.Length);
+        Assert.Equal(1,r.contact.reason);
+        Assert.False(r.contact.converged);
+        s["continuous"]=0;
+        s["skew"]=15;
+        var split=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+        Assert.Equal(300,split.cases);
+        Assert.Equal(8,split.contact!.pads.Length);
+        Assert.InRange(split.balance,0,1e-6);
+    }
+
+    [Fact]
     public void GrillageMatchesPointLoadAndResolvesEccentricWheelTorque()
     {
         var a=new Dictionary<string,double>

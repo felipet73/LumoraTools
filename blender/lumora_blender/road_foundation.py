@@ -115,8 +115,9 @@ def support(f, row, side, at, bed, soffit, scour, reaction, armor, lateral=None,
         stem = max(0.35, up(math.sqrt(6 * moment / (width * f["stress"] * 1000)), 0.05))
         stem += f.get("wallAdd", 0.0)
         volume = height * width * stem
-        moment += reaction * stem / 2
+        moment += reaction * (stem / 2 + f.get("seatEccentricity", 0))
     else:
+        moment += reaction * f.get("splitEccentricity", 0)
         stem = row["diameter"]
         volume = math.pi * stem**2 / 4 * height
     best = None

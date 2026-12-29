@@ -278,6 +278,11 @@ def design_once(r, row, locations, sections):
     beams, slab = superstructure(a, w, r["beam"], dead, spans)
     p = r.get("spatial")
     shell = r.get("shell")
+    if shell and "contact" in shell:
+        # End bearings lie half a patch inside the modeled span. For split spans,
+        # conservatively allow the full line reaction on the more adverse side.
+        offset = shell["contact"]["padL"] / 2
+        f = dict(f, seatEccentricity=offset, splitEccentricity=0 if shell["continuous"] else offset)
     if shell:
         from .road_shell import solve, fatigue
 

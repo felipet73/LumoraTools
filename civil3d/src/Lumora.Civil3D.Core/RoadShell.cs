@@ -11,6 +11,8 @@ public sealed partial class RoadProject
     internal sealed record ShellResult(int nodes,int elements,int cases,double balance,double plate,double membrane,
         double plateSwing,WebResponse[] girders,ShellReaction[] bearings)
     {
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public ContactResult? contact {get;set;}
         public double traffic {get;set;}
         public FatigueResult[] fatigue {get;set;}=[];
         public FatigueResult deck {get;set;}=null!;
@@ -49,6 +51,7 @@ public sealed partial class RoadProject
             && (s["radius"]==0||Abs(s["radius"])>=Max(2*width,length))
             && Value(search,"diameter")+s["pierSteps"]*s["pierStep"]<=Min(width-.05,6)
             && (Value(a,"girders")+2)*(Value(search,"maxPiers")+1)*(s["panels"]+1)<=200);
+        if(spec.TryGetProperty("contact",out var c))ContactInputs(s,c,r);
         return s;
     }
     internal static (double x,double y) ShellPoint(Inputs s,double x,double y)
@@ -182,6 +185,7 @@ public sealed partial class RoadProject
     }
     internal static ShellResult ShellSolve(Inputs s,Inputs a,Inputs p,double w,double depth,double dead,double[] loc)
     {
+        if(s.ContainsKey("padL"))return AdaptiveShell(s,a,p,w,depth,dead,loc);
         int spans=loc.Length-1;
         if(s["continuous"]==0 && spans>1)
         {
@@ -316,7 +320,7 @@ public sealed partial class RoadProject
         report.deck=Damage(report.plateSwing,0,a["slab"],slab);
         report.fatigue=report.girders.Select((g,i)=>Damage(g.swing,g.axialSwing,depth-a["slab"],beams[i].steel)).ToArray();
         report.damage=Max(report.deck.damage,report.fatigue.Max(t=>t.damage));
-        report.ok=report.damage<=1 && report.balance<=1e-5 && report.bearings.All(x=>x.minimum>=-1e-5);
+        report.ok=(report.contact==null || report.contact is {converged:true,compression:true}) && report.damage<=1 && report.balance<=1e-5 && report.bearings.All(x=>x.minimum>=-1e-5);
     }
 }
 

@@ -33,22 +33,24 @@ def validate(r, fields):
 
 def layouts(r, dx, pks):
     s = r["search"]
-    d = s["diameter"]
-    for i in range(s["sizes"]):
-        span = r["span"] + i * s["increment"]
-        if span >= 2 * r["across"] * dx or any(abs(pk - r["pk"]) <= span / 2 for pk in pks):
-            continue
-        for count in range(s["maxPiers"] + 1):
-            bay = (span - d * count) / (count + 1)
-            if dx <= bay <= s["maxBay"]:
-                offsets = [-span / 2 + bay * (j + 1) + (j + 0.5) * d for j in range(count)]
-                yield dict(
-                    span=span,
-                    bay=bay,
-                    offsets=offsets,
-                    diameter=d,
-                    cost=s["deckRate"] * span + s["pierCost"] * count,
-                )
+    shell = r.get("shell", {})
+    for variant in range(shell.get("pierSteps", 0) + 1):
+        d = s["diameter"] + variant * shell.get("pierStep", 0)
+        for i in range(s["sizes"]):
+            span = r["span"] + i * s["increment"]
+            if span >= 2 * r["across"] * dx or any(abs(pk - r["pk"]) <= span / 2 for pk in pks):
+                continue
+            for count in range(int(variant > 0), s["maxPiers"] + 1):
+                bay = (span - d * count) / (count + 1)
+                if dx <= bay <= s["maxBay"]:
+                    offsets = [-span / 2 + bay * (j + 1) + (j + 0.5) * d for j in range(count)]
+                    yield dict(
+                        span=span,
+                        bay=bay,
+                        offsets=offsets,
+                        diameter=d,
+                        cost=s["deckRate"] * span + s["pierCost"] * count * (d / s["diameter"]) ** 2,
+                    )
 
 
 def aperture(layout, t, dx):

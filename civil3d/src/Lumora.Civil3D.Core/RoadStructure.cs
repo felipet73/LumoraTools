@@ -185,7 +185,8 @@ public sealed partial class RoadProject
             SizeOnce(initial,f,row,h,soffit,armor,stations,sections,supports,null);
             return;
         }
-        Inputs a=new(initial);
+        Inputs a=new(initial);f=new(f);
+        var shell=row.ShellSpec;
         var history=new List<ResizeStep>();
         (bool,bool,bool,double,double) rank=default;
         double w=f["width"],step=p["increment"];
@@ -197,22 +198,39 @@ public sealed partial class RoadProject
             var st=trial.Structure!;var sp=trial.Spatial!;
             double beam=st.beams.Max(b=>Max(b.steel.ratio,b.deflection/(b.length*2)));
             double head=st.actions.Max(b=>b.header?.ratio??0),pile=group.Max(x=>x.ratio);
-            double extra=f["concreteRate"]*((a["web"]-initial["web"])*a["girders"]*(h-a["slab"])*row.Span+
+            double extra=f["concreteRate"]*(((a["web"]-initial["web"])*a["girders"]*(h-a["slab"])
+                +(a["slab"]-initial["slab"])*(w-initial["web"]*a["girders"]))*row.Span+
                 (a["head"]-initial["head"])*(w*row.Diameter-PI*row.Diameter*row.Diameter/4)*row.Offsets.Length);
             bool subOK=pile<=1+1e-8 && group.Zip(group.Skip(1)).All(t=>t.Second.at-t.First.at>=(t.First.capWidth+t.Second.capWidth)/2+.15-1e-8);
             bool ok=st.ok && subOK;
             double ratio=new[]{beam,head,pile,st.slab.ratio,st.actions.Max(x=>x.steel.ratio)}.Max();
             history.Add(new(a["web"],a["head"],beam,head,pile,extra,ok));
+            double wall=0,punch=0,fatigue=0;
+            if(trial.Shell is {} report)
+            {
+                wall=Max(st.actions[0].steel.ratio,st.actions[^1].steel.ratio);
+                punch=report.punching.Max();fatigue=report.fatigue.Max(x=>x.damage);
+                ratio=Max(ratio,Max(punch,report.damage));
+                history[^1]=history[^1] with {slab=a["slab"],wall=wall,punch=punch,
+                    damage=report.damage,wallAdd=report.wallAdd,capAdd=report.capAdd};
+            }
             var score=(!ok,!subOK,!sp.meshOK,Round(ratio,6),extra);
             if(i==0 || score.CompareTo(rank)<0)
             {
                 rank=score;
                 group.CopyTo(supports,0);
-                row.Structure=st;row.Spatial=sp with {selected=i,extra=extra};
+                row.Structure=st;row.Shell=trial.Shell;row.Spatial=sp with {selected=i,extra=extra};
             }
             if(ok || !sp.massOK)break;
             bool changed=false;
-            if(beam>1 && a["web"]+step<=Min(2,w/a["girders"]-.05)){a["web"]+=step;changed=true;}
+            if(shell!=null)
+            {
+                if((st.slab.ratio>1 || trial.Shell!.deck.damage>1) && a["slab"]+shell["slabStep"]<=Min(.8,h-Max(.25,a["cover"]*.002+.12)))
+                {a["slab"]+=shell["slabStep"];changed=true;}
+                if(wall>1){f["wallAdd"]=trial.Shell!.wallAdd+shell["seatStep"];changed=true;}
+                if(punch>1){f["capAdd"]=trial.Shell!.capAdd+shell["seatStep"];changed=true;}
+            }
+            if((beam>1 || fatigue>1) && a["web"]+step<=Min(2,w/a["girders"]-.05)){a["web"]+=step;changed=true;}
             if(head>1 && a["head"]+step<=3 && group.All(x=>x.side!=0 || x.height>a["head"]+step+.15))
             {a["head"]+=step;changed=true;}
             if(!changed)break;
@@ -233,12 +251,13 @@ public sealed partial class RoadProject
         (double,double)[] tandem=[(0,a["tandem"]),(a["tandemGap"],a["tandem"])];
         var actions=new BearingLoad[stations.Length];
         var beams=new BeamResult[stations.Length-1];
+        var fe=row.Shell=row.ShellSpec==null?null:ShellSolve(row.ShellSpec,a,p!,w,h,dead,stations);
         for(int i=0;i<stations.Length;i++)
         {
             double l=i==0?0:stations[i]-stations[i-1],r=i==stations.Length-1?0:stations[i+1]-stations[i];
             double rt=TrainReaction(l,r,truck),rr=TrainReaction(l,r,tandem);
             double live=(Max(rt,rr)*impact+a["lane"]*(l+r)/2)*a["lanes"];
-            actions[i]=new(dead*(l+r)/2,live,rr>rt,sections[i].Side!=0?0:24*a["head"]*(w*d-PI*d*d/4));
+            actions[i]=new(fe?.bearings[i].dead??dead*(l+r)/2,Max(live,fe?.bearings[i].live??0),rr>rt,sections[i].Side!=0?0:24*a["head"]*(w*d-PI*d*d/4));
             if(i==0)continue;
             double mt=TrainMoment(l,truck),mr=TrainMoment(l,tandem);
             double shear=Max(TrainReaction(0,l,truck),TrainReaction(0,l,tandem));
@@ -251,6 +270,12 @@ public sealed partial class RoadProject
             if(p!=null)
             {
                 var env=Envelope(a,p,w,h,dead,l);
+                if(fe!=null)
+                {
+                    var g=fe.girders[i-1];
+                    env=env with {moment=Max(env.moment,Max(g.positive,g.negative)+g.axial*depth/2),
+                        torque=Max(env.torque,g.torque),shear=Max(env.shear,g.shear)};
+                }
                 spatial.Add(env);
                 double edge=(a["cover"]+5)/1000,ao=.85*(web-2*edge)*(depth-2*edge);
                 double perimeter=2*(web+depth-4*edge),torsion=env.torque*depth/ao;
@@ -264,6 +289,11 @@ public sealed partial class RoadProject
         double wheel=gl*Max(Max(a["front"],a["rear"]),a["tandem"])*impact/(2*a["stripWidth"]);
         double pressure=gd*(24*slabDepth+a["finish"])+gl*a["lane"]/3;
         var slab=DesignBars(a,1,slabDepth,pressure*pitch*pitch/8+wheel*pitch/2,pressure*pitch/2+wheel,kind:"slab");
+        if(fe!=null)
+        {
+            slab=DesignBars(a,1,slabDepth,Max(slab.moment,fe.plate+fe.membrane*slabDepth/2),slab.shear,kind:"slab");
+            CheckFatigue(row.ShellSpec!,a,h,fe,beams,slab);
+        }
         QuakeResult quake=null!;
         bool settled=false;
         int iteration=0;
@@ -303,6 +333,16 @@ public sealed partial class RoadProject
             bool driftOK=modal.nodes.All(x=>x.drift<=a["drift"]);
             row.Spatial=new(spatial.ToArray(),modal,meshOK,massOK,driftOK,0,[],0);
             ok=ok && meshOK && massOK && driftOK;
+        }
+        if(fe!=null)
+        {
+            fe.punching=supports.Select((s,i)=>{
+                double eff=s.capDepth-.1,b=Min(s.capWidth,s.stem+eff),length=Min(s.capLength,(s.side!=0?w:s.stem)+eff);
+                double perimeter=s.side!=0?2*length:2*(length+b);
+                return actions[i].steel.axial*(s.side!=0?w:1)/(.75*.17*Sqrt(a["fc"])*perimeter*eff*1000);
+            }).ToArray();
+            fe.wallAdd=f.GetValueOrDefault("wallAdd");fe.capAdd=f.GetValueOrDefault("capAdd");
+            fe.ok=fe.ok && fe.punching.Max()<=1;ok=ok && fe.ok;
         }
         row.Structure=new(slab,beams,actions,quake,dead,iteration,settled,ok,a["cover"],web,slabDepth,a["head"],n);
     }

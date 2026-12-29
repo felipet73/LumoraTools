@@ -32,6 +32,11 @@ def validate(w, fields):
         from .road_bridge import layouts, validate as validate_search
 
         validate_search(r, fields)
+        if "shell" in r:
+            from .road_shell import BOUNDS
+
+            fields(r["shell"], BOUNDS)
+            check(type(r["shell"]["pierSteps"]) is int, "Revisa incrementos de pila.")
         options = list(layouts(r, step, pks))
         check(options, "Ninguna luz cabe. Revisa la malla, los cruces, las pilas y la luz máxima.")
     if "foundation" in r:
@@ -46,6 +51,10 @@ def validate(w, fields):
         from .road_grillage import validate as validate_spatial
 
         validate_spatial(r, fields)
+    if "shell" in r:
+        from .road_shell import validate as validate_shell
+
+        validate_shell(r, fields)
     receivers = r.get("receivers")
     check(
         type(r.get("bridge")) is bool

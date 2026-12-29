@@ -110,6 +110,14 @@ public sealed partial class CivilApplication
                 center,axis,Vector3d.ZAxis.CrossProduct(axis),Vector3d.ZAxis));
             Add(solid,body.Color);
         }
+        foreach(var (corners,depth) in project.DeckPanels)
+        {
+            using var ring=new Polyline3d(Poly3dType.SimplePoly,new Point3dCollection(corners.Select(x=>Point(x)).ToArray()),true);
+            using var solid=new Solid3d();
+            var options=new SweepOptionsBuilder { Align=SweepOptionsAlignOption.NoAlignment };
+            solid.CreateExtrudedSolid(ring,-Vector3d.ZAxis*(depth/unit),options.ToSweepOptions());
+            Add(solid,9);
+        }
         foreach(var piece in project.Protections)
         {
             var delta=Point(piece.B)-Point(piece.A);

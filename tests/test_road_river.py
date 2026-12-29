@@ -413,6 +413,74 @@ class FoundationTests(unittest.TestCase):
         self.assertAlmostEqual(design.train_reaction(5, 5, [(0, 100), (1, 100)]), 180)
         self.assertAlmostEqual(design.train_reaction(0, 3, [(0, 90), (5, 100)]), 100)
 
+    def test_shell_patch_and_continuity(self):
+        sh = importlib.import_module(project.__package__ + ".road_shell")
+        xy = np.array([[0.0, 0.0], [3.0, 0.0], [3.5, 2.0], [0.5, 2.0]])
+        k, b = sh.panel(xy, 30000, 0.2)
+        rigid = np.array([[1 - y, x, 3 + x - 2 * y, 1, -2] for x, y in xy]).ravel()
+        np.testing.assert_allclose(k @ rigid, 0, atol=1e-9)
+        np.testing.assert_allclose(k, k.T, atol=1e-10)
+        patch = np.array([[x, -0.2 * y, 0, 0, 0] for x, y in xy]).ravel()
+        np.testing.assert_allclose(b @ patch, [0, 0, 0, 6000, 0, 0], atol=1e-9)
+        a = dict(
+            fc=35,
+            cracked=0.45,
+            slab=0.2,
+            web=0.45,
+            girders=2,
+            lanes=1,
+            firstGap=6,
+            rearGap=6,
+            front=100,
+            rear=50,
+            tandem=10,
+            tandemGap=1.2,
+            lane=0,
+            impact=0,
+            deadFactor=1,
+            liveFactor=1,
+        )
+        p = dict(track=1.5, edge=0.75)
+        spec = {
+            "continuous": 1,
+            "radius": 75,
+            "skew": 12,
+            "panels": 4,
+            "pierSteps": 1,
+            "pierStep": 0.1,
+            "slabStep": 0.02,
+            "seatStep": 0.1,
+            "trucks": 100,
+            "years": 50,
+            "growth": 0.01,
+            "stress": 150,
+            "cycles": 2000000,
+            "slope": 3,
+        }
+
+        def solve(**kwargs):
+            return sh.solve({**spec, **kwargs}, a, p, 3, 0.8, 20, [-4.0, 0.0, 4.0])
+
+        y = solve()
+        self.assertLess(y["balance"], 1e-7)
+        self.assertAlmostEqual(sum(x["dead"] for x in y["bearings"]), 160)
+        self.assertEqual(y["elements"], 24)
+        self.assertGreater(y["bearings"][1]["dead"], solve(continuous=0)["bearings"][1]["dead"])
+        self.assertGreater(y["girders"][0]["negative"], solve(continuous=0)["girders"][0]["negative"])
+        self.assertNotAlmostEqual(y["plate"], solve(skew=0, radius=0)["plate"])
+        steel = dict(count=5, area=3000)
+        sh.fatigue(spec, a, 0.8, y, [dict(steel=steel)] * 2, steel)
+        peak = y["damage"]
+        self.assertGreater(peak, 0)
+        sh.fatigue(dict(spec, trucks=200), a, 0.8, y, [dict(steel=steel)] * 2, steel)
+        self.assertAlmostEqual(peak * 2, y["damage"])
+        bridge = importlib.import_module(project.__package__ + ".road_bridge")
+        search = dict(diameter=1, sizes=1, increment=1, maxPiers=1, maxBay=9, deckRate=100, pierCost=200)
+        rows = list(bridge.layouts(dict(search=search, shell=spec, pk=0, span=8, across=10), 1, []))
+        self.assertEqual(len(rows), 3)
+        self.assertAlmostEqual(rows[-1]["cost"], 1042)
+        self.assertLess(rows[-1]["bay"], rows[1]["bay"])
+
     def test_grillage_closed_form_symmetric_axle_and_eccentricity(self):
         g = importlib.import_module(project.__package__ + ".road_grillage")
         a = {
@@ -551,6 +619,28 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(a["web"], 0.35)
         for node, action in zip(q["nodes"], y["structure"]["actions"]):
             self.assertLessEqual(node["force"], action["used"] + 1e-6)
+        r["shell"] = {
+            "continuous": 1,
+            "radius": 75,
+            "skew": 12,
+            "panels": 4,
+            "pierSteps": 1,
+            "pierStep": 0.1,
+            "slabStep": 0.02,
+            "seatStep": 0.1,
+            "trucks": 50000,
+            "years": 50,
+            "growth": 0.01,
+            "stress": 20,
+            "cycles": 2000000,
+            "slope": 3,
+        }
+        tight = run(steps=2)
+        self.assertFalse(tight["shell"]["ok"])
+        self.assertFalse(tight["structure"]["ok"])
+        self.assertGreater(tight["spatial"]["history"][1]["slab"], a["slab"])
+        self.assertEqual(a["web"], 0.35)
+        del r["shell"]
         z = run(modes=1)
         self.assertFalse(z["spatial"]["massOK"])
         self.assertFalse(z["structure"]["ok"])

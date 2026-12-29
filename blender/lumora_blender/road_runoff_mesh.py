@@ -116,6 +116,28 @@ def river(r):
     def point(s, t, z):
         return (a + x * s - y * t, b + y * s + x * t, z)
 
+    ground = point
+    spec = r.get("shell")
+
+    def seat(at):
+        if not spec:
+            return ground
+        from .road_shell import plan
+        from math import sin, cos, radians
+
+        t0, s0 = plan(spec, at, 0)
+        theta = (at / spec["radius"] if spec["radius"] else 0) - radians(spec["skew"])
+        return lambda s, t, z: ground(
+            s0 + s * cos(theta) + (t - at) * sin(theta), t0 - s * sin(theta) + (t - at) * cos(theta), z
+        )
+
+    if spec:
+        from .road_shell import plan
+
+        def point(s, t, z):
+            along, across = plan(spec, t, s)
+            return ground(across, along, z)
+
     structure = None
     sub = None
     if "search" in r:
@@ -130,6 +152,19 @@ def river(r):
             for s, t in ((-half, -w), (half, -w), (half, w), (-half, w))
         ]
         faces = [(3, 2, 1, 0), (4, 5, 6, 7)] + [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)]
+        if spec:
+            from .road_bridge_steel import strip
+
+            verts, faces = strip(
+                point,
+                0,
+                -w,
+                w,
+                deck,
+                2 * half,
+                structure["slabDepth"],
+                spec["panels"] * len(structure["beams"]),
+            )
         yield "Sección de puente 2D", (verts, faces), [], dict(span=r["span"], soffit=deck - r["beam"])
     if "search" in r:
         from math import cos, sin, pi
@@ -146,7 +181,7 @@ def river(r):
                 structure["head"] if structure and deck - r["beam"] - bottom > structure["head"] + 0.15 else 0
             )
             vertices = [
-                point(radius * cos(k * pi / 8), offset + radius * sin(k * pi / 8), z)
+                seat(offset)(radius * cos(k * pi / 8), offset + radius * sin(k * pi / 8), z)
                 for z in (bottom, deck - r["beam"] - head)
                 for k in range(16)
             ]
@@ -159,11 +194,14 @@ def river(r):
                 dict(diameter=row["diameter"], offset=offset, scour=row["scour"], bottom=bottom),
             )
     if sub:
-        yield from foundation_mesh(r, sub, point)
+        yield from foundation_mesh(r, sub, ground, seat)
         if structure:
             from .road_bridge_steel import reinforcement
 
-            yield from reinforcement(row, deck, r["beam"], point)
+            yield from reinforcement(
+                row, deck, r["beam"], point, seat if spec else None, spec["panels"] if spec else 1
+            )
+    point = ground
     for lo, hi in ((0.01, 0.1), (0.1, 0.3), (0.3, float("inf"))):
         verts, faces = [], []
         for i, j, z, d in event["wet"]:
@@ -188,7 +226,7 @@ def river(r):
             )
 
 
-def foundation_mesh(r, sub, point):
+def foundation_mesh(r, sub, ground, seat=None):
     from math import cos, sin, pi
 
     def prism(loop, z0, z1):
@@ -202,6 +240,7 @@ def foundation_mesh(r, sub, point):
 
     for i, s in enumerate(sub["supports"]):
         t, top = s["at"], s["top"]
+        point = seat(t) if seat else ground
         base = top - s["capDepth"]
         label = ("Estribo A" if s["side"] < 0 else "Estribo B") if s["side"] else f"Pila {i}"
         if s["side"]:
@@ -229,6 +268,7 @@ def foundation_mesh(r, sub, point):
                 [],
                 dict(length=s["length"], diameter=d, toe=s["toe"], capacity=s["capacity"], peak=s["peak"]),
             )
+    point = ground
     armor = sub["armor"]
     n = r["across"]
     mid = 2 * n * r["along"]

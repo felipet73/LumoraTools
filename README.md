@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Tablero de lámina · 0.234](docs/tablero-lamina.md) · Continuidad, radio, esviaje, fatiga y redimensionamiento de apoyos y cimentaciones.
+
 [Parrilla espacial de puentes · 0.233](docs/puente-espacial.md) · Cargas móviles, torsión, espectro multimodal CQC y redimensionamiento de vigas y cabezales.
 
 [Estructura de puentes · 0.232](docs/estructura-puente.md) · Anteproyecto de hormigón armado con trenes móviles, interacción suelo–estructura y ejes de barras en Blender y Civil 3D.

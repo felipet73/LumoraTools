@@ -277,6 +277,23 @@ def design_once(r, row, locations, sections):
     dead, spans, loads_at = loads(a, w, r["beam"], locations)
     beams, slab = superstructure(a, w, r["beam"], dead, spans)
     p = r.get("spatial")
+    shell = r.get("shell")
+    if shell:
+        from .road_shell import solve, fatigue
+
+        fe = solve(shell, a, p, w, r["beam"], dead, locations)
+        row["shell"] = fe
+        for action, reaction in zip(loads_at, fe["bearings"]):
+            action["dead"] = reaction["dead"]
+            action["live"] = max(action["live"], reaction["live"])
+        slab = cage(
+            a,
+            1,
+            a["slab"],
+            max(slab["moment"], fe["plate"] + fe["membrane"] * a["slab"] / 2),
+            slab["shear"],
+            kind="slab",
+        )
     if p:
         from .road_grillage import envelope
         from .road_modal import modal
@@ -287,18 +304,25 @@ def design_once(r, row, locations, sections):
         c = (a["cover"] + 5) / 1000
         ao = 0.85 * (web - 2 * c) * (dh - 2 * c)
         perimeter = 2 * (web + dh - 4 * c)
-        for beam in beams:
+        for index, beam in enumerate(beams):
             env = envelope(a, p, w, r["beam"], dead, beam["length"])
             transverse.append(env)
             old = beam["steel"]
             # Closed thin-wall shear flow. Reserve one link leg and longitudinal steel
             # on both faces for torsion before screening bending and shear.
+            if shell:
+                g = fe["girders"][index]
+                env["moment"] = max(env["moment"], max(g["positive"], g["negative"]) + g["axial"] * dh / 2)
+                for k in ("torque", "shear"):
+                    env[k] = max(env[k], g[k])
             torsion = env["torque"] * dh / ao
             moment = max(old["moment"], env["moment"]) + torsion * perimeter * 0.9 / (4 * 0.75)
             shear = max(old["shear"], env["shear"], 0.75 * 0.17 * sqrt(a["fc"]) * web * dh * 1000) + torsion
             beam.update(
                 steel=cage(a, web, dh, moment, shear), deflection=max(beam["deflection"], env["deflection"])
             )
+    if shell:
+        fatigue(shell, a, r["beam"], fe, beams, slab)
     forces = [0.0] * len(sections)
     for load, section in zip(loads_at, sections):
         d = row["diameter"]
@@ -356,6 +380,19 @@ def design_once(r, row, locations, sections):
             transverse=transverse, spectrum=spectrum, meshOK=meshOK, massOK=massOK, driftOK=driftOK
         )
         ok = ok and meshOK and massOK and driftOK
+    if shell:
+        # Punching screen at d/2 from the column or stem, no credit for enclosed piles.
+        punching = []
+        for v, action in zip(supports, loads_at):
+            d = v["capDepth"] - 0.1
+            b = min(v["capWidth"], v["stem"] + d)
+            length = min(v["capLength"], (w if v["side"] else v["stem"]) + d)
+            perimeter = 2 * (length + b) if not v["side"] else 2 * length
+            demand = action["steel"]["axial"] * (w if v["side"] else 1)
+            punching.append(demand / (0.75 * 0.17 * sqrt(a["fc"]) * perimeter * d * 1000))
+        fe.update(punching=punching, wallAdd=f.get("wallAdd", 0.0), capAdd=f.get("capAdd", 0.0))
+        fe["ok"] = fe["ok"] and max(punching) <= 1
+        ok = ok and fe["ok"]
     row["structure"] = dict(
         slab=slab,
         beams=beams,
@@ -380,20 +417,25 @@ def design(r, row, locations, sections):
     a = dict(r["structure"])
     initial = a.copy()
     p = r["spatial"]
-    f = r["foundation"]
+    f = dict(r["foundation"])
+    shell = r.get("shell")
     w = f["width"]
     best = None
     history = []
     for step in range(p["steps"] + 1):
         trial = dict(row)
-        supports = design_once(dict(r, structure=a), trial, locations, sections)
+        supports = design_once(dict(r, structure=a, foundation=f), trial, locations, sections)
         st = trial["structure"]
         sp = trial["spatial"]
         beam = max(max(x["steel"]["ratio"], x["deflection"] / (x["length"] * 2)) for x in st["beams"])
         head = max((x["header"]["ratio"] for x in st["actions"] if x["header"]), default=0.0)
         pile = max(x["ratio"] for x in supports)
         extra = f["concreteRate"] * (
-            (a["web"] - initial["web"]) * a["girders"] * (r["beam"] - a["slab"]) * row["span"]
+            (
+                (a["web"] - initial["web"]) * a["girders"] * (r["beam"] - a["slab"])
+                + (a["slab"] - initial["slab"]) * (w - initial["web"] * a["girders"])
+            )
+            * row["span"]
             + (a["head"] - initial["head"])
             * (w * row["diameter"] - pi * row["diameter"] ** 2 / 4)
             * len(row["offsets"])
@@ -406,13 +448,41 @@ def design(r, row, locations, sections):
         ok = st["ok"] and subOK
         ratio = max(beam, head, pile, st["slab"]["ratio"], *(x["steel"]["ratio"] for x in st["actions"]))
         history.append(dict(web=a["web"], head=a["head"], beam=beam, cap=head, pile=pile, extra=extra, ok=ok))
+        if shell:
+            report = trial["shell"]
+            wall = max(x["steel"]["ratio"] for x in (st["actions"][0], st["actions"][-1]))
+            punch = max(report["punching"])
+            fatigue = max(x["damage"] for x in report["fatigue"])
+            ratio = max(ratio, report["damage"], punch)
+            history[-1].update(
+                slab=a["slab"],
+                wall=wall,
+                punch=punch,
+                damage=report["damage"],
+                wallAdd=report["wallAdd"],
+                capAdd=report["capAdd"],
+            )
         score = (not ok, not subOK, not sp["meshOK"], round(ratio, 6), extra)
         if best is None or score < best[0]:
             best = (score, trial, supports, step)
         if ok or not sp["massOK"]:
             break
         changed = False
-        if beam > 1 and a["web"] + p["increment"] <= min(2, w / a["girders"] - 0.05):
+        if shell:
+            if (st["slab"]["ratio"] > 1 or report["deck"]["damage"] > 1) and a["slab"] + shell[
+                "slabStep"
+            ] <= min(0.8, r["beam"] - max(0.25, a["cover"] * 0.002 + 0.12)):
+                a["slab"] += shell["slabStep"]
+                changed = True
+            if wall > 1:
+                f["wallAdd"] = report["wallAdd"] + shell["seatStep"]
+                changed = True
+            if punch > 1:
+                f["capAdd"] = report["capAdd"] + shell["seatStep"]
+                changed = True
+        if (beam > 1 or (shell and fatigue > 1)) and a["web"] + p["increment"] <= min(
+            2, w / a["girders"] - 0.05
+        ):
             a["web"] += p["increment"]
             changed = True
         if (
@@ -425,6 +495,8 @@ def design(r, row, locations, sections):
         if not changed:
             break
     _, trial, supports, selected = best
+    if shell:
+        row["shell"] = trial["shell"]
     extra = history[selected]["extra"]
     row.update(
         structure=trial["structure"],

@@ -113,7 +113,7 @@ public sealed partial class RoadProject
             double extra=ka*f["surcharge"]*height*width,pressure=.5*9.81*Math.Pow(f["water"],2)*width;
             horizontal+=earth+extra+pressure;
             moment+=earth*height/3+extra*height/2+pressure*f["water"]/3;
-            stem=Math.Max(.35,Up(Math.Sqrt(6*moment/(width*f["stress"]*1000)),.05));
+            stem=Math.Max(.35,Up(Math.Sqrt(6*moment/(width*f["stress"]*1000)),.05))+f.GetValueOrDefault("wallAdd");
             volume=height*width*stem;
             moment+=reaction*stem/2;
         }
@@ -123,7 +123,7 @@ public sealed partial class RoadProject
         {
             if(d<f["minD"] || d>f["maxD"])continue;
             double spacing=3*d,edge=d/2+Math.Max(.3,d/4);
-            double capWidth=Math.Max(spacing+2*edge,stem+.6),capDepth=Up(Math.Max(.8,1.25*d),.1);
+            double capWidth=Math.Max(spacing+2*edge,stem+.6),capDepth=Up(Math.Max(.8,1.25*d),.1)+f.GetValueOrDefault("capAdd");
             for(int cols=2;cols<=8;cols++)
             {
                 double capLength=Math.Max(width,spacing*(cols-1)+2*edge),cap=capLength*capWidth*capDepth;
@@ -206,6 +206,15 @@ public sealed partial class RoadProject
     private void BridgeGeometry(Foundation sub,BridgeLayout row,ReachGrid grid,double deck,double beam,double dx,
                                 Func<double,double,double,Point3> world)
     {
+        var ground=world;
+        Func<double,double,double,Point3> Seat(double at)
+        {
+            if(row.ShellSpec is not {} s)return ground;
+            var (t0,s0)=ShellPoint(s,at,0);
+            double theta=(s["radius"]==0?0:at/s["radius"])-s["skew"]*Math.PI/180;
+            return (x,y,z)=>ground(s0+x*Math.Cos(theta)+(y-at)*Math.Sin(theta),
+                t0-x*Math.Sin(theta)+(y-at)*Math.Cos(theta),z);
+        }
         void Body(double x,double y,double top,double a,double b,double h,short color,bool round=false)
         {
             double z=top-h/2;
@@ -213,12 +222,15 @@ public sealed partial class RoadProject
         }
         if(row.Structure is {} design)
         {
-            Body(0,0,deck,sub.width,row.Span+.30,design.slabDepth,9);
-            BridgeSteel(row,design,deck,beam,world);
+            if(row.ShellSpec is {} spec)
+                world=(x,y,z)=>{var (t,u)=ShellPoint(spec,y,x);return ground(u,t,z);};
+            else Body(0,0,deck,sub.width,row.Span+.30,design.slabDepth,9);
+            BridgeSteel(row,design,deck,beam,world,Seat);
         }
         else Body(0,0,deck,sub.width,row.Span,beam,9);
         foreach(var s in sub.supports)
         {
+            world=Seat(s.at);
             string label=s.side<0?"Estribo A":s.side>0?"Estribo B":"Pila";
             HydraulicResults.Add($"{label} · {s.count} pilotes Ø {s.diameter:g} × {s.length:g} m · demanda/capacidad {s.ratio:0.###} · socavación {s.scour:0.##} m");
             double head=s.side==0 && row.Structure is {} st && s.height>st.head+.15?st.head:0;
@@ -228,6 +240,7 @@ public sealed partial class RoadProject
                 Body((k/2-(s.count/2-1)/2d)*3*s.diameter,s.at+(k%2-.5)*3*s.diameter,s.top-s.capDepth,
                      s.diameter,s.diameter,s.length,8,true);
         }
+        world=ground;
         var a=sub.armor;
         int n=grid.Columns/2,mid=grid.Z.Length/2;
         for(int j=0;j<grid.Columns;j++)

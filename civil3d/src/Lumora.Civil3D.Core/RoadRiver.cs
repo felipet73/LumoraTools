@@ -78,6 +78,7 @@ public sealed partial class RoadProject
         var designInputs=structural?StructuralInputs(r,spec,foundation!,beam):null;
         var spatial=r.TryGetProperty("spatial",out var spatialSpec);
         Check(!spatial || structural);
+        Check(!r.TryGetProperty("shell",out _) || spatial);
         var spatialInputs=spatial?SpatialInputs(spatialSpec,designInputs!,foundation!):null;
         Check(foundation==null || optimize);
         Check(optimize==data.TryGetProperty("search",out var search));
@@ -246,6 +247,8 @@ public sealed partial class RoadProject
             if(row.Spatial is {} sp)
             {
                 var q=sp.spectrum;
+                if(row.Shell is {} sh)
+                    HydraulicResults.Add($"Lámina {sh.elements} paneles · Ø pila {row.Diameter:g} m · losa {row.Structure!.slabDepth:g} m · M− {sh.girders.Max(g=>g.negative):0.##} kNm · fatiga D {sh.damage:0.###} · punzonamiento {sh.punching.Max():0.###} · {(sh.ok?"preliminar":"revisar")}");
                 HydraulicResults.Add($"MEF {row.Span:g} m · CQC {q.modes.Length} modos · masa X/Y {q.massX:P1}/{q.massY:P1} · corte {q.baseX:0.#}/{q.baseY:0.#} kN · malla {(sp.meshOK?"estable":"revisar")} · intento {sp.selected+1}/{sp.history.Length} · adicional USD {sp.extra:0.##}");
                 for(int j=0;j<sp.transverse.Length;j++)
                 {

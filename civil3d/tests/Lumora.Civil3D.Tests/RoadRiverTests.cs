@@ -19,6 +19,15 @@ public class RoadRiverTests
         Assert.Equal(0,x.torque,7);
         double ei=4700*Math.Sqrt(35)*1000*.45*.45*Math.Pow(.6,3)/12;
         Assert.Equal(1000*50*64/(48*ei),x.deflection,7);
+        var s=new Dictionary<string,double>{{"continuous",1},{"panels",4},{"radius",75},{"skew",12}};
+        var continuous=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+        Assert.Equal(24,continuous.elements);
+        Assert.InRange(continuous.balance,0,1e-7);
+        Assert.Equal(160,continuous.bearings.Sum(b=>b.dead),7);
+        s["continuous"]=0;
+        var split=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+        Assert.True(continuous.girders[0].negative>split.girders[0].negative);
+        Assert.True(continuous.bearings[1].dead>split.bearings[1].dead);
         p["edge"]=.2;
         Assert.True(RoadProject.Grillage(a,p,3,.8,0,4,8).torque>1);
     }

@@ -21,7 +21,22 @@ def boxes(point, x, y, top, b, l, h):
     ]
 
 
-def mat(p, b, l, h, c, s):
+def strip(point, x, start, end, top, b, h, steps):
+    vertices = [
+        point(x + i * b / 2, t, z)
+        for t in between(start, end, steps)
+        for i, z in ((-1, top - h), (1, top - h), (1, top), (-1, top))
+    ]
+    faces = [(0, 1, 2, 3), tuple(4 * steps + j for j in (3, 2, 1, 0))]
+    for i in range(steps):
+        for j in range(4):
+            a = 4 * i + j
+            b1 = 4 * i + (j + 1) % 4
+            faces.append((a, a + 4, b1 + 4, b1))
+    return vertices, faces
+
+
+def mat(p, b, l, h, c, s, steps=1):
     # Local axes across, along and normal to each mat. Main bars outermost.
     db = s["bar"] / 1000
     e = c + db / 2
@@ -29,14 +44,14 @@ def mat(p, b, l, h, c, s):
         for y in between(e, l - e, ceil(l * s["count"])):
             yield [p(c, y, z), p(b - c, y, z)]
         for x in between(e, b - e, ceil(b * s["count"])):
-            yield [p(x, c, z + sign * db), p(x, l - c, z + sign * db)]
+            yield [p(x, y, z + sign * db) for y in between(c, l - c, steps)]
 
 
-def beam(p, b, l, h, c, s):
+def beam(p, b, l, h, c, s, steps=1):
     e = c + 0.01 + s["bar"] / 2000
     for x in between(e, b - e, s["count"] - 1):
         for z in (e, h - e):
-            yield [p(x, c, z), p(x, l - c, z)]
+            yield [p(x, y, z) for y in between(c, l - c, steps)]
     e = c + 0.005
     if s["links"] and l > 2 * e:
         for y in between(e, l - e, ceil(1000 * (l - 2 * e) / s["links"])):
@@ -79,7 +94,7 @@ def axes(label, s, paths):
     )
 
 
-def reinforcement(row, deck, depth, point):
+def reinforcement(row, deck, depth, point, seat=None, steps=1):
     a = row["structure"]
     c = a["cover"] / 1000
     w = row["foundation"]["width"]
@@ -88,12 +103,41 @@ def reinforcement(row, deck, depth, point):
     yield from axes(
         "Losa",
         a["slab"],
-        mat(lambda x, y, z: point(x - w / 2, y - l / 2, deck - h + z), w, l, h, c, a["slab"]),
+        mat(
+            lambda x, y, z: point(x - w / 2, y - l / 2, deck - h + z),
+            w,
+            l,
+            h,
+            c,
+            a["slab"],
+            steps * len(a["beams"]) if seat else 1,
+        ),
     )
     length0 = -l / 2
     for i, b in enumerate(a["beams"]):
         length = b["length"] + 0.15 * (i == 0) + 0.15 * (i == len(a["beams"]) - 1)
         if "spatial" in row:
+            if seat:
+                sh = row["shell"]
+                n = a["girders"]
+                at = length0 + (0.15 if i == 0 else 0)
+                cuts = [-w / 2, *[w * ((g + 0.5) / n - 0.5) for g in range(n)], w / 2]
+                vs = [point(x, t, deck - h / 2) for t in between(at, at + b["length"], steps) for x in cuts]
+                es = [(j, j + 1) for j in range(len(vs)) if (j + 1) % len(cuts)]
+                es.extend((j, j + len(cuts)) for j in range(len(vs) - len(cuts)))
+                yield (
+                    f"MEF · Lámina {i + 1}",
+                    (vs, []),
+                    es,
+                    dict(
+                        **sh["girders"][i],
+                        **sh["fatigue"][i],
+                        deckDamage=sh["deck"]["damage"],
+                        balance=sh["balance"],
+                        slab=h,
+                        ok=sh["ok"],
+                    ),
+                )
             sp = row["spatial"]
             env = sp["transverse"][i]
             q = sp["spectrum"]
@@ -130,15 +174,19 @@ def reinforcement(row, deck, depth, point):
             label = f"Viga {i + 1}.{k + 1}"
             yield (
                 label,
-                boxes(point, x0, length0 + length / 2, deck - h, a["web"], length, depth - h),
+                strip(point, x0, length0, length0 + length, deck - h, a["web"], depth - h, steps)
+                if seat
+                else boxes(point, x0, length0 + length / 2, deck - h, a["web"], length, depth - h),
                 [],
                 dict(length=length, deflection=b["deflection"]),
             )
             p = lambda x, y, z: point(x0 + x - a["web"] / 2, length0 + y, deck - depth + z)
-            yield from axes(label, b["steel"], beam(p, a["web"], length, depth - h, c, b["steel"]))
+            yield from axes(label, b["steel"], beam(p, a["web"], length, depth - h, c, b["steel"], steps))
         length0 += length
     for i, (v, s) in enumerate(zip(a["actions"], row["foundation"]["supports"])):
         d, t, height = s["stem"], s["at"], s["height"]
+        if seat:
+            point = seat(t)
         if s["side"]:
             label = "Estribo A" if s["side"] < 0 else "Estribo B"
             p = lambda x, y, z: point(y - w / 2, t + z - d / 2, s["top"] + x)

@@ -3,19 +3,32 @@ namespace Lumora.Civil3D;
 
 public sealed partial class RoadProject
 {
+    public List<(Point3[] Corners,double Depth)> DeckPanels {get;}=[];
     // Local frames use x across a cage, y along the beam, z through the thickness.
     private void BridgeSteel(BridgeLayout row,BridgeStructure a,double deck,double depth,
-        Func<double,double,double,Point3> world)
+        Func<double,double,double,Point3> world,Func<double,Func<double,double,double,Point3>> seat)
     {
         double c=a.cover/1000,w=row.Sub!.width,l=row.Span+.30;
         static IEnumerable<double> Steps(double x,double y,double n)
         {
             for(int i=0;i<=n;i++)yield return x+(y-x)*i/n;
         }
+        int panels=(int)(row.ShellSpec?["panels"]??1);
+        void Strip(double x,double start,double end,double top,double width,double height,int steps)
+        {
+            double y=start;
+            for(int i=1;i<=steps;i++)
+            {
+                double t=start+(end-start)*i/steps;
+                DeckPanels.Add(([world(x-width/2,y,top),world(x+width/2,y,top),
+                    world(x+width/2,t,top),world(x-width/2,t,top)],height));
+                y=t;
+            }
+        }
         void Axis(string label,BarSet s,params Point3[] pts)
             =>Guides.Add(($"Armado · {label} · {s.count} Ø{s.bar} · estribo {s.links} mm · D/C {s.ratio:0.###}",pts));
 
-        void Mat(string label,BarSet s,double b,double length,double h,Func<double,double,double,Point3> p)
+        void Mat(string label,BarSet s,double b,double length,double h,Func<double,double,double,Point3> p,int steps=1)
         {
             if(s.count==0)return;
             double db=s.bar/1000d,e=c+db/2;
@@ -23,23 +36,25 @@ public sealed partial class RoadProject
             {
                 foreach(double y in Steps(e,length-e,Ceiling(length*s.count)))Axis(label,s,p(c,y,z),p(b-c,y,z));
                 foreach(double x in Steps(e,b-e,Ceiling(b*s.count)))
-                    Axis(label,s,p(x,c,z+sign*db),p(x,length-c,z+sign*db));
+                    Axis(label,s,Steps(c,length-c,steps).Select(t=>p(x,t,z+sign*db)).ToArray());
             }
         }
 
-        void Beam(string label,BarSet s,double b,double length,double h,Func<double,double,double,Point3> p)
+        void Beam(string label,BarSet s,double b,double length,double h,Func<double,double,double,Point3> p,int steps=1)
         {
             if(s.count==0)return;
             double e=c+.01+s.bar/2000d;
             foreach(double x in Steps(e,b-e,s.count-1))
-            foreach(double z in new[]{e,h-e})Axis(label,s,p(x,c,z),p(x,length-c,z));
+            foreach(double z in new[]{e,h-e})Axis(label,s,Steps(c,length-c,steps).Select(t=>p(x,t,z)).ToArray());
             e=c+.005;
             if(s.links>0 && length>2*e)
             foreach(double y in Steps(e,length-e,Ceiling(1000*(length-2*e)/s.links)))
                 Axis(label,s,p(e,y,e),p(b-e,y,e),p(b-e,y,h-e),p(e,y,h-e),p(e,y,e));
         }
 
-        Mat("Losa",a.slab,w,l,a.slabDepth,(x,y,z)=>world(x-w/2,y-l/2,deck-a.slabDepth+z));
+        int segments=row.Shell==null?1:panels*a.beams.Length;
+        if(row.Shell!=null)Strip(0,-l/2,l/2,deck,w,a.slabDepth,segments);
+        Mat("Losa",a.slab,w,l,a.slabDepth,(x,y,z)=>world(x-w/2,y-l/2,deck-a.slabDepth+z),segments);
         double start=-l/2;
         for(int i=0;i<a.beams.Length;i++)
         {
@@ -52,7 +67,16 @@ public sealed partial class RoadProject
                 for(int g=0;g<a.girders;g++)
                 {
                     double x=w*((g+.5)/a.girders-.5);
-                    Guides.Add((label,[world(x,at,z),world(x,at+b.length,z)]));
+                    Guides.Add((label,Steps(at,at+b.length,panels).Select(t=>world(x,t,z)).ToArray()));
+                }
+                if(row.Shell is {} sh)
+                {
+                    string tag=$"MEF · Lámina {i+1} · M− {sh.girders[i].negative:0.##} kNm · D {sh.fatigue[i].damage:0.###}";
+                    double mid=deck-a.slabDepth/2;
+                    foreach(double t in Steps(at,at+b.length,panels))
+                        Guides.Add((tag,[world(-w/2,t,mid),world(w/2,t,mid)]));
+                    foreach(double x in new[]{-w/2,w/2}.Concat(Enumerable.Range(0,a.girders).Select(g=>w*((g+.5)/a.girders-.5))))
+                        Guides.Add((tag,Steps(at,at+b.length,panels).Select(t=>world(x,t,mid)).ToArray()));
                 }
                 for(int j=0;j<=m;j++)
                 {
@@ -65,9 +89,10 @@ public sealed partial class RoadProject
             for(int k=0;k<a.girders;k++)
             {
                 double x0=w*((k+.5)/a.girders-.5),y0=start+length/2,z0=deck-(depth+a.slabDepth)/2;
-                BridgeBodies.Add(new(world(x0,y0,z0),world(x0+1,y0,z0),a.web,length,depth-a.slabDepth,false,9));
+                if(row.Shell!=null)Strip(x0,start,start+length,deck-a.slabDepth,a.web,depth-a.slabDepth,panels);
+                else BridgeBodies.Add(new(world(x0,y0,z0),world(x0+1,y0,z0),a.web,length,depth-a.slabDepth,false,9));
                 Beam($"Viga {i+1}.{k+1}",b.steel,a.web,length,depth-a.slabDepth,
-                    (x,y,z)=>world(x0+x-a.web/2,start+y,deck-depth+z));
+                    (x,y,z)=>world(x0+x-a.web/2,start+y,deck-depth+z),panels);
             }
             start+=length;
         }
@@ -75,6 +100,7 @@ public sealed partial class RoadProject
         {
             var action=a.actions[i];var v=row.Sub.supports[i];var s=action.steel;
             double d=v.stem,t=v.at,h=v.height-a.head;
+            world=seat(t);
             if(v.side!=0)
             {
                 Mat(v.side<0?"Estribo A":"Estribo B",s,v.height,w,d,(x,y,z)=>world(y-w/2,t+z-d/2,v.top+x));

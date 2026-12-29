@@ -8,7 +8,21 @@ public sealed partial class RoadProject
 {
     internal sealed record SpanEnvelope(double moment,double shear,double torque,double deflection,double twist,
         int positions,int panels,double change);
-    internal sealed record ResizeStep(double web,double head,double beam,double cap,double pile,double extra,bool ok);
+    internal sealed record ResizeStep(double web,double head,double beam,double cap,double pile,double extra,bool ok)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? slab {get;init;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? wall {get;init;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? punch {get;init;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? damage {get;init;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? wallAdd {get;init;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? capAdd {get;init;}
+    }
     internal sealed record SpatialResult(SpanEnvelope[] transverse,ModalReport spectrum,bool meshOK,bool massOK,
         bool driftOK,int selected,ResizeStep[] history,double extra);
 

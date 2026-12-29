@@ -113,6 +113,7 @@ def support(f, row, side, at, bed, soffit, scour, reaction, armor, lateral=None,
         horizontal += earth + extra + pressure
         moment += earth * height / 3 + extra * height / 2 + pressure * f["water"] / 3
         stem = max(0.35, up(math.sqrt(6 * moment / (width * f["stress"] * 1000)), 0.05))
+        stem += f.get("wallAdd", 0.0)
         volume = height * width * stem
         moment += reaction * stem / 2
     else:
@@ -125,7 +126,7 @@ def support(f, row, side, at, bed, soffit, scour, reaction, armor, lateral=None,
         spacing = 3 * d
         edge = d / 2 + max(0.3, d / 4)
         capWidth = max(spacing + 2 * edge, stem + 0.6)
-        capDepth = up(max(0.8, 1.25 * d), 0.1)
+        capDepth = up(max(0.8, 1.25 * d), 0.1) + f.get("capAdd", 0.0)
         for cols in range(2, 9):
             capLength = max(width, spacing * (cols - 1) + 2 * edge)
             cap = capLength * capWidth * capDepth

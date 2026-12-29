@@ -11,6 +11,8 @@ public sealed partial class RoadProject
         public Foundation? Sub;
         public BridgeStructure? Structure;
         public SpatialResult? Spatial;
+        public Dictionary<string,double>? ShellSpec;
+        public ShellResult? Shell;
         public double Total=>Cost+(Sub?.cost??0)+(Spatial?.extra??0);
         public bool Edge;
         public bool Ok => !Edge && Scour-Limit<=1e-5 && Deficit<=1e-5 && Over<=1e-5 && Spill<=1e-5;
@@ -33,6 +35,8 @@ public sealed partial class RoadProject
             Check((Structure!=null)==row.TryGetProperty("structure",out var structure));
             if(Structure!=null)CheckFoundation(JsonSerializer.SerializeToElement(Structure),structure);
             Check((Spatial!=null)==row.TryGetProperty("spatial",out var spatial));
+            Check((Shell!=null)==row.TryGetProperty("shell",out var shell));
+            if(Shell!=null)CheckFoundation(JsonSerializer.SerializeToElement(Shell),shell);
             if(Spatial!=null)CheckFoundation(JsonSerializer.SerializeToElement(Spatial),spatial);
             var offsets=Vector(row.GetProperty("offsets"));
             Check(offsets.Length==Offsets.Length && Ok==row.GetProperty("ok").GetBoolean() &&
@@ -53,20 +57,24 @@ public sealed partial class RoadProject
         }
         int sizes=s.GetProperty("sizes").GetInt32(),max=s.GetProperty("maxPiers").GetInt32();
         Check(r.GetProperty("bridge").GetBoolean() && sizes is >=1 and <=5 && max is >=0 and <=4);
-        double d=Range("diameter",.2,6),inc=Range("increment",.1,100),bayLimit=Range("maxBay",1,500);
+        double initial=Range("diameter",.2,6),inc=Range("increment",.1,100),bayLimit=Range("maxBay",1,500);
         double deck=Range("deckRate",.01,1e8),pier=Range("pierCost",.01,1e9),limit=Range("scourLimit",.01,100);
         Range("pool",1,1e6);Range("d50",.2,100);Range("load",0,100);Range("porosity",.1,.7);
         Range("reach",1,1000);Range("erodible",0,100);Range("degradation",0,50);
+        var spec=r.TryGetProperty("shell",out var sh)?ShellInputs(r,sh):null;
+        for(int variant=0;variant<=(spec?["pierSteps"]??0);variant++)
         for(int i=0;i<sizes;i++)
         {
             double span=Value(r,"span")+inc*i;
             if(span>=2*Value(r,"across")*step || stations.Any(pk=>Math.Abs(pk-r.GetProperty("pk").GetDouble())<=span/2)) continue;
             for(int count=0;count<=max;count++)
             {
+                if(variant>0 && count==0)continue;
+                double d=initial+variant*(spec?["pierStep"]??0);
                 var bay=(span-count*d)/(count+1);
                 if(bay<step || bay>bayLimit) continue;
                 var offsets=Enumerable.Range(0,count).Select(j=>-span/2+bay*(j+1)+(j+.5)*d).ToArray();
-                rows.Add(new(span,bay,offsets,d,deck*span+pier*count,limit));
+                rows.Add(new(span,bay,offsets,d,deck*span+pier*count*Math.Pow(d/initial,2),limit){ShellSpec=spec});
             }
         }
         Check(rows.Count>0 && rows.Count*r.GetProperty("cases").GetArrayLength()<=48);

@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Planta y rasante · 0.225](../docs/proyecto-vial.md) · LUMORAPREDIOS, costos por tramo, drenaje, estabilidad e interferencias. Pendiente validación con DWG real.
+
 [Alineamiento alternativo · 0.224](../docs/eje-articulado.md) · LUMORARASANTE crea tangentes y clotoides nativas en un eje independiente.
 
 [Bordes y objetivos · 0.223](../docs/clotoides.md) · LUMORARASANTE permite asignar la propuesta y verificar el corredor reconstruido.

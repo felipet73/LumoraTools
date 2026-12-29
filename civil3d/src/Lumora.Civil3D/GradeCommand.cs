@@ -24,6 +24,7 @@ public sealed partial class CivilApplication
                 throw new InvalidOperationException("Archivo demasiado grande.");
             var proposal = GradeProposal.Parse(System.IO.File.ReadAllText(dialog.FileName), Guid.Parse(db.FingerprintGuid));
             var chart = proposal.Chart;
+            var inventory=proposal.Project==null ? null : CivilReader.Read(doc,true,networksOnly:true);
             using var tx = db.TransactionManager.StartTransaction();
             var corridorId=db.GetObjectId(false,new Handle(chart.Handle),0);
             var corridor = tx.GetObject(corridorId, OpenMode.ForRead);
@@ -35,6 +36,15 @@ public sealed partial class CivilApplication
             var unit = db.Insunits == UnitsValue.Undefined ? 1d :
                 UnitsConverter.GetConversionFactor(db.Insunits, UnitsValue.Meters);
             proposal.VerifySections(data.Sections, unit);
+            if (proposal.Project is { } project)
+            {
+                project.VerifyNetworks(inventory!.Items,unit);
+                VerifyParcels(db,tx,project,unit);
+                editor.WriteMessage($"\nTierras USD {project.Earth:0.00} · Predios USD {project.Acquisition:0.00} · Área sin catastro {project.Unmapped:0.00} m²");
+                editor.WriteMessage($"\nInterferencias a revisar {project.Conflicts} · FS mínimo {project.Safety:0.00} · Estimación preliminar.");
+                foreach(var warning in project.Warnings.Concat(inventory.Warnings))
+                    editor.WriteMessage("\nAviso · "+warning);
+            }
             var baseline = baselines.Cast<object>().ElementAt(index);
             if (CivilGeometry.Property(baseline,"AlignmentId") is not ObjectId axisId || axisId.IsNull ||
                 CivilGeometry.Property(baseline,"ProfileId") is not ObjectId profileId || profileId.IsNull)

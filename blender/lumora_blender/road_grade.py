@@ -194,6 +194,10 @@ def assess(rows, sections, offsets, config, z0, nevi=None):
                 result = other
             if result["hours"] <= g["hours"]:
                 break
+    if nevi and "project" in nevi:
+        from . import road_project
+
+        road_project.price(result, nevi["project"], g["nevi"]["roll"]["alignment"]["project"]["contingency"])
     profile = []
     slopes = []
     for s, dz in zip(sections, offsets):
@@ -229,20 +233,23 @@ def assess(rows, sections, offsets, config, z0, nevi=None):
     # Prefer a rebuilt candidate over a diagnostic with no usable geometry.
     unavailable = int("sight" in g.get("nevi", {}) and not sight)
     unavailable += int("roll" in g.get("nevi", {}) and not (nevi or {}).get("roll"))
+    project = (nevi or {}).get("project", {})
     score = (
         unavailable,
+        int(not result["complete"]),
         faults,
         sight.get("blocked", 0) + sight.get("missing", 0),
         excess,
         incomplete,
         delay,
+        int(project.get("uncovered", 0) > 0.01),
         round(result["cost"], 7),
         sum(map(abs, offsets)),
     )
     return score, result
 
 
-def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=None):
+def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=None, context=None):
     region = config["region"]
     rows = [r for r in intervals if r["region"] == region]
     n = len(rows)
@@ -256,8 +263,15 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=No
     if _layout is None and "alignment" in criteria.get("roll", {}):
         from . import road_axis
 
+        project = criteria["roll"]["alignment"].get("project")
+        if project is not None:
+            from . import road_project
+
+            check(context is not None, "Falta el marco del DWG o las redes.")
+            context = road_project.prepare(project, context)
+
         def solve(layout):
-            return optimise(sections, tin, config, z0, intervals, obstacles, _layout=layout)
+            return optimise(sections, tin, config, z0, intervals, obstacles, _layout=layout, context=context)
 
         return road_axis.search(solve, src, criteria)
     count = int(g["limit"] / g["step"] + 1e-8)
@@ -272,6 +286,7 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=No
 
     horizontal = {} if _layout is None else {"layout": _layout}
     if _layout is not None:
+        horizontal["site"] = context
         cap = min(cap, 30)
 
     def visit(path):
@@ -284,6 +299,16 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=No
         if "nevi" in g:
             from . import road_nevi
 
+            if horizontal.get("site") and best and best[2]["complete"]:
+                # Reject geometrically infeasible trials before clipping the TIN.
+                from .road_project import misaligned
+
+                arcs = _layout[1]
+                trial = road_nevi.vertical(
+                    [s["pk"] for s in src], [centre(s) + dz for s, dz in zip(src, offsets)], g, arcs
+                )
+                if trial["issues"] or misaligned(trial["curves"], arcs):
+                    return
             updated, nevi, _ = road_nevi.analyse(
                 src, tin, offsets, g, rows, z0, obstacles=obstacles, horizontal=horizontal
             )
@@ -310,6 +335,26 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=No
                 path[i] = v
             visit(tuple(path))
     else:
+        # A vertical curve crossing a horizontal arc may require changing every
+        # intermediate elevation together. Try continuous grade lines on both
+        # sides of the nearest PVI, anchored at locked points and region ends.
+        if horizontal.get("site") and free:
+            anchors = sorted({0, n, *g["locked"]})
+            for arc in _layout[1]:
+                middle = (arc["pc"] + arc["pt"]) / 2
+                j = min(free, key=lambda i: abs(src[i]["pk"] - middle))
+                lo = max(i for i in anchors if i < j)
+                hi = min(i for i in anchors if i > j)
+                for amplitude in range(count, 0, -1):
+                    weights = [0] * (n + 1)
+                    for i in range(lo + 1, hi):
+                        end = lo if i <= j else hi
+                        weights[i] = (
+                            amplitude * (src[i]["pk"] - src[end]["pk"]) / (src[j]["pk"] - src[end]["pk"])
+                        )
+                    if all(abs(w - round(w)) < 1e-6 for w in weights):
+                        for sign in (1, -1):
+                            visit(tuple(sign * round(w) for w in weights))
         # Coarse coordinated moves, then local improvements with a bounded evaluation count.
         for step in levels:
             visit(tuple(step if i in free else 0 for i in range(n + 1)))
@@ -332,7 +377,7 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=No
     return result
 
 
-def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False):
+def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False, context=None):
     """Check the requested stations against the linked, intact scene before creating an alternative."""
     import json
 
@@ -373,8 +418,23 @@ def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False):
 
             layout = road_axis.layout(src, g["nevi"], plan["grade"]["alignment"]["selected"])
             check(layout, "El nuevo eje ya no cierra. Recalcula las alternativas.")
+        project = g["nevi"].get("roll", {}).get("alignment", {}).get("project")
+        site = None
+        if project is not None:
+            from . import road_project
+
+            check(context is not None, "Revisa la ubicación y las redes de la escena.")
+            site = road_project.prepare(project, context)
         fresh, nevi, moved = road_nevi.analyse(
-            src, ground, offsets, g, rows, z0, build=True, obstacles=obstacles, horizontal={'layout':layout}
+            src,
+            ground,
+            offsets,
+            g,
+            rows,
+            z0,
+            build=True,
+            obstacles=obstacles,
+            horizontal={"layout": layout, "site": site},
         )
         if "roll" in g["nevi"] or "roll" in plan["grade"]["nevi"]:
             from . import road_roll
@@ -401,6 +461,22 @@ def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False):
         fresh = road.quantities(moved, ground)["intervals"]
     mass.solve(fresh, config)
     _, verified = assess(fresh, src, offsets, config, z0, nevi)
+    if nevi and "project" in nevi:
+        project = nevi["project"]
+        saved = plan["grade"]["nevi"].get("project", {})
+        check(
+            all(project[k] == saved.get(k) for k in ("source", "frame", "hits"))
+            and len(project["lots"]) == len(saved.get("lots", []))
+            and all(
+                x["id"] == y["id"] and x["use"] == y["use"] and abs(x["area"] - y["area"]) < 0.01
+                for x, y in zip(project["lots"], saved["lots"])
+            )
+            and all(
+                abs(x["cost"] - y["cost"]) < max(0.01, x["cost"] * 0.0001)
+                for x, y in zip(verified["parts"], plan["parts"])
+            ),
+            "Cambiaron los predios, costos, taludes o redes. Vuelve a calcular el trazado.",
+        )
     check(
         (verified["complete"] or diagnostic)
         and abs(verified["cost"] - plan["cost"]) <= max(0.01, plan["cost"] * 0.0001),

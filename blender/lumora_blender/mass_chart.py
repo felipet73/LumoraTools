@@ -43,12 +43,12 @@ def _truck_lines(ctx, uid, plan, sections, previous, site):
         # Trailer PK records the position of the leading axle. Locate each
         # following point independently on the banked, graded pavement.
         for _ in range(4):
-            i = max(0, min(len(stations)-1, bisect_right(stations, pk)-1))
-            j = min(i+1, len(stations)-1)
-            i = min((i, j), key=lambda k: abs(pk-stations[k]))
+            i = max(0, min(len(stations) - 1, bisect_right(stations, pk) - 1))
+            j = min(i + 1, len(stations) - 1)
+            i = min((i, j), key=lambda k: abs(pk - stations[k]))
             u, v, angle = frames[i]
-            pk = stations[i] - (x-u)*sin(angle) + (y-v)*cos(angle)
-        return height(max(stations[0], min(pk, stations[-1])), (x-u)*cos(angle) + (y-v)*sin(angle))
+            pk = stations[i] - (x - u) * sin(angle) + (y - v) * cos(angle)
+        return height(max(stations[0], min(pk, stations[-1])), (x - u) * cos(angle) + (y - v) * sin(angle))
 
     for sweep in report["sweeps"]:
         origin = len(verts)
@@ -133,6 +133,9 @@ def draw(ctx, plan, diagnostic=False):
             plan,
             obstacles=obstacles,
             diagnostic=diagnostic,
+            context=road_control.impact_context(
+                ctx, obj[site.SOURCE], json.loads(obj.data["Lumora.Marco"]), plan["config"]["grade"]
+            ),
         )
     else:
         verified = mass_haul.solve(current["intervals"], plan["config"])
@@ -209,6 +212,27 @@ def draw(ctx, plan, diagnostic=False):
         model["Lumora.Propuesta"] = json.dumps(plan, ensure_ascii=False)
         model["Costo USD"] = verified["cost"]
         model["Horas de equipo"] = verified["hours"]
+        project = verified["grade"].get("nevi", {}).get("project")
+        values = (
+            {
+                "Área por adquirir m²": sum(
+                    lot["area"] for lot in project["lots"] if lot["use"] == "acquire"
+                ),
+                "Avalúo estimado USD": project["costs"]["acquisition"],
+                "Redes por revisar": len(project["hits"]),
+                "FS mínimo": project["fs"],
+                "Cuneta izquierda m³/s": project["capacities"][0],
+                "Cuneta derecha m³/s": project["capacities"][1],
+            }
+            if project
+            else {}
+        )
+        for key in list(model.keys()):
+            if key.startswith("Lumora.Vial · "):
+                del model[key]
+        for key, value in values.items():
+            if value is not None:
+                model["Lumora.Vial · " + key] = value
         ctx.view_layer.update()
         model["Lumora.Sello"] = site._stamp(model)
         _truck_lines(ctx, uid, plan, proposed, paths, site)

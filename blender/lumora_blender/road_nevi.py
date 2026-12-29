@@ -84,7 +84,7 @@ def hydraulic(v):
     ) / v["roughness"]
 
 
-def vertical(pks, z, g):
+def vertical(pks, z, g, bends=()):
     v = g["nevi"]
     speed = v["speed"]
     stopping, crest, sag, grades = TABLE[speed]
@@ -133,6 +133,15 @@ def vertical(pks, z, g):
         kmin = crest if convex else sag
         k = max(kmin, required**2 / (eye if convex else 200 * (0.6 + required * beam)))
         length = abs(change) * k
+        # NEVI-12 2A.204.3.4. Extend a coincident parabola towards
+        # both spiral/circle tangent points without changing the PVI.
+        for arc in bends:
+            if pks[i] + length / 2 > arc["pc"] and pks[i] - length / 2 < arc["pt"]:
+                lower = max(length / 2, pks[i] - arc["pc"], arc["pt"] - pks[i])
+                upper = min(pks[i] - arc["ts"], arc["st"] - pks[i])
+                if lower <= upper:
+                    length = 2 * lower
+                    k = length / abs(change)
         start, end = pks[i] - length / 2, pks[i] + length / 2
         visible = (
             math.sqrt(eye * k) if convex else 100 * k * beam + math.sqrt((100 * k * beam) ** 2 + 120 * k)
@@ -186,7 +195,9 @@ def sections(src, z, r, v=None, horizontal=None):
         else:
             if "report" not in horizontal:
                 report = dict(issues=[], warnings=[])
-                horizontal.update(knots=road_roll.plan(src, v, report, horizontal.get("layout")), report=report)
+                horizontal.update(
+                    knots=road_roll.plan(src, v, report, horizontal.get("layout")), report=report
+                )
             report = horizontal["report"]
             stations.update(horizontal["knots"])
             for k in ("issues", "warnings"):
@@ -280,7 +291,9 @@ def integrate(triangle, tin, layer):
 def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizontal=None):
     pks = [s["pk"] for s in src]
     z = [centre(s) + d for s, d in zip(src, offsets)]
-    r = vertical(pks, z, g)
+    site = (horizontal or {}).get("site")
+    bends = horizontal["layout"][1] if site else ()
+    r = vertical(pks, z, g, bends)
     issues = r["issues"]
     if "OVERLAP" in issues or "STOP" in issues:
         return rows, r, []
@@ -291,6 +304,11 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizon
         road_roll.drainage(moved, r, g["nevi"], z0)
     points, cells = road.loft(moved)
     patches = []
+    impact = None
+    if site:
+        from .road_project import Impact
+
+        impact = Impact(g["nevi"], r, site, len(rows))
     facets = []
     outputs = [
         dict(
@@ -330,6 +348,8 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizon
             if u is None or w is None:
                 issues.append("DAYLIGHT")
                 return rows, r, []
+            if impact:
+                impact.side(i, side, a, b, u, w, soil)
             out["reach"] = max(out["reach"], dist, other)
             edge = a["datum"][side][1:]
             end = b["datum"][side][1:]
@@ -344,6 +364,9 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizon
                 issues.append("TIN")
                 return rows, r, []
             patches.append((road.bounds(tri), tri))
+            if impact:
+                thickness = max(centre(s) - min(p[3] for p in s["datum"]) for s in (a, b))
+                impact.surface(tri, i, a["pk"], j < platform, tin, thickness if j < platform else 0)
             cut, fill, deep, depth, height = values
             out["cut"] += cut
             out["fill"] += fill
@@ -363,6 +386,8 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizon
             and abs(centre(a) - centre(b)) * 100 / (b["pk"] - a["pk"]) < 0.5
         ):
             cuts.add(i)
+    if impact:
+        impact.finish(patches)
     if road.overlaps(patches):
         issues.append("SECTION")
     if not crown and "roll" not in r:

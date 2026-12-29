@@ -10,6 +10,10 @@ def validate(p):
     check("truck" in p, "Activa el barrido antes de optimizar el eje.")
     a = p["alignment"]
     check(isinstance(a, dict), "Revisa las restricciones del eje.")
+    if "project" in a:
+        from . import road_project
+
+        road_project.validate(a["project"])
     for key, low, high in (("jerk", 0.3, 1), ("step", 1, 50), ("shift", 0.01, 50)):
         x = a.get(key)
         check(
@@ -173,7 +177,24 @@ def search(solve, src, v):
                 lengths=[x["spiralIn"] for x in trial[1]],
             )
         )
-        rank = (not result["complete"], len(report["issues"]), result["cost"], trial[0]["shift"])
+        impacts = report.get("project", {})
+        if impacts:
+            choices[-1].update(
+                costs=impacts["costs"],
+                fs=impacts["fs"],
+                conflicts=len(impacts["hits"]),
+                area=sum(x["area"] for x in impacts["lots"] if x["use"] == "acquire"),
+                covered=impacts["uncovered"] <= 0.01,
+                delta=max(abs(x["dz"]) for x in result["grade"]["profile"]),
+                evaluated=result["grade"]["evaluations"],
+            )
+        rank = (
+            not result["complete"],
+            len(report["issues"]),
+            impacts.get("uncovered", 0) > 0.01,
+            result["cost"],
+            trial[0]["shift"],
+        )
         if best is None or rank < best[0]:
             best = rank, result, option
     check(best, "No cabe una clotoide con estas tangencias y límite de desplazamiento. Revisa la región.")

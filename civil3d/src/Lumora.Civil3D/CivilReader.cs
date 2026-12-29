@@ -17,7 +17,7 @@ internal static class CivilReader
     private const int MaxTriangles = 250_000;
 
 
-    internal static DrawingData Read(Document document, bool withGeometry)
+    internal static DrawingData Read(Document document, bool withGeometry, bool networksOnly=false)
     {
         var civilType = Type.GetType("Autodesk.Civil.ApplicationServices.CivilApplication, AeccDbMgd", false)
             ?? throw new CivilException("CIVIL_UNAVAILABLE");
@@ -34,7 +34,7 @@ internal static class CivilReader
         using (document.LockDocument())
         using (var tr = db.TransactionManager.StartOpenCloseTransaction())
         {
-            foreach (var id in Ids(Call(civil, "GetAlignmentIds")))
+            if(!networksOnly) foreach (var id in Ids(Call(civil, "GetAlignmentIds")))
                 alignments.Add(ReadAlignment(tr, id, withGeometry, unit, warnings));
             if (withGeometry)
             {
@@ -66,7 +66,7 @@ internal static class CivilReader
                         }
                     }
                 }
-                ReadParts(Get(civil, "CorridorCollection") ?? Call(civil, "GetCorridorIds"), "corridor");
+                if(!networksOnly) ReadParts(Get(civil, "CorridorCollection") ?? Call(civil, "GetCorridorIds"), "corridor");
                 foreach (var pressure in new[] { false, true })
                 {
                     var ids = pressure ? PressureNetworks(civil) : Call(civil, "GetPipeNetworkIds");
@@ -86,7 +86,7 @@ internal static class CivilReader
                     }
                 }
             }
-            foreach (var id in Ids(Call(civil, "GetSurfaceIds")))
+            if(!networksOnly) foreach (var id in Ids(Call(civil, "GetSurfaceIds")))
                 surfaces.Add(ReadSurface(tr.GetObject(id, OpenMode.ForRead), withGeometry) with { Handle = id.Handle.ToString() });
             tr.Commit();
         }

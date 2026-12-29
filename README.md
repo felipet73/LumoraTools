@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Planta y rasante · 0.225](docs/proyecto-vial.md) · LUMORAPREDIOS, costos por tramo, drenaje, estabilidad e interferencias. Pendiente validación con DWG real.
+
 [Ejes y vehículos articulados · 0.224](docs/eje-articulado.md) · Alternativas de trazado, seguridad y movimiento de tierras.
 
 [Clotoides, sobreanchos y camión de diseño · 0.223](docs/clotoides.md) · Barrido por sentido y asignación de objetivos.

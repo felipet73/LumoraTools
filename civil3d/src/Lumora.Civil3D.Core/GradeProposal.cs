@@ -6,6 +6,7 @@ public record GradePoint(double Station, double Original, double Offset);
 public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hours, double MaxSlope, double MaxChange)
 {
     public Dictionary<int,double> Curves { get; } = new();
+    public RoadProject? Project {get; private set;}
     public RollReport? Roll { get; private set; }
     public SightReport? Visibility { get; private set; }
     public bool HasRoadChecks { get; private set; }
@@ -58,6 +59,10 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
             Check((result.Roll?.Alignment!=null)==grade.TryGetProperty("alignment", out var selection));
             if (result.Roll?.Alignment is { } axis)
                 Check(selection.GetProperty("selected").GetInt32()==axis.Option);
+            if(criteria.TryGetProperty("roll",out var bank) && bank.TryGetProperty("alignment",out var axisSpec)
+                && axisSpec.TryGetProperty("project",out var project))
+                result.Project=new RoadProject(project,report,root.GetProperty("parts"),chart.Cost);
+            else Check(!report.TryGetProperty("project",out _));
             if (criteria.TryGetProperty("sight",out _))
                 result.Visibility=SightReport.Parse(root,drawing,true);
             else Check(!report.TryGetProperty("sight",out _));

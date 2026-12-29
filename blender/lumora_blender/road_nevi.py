@@ -203,6 +203,13 @@ def sections(src, z, r, v=None, horizontal=None):
             for k in ("issues", "warnings"):
                 r[k].extend(report[k])
             r["roll"] = dict(report["roll"], stations=[], widths=[], drain=[])
+    for x in (
+        v.get("roll", {}).get("alignment", {}).get("project", {}).get("works", {}).get("crossings", [])
+        if v
+        else []
+    ):
+        if pks[0] <= x["pk"] <= pks[-1]:
+            stations.add(x["pk"])
     for c in r["curves"]:
         # Chord error <= 5 mm on each parabola, always include the PVI and extremum.
         n = max(8, math.ceil(math.sqrt(abs(c["g2"] - c["g1"]) * c["length"] / 4)))
@@ -308,7 +315,7 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizon
     if site:
         from .road_project import Impact
 
-        impact = Impact(g["nevi"], r, site, len(rows))
+        impact = Impact(g["nevi"], r, site, len(rows), z0)
     facets = []
     outputs = [
         dict(

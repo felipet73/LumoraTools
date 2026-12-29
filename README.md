@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Obras viales · 0.226](docs/obras-transversales.md) · Alcantarillas, muros y estabilización por alternativa. Guías 3D de anteproyecto y costos por tramo.
+
 [Planta y rasante · 0.225](docs/proyecto-vial.md) · LUMORAPREDIOS, costos por tramo, drenaje, estabilidad e interferencias. Pendiente validación con DWG real.
 
 [Ejes y vehículos articulados · 0.224](docs/eje-articulado.md) · Alternativas de trazado, seguridad y movimiento de tierras.

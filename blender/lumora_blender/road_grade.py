@@ -377,6 +377,20 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=No
     return result
 
 
+def _same_works(a, b):
+    if isinstance(a, dict):
+        return (
+            isinstance(b, dict) and a.keys() == b.keys() and all(_same_works(v, b[k]) for k, v in a.items())
+        )
+    if isinstance(a, (tuple, list)):
+        return (
+            isinstance(b, (tuple, list)) and len(a) == len(b) and all(_same_works(x, y) for x, y in zip(a, b))
+        )
+    if type(a) in (int, float):
+        return type(b) in (int, float) and abs(a - b) < 1e-5
+    return a == b
+
+
 def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False, context=None):
     """Check the requested stations against the linked, intact scene before creating an alternative."""
     import json
@@ -466,6 +480,7 @@ def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False, c
         saved = plan["grade"]["nevi"].get("project", {})
         check(
             all(project[k] == saved.get(k) for k in ("source", "frame", "hits"))
+            and _same_works(project.get("works"), saved.get("works"))
             and len(project["lots"]) == len(saved.get("lots", []))
             and all(
                 x["id"] == y["id"] and x["use"] == y["use"] and abs(x["area"] - y["area"]) < 0.01

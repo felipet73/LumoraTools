@@ -179,6 +179,8 @@ def search(solve, src, v):
         )
         impacts = report.get("project", {})
         if impacts:
+            if "works" in impacts:
+                choices[-1]["works"] = {k: impacts["works"][k] for k in ("pipes", "walls", "stabilization")}
             choices[-1].update(
                 costs=impacts["costs"],
                 fs=impacts["fs"],

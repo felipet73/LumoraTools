@@ -79,6 +79,10 @@ def polygon(points):
 def prepare(p, context):
     validate(p)
     frame, networks = context
+    if "works" in p:
+        from . import road_works
+
+        road_works.validate(p["works"])
     entries = []
     ids = set()
     for lot in p["parcels"]:
@@ -179,7 +183,7 @@ def misaligned(curves, arcs):
 
 
 class Impact:
-    def __init__(self, v, report, site, n):
+    def __init__(self, v, report, site, n, z0=0):
         self.v = v
         self.p = v["roll"]["alignment"]["project"]
         self.site = site
@@ -197,6 +201,11 @@ class Impact:
         self.speed = [0.0, 0.0]
         self.previous = [None, None]
         self.flags = set()
+        self.works = None
+        if "works" in self.p:
+            from .road_works import Works
+
+            self.works = Works(self, z0)
 
     def land(self, tri, i):
         d = self.parts[i]
@@ -241,6 +250,8 @@ class Impact:
 
     def side(self, i, s, a, b, u, w, soil):
         d = self.parts[i]
+        if self.works:
+            self.works.sample(i, s, a, b, u, w, soil)
         # Reserve the additional right of way outside the daylight line.
         if self.p["strip"]:
 
@@ -293,7 +304,9 @@ class Impact:
         p = self.p
         if geo.overlaps(self.strips) or (self.strips and self._intersects_work(patches)):
             self.flags.add("ROW_OVERLAP")
-        if self.fs is not None and self.fs < p["fs"] - 1e-7:
+        if self.works:
+            works = self.works.finish()
+        elif self.fs is not None and self.fs < p["fs"] - 1e-7:
             self.flags.add("SLOPE_FS")
         if misaligned(self.r["curves"], self.r["roll"]["curves"]):
             self.flags.add("CURVE_PAIR")
@@ -312,8 +325,8 @@ class Impact:
         for i, d in enumerate(self.parts):
             d["costs"] = dict(
                 paving=d["paved"] * p["paving"],
-                drainage=d["channel"] * p["ditch"],
-                protection=d["slope"] * p["protection"],
+                drainage=d["channel"] * p["ditch"] + d.get("pipes", 0),
+                protection=d["slope"] * p["protection"] + d.get("walls", 0) + d.get("stabilization", 0),
                 utilities=d["services"] * p["utility"],
                 acquisition=d["land"],
                 fixed=p["fixed"] if i == 0 else 0.0,
@@ -332,6 +345,8 @@ class Impact:
             velocities=self.speed,
             uncovered=uncovered,
         )
+        if self.works:
+            self.r["project"]["works"] = works
 
 
 def price(result, report, percent):

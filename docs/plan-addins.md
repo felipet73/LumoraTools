@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Obras viales · 0.226](obras-transversales.md) · Alcantarillas, muros y estabilización por alternativa. Guías 3D de anteproyecto y costos por tramo.
+
 [Planta y rasante · 0.225](proyecto-vial.md) · LUMORAPREDIOS, costos por tramo, drenaje, estabilidad e interferencias. Pendiente validación con DWG real.
 
 **Actualización 0.224 · CIV-02.** [Alineamiento y articulados](eje-articulado.md). Pendientes pruebas en Civil 3D 2027, ejes asimétricos, doble articulación, optimización con predios y servicios, drenaje por lado y estabilidad de taludes.

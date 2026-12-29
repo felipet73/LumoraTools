@@ -1,5 +1,7 @@
 # Optimización conjunta de planta y rasante · 0.225
 
+[Obras viales · 0.226](obras-transversales.md) · Alcantarillas, muros y estabilización por alternativa. Guías 3D de anteproyecto y costos por tramo.
+
 El cálculo se ejecuta en Blender. Civil 3D aporta el dibujo y permite crear una alternativa nativa después de la revisión. El trazado de partida se conserva.
 
 ## Preparar el estudio

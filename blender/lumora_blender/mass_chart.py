@@ -94,6 +94,55 @@ def _truck_lines(ctx, uid, plan, sections, previous, site):
     line["Lumora.Sello"] = site._stamp(line)
 
 
+def _work_lines(ctx, uid, works, guides, revision, site):
+    """Display inverts, crowns, toe and top lines separately from measured surfaces."""
+    coords, edges = [], []
+    scale = ctx.scene.unit_settings.scale_length
+    for row in (works or {}).get("culverts", []) + (works or {}).get("treatments", []):
+        path = row["path"]
+        count = row.get("count", 1)
+        height = row.get("diameter", row.get("height", 0) if row.get("kind") == "wall" else 0)
+        a, b = path[0], path[-1]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        for j in range(count):
+            f = (
+                (j - (count - 1) / 2)
+                * (height + 2 * row.get("thickness", 0) + 0.3)
+                / max(1e-9, (dx * dx + dy * dy) ** 0.5)
+            )
+            for dz in [0, height] if height else [0]:
+                start = len(coords)
+                coords.extend(
+                    ((x - f * dy) / scale, (y + f * dx) / scale, (z + dz) / scale) for x, y, z in path
+                )
+                edges.extend((k - 1, k) for k in range(start + 1, len(coords)))
+                if dz:
+                    edges.extend((k - len(path), k) for k in [start, len(coords) - 1])
+    if not coords:
+        if guides:
+            bpy.data.objects.remove(guides[0], do_unlink=True)
+        return
+    mesh = bpy.data.meshes.new("Obras viales · Guías")
+    mesh.from_pydata(coords, edges, [])
+    mesh.update()
+    if guides:
+        guide = guides[0]
+        old = guide.data
+        guide.data = mesh
+        if not old.users:
+            bpy.data.meshes.remove(old)
+    else:
+        guide = bpy.data.objects.new("Alcantarillas y estabilización · Anteproyecto", mesh)
+        ctx.collection.objects.link(guide)
+        guide.show_in_front = True
+        guide.color = (0.12, 0.48, 1.0, 1.0)
+    guide["Lumora.ObrasViales"] = uid
+    guide["Lumora.Revision"] = revision
+    guide["Lumora.Detalle"] = json.dumps(works, ensure_ascii=False)
+    ctx.view_layer.update()
+    guide["Lumora.Sello"] = site._stamp(guide)
+
+
 def draw(ctx, plan, diagnostic=False):
     from . import road_control, site_review as site, mass_haul
 
@@ -165,6 +214,15 @@ def draw(ctx, plan, diagnostic=False):
     if proposed is not None:
         from . import road_geometry
 
+        guides = [o for o in ctx.scene.objects if o.get("Lumora.ObrasViales") == uid]
+        if (
+            len(guides) > 1
+            or guides
+            and (not site._stamp(guides[0]) or site._stamp(guides[0]) != guides[0].get("Lumora.Sello"))
+        ):
+            raise ValueError(
+                "Se conservan las obras editadas localmente. Revisa la guía antes de actualizar."
+            )
         paths = [o for o in ctx.scene.objects if o.get("Lumora.Barrido") == uid]
         if (
             len(paths) > 1
@@ -227,6 +285,16 @@ def draw(ctx, plan, diagnostic=False):
             if project
             else {}
         )
+        works = (project or {}).get("works")
+        if works:
+            values.update(
+                {
+                    "Alcantarillas USD": works["pipes"],
+                    "Muros USD": works["walls"],
+                    "Estabilización USD": works["stabilization"],
+                }
+            )
+        _work_lines(ctx, uid, works, guides, ledger["revision"], site)
         for key in list(model.keys()):
             if key.startswith("Lumora.Vial · "):
                 del model[key]

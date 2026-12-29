@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Lumora.Civil3D;
 
 /// Verify geometry provenance, feasibility and quantity × rate before native creation.
-public sealed class RoadProject
+public sealed partial class RoadProject
 {
     private readonly JsonElement data;
     public double Acquisition {get;}
@@ -32,6 +32,7 @@ public sealed class RoadProject
         data=report.GetProperty("project").Clone();
         Warnings=report.GetProperty("warnings").EnumerateArray().Select(x=>x.GetString()!).ToArray();
         Unmapped=Value(data,"uncovered");
+        var quantities=VerifyWorks(spec,report,parts);
         var fs=data.GetProperty("fs");
         if (fs.ValueKind!=JsonValueKind.Null)
         {
@@ -41,7 +42,7 @@ public sealed class RoadProject
             var depth=Math.Min(Value(critical,"height"), Value(spec,"slip"));
             var expected=Value(spec,"cohesion")*(1+hv*hv)/(Value(spec,"gamma")*depth*hv)
                 +(1-Value(spec,"ru"))*hv*Math.Tan(Value(spec,"phi")*Math.PI/180);
-            Check(Math.Abs(Safety.Value-expected)<1e-6 && Safety.Value+1e-7>=Value(spec,"fs") && Value(spec,"fs")>=1);
+            Check(Math.Abs(Safety.Value-expected)<1e-6 && (Safety.Value+1e-7>=Value(spec,"fs") || Covers(critical,parts,Safety.Value)) && Value(spec,"fs")>=1);
         }
         foreach(var key in new[]{"capacities","velocities"})
         {
@@ -81,8 +82,8 @@ public sealed class RoadProject
             var d=spans[i];
             var costs=d.GetProperty("costs");
             Match(Value(costs,"paving"),Value(d,"paved")*Value(spec,"paving"));
-            Match(Value(costs,"drainage"),Value(d,"channel")*Value(spec,"ditch"));
-            Match(Value(costs,"protection"),Value(d,"slope")*Value(spec,"protection"));
+            Match(Value(costs,"drainage"),Value(d,"channel")*Value(spec,"ditch")+quantities[i].Pipes);
+            Match(Value(costs,"protection"),Value(d,"slope")*Value(spec,"protection")+quantities[i].Slopes);
             Match(Value(costs,"fixed"),i==0?Value(spec,"fixed"):0);
             Match(Value(costs,"utilities"),Value(spec,"utility")*hits.Count(h=>h.GetProperty("index").GetInt32()==i));
             Match(Value(costs,"acquisition"),Value(d,"land"));

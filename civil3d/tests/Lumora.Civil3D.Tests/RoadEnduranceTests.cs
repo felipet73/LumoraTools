@@ -61,5 +61,19 @@ public class RoadEnduranceTests
         Assert.InRange(result.steps[^1].balance,0,1e-5);
         Assert.NotEqual(result.steps[^1].details[0].damage,Run(new(a){["rear"]=100}).steps[^1].details[0].damage);
         Assert.False(s.ContainsKey("_fatigue"));
+        s["transfer"]=1;s["order"]=2;s["cut"]=.6;s["local"]=10;
+        foreach(int continuous in new[]{0,1})
+        {
+            s["continuous"]=continuous;
+            shell=RoadProject.ShellSolve(s,a,p,3,.8,100,[-4,0,4]);
+            shell.traffic=1825000;shell.punching=[.4,.4,.4];
+            var tx=Run(a).transfer!;
+            Assert.Equal(20,tx.cuts.Length);
+            Assert.Equal(20,tx.prior.Length);
+            Assert.Equal(20,tx.vehicle.Length);
+            Assert.InRange(shell.balance,0,1e-5);
+            Assert.Equal(shell.contact!.local!.final.cuts!.rows[0][6],tx.cuts[0][3]);
+            Assert.Equal(RoadProject.ServiceLife(s,1825000,tx.cuts[0][7],0,.2,1000).damage,tx.cuts[0][8],10);
+        }
     }
 }

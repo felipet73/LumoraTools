@@ -222,6 +222,7 @@ class Mesh:
     def assemble(self, E, h, width, depth, loc):
         panels = []
         beams = [[] for _ in loc[:-1]]
+        self.face_width = width if self.spec.get("review", {}).get("transfer") else None
         self.unions = []
         self.moments = {}
         self.degree = {}
@@ -304,6 +305,9 @@ class Mesh:
         return out
 
     def springs(self, x, y, L, W, gauss):
+        if self.face_width:
+            yield from section.face_springs(self.boxes, x, y, L, W, self.face_width)
+            return
         for xs, ys, ids, T in self.boxes:
             if xs[1] <= x - L / 2 or xs[0] >= x + L / 2 or ys[1] <= y - W / 2 or ys[0] >= y + W / 2:
                 continue

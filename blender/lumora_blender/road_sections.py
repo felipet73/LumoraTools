@@ -32,6 +32,47 @@ def trace(boxes, station, center, width, last):
     return weights
 
 
+def face_springs(boxes, x, y, L, W, width):
+    """Project the web footprint on a plane section at each longitudinal station.
+
+    Rigid transverse bearing seat, flexible along the web.  Integrate displacement
+    and its first moment over the *web*, then evaluate at quadrature points on
+    the *pad*.  The transpose returns both force and eccentric moment.  Do not
+    truncate negative interpolation weights (unilateral law acts on displacement).
+    """
+    parts = [
+        (xx, yy, ids, T)
+        for xx, yy, ids, T in boxes
+        if xx[0] < x + L / 2 and xx[1] > x - L / 2 and yy[0] < y + width / 2 and yy[1] > y - width / 2
+    ]
+    knots = sorted(
+        {x - L / 2, x + L / 2} | {a for xx, *_ in parts for a in xx if x - L / 2 < a < x + L / 2}
+    )
+    for left, right in zip(knots, knots[1:]):
+        for station, dx in q9.gauss(left, right):
+            rows = {}
+            for (a, b), (u, v), ids, T in parts:
+                if not a <= station < b:
+                    continue
+                for z, dz in q9.gauss(max(u, y - width / 2), min(v, y + width / 2)):
+                    shape = q9.shape((station - a) / (b - a), (z - u) / (v - u)) @ T
+                    for node, val in zip(ids, shape):
+                        if val:
+                            mean, slope = rows.get(node, (0.0, 0.0))
+                            rows[node] = (
+                                mean + val * dz / width,
+                                slope + val * dz * 12 * (z - y) / width**3,
+                            )
+            dofs = [5 * i + 2 for i in sorted(rows)]
+            coeff = np.array([rows[i] for i in sorted(rows)])
+            check(
+                len(dofs) and abs(coeff[:, 0].sum() - 1) < 1e-8 and abs(coeff[:, 1].sum()) < 1e-8,
+                "Cobertura incompleta de la cara del apoyo.",
+            )
+            for dy, weight in q9.gauss(-W / 2, W / 2):
+                yield dofs, coeff[:, 0] + dy * coeff[:, 1], dx * weight
+
+
 def projection(first, second):
     ids = sorted(first.keys() | second.keys())
     P = np.array([[row.get(i, 0.0) for i in ids] for row in (first, second)])
@@ -143,5 +184,8 @@ class Sections:
             if self.gauss:
                 rows[-1].extend([float(swing[2]), float(peak[6]), float(swing[6])])
         return dict(
-            width=self.width, length=self.length, rows=rows, **(dict(gauss=self.gauss) if self.gauss else {})
+            width=self.width,
+            length=self.length,
+            rows=rows,
+            **(dict(gauss=self.gauss) if self.gauss else {})
         )

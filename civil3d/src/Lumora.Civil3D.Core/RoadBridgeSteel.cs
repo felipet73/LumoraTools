@@ -72,6 +72,9 @@ public sealed partial class RoadProject
             {
                 var step=life.steps[^1];
                 HydraulicResults.Add($"Resistencia D/C {life.peak:0.000} · camión de fatiga {step.cases} casos · variación D {step.change:P2} · {(life.within?"dentro de hipótesis":"revisar")} · requiere contraste externo.");
+                if(life.transfer is {} tx)
+                    HydraulicResults.Add($"Transferencia por el alma · {tx.cuts.Length} cortes · malla {tx.spatial:P2} · camión {tx.sweep:P2} · D de losa en cortes {tx.cuts.Max(q=>q[8]):0.#####} · "+
+                        (tx.balanced && Max(tx.spatial,tx.sweep)<=spec["tol"]?"comparar con OpenSees":"revisar equilibrio o refinamiento"));
                 for(int j=0;j<step.details.Length;j++)
                 {
                     var part=step.details[j];var limit=life.strength[j];
@@ -101,6 +104,11 @@ public sealed partial class RoadProject
                         var v=cuts.rows[i];
                         string id=$"{i/5/a.girders+1}.{i/5%a.girders+1}.{i%5+1}";
                         string torsion=cuts.gauss==null?"":$" · T {v[6]:0.###} · ΔT {v[13]:0.###} kNm · Mxy {v[14]:0.###} · ΔMxy {v[15]:0.###} kNm/m";
+                        if(row.Shell.review?.transfer is {} transfer)
+                        {
+                            var q=transfer.cuts[i];
+                            torsion+=$" · camión ΔT {q[5]:0.###} kNm · ΔMxy {q[6]:0.###} kNm/m · D losa {q[8]:0.#####}";
+                        }
                         if(detail.target is {} selection && (selection.span==0||selection.span==i/5/a.girders+1))
                             torsion+=$" · pasadas dirigidas {selection.picks.Count(row=>row.Contains(i))}"+(selection.hot[^1].Contains(i)?" · revisar":"");
                         if(detail.target is {patch:int startLevel} hierarchy && hierarchy.picks.Skip(startLevel-hierarchy.@base).Any(batch=>batch.Contains(i)))

@@ -109,12 +109,27 @@ def contact_guides(row, deck, depth, point, spec):
 
     cuts = data.get("local", {}).get("final", {}).get("cuts")
     target = data.get("local", {}).get("target")
+    transfer=row["shell"].get("review",{}).get("transfer")
     if cuts:
         n = len(data["y"]) - 2
         for i, (start, end, y, pos, neg, V, T, N, peak, delta, m, membrane, swing, *extra) in enumerate(
             cuts["rows"]
         ):
             span, g = divmod(i // 5, n)
+            truck={}
+            if transfer:
+                q=transfer["cuts"][i]
+                def error(key,start):
+                    if not transfer[key]:
+                        return 1.
+                    return max(abs(v-w)/max(1e-12,v,w) for v,w in zip(q[start:],transfer[key][i][start:]))
+                spatial=error("prior",3)
+                sweep=error("vehicle",5)
+                truck=dict(truckTorqueRangeKNm=q[5],truckTwistRangeKNmPerM=q[6],
+                       truckDeckRangeKNmPerM=q[7],truckDeckDamage=q[8],
+                       transferMeshChange=spatial,transferTruckChange=sweep,
+                       transferStable=transfer["balanced"] and max(spatial,sweep)<=c["tol"])
+
             yield rectangle(
                 f"MEF · Corte {span + 1}.{g + 1}.{i % 5 + 1}",
                 (start + end) / 2,
@@ -126,6 +141,7 @@ def contact_guides(row, deck, depth, point, spec):
                 dict(
                     ok=data["converged"] and data["compression"],
                     gaugeLength=cuts["length"],
+                    **truck,
                     **(
                         dict(
                             targetedPasses=sum(i in ids for ids in target["picks"]),

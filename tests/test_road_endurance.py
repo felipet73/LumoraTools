@@ -105,6 +105,17 @@ class BridgeLifeTests(unittest.TestCase):
         self.assertNotEqual(first["steps"], test(dict(a, rear=100))["steps"])
         self.assertNotIn("_fatigue", s)
         self.assertEqual(a["rearGap"], 6)
+        s["review"]["transfer"] = 1
+        c.update(order=2, cut=0.6, local=10)
+        for s["continuous"] in [0, 1]:
+            report = contact.adaptive(s, a, p, 3, 0.8, 100, [-4, 0, 4])
+            report.update(traffic=1825000, punching=[0.4] * 3)
+            compare = test(a)["transfer"]
+            self.assertEqual([len(compare[k]) for k in ("prior", "cuts", "vehicle")], [20] * 3)
+            self.assertLess(report["balance"], 1e-5)
+            for row, raw in zip(compare["cuts"], report["contact"]["local"]["final"]["cuts"]["rows"]):
+                self.assertEqual(row[:5], [*raw[:3], raw[6], raw[14]])
+                self.assertAlmostEqual(row[8], life.endurance(s, 1825000, row[7], 0, 0.2, 1000)["damage"])
 
 
 class IndependentBridgeTests(unittest.TestCase):
@@ -148,3 +159,127 @@ class IndependentBridgeTests(unittest.TestCase):
         np.testing.assert_allclose(design[:, 1:4].sum(axis=0), 32 * 9.3)
         np.testing.assert_allclose(design[:, 4:10].sum(axis=0), 325 * 1.33)
         np.testing.assert_allclose(design[:, 10:14].sum(axis=0), 220 * 1.33)
+
+    def test_pad_transfer_preserves_work_of_translation_and_roll(self):
+        import numpy as np
+        from scripts.bridge_opensees import pad_rule, replace_pads
+
+        sec = importlib.import_module(project.__package__ + ".road_sections")
+        for w in (0.22, 0.6):
+            b = 0.4
+            # Two touching elements, one pad bridging the interface.
+            boxes = [
+                ([0.0, 1.0], [j, j + 0.5], list(range(i * 9, i * 9 + 9)), np.eye(9))
+                for i, j in enumerate([-0.5, 0])
+            ]
+            pts = list(sec.face_springs(boxes, 0.5, 0, 0.3, w, b))
+            y = np.tile([-0.5, -0.25, 0.0], 3).tolist() + np.tile([0.0, 0.25, 0.5], 3).tolist()
+            dy = np.array([N @ [y[id // 5] for id in ids] for ids, N, _ in pts])
+            A = np.array([a for _, _, a in pts])
+            self.assertAlmostEqual(sum(A), 0.3 * w)
+            self.assertAlmostEqual(A @ dy, 0)
+            self.assertAlmostEqual(A @ dy**2, 0.3 * w**3 / 12)
+            cfg = dict(padL=0.3, padW=w, bedK=300.0)
+            N = pad_rule(cfg, b)
+            np.testing.assert_allclose(N.sum(axis=1), 1.0)
+            self.assertAlmostEqual(np.mean((N @ np.tile([-b / 4, b / 4], 3)) ** 2), w * w / 12)
+            k = 300 * 0.3 * w
+            H = np.eye(6) / (2 + k / 6)
+            f = np.eye(6)
+            fixed, R = replace_pads(H, np.arange(6), cfg, b, [f])
+            truth = np.linalg.inv(np.eye(6) * 2 + k * N.T @ N / len(N))
+            np.testing.assert_allclose(H @ fixed[0], truth, atol=1e-12)
+            np.testing.assert_allclose(R, k * N @ truth / len(N), atol=1e-12)
+
+    def test_gauss_cut_interpolation_preserves_bilinear_fields(self):
+        from scripts.bridge_opensees import cut_weights
+        import numpy as np
+
+        d = dict(
+            width=4,
+            web=0.55,
+            structure=dict(girders=2),
+            shell=dict(radius=0, skew=0, contact=dict(cut=0.7)),
+        )
+        xs, ys = [-4, -2.5, -0.1, 1.3, 4], [-2, -1.1, 0.6, 2]
+        boxes, W, B = cut_weights(d, [-4, 0, 4], xs, ys)
+
+        def func(x, y):
+            return x * y + 3 * x - y
+
+        g = 1 / np.sqrt(3)
+        v = [
+            func((x + z + i * (z - x)) / 2, (y + w + j * (w - y)) / 2)
+            for x, z in zip(xs, xs[1:])
+            for y, w in zip(ys, ys[1:])
+            for i, j in ((-g, -g), (g, -g), (g, g), (-g, g))
+        ]
+        np.testing.assert_allclose(W @ v, [func((l + r) / 2, y) for l, r, y in boxes], atol=1e-12)
+        np.testing.assert_allclose(B.sum(axis=1), 1)
+
+    def test_opensees_gauss_refresh_on_reversed_symmetric_deck(self):
+        from importlib.util import find_spec
+
+        if not find_spec("openseespy"):
+            self.skipTest("Requires a local OpenSeesPy installation")
+        from scripts.bridge_opensees import independent
+        import numpy as np
+
+        d = dict(
+            width=3,
+            span=8,
+            offsets=[0],
+            samples=4,
+            stations=[],
+            areas=[1400, 2400, 2400],
+            slab=0.2,
+            web=0.45,
+            depth=0.8,
+            structure=dict(
+                fc=35,
+                cracked=0.45,
+                girders=2,
+                lanes=1,
+                firstGap=4.3,
+                rearGap=4.3,
+                front=35,
+                rear=145,
+                tandem=110,
+                tandemGap=1.2,
+                finish=2,
+                lane=9.3,
+                impact=0.33,
+                deadFactor=1.25,
+                liveFactor=1.75,
+            ),
+            spatial=dict(track=1.5, edge=0.75),
+            shell=dict(
+                skew=0,
+                radius=0,
+                slope=3,
+                cycles=2e6,
+                stress=150,
+                years=50,
+                trucks=100,
+                growth=0.01,
+                contact=dict(
+                    cut=0.6,
+                    bedK=2500000,
+                    padL=0.3,
+                    padW=0.32,
+                    wheelL=0.25,
+                    wheelW=0.22,
+                    dualGap=0.06,
+                    order=2,
+                ),
+                review=dict(gap=9.144, dynamic=0.15, events=1, factor=1, transfer=1),
+            ),
+        )
+        for continuous in (0, 1):
+            d["shell"]["continuous"] = continuous
+            result = independent(d, 4, 2)
+            cuts = np.array(result["cuts"])[:, 3:]
+            self.assertGreater(cuts[:, 5].max(), 0)
+            self.assertEqual(result["cases"], [270, 162] if continuous else [300, 180])
+            self.assertLess(result["balance"], 1e-5)
+            np.testing.assert_allclose(cuts, cuts[::-1], atol=1e-8)

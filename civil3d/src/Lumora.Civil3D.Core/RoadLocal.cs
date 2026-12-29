@@ -249,6 +249,7 @@ public sealed partial class RoadProject
 
         public void Build(double e,double h,double width,double depth,double[] loc,List<ResponseMatrix> blocks)
         {
+            webWidth=width;
             Prepare(width,loc);
             // Panel corners and web end sections both use the same work-conjugate mapping.
             double[,] Coordinates(int[] nodes,double[,] t)
@@ -347,8 +348,53 @@ public sealed partial class RoadProject
             return result;
         }
 
+        private double webWidth;
+        // A rigid transverse seat follows the mean and first moment of w over
+        // the web. The same projection transposed returns force and torque.
+        private void FacePad(double x,double y,double l,double w,double bed,int index,Dictionary<int,double> weights,List<Spring> springs)
+        {
+            double width=webWidth;
+            var parts=boxes.Where(b=>b.X[0]<x+l/2 && b.X[1]>x-l/2 && b.Y[0]<y+width/2 && b.Y[1]>y-width/2).ToArray();
+            var knots=parts.SelectMany(b=>b.X).Where(a=>a>x-l/2 && a<x+l/2)
+                .Append(x-l/2).Append(x+l/2).Distinct().Order().ToArray();
+            for(int q=1;q<knots.Length;q++)
+            foreach(var (station,dx) in Rule9(knots[q-1],knots[q]))
+            {
+                var rows=new SortedDictionary<int,(double mean,double slope)>();
+                foreach(var (xx,yy,nodes,t) in parts)
+                {
+                    if(station<xx[0] || station>=xx[1])continue;
+                    foreach(var (z,dz) in Rule9(Max(yy[0],y-width/2),Min(yy[1],y+width/2)))
+                    {
+                        var shape=Nodal(Basis9((station-xx[0])/(xx[1]-xx[0])),Basis9((z-yy[0])/(yy[1]-yy[0])),t);
+                        for(int k=0;k<nodes.Length;k++)
+                        {
+                            if(shape[k]==0)continue;
+                            int id=nodes[k]*5+2;
+                            var (m,r)=rows.GetValueOrDefault(id);
+                            rows[id]=(m+shape[k]*dz/width,r+shape[k]*dz*12*(z-y)/Pow(width,3));
+                        }
+                    }
+                }
+                Check(Abs(rows.Values.Sum(v=>v.mean)-1)<1e-8 && Abs(rows.Values.Sum(v=>v.slope))<1e-8);
+                var ids=rows.Keys.ToArray();
+                foreach(var (dy,weight) in Rule9(-w/2,w/2))
+                {
+                    var n=rows.Values.Select(r=>r.mean+dy*r.slope).ToArray();
+                    double factor=bed*dx*weight;
+                    for(int i=0;i<ids.Length;i++)
+                    {
+                        weights[ids[i]]=weights.GetValueOrDefault(ids[i])+factor*n[i];
+                        for(int j=0;j<=i;j++)Matrix.Add(ids[i],ids[j],factor*n[i]*n[j]);
+                    }
+                    springs.Add(new(ids,n,factor,index));
+                }
+            }
+        }
+
         public void Pad(double x,double y,double l,double w,double bed,int index,Dictionary<int,double> weights,List<Spring> springs)
         {
+            if(spec.ContainsKey("transfer")){FacePad(x,y,l,w,bed,index,weights,springs);return;}
             foreach(var (xs,ys,nodes,t) in boxes)
             {
                 if(xs[1]<=x-l/2 || xs[0]>=x+l/2 || ys[1]<=y-w/2 || ys[0]>=y+w/2)continue;

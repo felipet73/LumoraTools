@@ -862,7 +862,10 @@ def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason, guided=Non
         while normal and (c["samples"] << normal) > cap - 2:
             normal -= 1
     hot = {i for row in guided["hot"] for i in row} if guided else set()
-    for step in range(normal + 1 + (2 if focus is not None else 0)):
+    # Keep all previous positions. Only spend the extra station budget if
+    # the two directed sweeps have not both reached the prescribed tolerance.
+    rounds = 6 if s.get("review", {}).get("transfer") else 2
+    for step in range(normal + 1 + (rounds if focus is not None else 0)):
         if step <= normal:
             samples = c["samples"] << step
             if samples > cap and step:
@@ -874,7 +877,8 @@ def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason, guided=Non
         else:
             if step == normal + 1:
                 streak = 0
-            extra = min((samples + 1) // 2, (cap - samples + normal + 2 - step) // (normal + 3 - step))
+            extra = (24 // len(lines) if step > normal + 2 else
+                     min((samples + 1) // 2, (cap - samples + normal + 2 - step) // (normal + 3 - step)))
             stations = target.insert(stations, report["_peaks"], hot, focus, s["continuous"], extra)
             samples += extra
         spec = dict(s, contact=dict(c, samples=samples))
@@ -902,7 +906,7 @@ def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason, guided=Non
         )
         previous = current
         streak = streak + 1 if step and max(delta) <= c["tol"] and ok(report) else 0
-        if not ok(report) or (streak >= 2 and focus is None):
+        if not ok(report) or (streak >= 2 and (focus is None or step >= normal + 2)):
             break
     reason = 4 if not ok(report) else mesh_reason or (0 if streak >= 2 else 3)
     if reason == 0:

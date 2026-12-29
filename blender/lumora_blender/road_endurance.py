@@ -8,6 +8,13 @@ BOUNDS = dict(gap=(1, 15), dynamic=(0, 1), factor=(0.1, 3), events=(0.1, 20), li
 
 def validate(s, fields):
     fields(s["review"], BOUNDS)
+    if "transfer" in s["review"]:
+        check(
+            type(s["review"]["transfer"]) is int
+            and s["review"]["transfer"] == 1
+            and s.get("contact", {}).get("order") == 2,
+            "La transferencia por el alma requiere cortes físicos Q9.",
+        )
     check("sweeps" in s.get("contact", {}), "Activa el barrido vehicular para revisar la vida a fatiga.")
 
 
@@ -80,6 +87,16 @@ def verify(s, initial, spatial, width, depth, model, report, supports):
     peak = max(*(x["ratio"] for x in checks), *(max(x.values()) for x in foundations))
     steps = []
     prev = None
+    truck = []
+
+    def gauges(strength, fatigue):
+        rows = []
+        for x, y in zip(strength["cuts"]["rows"], fatigue["cuts"]["rows"], strict=True):
+            check(x[:3] == y[:3], "Cambió el corte de fatiga.")
+            life = endurance(s, report["traffic"], y[12], 0, a["slab"], model["slab"]["area"])
+            rows.append([*x[:3], x[6], x[14], y[13], y[15], y[12], life["damage"]])
+        return rows
+
     for step in contact["nonlinear"]["steps"][-2:]:
         c["samples"] = step["samples"]
         spec = dict(s, contact=c, _fatigue=True)
@@ -96,6 +113,9 @@ def verify(s, initial, spatial, width, depth, model, report, supports):
             contact["y"],
             contact.get("local", {}).get("cells"),
         )
+
+        if v.get("transfer"):
+            truck.append(gauges(contact["local"]["final"], load["_local"]))
 
         def detail(m, n, h, steel):
             return endurance(s, report["traffic"], m, n, h, steel["area"])
@@ -133,10 +153,7 @@ def verify(s, initial, spatial, width, depth, model, report, supports):
         len(steps) == 2
         and steps[-1]["change"] <= c["tol"]
         and all(
-            x["balance"] <= 1e-5
-            and x["residual"] <= 1e-7
-            and x["equilibrium"] <= 1e-5
-            and x["loss"] == 0
+            x["balance"] <= 1e-5 and x["residual"] <= 1e-7 and x["equilibrium"] <= 1e-5 and x["loss"] == 0
             for x in steps
         )
     )
@@ -149,6 +166,54 @@ def verify(s, initial, spatial, width, depth, model, report, supports):
         and model["ok"]
         and all(max(x["damage"], x["rangeRatio"]) <= 1 for x in rows)
     )
-    return dict(
+    result = dict(
         strength=checks, supports=foundations, peak=peak, steps=steps, stable=stable, within=within
     )
+    if truck:
+        from . import road_local as mesh
+
+        # Compare the two actual grids at identical final axle stations.
+        local = contact["local"]
+        prior = []
+        closed = False
+        if local["splits"]:
+            cells = mesh.initial(contact["x"], contact["y"])
+            for parents in local["splits"][:-1]:
+                cells = mesh.split(cells, {cells[i] for i in parents})
+            base = dict(spec)
+            del base["_fatigue"]
+            design = dict(initial, slab=a["slab"], web=a["web"])
+
+            def solve(case, vehicle):
+                return run_level(
+                    case, vehicle, spatial, width, depth, model["dead"], contact["x"], contact["y"], cells
+                )[0]
+
+            st = solve(base, design)
+            ft = solve(spec, a)
+            closed = all(
+                d["balance"] <= 1e-5
+                and d["residual"] <= 1e-7
+                and max(d["loss"]) == 0
+                and d["_local"]["equilibrium"] <= 1e-5
+                for d in (st, ft)
+            )
+            prior = gauges(st["_local"], ft["_local"])
+
+        def error(before, start):
+            if not before:
+                return 1.0
+            return max(
+                abs(x - y) / max(x, y, 1e-12)
+                for left, right in zip(before, truck[-1], strict=True)
+                for x, y in zip(left[start:], right[start:])
+            )
+
+        earlier = truck[0] if len(truck) == 2 else []
+        delta = error(prior, 3)
+        vehicle = error(earlier, 5)
+        result["transfer"] = dict(
+            cuts=truck[-1], prior=prior, vehicle=earlier, spatial=delta, sweep=vehicle, balanced=closed
+        )
+        result["within"] = within and closed and max(delta, vehicle) <= c["tol"]
+    return result

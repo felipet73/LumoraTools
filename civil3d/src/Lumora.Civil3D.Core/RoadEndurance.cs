@@ -10,7 +10,12 @@ public sealed partial class RoadProject
         double equilibrium,ServiceDetail[] details);
     internal sealed record Resistance(double flexure,double shear,double axial,double ratio,bool ok);
     internal sealed record SupportCheck(double stem,double head,double pile,double punching);
-    internal sealed record Endurance(Resistance[] strength,SupportCheck[] supports,double peak,ServiceStep[] steps,bool stable,bool within);
+    internal sealed record Endurance(Resistance[] strength,SupportCheck[] supports,double peak,ServiceStep[] steps,bool stable,bool within)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public CutComparison? transfer {get;init;}
+    }
+    internal sealed record CutComparison(double[][] cuts,double[][] prior,double[][] vehicle,double spatial,double sweep,bool balanced);
 
     private static void ReviewInputs(Inputs s,JsonElement review)
     {
@@ -26,6 +31,7 @@ public sealed partial class RoadProject
         Read("factor",.1,3);
         Read("events",.1,20);
         Read("limit",1,500);
+        if(review.TryGetProperty("transfer",out _)){Read("transfer",1,1);Check(s.GetValueOrDefault("order")==2);}
     }
 
     internal static ServiceDetail ServiceLife(Inputs s,double traffic,double m,double n,double height,double area)
@@ -59,11 +65,22 @@ public sealed partial class RoadProject
             supports[i].ratio,report.punching[i])).ToArray();
         double peak=Max(checks.Max(x=>x.ratio),foundations.Max(x=>Max(Max(x.stem,x.head),Max(x.pile,x.punching))));
         var steps=new List<ServiceStep>();
+        var truck=new List<double[][]>();
+        double[][] Gauges(JointBalance strength,JointBalance fatigue)
+        {
+            Check(strength.cuts!.rows.Length==fatigue.cuts!.rows.Length);
+            return strength.cuts.rows.Zip(fatigue.cuts.rows,(x,y)=>{
+                Check(x.Take(3).SequenceEqual(y.Take(3)));
+                var life=ServiceLife(s,report.traffic,y[12],0,a["slab"],model.slab.area);
+                return new[]{x[0],x[1],x[2],x[6],x[14],y[13],y[15],y[12],life.damage};
+            }).ToArray();
+        }
         foreach(var step in contact.nonlinear!.steps.TakeLast(2))
         {
             spec["samples"]=step.samples;
             var pass=MeshPass(spec,a,p,width,depth,model.dead,contact.x,contact.y,cells,step.stations);
             var load=pass.Report;
+            if(s.ContainsKey("transfer"))truck.Add(Gauges(contact.local!.final,pass.Local!));
             ServiceDetail Detail(double m,double n,double h,BarSet bars)=>ServiceLife(s,report.traffic,m,n,h,bars.area);
             ServiceDetail[] rows=[Detail(load.plateSwing,0,a["slab"],model.slab),
                 ..load.girders.Select((g,i)=>Detail(g.swing,g.axialSwing,depth-a["slab"],model.beams[i].steel))];
@@ -76,6 +93,35 @@ public sealed partial class RoadProject
             steps.All(x=>x.balance<=1e-5 && x.residual<=1e-7 && x.equilibrium<=1e-5 && x.loss==0);
         bool within=stable && contact.converged && contact.compression && peak<=1 && checks.All(x=>x.ok)
             && model.ok && steps[^1].details.All(x=>Max(x.damage,x.rangeRatio)<=1);
-        return new(checks,foundations,peak,steps.ToArray(),stable,within);
+        CutComparison? transfer=null;
+        if(truck.Count>0)
+        {
+            var local=contact.local!;
+            double[][] prior=[];
+            bool closed=false;
+            if(local.splits.Length>0)
+            {
+                var parent=Enumerable.Range(0,contact.x.Sum(t=>t.Length-1)).SelectMany(i=>
+                    Enumerable.Range(0,contact.y.Length-1).Select(j=>new Tile(i*UnitCell,j*UnitCell,UnitCell))).ToArray();
+                foreach(var split in local.splits.SkipLast(1))
+                    parent=SplitCells(parent,split.Select(i=>parent[i]).ToHashSet());
+                var basic=new Inputs(spec);
+                basic.Remove("_fatigue");
+                var design=new Inputs(initial){["slab"]=a["slab"],["web"]=a["web"]};
+                ContactPass Solve(Inputs state,Inputs vehicle)=>MeshPass(state,vehicle,p,width,depth,model.dead,
+                    contact.x,contact.y,parent,contact.nonlinear.steps[^1].stations);
+                var st=Solve(basic,design);
+                var ft=Solve(spec,a);
+                closed=new[]{st,ft}.All(z=>z.Report.balance<=1e-5 && z.Residual<=1e-7 && z.Loss!.Max()==0
+                    && z.Local!.equilibrium<=1e-5);
+                prior=Gauges(st.Local!,ft.Local!);
+            }
+            double Error(double[][] before,int start)=>before.Length==0?1:
+                before.Zip(truck[^1],(v,w)=>v.Skip(start).Zip(w.Skip(start),(x,y)=>Abs(x-y)/Max(1e-12,Max(x,y))).Max()).Max();
+            double[][] earlier=truck.Count==2?truck[0]:[];
+            transfer=new(truck[^1],prior,earlier,Error(prior,3),Error(earlier,5),closed);
+            within=within && closed && Max(transfer.spatial,transfer.sweep)<=s["tol"];
+        }
+        return new(checks,foundations,peak,steps.ToArray(),stable,within){transfer=transfer};
     }
 }

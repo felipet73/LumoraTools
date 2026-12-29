@@ -519,7 +519,8 @@ public sealed partial class RoadProject
         var hot=target?.hot.SelectMany(row=>row).ToHashSet()??new HashSet<int>();
         double[][] stations=[];
         int samples=0;
-        for(int i=0;i<=normal+(focus>=0?2:0);i++)
+        int rounds=s.ContainsKey("transfer")?6:2;
+        for(int i=0;i<=normal+(focus>=0?rounds:0);i++)
         {
             if(i<=normal)
             {
@@ -530,7 +531,7 @@ public sealed partial class RoadProject
             else
             {
                 if(i==normal+1)streak=0;
-                int extra=Min((samples+1)/2,(cap-samples+normal+2-i)/(normal+3-i));
+                int extra=i>normal+2?24/lines.Length:Min((samples+1)/2,(cap-samples+normal+2-i)/(normal+3-i));
                 stations=InsertStations(stations,current.Peaks!,hot,focus,s["continuous"]!=0,extra);
                 samples+=extra;
             }
@@ -542,7 +543,7 @@ public sealed partial class RoadProject
             rows.Add(new(samples,r.cases,delta,r.balance,current.Residual,current.Iterations,
                 current.Loss!.Max(),current.Pads.Max(t=>t[4]),r.girders.Max(g=>g.negative),r.plate,r.membrane){stations=i>normal?stations:null});
             streak=i>0 && delta.Max()<=s["tol"] && Balanced(current)?streak+1:0;
-            if(!Balanced(current) || (streak>=2&&focus<0))break;
+            if(!Balanced(current) || (streak>=2&&(focus<0||i>=normal+2)))break;
         }
         int reason=!Balanced(current)?4:meshReason!=0?meshReason:streak>=2?0:3;
         if(reason==0)

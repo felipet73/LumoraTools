@@ -1,6 +1,6 @@
 # LumoraTools
 
-[Resistencia y vida a fatiga · 0.242](docs/verificacion-puente.md) · Contraste con OpenSees. Sigue pendiente la sensibilidad del voladizo y la transferencia de torsión y cortante.
+[Contacto y cortes comunes · 0.243](docs/verificacion-puente.md) · Recalcular la comparación con OpenSees. La lectura de tensiones 0.242 quedó sustituida.
 
 [Submodelo jerárquico Q9 · 0.241](docs/submodelo-q9.md) · Detalle de cortes, equilibrio local y contraste de mallas con los ejes finales.
 

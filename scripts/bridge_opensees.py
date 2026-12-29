@@ -124,6 +124,111 @@ def loads(d, xs, ys, marks, anchors, fatigue):
     return result
 
 
+def pad_rule(c, web):
+    """Two linear intervals along the seat, two strip centroids across the web.
+
+    N maps six vertical DOFs to the actual pad.  Integrate N' k N exactly,
+    including the transverse lever arm even when the seat overhangs a strip.
+    """
+    rows = []
+    for i in range(2):
+        for u in (-1, 1):
+            x = (1 + u / sqrt(3)) / 2
+            for sign in (-1, 1):
+                y = sign * c["padW"] / sqrt(12)
+                row = np.zeros(6)
+                row[2 * i : 2 * i + 4] = np.outer(
+                    [1 - x, x], [0.5 - 2 * y / web, 0.5 + 2 * y / web]
+                ).ravel()
+                rows.append(row)
+    return np.array(rows)
+
+
+def replace_pads(H, columns, c, web, actions):
+    """Flexibility correction using the impulse response of the OpenSees model.
+
+    The reference springs kI keep the tangent positive definite. Solve
+    u = H(f - (Kpad - kI)u) on the seats only. The corrected load vectors
+    drive all shell/beam responses. Retain each pressure for uplift checks.
+    """
+    N = pad_rule(c, web)
+    k = c["bedK"] * c["padW"] * c["padL"]
+    size = len(columns)
+    change = np.kron(np.eye(size // 6), k * (N.T @ N / len(N) - np.eye(6) / 6))
+    mat = np.eye(size) + H[:, columns] @ change
+    disp = np.linalg.solve(mat, H)
+    corrected = []
+    for f in actions:
+        q = f.copy()
+        q[columns] -= (change @ disp) @ f
+        corrected.append(q)
+    reaction = (N @ disp.reshape(-1, 6, H.shape[1])).reshape(-1, H.shape[1]) * k / len(N)
+    return corrected, reaction
+
+
+def cut_weights(d, boundaries, xs, ys):
+    """Clip each physical gauge to MITC4 cells. Reconstruct the bilinear
+    signed stress field at quadrature points from the four Gauss values.
+    """
+    c = d["shell"]["contact"]
+    width = d["web"]
+    r = d["shell"]["radius"]
+    skew = tan(d["shell"]["skew"] * pi / 180)
+    slope = (1 + skew**2) / r if r else 0
+    n = d["structure"]["girders"]
+    u = 1 / sqrt(3)
+    gps = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]])
+    bounds = []
+    shells = []
+    webs = []
+    for a, b in zip(boundaries, boundaries[1:]):
+        for g in range(n):
+            y = d["width"] * ((g + 0.5) / n - 0.5)
+            rho = y / r if r else 0.0
+            dx = c["cut"] / sqrt((1 - rho) ** 2 + (skew * rho) ** 2)
+            if dx >= b - a:
+                raise ValueError("El corte debe caber en cada vano.")
+            for left in np.linspace(a, b - dx, 5):
+                right = left + dx
+                bounds.append([float(left), float(right), y])
+                W = np.zeros(((len(xs) - 1) * (len(ys) - 1), 4))
+                B = np.zeros((len(xs) - 1, n))
+                for ix, (x, z) in enumerate(zip(xs, xs[1:])):
+                    lo, hi = max(x, left), min(z, right)
+                    if hi <= lo:
+                        continue
+                    B[ix, g] = (hi - lo) / dx
+                    for j, (v, w) in enumerate(zip(ys, ys[1:])):
+                        low, high = max(v, y - width / 2), min(w, y + width / 2)
+                        if high <= low:
+                            continue
+                        for q in (-u, u):
+                            for t in (-u, u):
+                                X = (lo + hi + q * (hi - lo)) * 0.5
+                                Y = (low + high + t * (high - low)) * 0.5
+                                xi = (2 * (X - x) / (z - x) - 1) / u
+                                eta = (2 * (Y - v) / (w - v) - 1) / u
+                                shape = (1 + gps[:, 0] * xi) * (1 + gps[:, 1] * eta) / 4
+                                area = (hi - lo) * (high - low) * (1 - slope * Y) / 4
+                                W[ix * (len(ys) - 1) + j] += shape * area / (dx * width * (1 - slope * y))
+                if abs(W.sum() - 1) > 1e-8 or abs(B.sum() - 1) > 1e-8:
+                    raise ValueError("Cobertura incompleta de un corte físico.")
+                shells.append(W.ravel())
+                webs.append(B.ravel())
+    return bounds, np.array(shells), np.array(webs)
+
+
+def section_values(d, boundaries, xs, ys, slab, web):
+    boxes, W, B = cut_weights(d, boundaries, xs, ys)
+    # Only use cells crossed by the strip. Integrate BEFORE taking a peak.
+    response = slab.reshape(-1, 3, slab.shape[-1])
+    result = []
+    for w, b in zip(W, B):
+        use = w != 0
+        result.append(np.vstack((b @ web[:, 3], np.einsum("i,ijk->jk", w[use], response[use]))))
+    return boxes, np.asarray(result)
+
+
 def solve(d, boundaries, stations, divisions, edge_steps):
     import openseespy.opensees as ops
 
@@ -156,6 +261,21 @@ def solve(d, boundaries, stations, divisions, edge_steps):
             boundaries[-1],
         ]
     )
+    transfer = s["review"].get("transfer")
+    if transfer:
+        xseats = np.array([[x - c["padL"] / 2, x, x + c["padL"] / 2] for x in seats])
+        xseats[0, 0], xseats[-1, -1] = boundaries[0], boundaries[-1]
+        xs = np.array(
+            [
+                x
+                for i, (l, m, r) in enumerate(xseats)
+                for x in (
+                    [l, m, r]
+                    if i == len(seats) - 1
+                    else [l, m, *np.linspace(r, xseats[i + 1][0], divisions, endpoint=False)]
+                )
+            ]
+        )
     centers = [(j + 0.5) * w / n - w / 2 for j in range(n)]
     axis = [-w / 2, w / 2, *[y + r * b / 4 for y in centers for r in (-1, 1)]]
     if divisions >= 10:
@@ -168,7 +288,7 @@ def solve(d, boundaries, stations, divisions, edge_steps):
     ys = np.array(sorted(axis))
     marks = [int(np.searchsorted(ys, y + r * b / 4)) for y in centers for r in (-1, 1)]
     nx, ny = len(xs), len(ys)
-    if nx * ny > 2200 or min(np.diff(xs)) <= 0:
+    if nx * ny > 2200 or min(np.diff(xs)) <= 1e-10 or min(np.diff(ys)) <= 1e-10:
         raise ValueError("Revisa placas, luces y densidad de malla (máximo 2200 nudos por dominio).")
     ops.wipe()
     ops.model("basic", "-ndm", 3, "-ndf", 6)
@@ -197,10 +317,7 @@ def solve(d, boundaries, stations, divisions, edge_steps):
             panels.append(tag)
             # MITC4 uses the mean direction of its two longitudinal sides.
             tangent = sum(
-                (
-                    np.subtract(coordinate(s, xs[i + 1], y), coordinate(s, xs[i], y))
-                    for y in ys[j : j + 2]
-                ),
+                (np.subtract(coordinate(s, xs[i + 1], y), coordinate(s, xs[i], y)) for y in ys[j : j + 2]),
                 np.zeros(2),
             )
             u, v = tangent / np.linalg.norm(tangent)
@@ -223,7 +340,7 @@ def solve(d, boundaries, stations, divisions, edge_steps):
                 1,
             )
             beams.append((tag, int(np.searchsorted(boundaries, (xs[i] + xs[i + 1]) / 2) - 1)))
-    stiffness = c["bedK"] * c["padL"] * c["padW"] / 4
+    stiffness = c["bedK"] * c["padL"] * c["padW"] / (6 if transfer else 4)
     ops.uniaxialMaterial("Elastic", 1, stiffness)
     for pos in np.ravel(xseats):
         for j in marks:
@@ -237,7 +354,11 @@ def solve(d, boundaries, stations, divisions, edge_steps):
 
     anchors = [x for line in stations for x in line[:-1]] + [stations[-1][-1]]
     actions = [loads(d, xs, ys, marks, anchors, q) for q in (False, True)]
+    if transfer:
+        pads = np.reshape(pads, (len(seats), 3, n, 2)).transpose(0, 2, 1, 3).ravel().tolist()
     active = np.flatnonzero(np.any(actions[0], axis=1) | np.any(actions[1], axis=1))
+    if transfer:
+        active = np.union1d(active, np.array(pads) - 1)
     if len(active) * (len(beams) * 5 + len(panels) * 12) > 32_000_000:
         raise ValueError("Reduce las divisiones por vano para el contraste independiente.")
     # One impulse at each active node. Time advances one unit per impulse with the same tangent.
@@ -257,6 +378,10 @@ def solve(d, boundaries, stations, divisions, edge_steps):
     for j in range(len(active)):
         if ops.analyze(1):
             raise ArithmeticError("OpenSees no resolvió la posición unitaria.")
+        # ShellMITC4 may cache the section state of the preceding impulse
+        # under Linear -factorOnce. Assemble resisting forces at CURRENT U
+        # before asking the sections for their Gauss stresses.
+        ops.reactions()
         reaction[:, j] = [-stiffness * ops.nodeDisp(k, 3) for k in pads]
         if abs(sum(reaction[:, j]) - 1) > 1e-6:
             raise ArithmeticError("No cierra el equilibrio de la carga unitaria.")
@@ -265,23 +390,42 @@ def solve(d, boundaries, stations, divisions, edge_steps):
         f = strips.sum(axis=1)
         f[:, 3] += (strips[:, 1, 2] - strips[:, 0, 2]) * b / 4
         web[:, :, j] = f[:, [4, 10, 2, 3, 0]] * [1, -1, 1, 1, 1]
-        slab[:, :, :, j] = np.asarray([ops.eleResponse(e, "stresses") for e in panels]).reshape(
-            -1, 4, 8
-        )[:, :, 3:6]
+        slab[:, :, :, j] = np.asarray([ops.eleResponse(e, "stresses") for e in panels]).reshape(-1, 4, 8)[
+            :, :, 3:6
+        ]
+        if j in (0, len(active) - 1):
+            # Regression guard against a stale material response in other engines.
+            for e in panels:
+                ops.eleForce(e)
+            direct = np.asarray([ops.eleResponse(e, "stresses") for e in panels]).reshape(-1, 4, 8)[
+                :, :, 3:6
+            ]
+            if not np.allclose(slab[:, :, :, j], direct, rtol=1e-8, atol=1e-11):
+                raise ArithmeticError("OpenSees devolvió tensiones de otra carga.")
     ops.wipe()
     for i, transform in enumerate(rotation):
         slab[i] = np.asarray(transform) @ slab[i]
     spans = np.array([i for _, i in beams[::2]])
+    if transfer:
+        physical, reaction = replace_pads(
+            reaction / stiffness,
+            np.searchsorted(active, np.array(pads) - 1),
+            c,
+            b,
+            [a0[active] for a0 in actions],
+        )
+        boxes, sections = section_values(d, boundaries, xs, ys, slab, web)
     result = dict(nodes=nx * ny, panels=len(panels), cases=[], balance=0.0, loss=False)
     for fatigue, matrix in enumerate(actions):
-        f = matrix[active]
+        f = physical[fatigue] if transfer else matrix[active]
         count = (f.shape[1] - 4) // 3
         result["cases"].append(3 * count)
-        R = reaction @ f
-        result["balance"] = max(result["balance"], float(abs(R.sum(axis=0) - f.sum(axis=0)).max()))
+        applied = matrix[active] if transfer else f
+        R = reaction @ applied
+        result["balance"] = max(result["balance"], float(abs(R.sum(axis=0) - applied.sum(axis=0)).max()))
 
-        def envelope(coeff):
-            v = coeff @ f
+        def envelope(coeff, forces=f):
+            v = coeff @ forces
             moving = v[..., 4:].reshape(*v.shape[:-1], 3, count)
             high, low = moving.max(axis=-1), moving.min(axis=-1)
             upper = np.maximum(0, (high + v[..., 1:4]).max(axis=-1))
@@ -293,15 +437,25 @@ def solve(d, boundaries, stations, divisions, edge_steps):
             swing = np.maximum(0, high.max(axis=-1)) - np.minimum(0, low.min(axis=-1))
             return strength, swing, upper, lower
 
-        lower = envelope(reaction)[3]
+        lower = envelope(reaction, applied)[3]
         result["loss"] |= bool(
             min(R[:, 0] + lower) < -1e-5
             or (not fatigue and min(R[:, 0] * a["deadFactor"] + lower * a["liveFactor"]) < -1e-5)
         )
         if not fatigue:
-            group = reaction.reshape(len(seats), 4 * n, -1).sum(axis=1)
-            result["dead"] = (group @ f[:, 0]).tolist()
-            result["live"] = envelope(group)[2].tolist()
+            group = reaction.reshape(len(seats), (8 if transfer else 4) * n, -1).sum(axis=1)
+            result["dead"] = (group @ applied[:, 0]).tolist()
+            result["live"] = envelope(group, applied)[2].tolist()
+
+        if transfer:
+            values = np.concatenate(
+                [envelope(sections[j : j + 10])[fatigue] for j in range(0, len(boxes), 10)]
+            )
+            if not fatigue:
+                result["cuts"] = [[*box, float(t), float(xy)] for box, (t, _, _, xy) in zip(boxes, values)]
+            else:
+                for cut, (t, x, y, xy) in zip(result["cuts"], values):
+                    cut.extend([float(t), float(xy), float(max(x, y) + xy)])
 
         def peaks(source):
             # Bound the number of positions multiplied simultaneously.
@@ -345,7 +499,7 @@ def independent(d, divisions, edge_steps=1):
     if not (
         len(d["areas"]) == len(marks)
         and 1 <= len(marks) - 1 <= 5
-        and 1 <= d["samples"] <= 240 // (len(marks) - 1)
+        and 1 <= d["samples"] <= (336 if s["review"].get("transfer") else 240) // (len(marks) - 1)
         and 2 <= d["structure"]["girders"] <= 16
         and 1 <= d["structure"]["lanes"] <= 6
         and 1 <= edge_steps <= 8
@@ -380,6 +534,8 @@ def independent(d, divisions, edge_steps=1):
             balance=max(p["balance"] for p in parts),
             cases=[sum(p["cases"][j] for p in parts) for j in (0, 1)],
         )
+        if s["review"].get("transfer"):
+            out["cuts"] = [row for p in parts for row in p["cuts"]]
         for k in ("dead", "live"):
             values = np.zeros(len(marks))
             for i, part in enumerate(parts):
@@ -410,6 +566,12 @@ def independent(d, divisions, edge_steps=1):
             if year + 1 == s["years"]:
                 damage = cumulative
         out["details"].append(dict(stress=stress, damage=damage, years=years))
+    for cut in out.get("cuts", []):
+        stress = cut[7] * 1250 * s["review"]["factor"] / d["slab"] / d["areas"][0]
+        cycles = sum(
+            365 * s["trucks"] * s["review"]["events"] * (1 + s["growth"]) ** i for i in range(s["years"])
+        )
+        cut.append(cycles * (stress / s["stress"]) ** s["slope"] / s["cycles"])
     return out
 
 
@@ -444,7 +606,7 @@ def main():
     prior = independent(d, args.divisions, args.edges - 2 if args.edges > 2 else 1)
     result = independent(d, args.divisions, args.edges)
     out = dict(
-        format="lumora-bridge-opensees-1",
+        format="lumora-bridge-opensees-2",
         engine=ops.version(),
         input=d,
         divisions=args.divisions,

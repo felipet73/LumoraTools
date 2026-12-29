@@ -74,6 +74,8 @@ public sealed partial class RoadProject
             if(contact.local is {} detail)
             {
                 var end=detail.final;
+                if(detail.target is {} focus)
+                    HydraulicResults.Add($"Q9 · {(focus.span==0?"Todos los vanos":$"Vano {focus.span}")} · cortes sobre tolerancia {string.Join(" → ",focus.hot.Select(x=>x.Length))} · {focus.picks.SelectMany(x=>x).Distinct().Count()} cortes refinados");
                 if(end.cuts is {} cuts)
                 {
                     for(int i=0;i<cuts.rows.Length;i++)
@@ -81,6 +83,8 @@ public sealed partial class RoadProject
                         var v=cuts.rows[i];
                         string id=$"{i/5/a.girders+1}.{i/5%a.girders+1}.{i%5+1}";
                         string torsion=cuts.gauss==null?"":$" · T {v[6]:0.###} · ΔT {v[13]:0.###} kNm · Mxy {v[14]:0.###} · ΔMxy {v[15]:0.###} kNm/m";
+                        if(detail.target is {} selection && (selection.span==0||selection.span==i/5/a.girders+1))
+                            torsion+=$" · pasadas dirigidas {selection.picks.Count(row=>row.Contains(i))}"+(selection.hot[^1].Contains(i)?" · revisar":"");
                         Outline($"MEF · Corte {id} · {v[8]:0.###} MPa · Δ {v[9]:0.###} MPa"+torsion,(v[0]+v[1])/2,v[2],deck-a.slabDepth,v[1]-v[0],cuts.width,0);
                     }
                     HydraulicResults.Add($"Cortes · {cuts.rows.Length} de {cuts.length:0.###} × {cuts.width:0.###} m · tensión {cuts.rows.Max(v=>v[8]):0.###} MPa · rango {cuts.rows.Max(v=>v[9]):0.###} MPa");
@@ -88,6 +92,27 @@ public sealed partial class RoadProject
                 HydraulicResults.Add($"Unión losa–viga · {end.masters} nudos independientes · residuo {end.equilibrium:E2} kNm · tensión {end.joints.Max(v=>v[0]):0.###} MPa · rango {end.joints.Max(v=>v[1]):0.###} MPa");
             }
             if(contact.nonlinear is {} reviewSteps){
+                for(int j=1;j<reviewSteps.steps.Length;j++)
+                {
+                    var prev=reviewSteps.steps[j-1];
+                    if(reviewSteps.steps[j].stations is not {} axes)continue;
+                    for(int i=0;i<axes.Length;i++)
+                    {
+                        var line=axes[i];
+                        var old=prev.stations?[i]??Enumerable.Range(0,prev.samples)
+                            .Select(r=>line[0]+(line[^1]-line[0])*r/prev.samples).Append(line[^1]).ToArray();
+                        foreach(double x in line.Except(old))
+                        {
+                            double lo=contact.y[0],hi=contact.y[^1];
+                            if(k!=0){
+                                double t=(x-contact.x[0][0])/k,u=(x-contact.x[^1][^1])/k;
+                                lo=Max(lo,Min(t,u));hi=Min(hi,Max(t,u));
+                            }
+                            Guides.Add(($"MEF · Eje móvil {i+1} · {x:0.0000} m · barrido {j}",
+                                [world(lo,x-k*lo,deck+.015),world(hi,x-k*hi,deck+.015)]));
+                        }
+                    }
+                }
                 var step=reviewSteps.steps[^1];
                 HydraulicResults.Add($"Barrido · {step.cases} casos · variación {step.changes.Max():P2} · área sin apoyo {step.loss:P1} · residuo {step.residual:G3} kN · "+
                     (reviewSteps.sweepOK?"barrido estable":"revisar barrido"));

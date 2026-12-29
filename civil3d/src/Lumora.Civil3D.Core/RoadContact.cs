@@ -15,9 +15,16 @@ public sealed partial class RoadProject
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public LocalReview? local {get;init;}
     }
-    internal sealed record SweepStep(int samples,int cases,double[] changes,double balance,double residual,int iterations,double loss,double peak,double negative,double plate,double membrane);
+    internal sealed record SweepStep(int samples,int cases,double[] changes,double balance,double residual,int iterations,double loss,double peak,double negative,double plate,double membrane)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double[][]? stations {get;init;}
+    }
     internal sealed record ContactReview(double[] loss,int meshReason,SweepStep[] steps,double[] coupled,bool sweepOK);
-    private sealed record ContactPass(ShellResult Report,double[][] Pads,double[] Field,double[]? Loss=null,int Iterations=0,double Residual=0,JointBalance? Local=null);
+    private sealed record ContactPass(ShellResult Report,double[][] Pads,double[] Field,double[]? Loss=null,int Iterations=0,double Residual=0,JointBalance? Local=null)
+    {
+        public int[][]? Peaks {get;init;}
+    }
     private const int ContactLimit=720;
 
     private static void ContactInputs(Inputs s,JsonElement c,JsonElement r)
@@ -27,6 +34,7 @@ public sealed partial class RoadProject
             double x=Value(c,key);Check(x>=lo && x<=hi);s[key]=x;
         }
         if(c.TryGetProperty("order",out _)){Field("order",2,2);Check(c.TryGetProperty("cut",out _));}
+        if(c.TryGetProperty("focus",out _)){Field("focus",0,5);Check(s.ContainsKey("order")&&s["focus"]%1==0);}
         Field("wheelL",0.08,1);
         Field("wheelW",0.08,0.65);
         Field("dualGap",0,0.4);
@@ -113,12 +121,13 @@ public sealed partial class RoadProject
     }
 
     private static double[][] DeckForces(Inputs s,Inputs a,Inputs p,double w,double dead,
-        double[] loc,double[] xs,double[] ys,int[] webs,LocalMesh? mesh)
+        double[] loc,double[] xs,double[] ys,int[] webs,LocalMesh? mesh,double[][]? stations)
     {
         int m=(int)s["samples"];
         var anchors=new List<double>();
         for(int i=0;i<loc.Length-1;i++)for(int j=0;j<m;j++)anchors.Add(loc[i]+(loc[i+1]-loc[i])*j/m);
         anchors.Add(loc[^1]);
+        if(stations!=null)anchors=[..stations.SelectMany(line=>line.SkipLast(1)),loc[^1]];
         int count=10*anchors.Count;
         var f=Enumerable.Range(0,mesh?.Size??xs.Length*ys.Length*5).Select(_=>new double[4+3*count]).ToArray();
         double Length(int i)=>(xs[Min(xs.Length-1,i+1)]-xs[Max(0,i-1)])/2;
@@ -257,7 +266,7 @@ public sealed partial class RoadProject
     }
 
     private static ContactPass ContactAnalysis(Inputs s,Inputs a,Inputs p,double w,double depth,double dead,
-        double[][] lines,double[] ys,Tile[]? cells)
+        double[][] lines,double[] ys,Tile[]? cells,double[][]? stations=null)
     {
         double[] loc=[..lines.Select(t=>t[0]),lines[^1][^1]];
         double[] xs=[..lines.SelectMany(t=>t.SkipLast(1)),loc[^1]];
@@ -290,7 +299,7 @@ public sealed partial class RoadProject
         }
         List<Spring>? springs=s.ContainsKey("sweeps")?new():null;
         var patches=ElasticPads(s,xs,ys,loc,webs,k,springs,mesh);
-        var u=DeckForces(s,a,p,w,dead,loc,xs,ys,webs,mesh);
+        var u=DeckForces(s,a,p,w,dead,loc,xs,ys,webs,mesh,stations);
         int cols=u[0].Length;
         var residual=new double[cols];
         for(int i=2;i<size;i+=5)AddScaled(residual,u[i],-1);
@@ -368,16 +377,19 @@ public sealed partial class RoadProject
             if(index<0)field[panelId++]=indicator+maxTwist;
         }
         return new(new(mesh?.Count??nx*ny,field.Length,cols-4,residual.Max(t=>Abs(t)),plate+twist,membrane,swing+torsion,girders,bearings),
-            pads.ToArray(),field,loss,iterations,nonlinearResidual,mesh?.Recover(u,Bounds,a["web"],depth-h));
+            pads.ToArray(),field,loss,iterations,nonlinearResidual,mesh?.Recover(u,Bounds,a["web"],depth-h))
+        {
+            Peaks=s.ContainsKey("focus")?mesh!.CriticalAnchors(depth-h,a["web"],(cols-4)/30,forces!=null,a):null
+        };
     }
 
     private static ContactPass MeshPass(Inputs s,Inputs a,Inputs p,double w,double depth,double dead,
-        double[][] lines,double[] ys,Tile[]? cells)
+        double[][] lines,double[] ys,Tile[]? cells,double[][]? stations=null)
     {
-        if(s["continuous"]!=0 || lines.Length==1)return ContactAnalysis(s,a,p,w,depth,dead,lines,ys,cells);
+        if(s["continuous"]!=0 || lines.Length==1)return ContactAnalysis(s,a,p,w,depth,dead,lines,ys,cells,stations);
         int step=(int)s["panels"]*UnitCell;
         var parts=lines.Select((line,i)=>ContactAnalysis(s,a,p,w,depth,dead,[line],ys,
-            cells?.Where(v=>v.X/step==i).Select(v=>v with{X=v.X-i*step}).ToArray())).ToArray();
+            cells?.Where(v=>v.X/step==i).Select(v=>v with{X=v.X-i*step}).ToArray(),stations==null?null:[stations[i]])).ToArray();
         var items=parts.Select(t=>t.Report).ToArray();
         var reactions=Enumerable.Repeat(new ShellReaction(0,0,0),lines.Length+1).ToArray();
         for(int i=0;i<lines.Length;i++)
@@ -398,7 +410,7 @@ public sealed partial class RoadProject
                 cuts=parts[0].Local!.cuts is {} first?first with {
                     rows=parts.SelectMany(t=>t.Local!.cuts!.rows).ToArray(),
                     gauss=first.gauss==null?null:parts.SelectMany(t=>t.Local!.cuts!.gauss!).ToArray()}:null
-            });
+            }) {Peaks=parts[0].Peaks==null?null:parts.SelectMany(p=>p.Peaks!).ToArray()};
     }
 
     private static double[] Refine(double[] axis,double[] values,double[] marks,int divisor,double[]? edges=null)
@@ -482,7 +494,7 @@ public sealed partial class RoadProject
     }
 
     private static ShellResult VehicleSweep(Inputs s,Inputs a,Inputs p,double w,double depth,double dead,
-        List<(double[][] X,double[] Y,Tile[]? Cells)> grids,JointBalance[] history,Refinement[] levels,double[][] tracks,ContactPass current,int meshReason)
+        List<(double[][] X,double[] Y,Tile[]? Cells)> grids,JointBalance[] history,Refinement[] levels,double[][] tracks,ContactPass current,int meshReason,TargetReview? target)
     {
         static bool Balanced(ContactPass v)=>v.Report.balance<=1e-5 && v.Residual<=1e-7 && (v.Local?.equilibrium??0)<=1e-5;
         double[] Compare(ContactPass left,ContactPass right)
@@ -497,19 +509,36 @@ public sealed partial class RoadProject
         var coupled=new List<double>();
         int streak=0;
         var (lines,ys,cells)=grids[^1];
-        for(int i=0;i<=s["sweeps"];i++)
+        int focus=(int)s.GetValueOrDefault("focus",-1),normal=(int)s["sweeps"],cap=240/lines.Length;
+        if(focus>lines.Length)focus=0;
+        if(focus>=0)while(normal>0&&((int)s["samples"]<<normal)>cap-2)normal--;
+        var hot=target?.hot.SelectMany(row=>row).ToHashSet()??new HashSet<int>();
+        double[][] stations=[];
+        int samples=0;
+        for(int i=0;i<=normal+(focus>=0?2:0);i++)
         {
-            int samples=(int)s["samples"]<<i;
-            if(i>0 && samples*lines.Length>240)break;
+            if(i<=normal)
+            {
+                samples=(int)s["samples"]<<i;
+                if(i>0&&samples>cap)break;
+                stations=lines.Select(line=>Enumerable.Range(0,samples).Select(j=>line[0]+(line[^1]-line[0])*j/samples).Append(line[^1]).ToArray()).ToArray();
+            }
+            else
+            {
+                if(i==normal+1)streak=0;
+                int extra=Min((samples+1)/2,(cap-samples+normal+2-i)/(normal+3-i));
+                stations=InsertStations(stations,current.Peaks!,hot,focus,s["continuous"]!=0,extra);
+                samples+=extra;
+            }
             spec["samples"]=samples;
             var prev=current;
-            if(i>0)current=MeshPass(spec,a,p,w,depth,dead,lines,ys,cells);
+            if(i>0)current=MeshPass(spec,a,p,w,depth,dead,lines,ys,cells,i>normal?stations:null);
             double[] delta=i==0?new double[5]:Compare(prev,current);
             var r=current.Report;
             rows.Add(new(samples,r.cases,delta,r.balance,current.Residual,current.Iterations,
-                current.Loss!.Max(),current.Pads.Max(t=>t[4]),r.girders.Max(g=>g.negative),r.plate,r.membrane));
+                current.Loss!.Max(),current.Pads.Max(t=>t[4]),r.girders.Max(g=>g.negative),r.plate,r.membrane){stations=i>normal?stations:null});
             streak=i>0 && delta.Max()<=s["tol"] && Balanced(current)?streak+1:0;
-            if(!Balanced(current) || streak>=2)break;
+            if(!Balanced(current) || (streak>=2&&focus<0))break;
         }
         int reason=!Balanced(current)?4:meshReason!=0?meshReason:streak>=2?0:3;
         if(reason==0)
@@ -518,7 +547,7 @@ public sealed partial class RoadProject
             for(int j=2;j<=3;j++)
             {
                 var (x,y,tiles)=grids[^j];
-                var trial=MeshPass(spec,a,p,w,depth,dead,x,y,tiles);
+                var trial=MeshPass(spec,a,p,w,depth,dead,x,y,tiles,rows[^1].stations);
                 double error=Compare(trial,prior).Max();
                 coupled.Add(error);
                 if(!Balanced(trial))reason=4;
@@ -532,7 +561,7 @@ public sealed partial class RoadProject
                 grids.Zip(grids.Skip(1),(prior,next)=>{
                     var survivors=next.Cells!.ToHashSet();
                     return Enumerable.Range(0,prior.Cells!.Length).Where(i=>!survivors.Contains(prior.Cells[i])).ToArray();
-                }).ToArray(),history,current.Local!),
+                }).ToArray(),history,current.Local!){target=target},
             nonlinear=new(current.Loss!,meshReason,rows.ToArray(),coupled.ToArray(),streak>=2)
         };
         return current.Report;
@@ -555,6 +584,11 @@ public sealed partial class RoadProject
         var history=new List<JointBalance>();
         Tile[]? cells=s.ContainsKey("local")?Enumerable.Range(0,m*lines.Length).SelectMany(i=>
             Enumerable.Range(0,ys.Length-1).Select(j=>new Tile(i*UnitCell,j*UnitCell,UnitCell))).ToArray():null;
+        TargetReview? target=null;
+        int focus=(int)s.GetValueOrDefault("focus",-1);
+        if(focus>lines.Length)focus=0;
+        var backlog=new Dictionary<int,double>();
+        var visited=new HashSet<int>();
         double[]? lastLoss=null;
         var levels=new List<Refinement>();
         double[][]? previous=null;
@@ -577,19 +611,47 @@ public sealed partial class RoadProject
             ShellResult Finish(int reason)
             {
                 var tracks=LaneCenters(a,p,w)[1].SelectMany(y=>Tires(s,y,p["track"],false)).Select(t=>new[]{t.share,t.y}).ToArray();
-                if(advanced)return VehicleSweep(s,a,p,w,depth,dead,grids,history.ToArray(),levels.ToArray(),tracks,pass,reason);
+                if(advanced)
+                {
+                    if(target!=null && target.hot.Count==history.Count-target.@base-1)
+                        target.hot.Add(CutErrors(history[^2].cuts!,history[^1].cuts!,focus).Keys.Order().ToArray());
+                    return VehicleSweep(s,a,p,w,depth,dead,grids,history.ToArray(),levels.ToArray(),tracks,pass,reason,target);
+                }
                 r.contact=new(levels.ToArray(),lines,ys,pass.Pads,tracks,reason,reason==0,pass.Pads.Min(t=>t[3])>=-1e-5);
                 return r;
             }
             if(advanced && (r.balance>1e-5 || pass.Residual>1e-7 || (pass.Local?.equilibrium??0)>1e-5))return Finish(4);
-            if(streak>=2)return Finish(0);
-            if(step==s["passes"])return Finish(1);
+            if(streak>=2&&backlog.Count==0)return Finish(0);
+            if(step==s["passes"]&&cells==null)return Finish(1);
             if(cells!=null)
             {
                 double[] xs=[..lines.SelectMany(v=>v.SkipLast(1)),loc[^1]];
-                var refined=Subdivide(cells,pass.Field,(int)s["local"],m,xs,ys,wheels);
-                int count=refined.SelectMany(t=>t.Points((int)s.GetValueOrDefault("order",1)).Select(v=>(s["continuous"]!=0?0:t.X/(m*UnitCell),v))).Distinct().Count();
-                if(count>LocalLimit)return Finish(2);
+                Tile[]? refined=null;
+                if(target==null && step<s["passes"])
+                {
+                    refined=Subdivide(cells,pass.Field,(int)s["local"],m,xs,ys,wheels);
+                    int count=refined.SelectMany(t=>t.Points((int)s.GetValueOrDefault("order",1)).Select(v=>(s["continuous"]!=0?0:t.X/(m*UnitCell),v))).Distinct().Count();
+                    if(count>LocalLimit)refined=null;
+                }
+                if(refined==null)
+                {
+                    int stop=step>=s["passes"]?1:2;
+                    if(focus<0||step==0)return Finish(stop);
+                    target??=new(focus,step,[],[]);
+                    var residual=CutErrors(history[^2].cuts!,history[^1].cuts!,focus);
+                    target.hot.Add(residual.Keys.Order().ToArray());
+                    int remaining=3-(step-target.@base);
+                    foreach(var (index,value) in residual)if(!visited.Contains(index))backlog[index]=value;
+                    if(remaining==0||residual.Count+backlog.Count==0)return Finish(stop);
+                    int room=(LocalLimit-r.nodes)/16;
+                    if(room==0)return Finish(2);
+                    foreach(var (index,value) in backlog)residual[index]=value;
+                    refined=TargetPanels(cells,xs,ys,history[^1].cuts!,residual,(room+remaining-1)/remaining,visited,out var picks);
+                    if(refined==null)return Finish(stop);
+                    target.picks.Add(picks);
+                    visited.UnionWith(picks);
+                    foreach(int index in picks)backlog.Remove(index);
+                }
                 cells=refined;
                 continue;
             }

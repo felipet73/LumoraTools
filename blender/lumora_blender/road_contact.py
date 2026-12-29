@@ -7,7 +7,7 @@ from math import sqrt, radians, tan
 import numpy as np
 from .road_grade import check
 from .road_structure import vehicles
-from . import road_local as local
+from . import road_local as local, road_target as target
 from .road_shell import panel, web, plan
 
 LIMIT = 720
@@ -29,6 +29,11 @@ def validate(r, fields):
     fields(c, BOUNDS)
     if "sweeps" in c:
         check(type(c["sweeps"]) is int and 2 <= c["sweeps"] <= 4, "Usa de 2 a 4 refinamientos del barrido.")
+    if "focus" in c:
+        check(
+            c.get("order") == 2 and type(c["focus"]) is int and 0 <= c["focus"] <= 5,
+            "Selecciona Q9 y un vano de 1 a 5, o cero para todos.",
+        )
     if "order" in c:
         check(
             "cut" in c and type(c["order"]) is int and c["order"] == 2,
@@ -122,6 +127,8 @@ def forces(s, a, p, w, dead, loc, xs, ys, webs, mesh=None):
     anchors = [x + (z - x) * j / c["samples"] for x, z in zip(loc, loc[1:]) for j in range(c["samples"])] + [
         loc[-1]
     ]
+    if "_stations" in s:
+        anchors = [x for line in s["_stations"] for x in line[:-1]] + [loc[-1]]
     count = 10 * len(anchors)
     F = np.zeros((mesh.K.size if mesh else len(xs) * len(ys) * 5, 4 + 3 * count))
     k = tan(radians(s["skew"]))
@@ -493,6 +500,10 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
         report.update(loss=loss, iterations=iterations, residual=nonlinear_residual)
     if mesh:
         report["_local"] = mesh.recover(U, extrema, a["web"], depth - h)
+        if "focus" in c:
+            report["_peaks"] = target.extremes(
+                mesh.sections.values, depth - h, a["web"], (report["cases"] // 30), bool(patches), a
+            )
         return report, pressures, [field]
     offsets = np.cumsum([len(line) - 1 for line in lines])[:-1]
     return report, pressures, list(np.split(field, offsets))
@@ -582,7 +593,8 @@ def run_level(s, a, p, w, depth, dead, lines, ys, cells=None):
     step = s["panels"] * local.UNIT
     for k, line in enumerate(lines):
         part = [(i - k * step, j, d) for i, j, d in cells if i // step == k] if cells else None
-        parts.append(analyze(s, a, p, w, depth, dead, [line], ys, part))
+        spec = dict(s, _stations=[s["_stations"][k]]) if "_stations" in s else s
+        parts.append(analyze(spec, a, p, w, depth, dead, [line], ys, part))
     bearings = [dict(dead=0.0, live=0.0, minimum=0.0) for _ in range(len(lines) + 1)]
     pads = []
     fields = []
@@ -609,6 +621,7 @@ def run_level(s, a, p, w, depth, dead, lines, ys, cells=None):
                 else {}
             ),
             **(dict(_local=local.merge([t["_local"] for t in items])) if cells else {}),
+            **(dict(_peaks=[peak for t in items for peak in t["_peaks"]]) if "_peaks" in items[0] else {}),
             bearings=bearings,
         ),
         pads,
@@ -657,7 +670,13 @@ def _adaptive(s, a, p, w, depth, dead, loc):
     splits = []
     previous = None
     streak = 0
-    for step in range(c["passes"] + 1):
+    focus = c.get("focus")
+    if focus and focus > len(lines):
+        focus = 0
+    guided = None
+    backlog = {}
+    visited = set()
+    for step in range(c["passes"] + 1 + (3 if focus is not None else 0)):
         meshes.append((lines, ys, cells))
         report, pads, field = run_level(s, a, p, w, depth, dead, lines, ys, cells)
         if cells:
@@ -699,18 +718,50 @@ def _adaptive(s, a, p, w, depth, dead, loc):
         ):
             reason = 4
             break
-        if streak >= 2:
+        if streak >= 2 and not backlog:
             reason = 0
             break
-        if step == c["passes"]:
+        if step == c["passes"] and not cells:
             reason = 1
             break
         if cells:
             xs = [x for line in lines for x in line[:-1]] + [loc[-1]]
-            refined = local.refine(cells, np.concatenate(field), c["local"], m, xs, ys, wheels)
-            if local.node_count(refined, m, s["continuous"], c.get("order", 1)) > local.LIMIT:
-                reason = 2
-                break
+            refined = None
+            if not guided and step < c["passes"]:
+                refined = local.refine(cells, np.concatenate(field), c["local"], m, xs, ys, wheels)
+                if local.node_count(refined, m, s["continuous"], c.get("order", 1)) > local.LIMIT:
+                    refined = None
+            if refined is None:
+                reason = 1 if step >= c["passes"] else 2
+                if focus is None or not step:
+                    break
+                if guided is None:
+                    guided = dict(base=step, span=focus, hot=[], picks=[])
+                residual = target.errors(history[-2]["cuts"], history[-1]["cuts"], focus)
+                guided["hot"].append(sorted(residual))
+                remaining = 3 - (step - guided["base"])
+                backlog.update({i: v for i, v in residual.items() if i not in visited})
+                if not remaining or not (residual or backlog):
+                    break
+                room = (local.LIMIT - report["nodes"]) // 16
+                if not room:
+                    reason = 2
+                    break
+                refined, picks = target.refine(
+                    cells,
+                    xs,
+                    ys,
+                    history[-1]["cuts"],
+                    {**backlog, **residual},
+                    (room + remaining - 1) // remaining,
+                    visited,
+                )
+                if not refined:
+                    break
+                guided["picks"].append(picks)
+                visited.update(picks)
+                for i in picks:
+                    backlog.pop(i, None)
             survivors = set(refined)
             splits.append([i for i, cell in enumerate(cells) if cell not in survivors])
             cells = refined
@@ -735,7 +786,10 @@ def _adaptive(s, a, p, w, depth, dead, loc):
         lines, ys = new_x, new_y
     detail = None
     if advanced:
-        report, pads, detail, reason = sweep(s, a, p, w, depth, dead, meshes, report, pads, reason)
+        if guided and len(guided["hot"]) == len(history) - guided["base"] - 1:
+            guided["hot"].append(sorted(target.errors(history[-2]["cuts"], history[-1]["cuts"], focus)))
+        report, pads, detail, reason = sweep(s, a, p, w, depth, dead, meshes, report, pads, reason, guided)
+        report.pop("_peaks", None)
     tracks = [[share, y] for lane in centers(a, p, w)[1] for y, share in tires(c, lane, p["track"], False)]
     report["contact"] = dict(
         tracks=tracks,
@@ -750,12 +804,16 @@ def _adaptive(s, a, p, w, depth, dead, loc):
     )
     if cells:
         report["contact"]["local"] = dict(
-            cells=cells, splits=splits, history=history, final=report.pop("_local")
+            cells=cells,
+            splits=splits,
+            history=history,
+            final=report.pop("_local"),
+            **(dict(target=guided) if guided else {}),
         )
     return report
 
 
-def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason):
+def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason, guided=None):
     """Hold the final spatial grid fixed while halving vehicle spacing."""
     c = s["contact"]
     h = depth - a["slab"]
@@ -775,11 +833,34 @@ def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason):
             and v.get("_local", {}).get("equilibrium", 0) <= 1e-5
         )
 
-    for step in range(c["sweeps"] + 1):
-        samples = c["samples"] * 2**step
-        if samples * len(meshes[-1][0]) > 240 and step:
-            break
+    lines = meshes[-1][0]
+    focus = c.get("focus")
+    if focus and focus > len(lines):
+        focus = 0
+    cap = 240 // len(lines)
+    normal = c["sweeps"]
+    if focus is not None:
+        while normal and (c["samples"] << normal) > cap - 2:
+            normal -= 1
+    hot = {i for row in guided["hot"] for i in row} if guided else set()
+    for step in range(normal + 1 + (2 if focus is not None else 0)):
+        if step <= normal:
+            samples = c["samples"] << step
+            if samples > cap and step:
+                break
+            stations = [
+                [line[0] + (line[-1] - line[0]) * i / samples for i in range(samples)] + [line[-1]]
+                for line in lines
+            ]
+        else:
+            if step == normal + 1:
+                streak = 0
+            extra = min((samples + 1) // 2, (cap - samples + normal + 2 - step) // (normal + 3 - step))
+            stations = target.insert(stations, report["_peaks"], hot, focus, s["continuous"], extra)
+            samples += extra
         spec = dict(s, contact=dict(c, samples=samples))
+        if step > normal:
+            spec["_stations"] = stations
         if step:
             report, pads, _ = run_level(spec, a, p, w, depth, dead, *meshes[-1])
         current = (metrics(report, pads, s, h), report["loss"])
@@ -787,6 +868,7 @@ def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason):
         rows.append(
             dict(
                 samples=samples,
+                **(dict(stations=stations) if step > normal else {}),
                 cases=report["cases"],
                 changes=delta,
                 balance=report["balance"],
@@ -801,7 +883,7 @@ def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason):
         )
         previous = current
         streak = streak + 1 if step and max(delta) <= c["tol"] and ok(report) else 0
-        if not ok(report) or streak >= 2:
+        if not ok(report) or (streak >= 2 and focus is None):
             break
     reason = 4 if not ok(report) else mesh_reason or (0 if streak >= 2 else 3)
     if reason == 0:

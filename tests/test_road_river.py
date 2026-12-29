@@ -568,6 +568,32 @@ class FoundationTests(unittest.TestCase):
                 np.testing.assert_allclose(
                     cuts["rows"][0][13:], [0.23332956, 0.04708111, 0.07153854], atol=1e-6
                 )
+        c["focus"] = 2
+        for continuity, nodes, cases in [(1, 513, 1110), (0, 646, 1140)]:
+            solution = sh.adaptive(dict(s, continuous=continuity), a, p, 3, 0.8, 20, [-4, 0, 4])
+            self.assertEqual((solution["nodes"], solution["cases"]), (nodes, cases))
+            report = solution["contact"]
+            detail = report["local"]
+            directed = detail["target"]
+            self.assertEqual(directed["base"], 2)
+            self.assertEqual(len(directed["picks"]), 3)
+            self.assertEqual(directed["picks"][0], directed["hot"][0])
+            self.assertTrue(all(i >= 10 for group in directed["hot"] for i in group))
+            self.assertLess(detail["final"]["equilibrium"], 1e-7)
+            self.assertFalse(report["converged"])
+            steps = report["nonlinear"]["steps"]
+            self.assertEqual([step["samples"] for step in steps], [2, 4, 8, 12, 18])
+            for initial, final in zip(steps[-2]["stations"], steps[-1]["stations"]):
+                self.assertEqual(len(set(final)), 19)
+                self.assertTrue(set(initial).issubset(final))
+            steel = importlib.import_module(project.__package__ + ".road_bridge_steel")
+            guides = list(
+                steel.contact_guides(
+                    dict(shell=solution, structure=dict(slabDepth=0.2)), 0, 0.8, lambda x, y, z: (x, y, z), s
+                )
+            )
+            self.assertEqual(sum(tag.startswith("MEF · Eje móvil") for tag, *_ in guides), 20)
+        del c["focus"]
         del c["order"]
         a.update(front=0, rear=0, tandem=0)
         self.assertTrue(sh.adaptive(s, a, p, 3, 0.8, 0, [-2, 2])["contact"]["converged"])
@@ -630,6 +656,17 @@ class FoundationTests(unittest.TestCase):
         self.assertAlmostEqual(r[57] @ extension, 30000 * 0.2 * 0.5 / 0.96)
         with self.assertRaises(ValueError):
             q.panel(xy[::-1].copy() * [1, -1], 30000, 0.2, [])
+
+    def test_directed_axles_keep_stations_and_cuts_receive_first_pass(self):
+        q = importlib.import_module(project.__package__ + ".road_target")
+        lines = [[0, 1, 2, 3], [3, 4, 5, 6]]
+        self.assertEqual(q.insert(lines, [[2], [0]], {0}, 1, True, 1), [[0, 1, 1.5, 2, 3], [3, 3.5, 4, 5, 6]])
+        cells = [(0, 0, 64), (64, 0, 64)]
+        cuts = dict(width=1, rows=[[0, 1, 0.5], [1, 2, 0.5]])
+        refined, picks = q.refine(cells, [0, 1, 2], [0, 1], cuts, {0: 0.9, 1: 0.1}, 1, {0})
+        self.assertEqual(picks, [1])
+        self.assertIn(cells[0], refined)
+        self.assertNotIn(cells[1], refined)
 
     def test_quadratic_span_guards_are_independent(self):
         sh = importlib.import_module(project.__package__ + ".road_contact")

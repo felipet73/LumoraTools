@@ -9,7 +9,11 @@ public sealed partial class RoadProject
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public CutReview? cuts {get;init;}
     }
-    internal sealed record LocalReview(int[][] cells,int[][] splits,JointBalance[] history,JointBalance final);
+    internal sealed record LocalReview(int[][] cells,int[][] splits,JointBalance[] history,JointBalance final)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public TargetReview? target {get;init;}
+    }
     private const int UnitCell=64;
     private const int LocalLimit=1800;
     private readonly record struct Tile(int X,int Y,int D)
@@ -44,6 +48,11 @@ public sealed partial class RoadProject
         }
         var chosen=cells.Select((v,i)=>(v,score:Score(v,i))).OrderByDescending(t=>t.score)
             .ThenBy(t=>t.v.X).ThenBy(t=>t.v.Y).Take((cells.Length*share+99)/100).Select(t=>t.v).ToHashSet();
+        return SplitCells(cells,chosen);
+    }
+
+    private static Tile[] SplitCells(Tile[] cells,HashSet<Tile> chosen)
+    {
         var result=new List<Tile>();
         foreach(var v in cells)
         {

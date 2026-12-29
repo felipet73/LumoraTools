@@ -48,6 +48,10 @@ def refine(cells, field, fraction, m, xs, ys, tracks):
 
     count = (len(cells) * fraction + 99) // 100
     selected = {c for c, _ in sorted(zip(cells, field), key=key)[:count]}
+    return split(cells, selected)
+
+
+def split(cells, selected):
     out = []
     for c in cells:
         if c not in selected:

@@ -110,6 +110,28 @@ public class RoadRiverTests
             Assert.Equal(continuity==1?.55529129:.51954718,solution.contact.levels[^1].changes[4],6);
             Assert.False(solution.contact.converged);
         }
+        s["focus"]=2;
+        foreach(int continuity in new[]{1,0})
+        {
+            s["continuous"]=continuity;
+            var directed=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+            Assert.Equal(continuity==1?513:646,directed.nodes);
+            Assert.Equal(continuity==1?1110:1140,directed.cases);
+            var focus=directed.contact!.local!.target!;
+            Assert.Equal(2,focus.@base);
+            Assert.Equal(3,focus.picks.Count);
+            Assert.Equal(focus.hot[0],focus.picks[0]);
+            Assert.All(focus.hot.SelectMany(z=>z),i=>Assert.InRange(i,10,19));
+            var steps=directed.contact.nonlinear!.steps;
+            Assert.Equal(new[]{2,4,8,12,18},steps.Select(z=>z.samples));
+            for(int i=0;i<2;i++){
+                var end=steps[^1].stations![i];
+                Assert.Equal(19,end.Distinct().Count());
+                Assert.Empty(steps[^2].stations![i].Except(end));
+            }
+            Assert.False(directed.contact.converged);
+        }
+        s.Remove("focus");
         s.Remove("order");
         s.Remove("cut");
         s["continuous"]=1;s.Remove("local");

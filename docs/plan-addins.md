@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Refinamiento por errores de torsión y fatiga · 0.240](refinamiento-dirigido.md) · Cortes pendientes, paneles intervenidos y nuevas posiciones de ejes móviles.
+
 [Lámina Q9 y puntos de Gauss · 0.239](lamina-q9.md) · Torsión y rangos de fatiga por vano con integración 3×3 y control de malla.
 
 [Cortes físicos de la unión · 0.238](cortes-union.md) · Acoplamiento sobre el ancho del alma y recuperación de esfuerzos y rangos en cinco cortes por viga y vano.

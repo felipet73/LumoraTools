@@ -108,6 +108,7 @@ def contact_guides(row, deck, depth, point, spec):
         return name, (vertices, []), [(0, 1), (1, 2), (2, 3), (3, 0)], dict(**info, length=L, width=W)
 
     cuts = data.get("local", {}).get("final", {}).get("cuts")
+    target = data.get("local", {}).get("target")
     if cuts:
         n = len(data["y"]) - 2
         for i, (start, end, y, pos, neg, V, T, N, peak, delta, m, membrane, swing, *extra) in enumerate(
@@ -125,6 +126,15 @@ def contact_guides(row, deck, depth, point, spec):
                 dict(
                     ok=data["converged"] and data["compression"],
                     gaugeLength=cuts["length"],
+                    **(
+                        dict(
+                            targetedPasses=sum(i in ids for ids in target["picks"]),
+                            initiallyOverTolerance=i in target["hot"][0],
+                            stillOverTolerance=i in target["hot"][-1],
+                        )
+                        if target and target["span"] in (0, span + 1)
+                        else {}
+                    ),
                     start=start,
                     end=end,
                     positiveKNm=pos,
@@ -149,6 +159,35 @@ def contact_guides(row, deck, depth, point, spec):
                     ),
                 ),
             )
+    steps = data.get("nonlinear", {}).get("steps", [])
+    for iteration, (prev, step) in enumerate(zip(steps, steps[1:]), 1):
+        if "stations" not in step:
+            continue
+        k = tan(radians(spec["skew"]))
+        for i, stations in enumerate(step["stations"]):
+            old = (
+                prev["stations"][i]
+                if "stations" in prev
+                else [
+                    stations[0] + (stations[-1] - stations[0]) * j / prev["samples"]
+                    for j in range(prev["samples"])
+                ]
+                + [stations[-1]]
+            )
+            for x in stations:
+                if x in old:
+                    continue
+                low, high = data["y"][0], data["y"][-1]
+                if k:
+                    a, b = sorted(((x - data["x"][0][0]) / k, (x - data["x"][-1][-1]) / k))
+                    low, high = max(low, a), min(high, b)
+                vertices = [point(y, x - k * y, deck + 0.015) for y in (low, high)]
+                yield (
+                    f"MEF · Eje móvil {i + 1} · {x:.4f} m",
+                    (vertices, []),
+                    [(0, 1)],
+                    dict(station=x, sweep=iteration, span=i + 1, ok=data["nonlinear"]["sweepOK"]),
+                )
     for i, (line, x, y, low, high) in enumerate(data["pads"]):
         loss = data["nonlinear"]["loss"][i] if "nonlinear" in data else 0.0
         yield rectangle(

@@ -131,6 +131,16 @@ def contact_guides(row, deck, depth, point, spec):
                             targetedPasses=sum(i in ids for ids in target["picks"]),
                             initiallyOverTolerance=i in target["hot"][0],
                             stillOverTolerance=i in target["hot"][-1],
+                            **(
+                                dict(
+                                    submodelLevels=sum(
+                                        i in ids for ids in target["picks"][target["patch"] - target["base"] :]
+                                    ),
+                                    submodelNodes=data["levels"][-1]["nodes"],
+                                    coupledVerified=data["converged"] and len(data["nonlinear"]["coupled"]) == 2,
+                                )
+                                if "patch" in target else {}
+                            ),
                         )
                         if target and target["span"] in (0, span + 1)
                         else {}
@@ -276,6 +286,17 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
                             sweepOK=d["sweepOK"],
                             openPercent=100 * step["loss"],
                             contactResidualKN=step["residual"],
+                            **(
+                                dict(
+                                    submodelLevels=len(contact["levels"]) - 1 - start,
+                                    parentNodes=contact["levels"][start]["nodes"],
+                                    finalNodes=contact["levels"][-1]["nodes"],
+                                    coupledChecks=len(d["coupled"]),
+                                    **(dict(coupledChange=max(d["coupled"])) if d["coupled"] else {}),
+                                )
+                                if (start := contact.get("local", {}).get("target", {}).get("patch")) is not None
+                                else {}
+                            ),
                         )
                 vs = [point(x, t, deck - h / 2) for t in stations for x in cuts]
                 es = [(j, j + 1) for j in range(len(vs)) if (j + 1) % len(cuts)]

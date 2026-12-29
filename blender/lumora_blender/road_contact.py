@@ -29,6 +29,11 @@ def validate(r, fields):
     fields(c, BOUNDS)
     if "sweeps" in c:
         check(type(c["sweeps"]) is int and 2 <= c["sweeps"] <= 4, "Usa de 2 a 4 refinamientos del barrido.")
+    if "submodel" in c:
+        check(
+            "focus" in c and type(c["submodel"]) is int and c["submodel"] == 1,
+            "Activa el refinamiento dirigido Q9 antes del submodelo local.",
+        )
     if "focus" in c:
         check(
             c.get("order") == 2 and type(c["focus"]) is int and 0 <= c["focus"] <= 5,
@@ -390,9 +395,11 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
     patches = [] if "sweeps" in c else None
     pads = supports(c, xs, ys, loc, webs, K, patches, mesh)
     F = forces(s, a, p, w, dead, loc, xs, ys, webs, mesh)
-    U = block_solve(K, F, ny)
-
     applied = F[2::5].sum(axis=0)
+    # The nested grids can have thousands of RHS. Reuse the sparse load buffer.
+    U = K.solve_loads(F) if mesh else block_solve(K, F, ny)
+    cases = F.shape[1] - 4
+    del F
     advanced = bool(patches)
     loss = []
     iterations = 0
@@ -485,7 +492,7 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
     report = dict(
         nodes=mesh.count if mesh else nx * ny,
         elements=len(panels),
-        cases=F.shape[1] - 4,
+        cases=cases,
         balance=residual,
         plate=float(peak[:, :2].max() + peak[:, 2].max()),
         membrane=float(peak[:, 3:].max()),
@@ -676,7 +683,9 @@ def _adaptive(s, a, p, w, depth, dead, loc):
     guided = None
     backlog = {}
     visited = set()
-    for step in range(c["passes"] + 1 + (3 if focus is not None else 0)):
+    seeds = set()
+    extra = target.PATCH_STEPS if c.get("submodel") else 0
+    for step in range(c["passes"] + 1 + (3 if focus is not None else 0) + extra):
         meshes.append((lines, ys, cells))
         report, pads, field = run_level(s, a, p, w, depth, dead, lines, ys, cells)
         if cells:
@@ -741,23 +750,32 @@ def _adaptive(s, a, p, w, depth, dead, loc):
                 guided["hot"].append(sorted(residual))
                 remaining = 3 - (step - guided["base"])
                 backlog.update({i: v for i, v in residual.items() if i not in visited})
-                if not remaining or not (residual or backlog):
-                    break
                 room = (local.LIMIT - report["nodes"]) // 16
-                if not room:
-                    reason = 2
-                    break
-                refined, picks = target.refine(
-                    cells,
-                    xs,
-                    ys,
-                    history[-1]["cuts"],
-                    {**backlog, **residual},
-                    (room + remaining - 1) // remaining,
-                    visited,
-                )
+                if remaining > 0 and room > 0 and (residual or backlog) and not seeds:
+                    refined, picks = target.refine(
+                        cells, xs, ys, history[-1]["cuts"], {**backlog, **residual},
+                        (room + remaining - 1) // remaining, visited,
+                    )
                 if not refined:
-                    break
+                    if remaining > 0 and room <= 0 and (residual or backlog):
+                        reason = 2
+                    if not extra or not (seeds or residual or backlog):
+                        break
+                    # Keep the same physical patch active while verifying convergence,
+                    # even when the first updated cut drops below tolerance.
+                    seeds.update(residual)
+                    seeds.update(backlog)
+                    start = guided.get("patch", step)
+                    if step - start >= extra:
+                        reason = 1
+                        break
+                    refined, picks = target.patch(cells, xs, ys, history[-1]["cuts"], seeds)
+                    if not refined or local.node_count(refined, m, s["continuous"], 2) > target.PATCH_LIMIT:
+                        reason = 2
+                        break
+                    if "patch" not in guided:
+                        guided["patch"] = step
+                        streak = 0
                 guided["picks"].append(picks)
                 visited.update(picks)
                 for i in picks:

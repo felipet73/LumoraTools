@@ -104,3 +104,49 @@ def insert(lines, peaks, hot, span, continuous, extra):
         selected = sorted(range(m), key=priority)[:extra]
         result.append(sorted(line + [(line[i] + line[i + 1]) / 2 for i in selected]))
     return result
+
+
+# The original, reproducible Q9 sequence remains capped at 1800. Only embedded
+# patches can use the extra budget. Six halvings exhaust the integer lattice.
+PATCH_LIMIT = 3200
+PATCH_STEPS = 6
+
+
+def patch(cells, xs, ys, cuts, seeds):
+    """Nested physical gauges coupled to the parent by the Q9 edge constraints.
+
+    Resolve the full web width through 1/16 of the parent panel. Localize
+    deeper levels on the support end of an end cut or the centre of an
+    interior cut. Split overlapping leaves just once, even for several seeds.
+    """
+    chosen = set()
+    active = []
+    width = cuts["width"]
+    for index in sorted(seeds):
+        left, right, center = cuts["rows"][index][:3]
+        length = right - left
+        found = False
+        for cell in cells:
+            i, j, d = cell
+            if d < 2:
+                continue
+            x, z = coord_pair(xs, i, d)
+            y, t = coord_pair(ys, j, d)
+            if min(z, right) - max(x, left) <= 1e-10 or min(t, center + width/2) - max(y, center - width/2) <= 1e-10:
+                continue
+            if d < mesh.UNIT // 8:
+                # Classify by projected centroid, using symmetric transverse bands.
+                u = ((x + z) / 2 - left) / length
+                along = u if index % 5 == 0 else (1 - u if index % 5 == 4 else abs(2 * u - 1))
+                across = abs(y + t - 2 * center) / width
+                if max(along, across) >= d * 8 / mesh.UNIT - 1e-10:
+                    continue
+            chosen.add(cell)
+            found = True
+        if found:
+            active.append(index)
+    return (mesh.split(cells, chosen) if chosen else None), active
+
+
+def coord_pair(axis, start, size):
+    return mesh.coord(axis, start), mesh.coord(axis, start + size)

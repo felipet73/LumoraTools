@@ -668,6 +668,49 @@ class FoundationTests(unittest.TestCase):
         self.assertIn(cells[0], refined)
         self.assertNotIn(cells[1], refined)
 
+    def test_nested_patch_keeps_gauge_geometry_and_shared_leaf_loads(self):
+        sh = importlib.import_module(project.__package__ + ".road_contact")
+        t = sh.target
+        xs, ys = [0, 1, 2], [0, 1]
+        cells = [(0, 0, 64), (64, 0, 64)]
+        cuts = dict(width=0.45, rows=[[0, 0.6, 0.5], [0.35, 0.95, 0.5]])
+        new, active = t.patch(cells, xs, ys, cuts, [1, 0])
+        self.assertEqual(active, [0, 1])
+        self.assertEqual(len(new), 5)
+        self.assertEqual(new[-1], cells[1])
+        for _ in range(5):
+            new, active = t.patch(new, xs, ys, cuts, [0])
+            self.assertEqual(active, [0])
+            self.assertEqual(sum(d*d for _, _, d in new), 2 * 64**2)
+        self.assertEqual(t.patch(new, xs, ys, cuts, [0]), (None, []))
+        self.assertEqual(min(d for _, _, d in new), 1)
+        spec = dict(skew=0, radius=0, contact=dict(order=2, submodel=1))
+        patch = sh.local.Mesh(new, xs, ys, spec)
+        self.assertLess(len(patch.xy), patch.count)
+        load = patch.wheel(0.16, 0.5, dict(wheelL=0.23, wheelW=0.26), 0, sh.footprint)
+        self.assertAlmostEqual(sum(load.values()), 1)
+        np.testing.assert_allclose(
+            sum(v * patch.xy[i // 5] for i, v in load.items()), [0.16, 0.5], atol=1e-10
+        )
+
+    def test_submodel_equilibrium_reuses_factors_across_batches(self):
+        sh = importlib.import_module(project.__package__ + ".road_contact")
+        K = sh.local.Sparse(10, [])
+        K.elements = []
+        # Stiff web in parallel with two soft bearing springs.
+        k = np.eye(10)
+        k[2, 2] = k[7, 7] = 1e10
+        k[2, 7] = k[7, 2] = -1e10
+        K.add(list(range(10)), k)
+        for i in (2, 7):
+            K.add([i], np.array([[2.0]]))
+        F = np.zeros((10, 515))
+        F[7] = np.linspace(2, 40, F.shape[1])
+        total = F[7].copy()
+        U = K.solve_loads(F)
+        np.testing.assert_allclose(2 * (U[2] + U[7]), total, rtol=1e-10)
+        self.assertTrue(K.ready)
+
     def test_quadratic_span_guards_are_independent(self):
         sh = importlib.import_module(project.__package__ + ".road_contact")
         before = [[100.0]] * 46 + [[1.0]] * 10

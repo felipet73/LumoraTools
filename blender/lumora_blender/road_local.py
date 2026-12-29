@@ -82,8 +82,11 @@ class Sparse:
         self.fixed = set(fixed)
         self.size = size
         self.ready = False
+        self.elements = None
 
     def add(self, ids, k):
+        if self.elements is not None:
+            self.elements.append((ids, k))
         parts = {}
         for pos, i in enumerate(ids):
             if i not in self.fixed:
@@ -122,10 +125,34 @@ class Sparse:
             col[j] = inv
         self.ready = True
 
-    def solve(self, F):
+    def solve_loads(self, F):
+        """Solve in-place. On fine patches correct the residual element by element.
+
+        For very short webs EI/L³ amplifies cancellation. Compute internal
+        forces in a translating frame, using virtual work to recover the
+        eliminated vertical force. Springs act in the absolute frame.
+        """
+        if self.elements is None:
+            return self.solve(F, overwrite=True)
+        for j in range(0, F.shape[1], 512):
+            residual = F[:, j : j + 512]
+            u = self.solve(residual)
+            for ids, k in self.elements:
+                v = u[ids]
+                if ids[0] % 5 == 2:  # bearing quadrature
+                    residual[ids] -= k @ v
+                else:
+                    v[2::5] -= v[2].copy()
+                    q = k @ v
+                    q[2] = -q[7::5].sum(axis=0)
+                    residual[ids] -= q
+            residual[:] = u + self.solve(residual)
+        return F
+
+    def solve(self, F, *, overwrite=False):
         if not self.ready:
             self.factor()
-        u = F.copy()
+        u = F if overwrite else F.copy()
         u[list(self.fixed)] = 0
         for j, col in enumerate(self.cols):
             v = u[self.rows[j]]
@@ -167,6 +194,8 @@ class Mesh:
                         slaves[i + a, j + r] = [((i + a, j + k * d), v) for k, v in enumerate(weights)]
         free = sorted(nodes - slaves.keys())
         self.K = Sparse(5 * len(free), [1] + [5 * k for k, (i, j) in enumerate(free) if i == 0])
+        if s.get("contact", {}).get("submodel") and (self.count > LIMIT or min(c[2] for c in cells) <= 4):
+            self.K.elements = []
         self.xy = np.array([plan(s, coord(xs, i, order), coord(ys, j, order)) for i, j in free])
         self.weights = {p: {k: 1.0} for k, p in enumerate(free)}
 

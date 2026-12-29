@@ -35,6 +35,7 @@ public sealed partial class RoadProject
         }
         if(c.TryGetProperty("order",out _)){Field("order",2,2);Check(c.TryGetProperty("cut",out _));}
         if(c.TryGetProperty("focus",out _)){Field("focus",0,5);Check(s.ContainsKey("order")&&s["focus"]%1==0);}
+        if(c.TryGetProperty("submodel",out _)){Field("submodel",1,1);Check(s.ContainsKey("focus"));}
         Field("wheelL",0.08,1);
         Field("wheelW",0.08,0.65);
         Field("dualGap",0,0.4);
@@ -308,7 +309,8 @@ public sealed partial class RoadProject
             if(mesh!=null)mesh.Matrix.Solve(v);
             else ContactSolve(k,v,ny,ready);
         }
-        Solve(u,false);
+        if(mesh!=null)mesh.SolveLoads(u,springs!);
+        else Solve(u,false);
         double[]? loss=null;int iterations=0;double nonlinearResidual=0;
         double[][]? forces=null;
         if(springs!=null)
@@ -588,6 +590,9 @@ public sealed partial class RoadProject
         int focus=(int)s.GetValueOrDefault("focus",-1);
         if(focus>lines.Length)focus=0;
         var backlog=new Dictionary<int,double>();
+        var seeds=new HashSet<int>();
+        int NodeCount(Tile[] tiles)=>tiles.SelectMany(t=>t.Points((int)s.GetValueOrDefault("order",1))
+            .Select(v=>(s["continuous"]!=0?0:t.X/(m*UnitCell),v))).Distinct().Count();
         var visited=new HashSet<int>();
         double[]? lastLoss=null;
         var levels=new List<Refinement>();
@@ -630,8 +635,7 @@ public sealed partial class RoadProject
                 if(target==null && step<s["passes"])
                 {
                     refined=Subdivide(cells,pass.Field,(int)s["local"],m,xs,ys,wheels);
-                    int count=refined.SelectMany(t=>t.Points((int)s.GetValueOrDefault("order",1)).Select(v=>(s["continuous"]!=0?0:t.X/(m*UnitCell),v))).Distinct().Count();
-                    if(count>LocalLimit)refined=null;
+                    if(NodeCount(refined)>LocalLimit)refined=null;
                 }
                 if(refined==null)
                 {
@@ -642,12 +646,21 @@ public sealed partial class RoadProject
                     target.hot.Add(residual.Keys.Order().ToArray());
                     int remaining=3-(step-target.@base);
                     foreach(var (index,value) in residual)if(!visited.Contains(index))backlog[index]=value;
-                    if(remaining==0||residual.Count+backlog.Count==0)return Finish(stop);
                     int room=(LocalLimit-r.nodes)/16;
-                    if(room==0)return Finish(2);
-                    foreach(var (index,value) in backlog)residual[index]=value;
-                    refined=TargetPanels(cells,xs,ys,history[^1].cuts!,residual,(room+remaining-1)/remaining,visited,out var picks);
-                    if(refined==null)return Finish(stop);
+                    int[] picks=[];
+                    foreach(var (index,value) in backlog)residual.TryAdd(index,value);
+                    if(remaining>0&&room>0&&residual.Count>0&&seeds.Count==0)
+                        refined=TargetPanels(cells,xs,ys,history[^1].cuts!,residual,(room+remaining-1)/remaining,visited,out picks);
+                    if(refined==null)
+                    {
+                        if(remaining>0&&room<=0&&residual.Count>0)stop=2;
+                        if(!s.ContainsKey("submodel")||seeds.Count+residual.Count==0)return Finish(stop);
+                        seeds.UnionWith(residual.Keys);
+                        if(step-(target.patch??step)>=PatchSteps)return Finish(1);
+                        refined=Submodel(cells,xs,ys,history[^1].cuts!,seeds,out picks);
+                        if(refined==null||NodeCount(refined)>PatchLimit)return Finish(2);
+                        if(target.patch==null){target.patch=step;streak=0;}
+                    }
                     target.picks.Add(picks);
                     visited.UnionWith(picks);
                     foreach(int index in picks)backlog.Remove(index);

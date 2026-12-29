@@ -131,6 +131,24 @@ public class RoadRiverTests
             }
             Assert.False(directed.contact.converged);
         }
+        // Coupled patches can exceed the global pass limit. Exhaustion and
+        // instability of the moving loads must both keep approval pending.
+        s["submodel"]=1;
+        foreach(int continuity in new[]{1,0})
+        {
+            s["continuous"]=continuity;
+            var nested=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+            var review=nested.contact!;
+            Assert.Equal(continuity==1?2149:2878,nested.nodes);
+            Assert.Equal(5,review.local!.target!.patch);
+            Assert.Equal(continuity==1?2:3,review.reason);
+            Assert.False(review.converged);
+            Assert.Empty(review.nonlinear!.coupled);
+            Assert.All(review.levels,t=>Assert.InRange(t.balance,0,1e-5));
+            Assert.All(review.local.history,t=>Assert.InRange(t.equilibrium,0,1e-5));
+            Assert.Equal(160,nested.bearings.Sum(b=>b.dead),5);
+        }
+        s.Remove("submodel");
         s.Remove("focus");
         s.Remove("order");
         s.Remove("cut");

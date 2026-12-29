@@ -123,6 +123,7 @@ public sealed partial class RoadProject
         private readonly Dictionary<int,int> degree=new();
         private readonly Dictionary<int,Dictionary<int,double>> moments=new();
         private readonly (double x,double y)[] xy;
+        private readonly List<(int[] ids,double[,] stiffness)>? elements;
         public int Count {get;}
         public int Size=>5*xy.Length;
         public ProfileMatrix Matrix {get;}
@@ -132,6 +133,7 @@ public sealed partial class RoadProject
             order=(int)s.GetValueOrDefault("order",1);
             var nodes=cells.SelectMany(t=>t.Points(order)).ToHashSet();
             Count=nodes.Count;
+            if(s.ContainsKey("submodel")&&(Count>LocalLimit||cells.Any(t=>t.D<=4)))elements=[];
             var slaves=new Dictionary<(int,int),List<((int,int) node,double w)>>();
             foreach(var cell in cells)
             {
@@ -187,8 +189,55 @@ public sealed partial class RoadProject
             }
         }
 
+        // Short web segments amplify round-off (EI/L³). Form the residual
+        // from element forces in a translating frame, retaining absolute spring
+        // displacements. Solve the correction with the same skyline factors.
+        public void SolveLoads(double[][] loads,List<Spring> springs)
+        {
+            if(elements==null){Matrix.Solve(loads);return;}
+            int cols=loads[0].Length;
+            for(int offset=0;offset<cols;offset+=512)
+            {
+                int n=Min(512,cols-offset);
+                var u=loads.Select(v=>v[offset..(offset+n)]).ToArray();
+                var residual=loads.Select(v=>v[offset..(offset+n)]).ToArray();
+                Matrix.Solve(u);
+                var force=new double[n];
+                var local=Enumerable.Range(0,elements.Max(v=>v.ids.Length)).Select(_=>new double[n]).ToArray();
+                foreach(var (ids,k) in elements)
+                {
+                    for(int i=0;i<ids.Length;i++)
+                    {
+                        Array.Copy(u[ids[i]],local[i],n);
+                        if(i%5==2)AddScaled(local[i],u[ids[2]],-1);
+                    }
+                    for(int i=0;i<ids.Length;i++)
+                    {
+                        if(i==2)continue;
+                        Array.Clear(force);
+                        for(int j=0;j<ids.Length;j++)AddScaled(force,local[j],k[i,j]);
+                        AddScaled(residual[ids[i]],force,-1);
+                        if(i%5==2)AddScaled(residual[ids[2]],force,1);
+                    }
+                }
+                foreach(var spring in springs)
+                {
+                    Array.Clear(force);
+                    for(int j=0;j<spring.Id.Length;j++)AddScaled(force,u[spring.Id[j]],spring.N[j]);
+                    for(int j=0;j<spring.Id.Length;j++)AddScaled(residual[spring.Id[j]],force,-spring.K*spring.N[j]);
+                }
+                Matrix.Solve(residual);
+                for(int i=0;i<u.Length;i++)
+                {
+                    AddScaled(u[i],residual[i],1);
+                    Array.Copy(u[i],0,loads[i],offset,n);
+                }
+            }
+        }
+
         private void Add(int[] ids,double[,] k)
         {
+            elements?.Add((ids,k));
             for(int i=0;i<ids.Length;i++)
             for(int j=0;j<ids.Length;j++)
             {

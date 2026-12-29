@@ -76,6 +76,14 @@ public sealed partial class RoadProject
                 var end=detail.final;
                 if(detail.target is {} focus)
                     HydraulicResults.Add($"Q9 · {(focus.span==0?"Todos los vanos":$"Vano {focus.span}")} · cortes sobre tolerancia {string.Join(" → ",focus.hot.Select(x=>x.Length))} · {focus.picks.SelectMany(x=>x).Distinct().Count()} cortes refinados");
+                if(detail.target?.patch is int patchLevel)
+                {
+                    var mesh=contact.levels;
+                    HydraulicResults.Add($"Submodelo Q9 · {mesh.Length-1-patchLevel} niveles · {mesh[patchLevel].nodes} → {mesh[^1].nodes} nudos · variación espacial {mesh[^1].error:P2}");
+                    var check=contact.nonlinear!;
+                    HydraulicResults.Add($"Barrido {check.steps[^1].changes.Max():P2} · contraste con ejes finales "+
+                        (check.coupled.Length==2?string.Join(" / ",check.coupled.Select(x=>x.ToString("P2"))):"pendiente"));
+                }
                 if(end.cuts is {} cuts)
                 {
                     for(int i=0;i<cuts.rows.Length;i++)
@@ -85,6 +93,8 @@ public sealed partial class RoadProject
                         string torsion=cuts.gauss==null?"":$" · T {v[6]:0.###} · ΔT {v[13]:0.###} kNm · Mxy {v[14]:0.###} · ΔMxy {v[15]:0.###} kNm/m";
                         if(detail.target is {} selection && (selection.span==0||selection.span==i/5/a.girders+1))
                             torsion+=$" · pasadas dirigidas {selection.picks.Count(row=>row.Contains(i))}"+(selection.hot[^1].Contains(i)?" · revisar":"");
+                        if(detail.target is {patch:int startLevel} hierarchy && hierarchy.picks.Skip(startLevel-hierarchy.@base).Any(batch=>batch.Contains(i)))
+                            torsion+=" · submodelo Q9";
                         Outline($"MEF · Corte {id} · {v[8]:0.###} MPa · Δ {v[9]:0.###} MPa"+torsion,(v[0]+v[1])/2,v[2],deck-a.slabDepth,v[1]-v[0],cuts.width,0);
                     }
                     HydraulicResults.Add($"Cortes · {cuts.rows.Length} de {cuts.length:0.###} × {cuts.width:0.###} m · tensión {cuts.rows.Max(v=>v[8]):0.###} MPa · rango {cuts.rows.Max(v=>v[9]):0.###} MPa");

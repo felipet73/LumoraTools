@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Submodelo jerárquico Q9 · 0.241](submodelo-q9.md) · Detalle de cortes, equilibrio local y contraste de mallas con los ejes finales.
+
 [Refinamiento por errores de torsión y fatiga · 0.240](refinamiento-dirigido.md) · Cortes pendientes, paneles intervenidos y nuevas posiciones de ejes móviles.
 
 [Lámina Q9 y puntos de Gauss · 0.239](lamina-q9.md) · Torsión y rangos de fatiga por vano con integración 3×3 y control de malla.

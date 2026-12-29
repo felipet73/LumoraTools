@@ -44,7 +44,8 @@ public sealed partial class RoadProject
                 if(Shell.contact?.local is {} review)
                 {
                     var saved=shell.GetProperty("contact").GetProperty("local");
-                    Check((review.target!=null)==saved.TryGetProperty("target",out _));
+                    Check((review.target!=null)==saved.TryGetProperty("target",out var target));
+                    if(review.target!=null)Check(review.target.patch.HasValue==target.TryGetProperty("patch",out _));
                     if(Shell.contact.nonlinear is {} sweep){
                         var recorded=shell.GetProperty("contact").GetProperty("nonlinear").GetProperty("steps");
                         Check(recorded.GetArrayLength()==sweep.steps.Length);

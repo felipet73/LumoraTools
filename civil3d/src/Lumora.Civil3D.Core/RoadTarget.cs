@@ -4,7 +4,46 @@ using Inputs=System.Collections.Generic.Dictionary<string,double>;
 namespace Lumora.Civil3D;
 public sealed partial class RoadProject
 {
-    internal sealed record TargetReview(int span,int @base,List<int[]> hot,List<int[]> picks);
+    internal sealed record TargetReview(int span,int @base,List<int[]> hot,List<int[]> picks)
+    {
+        // Parent level of the first embedded Q9 patch.
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? patch {get;set;}
+    }
+    private const int PatchLimit=3200,PatchSteps=6;
+
+    // The patch replaces its parent panels in the same system. The Q9 edge
+    // transformation in LocalMesh transfers all five DOFs and their conjugate loads.
+    private static Tile[]? Submodel(Tile[] cells,double[] xs,double[] ys,CutReview cuts,
+        HashSet<int> seeds,out int[] active)
+    {
+        var chosen=new HashSet<Tile>();
+        var ids=new List<int>();
+        foreach(int index in seeds.Order())
+        {
+            var row=cuts.rows[index];
+            double left=row[0],right=row[1],center=row[2],width=cuts.width;
+            bool found=false;
+            foreach(var tile in cells)
+            {
+                var (i,j,d)=tile;
+                if(d<2)continue;
+                double x=AtCell(xs,i),z=AtCell(xs,i+d),y=AtCell(ys,j),t=AtCell(ys,j+d);
+                if(Min(z,right)-Max(x,left)<=1e-10 || Min(t,center+width/2)-Max(y,center-width/2)<=1e-10)continue;
+                if(d<UnitCell/8)
+                {
+                    double u=((x+z)/2-left)/(right-left);
+                    double along=index%5==0?u:index%5==4?1-u:Abs(2*u-1);
+                    if(Max(along,Abs(y+t-2*center)/width)>=d*8.0/UnitCell-1e-10)continue;
+                }
+                chosen.Add(tile);
+                found=true;
+            }
+            if(found)ids.Add(index);
+        }
+        active=ids.ToArray();
+        return chosen.Count==0?null:SplitCells(cells,chosen);
+    }
 
     // Maximum relative residual over six homologous fields, normalized independently per span.
     internal static Dictionary<int,double> CutErrors(CutReview before,CutReview after,int span)

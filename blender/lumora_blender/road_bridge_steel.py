@@ -110,7 +110,9 @@ def contact_guides(row, deck, depth, point, spec):
     cuts = data.get("local", {}).get("final", {}).get("cuts")
     if cuts:
         n = len(data["y"]) - 2
-        for i, (start, end, y, pos, neg, V, T, N, peak, delta, m, membrane, swing) in enumerate(cuts["rows"]):
+        for i, (start, end, y, pos, neg, V, T, N, peak, delta, m, membrane, swing, *extra) in enumerate(
+            cuts["rows"]
+        ):
             span, g = divmod(i // 5, n)
             yield rectangle(
                 f"MEF · Corte {span + 1}.{g + 1}.{i % 5 + 1}",
@@ -135,6 +137,16 @@ def contact_guides(row, deck, depth, point, spec):
                     slabKNmPerM=m,
                     membraneKNPerM=membrane,
                     slabRangeKNmPerM=swing,
+                    **(
+                        dict(
+                            gaussPoints=9,
+                            torqueRangeKNm=extra[0],
+                            twistKNmPerM=extra[1],
+                            twistRangeKNmPerM=extra[2],
+                        )
+                        if extra
+                        else {}
+                    ),
                 ),
             )
     for i, (line, x, y, low, high) in enumerate(data["pads"]):
@@ -230,26 +242,49 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
                 es = [(j, j + 1) for j in range(len(vs)) if (j + 1) % len(cuts)]
                 es.extend((j, j + len(cuts)) for j in range(len(vs) - len(cuts)))
                 if contact and "local" in contact:
-                    from .road_local import UNIT, coord, corners
+                    from .road_local import UNIT, coord, points
 
                     detail = contact["local"]
                     last = detail["final"]
                     width = UNIT * (len(stations) - 1)
                     nodes = {}
                     vs, es = [], []
+                    order = 2 if "gauss" in last.get("cuts", {}) else 1
                     for x, y, d in detail["cells"]:
                         if x // width != i:
                             continue
                         loop = []
-                        for u, v in corners((x - i * width, y, d)):
+                        for u, v in points((x - i * width, y, d), order):
                             if (u, v) not in nodes:
                                 nodes[u, v] = len(vs)
-                                vs.append(point(coord(cuts, v), coord(stations, u), deck - h / 2))
+                                vs.append(
+                                    point(coord(cuts, v, order), coord(stations, u, order), deck - h / 2)
+                                )
                             loop.append(nodes[u, v])
-                        es.extend(zip(loop, loop[1:] + loop[:1]))
+                        if order == 2:
+                            for a in range(3):
+                                for b in range(2):
+                                    es.extend(
+                                        (
+                                            (loop[3 * a + b], loop[3 * a + b + 1]),
+                                            (loop[3 * b + a], loop[3 * b + a + 3]),
+                                        )
+                                    )
+                        else:
+                            es.extend(zip(loop, loop[1:] + loop[:1]))
                     es = list(dict.fromkeys(tuple(sorted(pair)) for pair in es))
                     n = len(last["joints"]) // len(contact["x"])
                     joints = last["joints"][i * n : (i + 1) * n]
+                    if order == 2:
+                        _, _, mxy, torque, dmxy, dt = last["cuts"]["gauss"][i]
+                        info.update(
+                            shellOrder=2,
+                            gaussPoints=9,
+                            peakTwistKNmPerM=mxy,
+                            peakTorqueKNm=torque,
+                            twistRangeKNmPerM=dmxy,
+                            torqueRangeKNm=dt,
+                        )
                     info.update(
                         independentNodes=last["masters"],
                         jointResidualKNm=last["equilibrium"],

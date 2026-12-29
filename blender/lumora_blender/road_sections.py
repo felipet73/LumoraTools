@@ -3,10 +3,11 @@
 from math import hypot, radians, tan
 import numpy as np
 from .road_grade import check
+from . import road_quadratic as q9
 
 
 def trace(boxes, station, center, width, last):
-    """Exact section integral of the condensed bilinear shape functions.
+    """Exact section integral of the condensed polynomial shape functions.
 
     Select one side of each vertical edge. Project all five DOFs through the
     same weights and use their transpose for moments, forces and stiffness.
@@ -20,7 +21,10 @@ def trace(boxes, station, center, width, last):
             continue
         r = (station - a) / (b - a)
         t = ((lo + hi) * 0.5 - y) / (z - y)
-        shape = np.array([(1 - r) * (1 - t), r * (1 - t), r * t, (1 - r) * t]) @ T
+        if len(T) == 9:
+            shape = np.outer(q9.basis(r), q9.average((lo - y) / (z - y), (hi - y) / (z - y))).ravel() @ T
+        else:
+            shape = np.array([(1 - r) * (1 - t), r * (1 - t), r * t, (1 - r) * t]) @ T
         for i, v in zip(ids, shape):
             if v:
                 weights[i] = weights.get(i, 0.0) + float(v) * (hi - lo) / width
@@ -50,6 +54,12 @@ class Sections:
         self.bounds = []
         self.by_web = {}
         self.panel_map = [[] for _ in boxes]
+        self.regions = [[] for _ in boxes] if s["contact"].get("order") == 2 else None
+        self.gauss = (
+            [[s["slope"], s["contact"]["tol"], 0.0, 0.0, 0.0, 0.0] for _ in loc[:-1]]
+            if self.regions is not None
+            else None
+        )
         radius = s["radius"]
         k = tan(radians(s["skew"]))
         # In plan(s,x,y), x is axis station. The exact line metric at
@@ -78,6 +88,10 @@ class Sections:
                             continue
                         weight = length * (hi - lo) * (1 - slope * (lo + hi) * 0.5) / area
                         self.panel_map[i].append((index, weight))
+                        if self.regions is not None:
+                            self.regions[i].append(
+                                q9.region((a, b), (c, d), left, right, y, width, slope, area)
+                            )
                         total += weight
                     check(abs(total - 1) < 1e-8, "Cobertura incompleta del corte de losa.")
 
@@ -86,8 +100,10 @@ class Sections:
         self.coverage = np.zeros(len(self.bounds))
 
     def panel(self, i, response):
-        for index, w in self.panel_map[i]:
-            self.values[index, 4:] += w * response
+        for j, (index, w) in enumerate(self.panel_map[i]):
+            self.values[index, 4:] += (
+                w * response if self.regions is None else response[54 + 6 * j : 60 + 6 * j]
+            )
 
     def beam(self, span, g, x, z, left, right, V, T, N):
         for index in self.by_web[span, g]:
@@ -124,4 +140,8 @@ class Sections:
                     float(max(swing[4:6]) + swing[6]),
                 ]
             )
-        return dict(width=self.width, length=self.length, rows=rows)
+            if self.gauss:
+                rows[-1].extend([float(swing[2]), float(peak[6]), float(swing[6])])
+        return dict(
+            width=self.width, length=self.length, rows=rows, **(dict(gauss=self.gauss) if self.gauss else {})
+        )

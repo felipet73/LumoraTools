@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 import numpy as np
-from . import road_sections as section
+from . import road_sections as section, road_quadratic as q9
 from .road_shell import panel, plan, web
 
 UNIT = 64
@@ -20,9 +20,16 @@ def corners(cell):
     return [(i, j), (i + d, j), (i + d, j + d), (i, j + d)]
 
 
-def coord(axis, i):
-    k, r = divmod(i, UNIT)
-    return axis[k] + (axis[k + 1] - axis[k]) * r / UNIT if r else axis[k]
+def coord(axis, i, order=1):
+    k, r = divmod(i, UNIT * order)
+    return axis[k] + (axis[k + 1] - axis[k]) * r / (UNIT * order) if r else axis[k]
+
+
+def points(cell, order):
+    if order == 1:
+        return corners(cell)
+    i, j, d = cell
+    return [(2 * i + a * d, 2 * j + b * d) for a in range(3) for b in range(3)]
 
 
 def refine(cells, field, fraction, m, xs, ys, tracks):
@@ -52,9 +59,13 @@ def refine(cells, field, fraction, m, xs, ys, tracks):
     return out
 
 
-def node_count(cells, m, continuous):
+def node_count(cells, m, continuous, order=1):
     return len(
-        {(0 if continuous else i // (m * UNIT), x, y) for i, j, d in cells for x, y in corners((i, j, d))}
+        {
+            (0 if continuous else i // (m * UNIT), x, y)
+            for i, j, d in cells
+            for x, y in points((i, j, d), order)
+        }
     )
 
 
@@ -133,38 +144,45 @@ class Mesh:
         self.trace = {}
         self.cells = cells
         self.boxes = []
-        nodes = {p for c in cells for p in corners(c)}
+        self.order = order = s.get("contact", {}).get("order", 1)
+        nodes = {p for c in cells for p in points(c, order)}
         self.count = len(nodes)
         slaves = {}
         for i, j, d in cells:
-            for r in range(1, d):
-                for k in (0, d):
-                    if (i + r, j + k) in nodes:
-                        slaves[i + r, j + k] = ((i, j + k), (i + d, j + k), r / d)
-                    if (i + k, j + r) in nodes:
-                        slaves[i + k, j + r] = ((i + k, j), (i + k, j + d), r / d)
+            i *= order
+            j *= order
+            for r in range(1, d * order):
+                if r == d:
+                    continue
+                t = r / (d * order)
+                weights = q9.basis(t) if order == 2 else (1 - t, t)
+                for a in (0, d * order):
+                    if (i + r, j + a) in nodes:
+                        slaves[i + r, j + a] = [((i + k * d, j + a), v) for k, v in enumerate(weights)]
+                    if (i + a, j + r) in nodes:
+                        slaves[i + a, j + r] = [((i + a, j + k * d), v) for k, v in enumerate(weights)]
         free = sorted(nodes - slaves.keys())
         self.K = Sparse(5 * len(free), [1] + [5 * k for k, (i, j) in enumerate(free) if i == 0])
-        self.xy = np.array([plan(s, coord(xs, i), coord(ys, j)) for i, j in free])
+        self.xy = np.array([plan(s, coord(xs, i, order), coord(ys, j, order)) for i, j in free])
         self.weights = {p: {k: 1.0} for k, p in enumerate(free)}
 
         def expand(p):
             if p not in self.weights:
-                a, b, t = slaves[p]
-                w = {i: v * (1 - t) for i, v in expand(a).items()}
-                for i, v in expand(b).items():
-                    w[i] = w.get(i, 0) + v * t
+                w = {}
+                for parent, t in slaves[p]:
+                    for i, v in expand(parent).items():
+                        w[i] = w.get(i, 0.0) + v * t
                 self.weights[p] = w
             return self.weights[p]
 
         for i, j, d in cells:
-            coeff = [expand(v) for v in corners((i, j, d))]
+            coeff = [expand(v) for v in points((i, j, d), order)]
             ids = sorted(set().union(*coeff))
             T = np.array([[row.get(k, 0) for k in ids] for row in coeff])
             self.boxes.append(([coord(xs, i), coord(xs, i + d)], [coord(ys, j), coord(ys, j + d)], ids, T))
         self.segments = []
         for g in range(1, len(ys) - 1):
-            row = [(coord(xs, i), k) for k, (i, j) in enumerate(free) if j == UNIT * g]
+            row = [(coord(xs, i, order), k) for k, (i, j) in enumerate(free) if j == UNIT * g * order]
             for (x, i), (z, j) in zip(row, row[1:]):
                 self.segments.append((g, x, z, i, j))
 
@@ -199,8 +217,9 @@ class Mesh:
                     for j, c in enumerate(idx):
                         rows[c] = rows.get(c, 0) + k[z + 3 : z + 5, j]
 
-        for _, _, ids, T in self.boxes:
-            k, r = panel(T @ self.xy[ids], E, h)
+        for number, (_, _, ids, T) in enumerate(self.boxes):
+            xy = T @ self.xy[ids]
+            k, r = q9.panel(xy, E, h, self.sections.regions[number]) if self.order == 2 else panel(xy, E, h)
             A = np.kron(T, np.eye(5))
             idx = [i * 5 + d for i in ids for d in range(5)]
             assemble(idx, A.T @ k @ A)
@@ -223,7 +242,10 @@ class Mesh:
         for (x, z), (l, h), ids, T in self.boxes:
             if l <= y < h:
                 t = (y - l) / (h - l)
-                f = np.array([1 - t, 1 - t, t, t]) @ T * (load * (z - x) / 2)
+                if self.order == 2:
+                    f = np.outer(q9.average(0, 1), q9.basis(t)).ravel() @ T * (load * (z - x))
+                else:
+                    f = np.array([1 - t, 1 - t, t, t]) @ T * (load * (z - x) / 2)
                 for i, v in zip(ids, f):
                     F[5 * i + 2, col] += v
 
@@ -235,6 +257,13 @@ class Mesh:
         for xs, ys, ids, T in self.boxes:
             if xs[1] <= center - reach or xs[0] >= center + reach or ys[1] <= y - width or ys[0] >= y + width:
                 continue
+            if self.order == 2:
+                values = q9.tire(xs, ys, at, y, c, k)
+                if values is not None:
+                    for i, v in zip(ids, values @ T):
+                        key = 5 * i + 2
+                        out[key] = out.get(key, 0.0) + v
+                continue
             for j, v in footprint(xs, ys, at, y, c, k).items():
                 for i, t in zip(ids, T[(0, 3, 1, 2)[j // 5]]):
                     if t:
@@ -244,6 +273,12 @@ class Mesh:
     def springs(self, x, y, L, W, gauss):
         for xs, ys, ids, T in self.boxes:
             if xs[1] <= x - L / 2 or xs[0] >= x + L / 2 or ys[1] <= y - W / 2 or ys[0] >= y + W / 2:
+                continue
+            if self.order == 2:
+                for a, dx in q9.gauss(max(xs[0], x - L / 2), min(xs[1], x + L / 2)):
+                    for b, dy in q9.gauss(max(ys[0], y - W / 2), min(ys[1], y + W / 2)):
+                        N = q9.shape((a - xs[0]) / (xs[1] - xs[0]), (b - ys[0]) / (ys[1] - ys[0])) @ T
+                        yield [5 * i + 2 for i in ids], N, dx * dy
                 continue
             for _, _, t, dx in gauss(xs, x - L / 2, x + L / 2):
                 for _, _, u, dy in gauss(ys, y - W / 2, y + W / 2):
@@ -272,6 +307,11 @@ class Mesh:
             mid = (left + right) / 2
             if self.sections:
                 self.sections.beam(span, g, x, z, mid + V * L / 2, mid - V * L / 2, V, T, N)
+                if self.order == 2:
+                    gp = self.sections.gauss[span]
+                    p, n, d, *_ = extrema(T)
+                    gp[3] = max(gp[3], float(p), float(n))
+                    gp[5] = max(gp[5], float(d))
             peak, ran = joints.get((span, g), (0.0, 0.0))
             for M in (mid + V * L / 2, mid - V * L / 2):
                 # Same sign as the eccentric axial row. At the top z=-h/2, curvature=-M/EI.
@@ -291,7 +331,17 @@ def merge(items):
         equilibrium=max(x["equilibrium"] for x in items),
         joints=[v for x in items for v in x["joints"]],
         **(
-            dict(cuts=dict(items[0]["cuts"], rows=[v for x in items for v in x["cuts"]["rows"]]))
+            dict(
+                cuts=dict(
+                    items[0]["cuts"],
+                    rows=[v for x in items for v in x["cuts"]["rows"]],
+                    **(
+                        dict(gauss=[v for x in items for v in x["cuts"]["gauss"]])
+                        if "gauss" in items[0]["cuts"]
+                        else {}
+                    ),
+                )
+            )
             if "cuts" in items[0]
             else {}
         ),

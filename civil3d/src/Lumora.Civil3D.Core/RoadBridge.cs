@@ -44,9 +44,14 @@ public sealed partial class RoadProject
                 if(Shell.contact?.local is {} review)
                 {
                     var saved=shell.GetProperty("contact").GetProperty("local");
-                    Check((review.final.cuts!=null)==saved.GetProperty("final").TryGetProperty("cuts",out _));
-                    foreach(var step in saved.GetProperty("history").EnumerateArray())
-                        Check((review.final.cuts!=null)==step.TryGetProperty("cuts",out _));
+                    void CheckCuts(JsonElement step)
+                    {
+                        bool present=step.TryGetProperty("cuts",out var cuts);
+                        Check((review.final.cuts!=null)==present);
+                        if(present)Check((review.final.cuts?.gauss!=null)==cuts.TryGetProperty("gauss",out _));
+                    }
+                    CheckCuts(saved.GetProperty("final"));
+                    foreach(var step in saved.GetProperty("history").EnumerateArray())CheckCuts(step);
                 }
                 CheckFoundation(JsonSerializer.SerializeToElement(Shell),shell);
             }

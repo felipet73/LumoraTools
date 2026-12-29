@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Lámina Q9 y puntos de Gauss · 0.239](docs/lamina-q9.md) · Torsión y rangos de fatiga por vano con integración 3×3 y control de malla.
+
 [Cortes físicos de la unión · 0.238](docs/cortes-union.md) · Acoplamiento sobre el ancho del alma y recuperación de esfuerzos y rangos en cinco cortes por viga y vano.
 
 [Uniones losa–viga · 0.237](docs/lamina-local.md) · Matrices dispersas, refinamiento local independiente y recuperación equilibrada para comparar esfuerzos y fatiga.

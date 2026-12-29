@@ -80,7 +80,8 @@ public sealed partial class RoadProject
                     {
                         var v=cuts.rows[i];
                         string id=$"{i/5/a.girders+1}.{i/5%a.girders+1}.{i%5+1}";
-                        Outline($"MEF · Corte {id} · {v[8]:0.###} MPa · Δ {v[9]:0.###} MPa",(v[0]+v[1])/2,v[2],deck-a.slabDepth,v[1]-v[0],cuts.width,0);
+                        string torsion=cuts.gauss==null?"":$" · T {v[6]:0.###} · ΔT {v[13]:0.###} kNm · Mxy {v[14]:0.###} · ΔMxy {v[15]:0.###} kNm/m";
+                        Outline($"MEF · Corte {id} · {v[8]:0.###} MPa · Δ {v[9]:0.###} MPa"+torsion,(v[0]+v[1])/2,v[2],deck-a.slabDepth,v[1]-v[0],cuts.width,0);
                     }
                     HydraulicResults.Add($"Cortes · {cuts.rows.Length} de {cuts.length:0.###} × {cuts.width:0.###} m · tensión {cuts.rows.Max(v=>v[8]):0.###} MPa · rango {cuts.rows.Max(v=>v[9]):0.###} MPa");
                 }
@@ -123,9 +124,24 @@ public sealed partial class RoadProject
                         int stride=(stations.Length-1)*UnitCell;
                         var values=local.final.joints.Skip(i*a.girders).Take(a.girders).ToArray();
                         tag+=$" · σ {values.Max(v=>v[0]):0.###} MPa · Δσ {values.Max(v=>v[1]):0.###} MPa";
+                        if(local.final.cuts?.gauss is {} peaks)
+                        {
+                            var g=peaks[i];
+                            tag+=" · Q9";
+                            HydraulicResults.Add($"Vano {i+1} · Q9 · Gauss 3×3 · Mxy {g[2]:0.###} · ΔMxy {g[4]:0.###} kNm/m · T {g[3]:0.###} · ΔT {g[5]:0.###} kNm");
+                        }
                         foreach(var cell in local.cells.Where(v=>v[0]/stride==i))
                         {
-                            var corners=new Tile(cell[0]%stride,cell[1],cell[2]).Corners();
+                            var tile=new Tile(cell[0]%stride,cell[1],cell[2]);
+                            if(local.final.cuts?.gauss!=null)
+                            {
+                                var points=tile.Points(2).Select(p=>world(AtCell(sh.contact.y,p.y,2),AtCell(stations,p.x,2),mid)).ToArray();
+                                Guides.Add((tag,[points[0],points[1],points[2],points[5],points[8],points[7],points[6],points[3],points[0]]));
+                                Guides.Add((tag,[points[1],points[4],points[7]]));
+                                Guides.Add((tag,[points[3],points[4],points[5]]));
+                                continue;
+                            }
+                            var corners=tile.Corners();
                             Guides.Add((tag,corners.Append(corners[0]).Select(p=>world(AtCell(sh.contact.y,p.y),AtCell(stations,p.x),mid)).ToArray()));
                         }
                     }

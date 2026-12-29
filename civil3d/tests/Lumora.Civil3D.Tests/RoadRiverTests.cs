@@ -91,6 +91,26 @@ public class RoadRiverTests
                 for(int j=0;j<expected.Length;j++)Assert.InRange(Math.Abs(expected[j]-cuts.rows[0][j]),0,1e-6);
             }
         }
+        s["order"]=2;
+        foreach(int continuity in new[]{1,0})
+        {
+            s["continuous"]=continuity;
+            var solution=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+            var cuts=solution.contact!.local!.final.cuts!;
+            Assert.Equal(continuity==1?285:298,solution.nodes);
+            Assert.Equal(continuity==1?2.11363937:2.41655761,solution.plate,6);
+            Assert.InRange(solution.balance,0,1e-7);
+            Assert.Equal(2,cuts.gauss!.Length);
+            Assert.Equal(20,cuts.rows.Length);
+            Assert.Equal(16,cuts.rows[0].Length);
+            Assert.Equal(continuity==1?.23332956:.25191165,cuts.rows[0][13],6);
+            Assert.Equal(continuity==1?.04708111:.04450597,cuts.rows[0][14],6);
+            Assert.Equal(continuity==1?.07153854:.07417943,cuts.rows[0][15],6);
+            Assert.Equal(continuity==1?.70571077:.73326525,cuts.gauss[1][5],6);
+            Assert.Equal(continuity==1?.55529129:.51954718,solution.contact.levels[^1].changes[4],6);
+            Assert.False(solution.contact.converged);
+        }
+        s.Remove("order");
         s.Remove("cut");
         s["continuous"]=1;s.Remove("local");
         a["front"]=a["rear"]=a["tandem"]=0;
@@ -99,6 +119,25 @@ public class RoadRiverTests
         Assert.Equal(new[]{0d,0d},zero.contact.nonlinear!.coupled);
         s["local"]=17;
         Assert.True(RoadProject.ShellSolve(s,a,p,3,.8,0,[-2,2]).contact!.converged);
+    }
+
+    [Fact]
+    public void QuadraticShellReproducesConstantTwistAndClippedLinearStress()
+    {
+        var xy=new double[9,2];
+        var twist=new double[45];
+        var strain=new double[45];
+        for(int i=0;i<9;i++)
+        {
+            double x=xy[i,0]=i/3,y=xy[i,1]=(i%3)*.5;
+            twist[5*i+2]=x*y;twist[5*i+3]=y;twist[5*i+4]=x;
+            strain[5*i]=x*x;
+        }
+        var (k,r)=RoadProject.ShellPanel9(xy,30000,.2,[new(0,.25,0,1,0,.5,2,1,0)]);
+        double Value(int i,double[] u)=>Enumerable.Range(0,45).Sum(j=>r[i,j]*u[j]);
+        for(int i=0;i<10;i++)Assert.Equal(30000*.008/12/1.2,Value(i*6+2,twist),8);
+        Assert.Equal(30000*.2*.5/.96,Value(54+3,strain),7);
+        for(int i=0;i<45;i++)for(int j=0;j<45;j++)Assert.Equal(k[i,j],k[j,i],8);
     }
 
     [Fact]

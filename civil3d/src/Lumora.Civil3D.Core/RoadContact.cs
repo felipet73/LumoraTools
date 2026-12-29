@@ -26,6 +26,7 @@ public sealed partial class RoadProject
         {
             double x=Value(c,key);Check(x>=lo && x<=hi);s[key]=x;
         }
+        if(c.TryGetProperty("order",out _)){Field("order",2,2);Check(c.TryGetProperty("cut",out _));}
         Field("wheelL",0.08,1);
         Field("wheelW",0.08,0.65);
         Field("dualGap",0,0.4);
@@ -336,17 +337,22 @@ public sealed partial class RoadProject
         var response=new double[u[0].Length];
         foreach(var (ids,result,index) in blocks)
         {
-            double indicator=0;
+            double indicator=0,maxTwist=0;
             for(int r=0;r<result.GetLength(0);r++)
             {
                 Array.Clear(response);
                 for(int j=0;j<ids.Length;j++)AddScaled(response,u[ids[j]],result[r,j]);
                 if(index<0)mesh?.RecordPanel(panelId,r,response);
+                if(index<0 && r>=54)continue;
                 var z=Bounds(response);
                 if(index<0)
                 {
-                    if(r<2){plate=Max(plate,z.Peak);swing=Max(swing,z.range);indicator=Max(indicator,z.Peak);}
-                    else if(r==2){twist=Max(twist,z.Peak);torsion=Max(torsion,z.range);indicator+=z.Peak;}
+                    if(r%6<2){plate=Max(plate,z.Peak);swing=Max(swing,z.range);indicator=Max(indicator,z.Peak);}
+                    else if(r%6==2)
+                    {
+                        twist=Max(twist,z.Peak);torsion=Max(torsion,z.range);maxTwist=Max(maxTwist,z.Peak);
+                        mesh?.RecordTwist(panelId,z);
+                    }
                     else membrane=Max(membrane,z.Peak);
                     continue;
                 }
@@ -359,7 +365,7 @@ public sealed partial class RoadProject
                     _=>g with {positive=Max(g.positive,z.pos),negative=Max(g.negative,z.neg),swing=Max(g.swing,z.range)}
                 };
             }
-            if(index<0)field[panelId++]=indicator;
+            if(index<0)field[panelId++]=indicator+maxTwist;
         }
         return new(new(mesh?.Count??nx*ny,field.Length,cols-4,residual.Max(t=>Abs(t)),plate+twist,membrane,swing+torsion,girders,bearings),
             pads.ToArray(),field,loss,iterations,nonlinearResidual,mesh?.Recover(u,Bounds,a["web"],depth-h));
@@ -389,7 +395,9 @@ public sealed partial class RoadProject
             cells==null?null:new JointBalance(parts.Sum(t=>t.Local!.masters),parts.Max(t=>t.Local!.equilibrium),
                 parts.SelectMany(t=>t.Local!.joints).ToArray())
             {
-                cuts=parts[0].Local!.cuts is {} first?first with {rows=parts.SelectMany(t=>t.Local!.cuts!.rows).ToArray()}:null
+                cuts=parts[0].Local!.cuts is {} first?first with {
+                    rows=parts.SelectMany(t=>t.Local!.cuts!.rows).ToArray(),
+                    gauss=first.gauss==null?null:parts.SelectMany(t=>t.Local!.cuts!.gauss!).ToArray()}:null
             });
     }
 
@@ -426,7 +434,20 @@ public sealed partial class RoadProject
         if(pass.Local is not {} d)return values;
         values=[..values,d.joints.Select(x=>x[0]).ToArray(),d.joints.Select(x=>Pow(x[1],slope)).ToArray()];
         if(d.cuts is not {} cuts)return values;
-        return [..values,..Enumerable.Range(3,10).Select(i=>cuts.rows.Select(r=>i is 9 or 12?Pow(r[i],slope):r[i]).ToArray())];
+        var metrics=values.ToList();
+        metrics.AddRange(Enumerable.Range(3,10).Select(i=>cuts.rows.Select(r=>i is 9 or 12?Pow(r[i],slope):r[i]).ToArray()));
+        if(cuts.gauss is {} gp)
+        {
+            int n=cuts.rows.Length/gp.Length;
+            for(int j=0;j<gp.Length;j++)
+            {
+                var rows=cuts.rows[(j*n)..((j+1)*n)];
+                foreach(int index in new[]{14,6,9,12,13,15})
+                    metrics.Add(rows.Select(v=>index is 14 or 6?v[index]:Pow(v[index],slope)).ToArray());
+                metrics.AddRange([[gp[j][2]],[gp[j][3]],[Pow(gp[j][4],slope)],[Pow(gp[j][5],slope)]]);
+            }
+        }
+        return metrics.ToArray();
     }
 
     private static double[] Changes(double[][] x,double[][] y)
@@ -439,6 +460,12 @@ public sealed partial class RoadProject
             e[0]=Max(e[0],Max(e[23],e[24]));
             e[2]=Max(e[2],e[16..22].Max());
             e[12]=Max(e[12],Max(e[22],e[25]));
+        }
+        for(int i=26;i<e.Length;i+=10)
+        {
+            e[0]=Max(e[0],Max(e[i],e[i+6]));
+            e[2]=Max(e[2],Max(e[i+1],e[i+7]));
+            e[12]=Max(e[12],Max(e[(i+2)..(i+6)].Max(),Max(e[i+8],e[i+9])));
         }
         return e[..14];
     }
@@ -561,7 +588,7 @@ public sealed partial class RoadProject
             {
                 double[] xs=[..lines.SelectMany(v=>v.SkipLast(1)),loc[^1]];
                 var refined=Subdivide(cells,pass.Field,(int)s["local"],m,xs,ys,wheels);
-                int count=refined.SelectMany(t=>t.Corners().Select(v=>(s["continuous"]!=0?0:t.X/(m*UnitCell),v))).Distinct().Count();
+                int count=refined.SelectMany(t=>t.Points((int)s.GetValueOrDefault("order",1)).Select(v=>(s["continuous"]!=0?0:t.X/(m*UnitCell),v))).Distinct().Count();
                 if(count>LocalLimit)return Finish(2);
                 cells=refined;
                 continue;

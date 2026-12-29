@@ -546,6 +546,29 @@ class FoundationTests(unittest.TestCase):
                     ],
                     atol=1e-6,
                 )
+        c["order"] = 2
+        for continuous, nodes, plate in [(1, 285, 2.11363937), (0, 298, 2.41655761)]:
+            physical = sh.adaptive(dict(s, continuous=continuous), a, p, 3, 0.8, 20, [-4, 0, 4])
+            detail = physical["contact"]["local"]
+            cuts = detail["final"]["cuts"]
+            self.assertEqual(
+                (physical["nodes"], np.shape(cuts["rows"]), np.shape(cuts["gauss"])),
+                (nodes, (20, 16), (2, 6)),
+            )
+            self.assertAlmostEqual(physical["plate"], plate, places=6)
+            self.assertLess(detail["final"]["equilibrium"], 1e-7)
+            self.assertLess(physical["balance"], 1e-7)
+            self.assertAlmostEqual(sum(x["dead"] for x in physical["bearings"]), 160, places=6)
+            for step in detail["history"]:
+                np.testing.assert_allclose(np.array(step["cuts"]["rows"])[:, :3], gauges[:, :3])
+            if continuous:
+                np.testing.assert_allclose(
+                    cuts["gauss"][0], [3, 0.05, 0.70158089, 0.67764809, 0.67104675, 0.83712094], atol=1e-6
+                )
+                np.testing.assert_allclose(
+                    cuts["rows"][0][13:], [0.23332956, 0.04708111, 0.07153854], atol=1e-6
+                )
+        del c["order"]
         a.update(front=0, rear=0, tandem=0)
         self.assertTrue(sh.adaptive(s, a, p, 3, 0.8, 0, [-2, 2])["contact"]["converged"])
         del c["cut"]
@@ -579,6 +602,44 @@ class FoundationTests(unittest.TestCase):
             weights = sh.local.section.trace(mesh.boxes, x, 0.2, 0.9, 1)
             self.assertAlmostEqual(sum(weights.values()), 1.0)
             np.testing.assert_allclose(sum(v * mesh.xy[i] for i, v in weights.items()), [x, 0.2], atol=1e-11)
+
+        mesh = sh.local.Mesh(cells, [-1, 0, 1], [-1, 1], dict(skew=0, radius=0, contact={"order": 2}))
+        self.assertEqual(mesh.count, len(mesh.xy) + 2)
+        f = mesh.wheel(0.04, 0.02, dict(wheelL=0.25, wheelW=0.22), 0.3, sh.footprint)
+        self.assertAlmostEqual(sum(f.values()), 1.0)
+        np.testing.assert_allclose(sum(v * mesh.xy[k // 5] for k, v in f.items()), [0.034, 0.02], atol=1e-11)
+        self.assertAlmostEqual(
+            sum(v * mesh.xy[k // 5][0] ** 2 for k, v in f.items()),
+            0.034**2 + (0.25**2 + 0.3**2 * 0.22**2) / 12,
+        )
+        weights = sh.local.section.trace(mesh.boxes, 0.2, 0.2, 0.9, 1)
+        self.assertAlmostEqual(sum(v * mesh.xy[i][1] ** 2 for i, v in weights.items()), 0.2**2 + 0.9**2 / 12)
+
+    def test_quadratic_patch_rigid_modes_twist_and_clipped_gauss_integral(self):
+        q = importlib.import_module(project.__package__ + ".road_quadratic")
+        xy = np.array([(i, j / 2) for i in range(3) for j in range(3)])
+        patch = q.region((0, 2), (0, 1), 0, 0.5, 0.5, 1, 0, 0.5)
+        k, r = q.panel(xy, 30000, 0.2, [patch])
+        rigid = np.array([[1 - y, x, 3 + x - 2 * y, 1, -2] for x, y in xy]).ravel()
+        np.testing.assert_allclose(k @ rigid, 0, atol=1e-8)
+        np.testing.assert_allclose(k, k.T, atol=1e-9)
+        self.assertEqual(np.linalg.matrix_rank(k), 39)
+        twist = np.array([[0, 0, x * y, y, x] for x, y in xy]).ravel()
+        np.testing.assert_allclose(r[2::6] @ twist, 30000 * 0.008 / 12 / 1.2)
+        extension = np.array([[x * x, 0, 0, 0, 0] for x, y in xy]).ravel()
+        self.assertAlmostEqual(r[57] @ extension, 30000 * 0.2 * 0.5 / 0.96)
+        with self.assertRaises(ValueError):
+            q.panel(xy[::-1].copy() * [1, -1], 30000, 0.2, [])
+
+    def test_quadratic_span_guards_are_independent(self):
+        sh = importlib.import_module(project.__package__ + ".road_contact")
+        before = [[100.0]] * 46 + [[1.0]] * 10
+        for field, group in enumerate((0, 2, 12, 12, 12, 12, 0, 2, 12, 12)):
+            after = before.copy()
+            after[46 + field] = [0.8]
+            result = sh.changes(before, after)
+            self.assertAlmostEqual(result[group], 0.2)
+            self.assertAlmostEqual(sum(result), 0.2)
 
     def test_fixed_cut_integrates_signed_cases_and_detects_independent_changes(self):
         sh = importlib.import_module(project.__package__ + ".road_contact")

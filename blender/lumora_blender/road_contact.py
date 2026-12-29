@@ -1,4 +1,4 @@
-"""Adaptive MITC4 deck with distributed wheel pressures and elastic bearing patches."""
+"""Adaptive MITC4 and quadratic Q9 deck with distributed wheel pressures and elastic bearing patches."""
 
 from functools import lru_cache
 import json
@@ -29,6 +29,11 @@ def validate(r, fields):
     fields(c, BOUNDS)
     if "sweeps" in c:
         check(type(c["sweeps"]) is int and 2 <= c["sweeps"] <= 4, "Usa de 2 a 4 refinamientos del barrido.")
+    if "order" in c:
+        check(
+            "cut" in c and type(c["order"]) is int and c["order"] == 2,
+            "Activa cortes físicos para la lámina Q9.",
+        )
     if "cut" in c:
         check(
             "local" in c and type(c["cut"]) in (float, int) and 0.1 <= c["cut"] <= 2,
@@ -436,6 +441,17 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
         sections.start(U.shape[1])
 
     def panel_groups():
+        if mesh and mesh.order == 2:
+            # Keep the point extrema and integrate the signed resultants on each cut separately.
+            for i, (idx, r) in enumerate(panels):
+                response = r @ U[idx]
+                sections.panel(i, response)
+                bounds = extrema(response[:54].reshape(9, 6, -1))
+                point = sections.gauss[bisect_right(loc, mesh.boxes[i][0][0]) - 1]
+                point[2] = max(point[2], float(bounds[0][:, 2].max()), float(bounds[1][:, 2].max()))
+                point[4] = max(point[4], float(bounds[2][:, 2].max()))
+                yield tuple(v.max(axis=0, keepdims=True) for v in bounds[:3])
+            return
         for i in range(0, len(panels), 32):
             responses = np.array([r @ U[idx] for idx, r in panels[i : i + 32]])
             if sections:
@@ -527,6 +543,14 @@ def metrics(report, pads, s, h):
             data.extend(
                 [[r[i] ** (s["slope"] if i in (9, 12) else 1) for r in cuts["rows"]] for i in range(3, 13)]
             )
+            if "gauss" in cuts:
+                # Normalize each span separately. Keep the original deck-wide checks too.
+                n = len(cuts["rows"]) // len(cuts["gauss"])
+                for j, gp in enumerate(cuts["gauss"]):
+                    rows = cuts["rows"][j * n : (j + 1) * n]
+                    data.extend([[v[14] for v in rows], [v[6] for v in rows]])
+                    data.extend([[v[i] ** s["slope"] for v in rows] for i in (9, 12, 13, 15)])
+                    data.extend([[gp[2]], [gp[3]], [gp[4] ** s["slope"]], [gp[5] ** s["slope"]]])
     return data
 
 
@@ -539,6 +563,10 @@ def changes(previous, current):
         errors[0] = max(errors[0], errors[23], errors[24])
         errors[2] = max(errors[2], *errors[16:22])
         errors[12] = max(errors[12], errors[22], errors[25])
+    for i in range(26, len(errors), 10):
+        errors[0] = max(errors[0], errors[i], errors[i + 6])
+        errors[2] = max(errors[2], errors[i + 1], errors[i + 7])
+        errors[12] = max(errors[12], *errors[i + 2 : i + 6], *errors[i + 8 : i + 10])
     return errors[:14]
 
 
@@ -680,7 +708,7 @@ def _adaptive(s, a, p, w, depth, dead, loc):
         if cells:
             xs = [x for line in lines for x in line[:-1]] + [loc[-1]]
             refined = local.refine(cells, np.concatenate(field), c["local"], m, xs, ys, wheels)
-            if local.node_count(refined, m, s["continuous"]) > local.LIMIT:
+            if local.node_count(refined, m, s["continuous"], c.get("order", 1)) > local.LIMIT:
                 reason = 2
                 break
             survivors = set(refined)

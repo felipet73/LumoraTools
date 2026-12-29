@@ -14,13 +14,20 @@ public sealed partial class RoadProject
     private const int LocalLimit=1800;
     private readonly record struct Tile(int X,int Y,int D)
     {
+        public (int x,int y)[] Points(int order)
+        {
+            if(order==1)return Corners();
+            var nodes=new (int,int)[9];
+            for(int i=0;i<9;i++)nodes[i]=(2*X+D*(i/3),2*Y+D*(i%3));
+            return nodes;
+        }
         public (int x,int y)[] Corners()=>[(X,Y),(X+D,Y),(X+D,Y+D),(X,Y+D)];
     }
 
-    private static double AtCell(double[] axis,int i)
+    private static double AtCell(double[] axis,int i,int order=1)
     {
-        int k=i/UnitCell,r=i%UnitCell;
-        return r==0?axis[k]:axis[k]+(axis[k+1]-axis[k])*r/UnitCell;
+        int scale=UnitCell*order,k=i/scale,r=i%scale;
+        return r==0?axis[k]:axis[k]+(axis[k+1]-axis[k])*r/scale;
     }
 
     private static Tile[] Subdivide(Tile[] cells,double[] field,int share,int m,double[] xs,double[] ys,double[] tracks)
@@ -113,45 +120,54 @@ public sealed partial class RoadProject
         public LocalMesh(Tile[] cells,double[] xs,double[] ys,Inputs s)
         {
             spec=s;offsets=ys;
-            var nodes=cells.SelectMany(t=>t.Corners()).ToHashSet();
+            order=(int)s.GetValueOrDefault("order",1);
+            var nodes=cells.SelectMany(t=>t.Points(order)).ToHashSet();
             Count=nodes.Count;
-            var slaves=new Dictionary<(int,int),((int,int) a,(int,int) b,double r)>();
-            foreach(var (i,j,d) in cells)
-            for(int r=1;r<d;r++)
-            foreach(int k in new[]{0,d})
+            var slaves=new Dictionary<(int,int),List<((int,int) node,double w)>>();
+            foreach(var cell in cells)
             {
-                if(nodes.Contains((i+r,j+k)))slaves[(i+r,j+k)]=((i,j+k),(i+d,j+k),(double)r/d);
-                if(nodes.Contains((i+k,j+r)))slaves[(i+k,j+r)]=((i+k,j),(i+k,j+d),(double)r/d);
+                int i=cell.X*order,j=cell.Y*order,d=cell.D;
+                for(int r=1;r<d*order;r++)
+                {
+                    if(r==d)continue;
+                    double q=(double)r/(d*order);
+                    double[] coeff=order==2?Basis9(q):[1-q,q];
+                    foreach(int a in new[]{0,d*order})
+                    {
+                        if(nodes.Contains((i+r,j+a)))slaves[(i+r,j+a)]=coeff.Select((v,k)=>((i+k*d,j+a),v)).ToList();
+                        if(nodes.Contains((i+a,j+r)))slaves[(i+a,j+r)]=coeff.Select((v,k)=>((i+a,j+k*d),v)).ToList();
+                    }
+                }
             }
             var free=nodes.Where(p=>!slaves.ContainsKey(p)).Order().ToArray();
-            xy=free.Select(p=>ShellPoint(s,AtCell(xs,p.x),AtCell(ys,p.y))).ToArray();
+            xy=free.Select(p=>ShellPoint(s,AtCell(xs,p.x,order),AtCell(ys,p.y,order))).ToArray();
             Matrix=new(Size,Enumerable.Range(0,free.Length).Where(i=>free[i].x==0).Select(i=>5*i).Append(1).ToHashSet());
             var weights=Enumerable.Range(0,free.Length).ToDictionary(i=>free[i],i=>new Dictionary<int,double>{{i,1}});
             Dictionary<int,double> Expand((int,int) p)
             {
                 if(weights.TryGetValue(p,out var known))return known;
-                var (a,b,r)=slaves[p];
-                var result=Expand(a).ToDictionary(v=>v.Key,v=>v.Value*(1-r));
-                foreach(var (k,v) in Expand(b))result[k]=result.GetValueOrDefault(k)+r*v;
+                var result=new Dictionary<int,double>();
+                foreach(var (parent,w) in slaves[p])
+                foreach(var (k,v) in Expand(parent))result[k]=result.GetValueOrDefault(k)+w*v;
                 return weights[p]=result;
             }
             foreach(var c in cells)
             {
                 var (i,j,d)=c;
-                var coeff=c.Corners().Select(Expand).ToArray();
+                var coeff=c.Points(order).Select(Expand).ToArray();
                 int[] ids=coeff.SelectMany(v=>v.Keys).Distinct().Order().ToArray();
-                var t=new double[4,ids.Length];
-                for(int r=0;r<4;r++)for(int z=0;z<ids.Length;z++)t[r,z]=coeff[r].GetValueOrDefault(ids[z]);
+                var t=new double[coeff.Length,ids.Length];
+                for(int r=0;r<coeff.Length;r++)for(int z=0;z<ids.Length;z++)t[r,z]=coeff[r].GetValueOrDefault(ids[z]);
                 boxes.Add(new([AtCell(xs,i),AtCell(xs,i+d)],[AtCell(ys,j),AtCell(ys,j+d)],ids,t));
             }
             for(int g=1;g<ys.Length-1;g++)
             {
                 int prior=-1;
-                for(int j=0;j<free.Length;j++)if(free[j].y==g*UnitCell)
+                for(int j=0;j<free.Length;j++)if(free[j].y==g*UnitCell*order)
                 {
                     if(prior>=0)
                     {
-                        segments.Add((g,AtCell(xs,free[prior].x),AtCell(xs,free[j].x),prior,j));
+                        segments.Add((g,AtCell(xs,free[prior].x,order),AtCell(xs,free[j].x,order),prior,j));
                         foreach(int i in new[]{prior,j})
                         {
                             degree[i]=degree.GetValueOrDefault(i)+1;
@@ -205,8 +221,12 @@ public sealed partial class RoadProject
                 blocks.Add(result);
                 return result;
             }
-            foreach(var (_,_,nodes,t) in boxes)
-                Assemble(nodes,t,ShellPanel(Coordinates(nodes,t),e,h),-1);
+            for(int id=0;id<boxes.Count;id++)
+            {
+                var (_,_,nodes,t)=boxes[id];
+                var coords=Coordinates(nodes,t);
+                Assemble(nodes,t,order==2?ShellPanel9(coords,e,h,regions[id]):ShellPanel(coords,e,h),-1);
+            }
             foreach(var (g,x,z,i,j) in segments)
             {
                 var nodes=trace[i].Keys.Union(trace[j].Keys).Order().ToArray();
@@ -238,6 +258,12 @@ public sealed partial class RoadProject
             foreach(var (xs,ys,nodes,t) in boxes)if(ys[0]<=y && y<ys[1])
             {
                 double u=(y-ys[0])/(ys[1]-ys[0]);
+                if(order==2)
+                {
+                    var values=Nodal(Average9(0,1),Basis9(u),t);
+                    for(int i=0;i<nodes.Length;i++)f[5*nodes[i]+2][col]+=values[i]*load*(xs[1]-xs[0]);
+                    continue;
+                }
                 for(int i=0;i<nodes.Length;i++)
                     f[5*nodes[i]+2][col]+=((1-u)*(t[0,i]+t[1,i])+u*(t[2,i]+t[3,i]))*load*(xs[1]-xs[0])/2;
             }
@@ -247,14 +273,15 @@ public sealed partial class RoadProject
         {
             var result=new Dictionary<int,double>();
             double width=s["wheelW"]/2,reach=s["wheelL"]/2+Abs(k)*width,center=at-k*y;
-            int[] order=[0,3,1,2];
+            int[] corners=[0,3,1,2];
             foreach(var (xs,ys,nodes,t) in boxes)
             {
                 if(xs[1]<=center-reach || xs[0]>=center+reach || ys[1]<=y-width || ys[0]>=y+width)continue;
+                if(order==2){Tire9(result,xs,ys,nodes,t,at,y,s,k);continue;}
                 foreach(var (id,v) in Footprint(xs,ys,at,y,s,k))
                 for(int i=0;i<nodes.Length;i++)
                 {
-                    double q=t[order[id/5],i];
+                    double q=t[corners[id/5],i];
                     int key=5*nodes[i]+2;
                     if(q!=0)result[key]=result.GetValueOrDefault(key)+v*q;
                 }
@@ -267,15 +294,21 @@ public sealed partial class RoadProject
             foreach(var (xs,ys,nodes,t) in boxes)
             {
                 if(xs[1]<=x-l/2 || xs[0]>=x+l/2 || ys[1]<=y-w/2 || ys[0]>=y+w/2)continue;
-                foreach(var (_,a,dx) in Gauss(xs,x-l/2,x+l/2))
-                foreach(var (_,b,dy) in Gauss(ys,y-w/2,y+w/2))
+                IEnumerable<(double t,double w)> Rule(double[] axis,double center,double size)
+                {
+                    if(order==1)return Gauss(axis,center-size/2,center+size/2).Select(q=>(q.t,q.weight));
+                    return Rule9(Max(axis[0],center-size/2),Min(axis[1],center+size/2))
+                        .Select(q=>((q.t-axis[0])/(axis[1]-axis[0]),q.w));
+                }
+                foreach(var (a,dx) in Rule(xs,x,l))
+                foreach(var (b,dy) in Rule(ys,y,w))
                 {
                     var ids=nodes.Select(i=>5*i+2).ToArray();
-                    var n=new double[ids.Length];
+                    var n=order==2?Nodal(Basis9(a),Basis9(b),t):new double[ids.Length];
                     double factor=bed*dx*dy;
                     for(int i=0;i<ids.Length;i++)
                     {
-                        n[i]=(1-a)*(1-b)*t[0,i]+a*(1-b)*t[1,i]+a*b*t[2,i]+(1-a)*b*t[3,i];
+                        if(order==1)n[i]=(1-a)*(1-b)*t[0,i]+a*(1-b)*t[1,i]+a*b*t[2,i]+(1-a)*b*t[3,i];
                         weights[ids[i]]=weights.GetValueOrDefault(ids[i])+factor*n[i];
                     }
                     for(int i=0;i<ids.Length;i++)for(int j=0;j<=i;j++)Matrix.Add(ids[i],ids[j],factor*n[i]*n[j]);
@@ -324,6 +357,11 @@ public sealed partial class RoadProject
                     r[0][q]=(r[0][q]-Gap(i)+r[1][q]+Gap(j))/2;
                 }
                 RecordWeb(span,g,start,end,l,r);
+                if(gauss!=null)
+                {
+                    var t=bounds(r[3]);var gp=gauss[span];
+                    gp[3]=Max(gp[3],t.Peak);gp[5]=Max(gp[5],t.range);
+                }
                 foreach(int sign in new[]{1,-1})
                 {
                     for(int q=0;q<n;q++)

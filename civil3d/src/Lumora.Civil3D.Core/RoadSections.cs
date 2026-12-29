@@ -4,7 +4,11 @@ using Inputs=System.Collections.Generic.Dictionary<string,double>;
 namespace Lumora.Civil3D;
 public sealed partial class RoadProject
 {
-    internal sealed record CutReview(double width,double length,double[][] rows);
+    internal sealed record CutReview(double width,double length,double[][] rows)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double[][]? gauss {get;init;}
+    }
 
     private sealed partial class LocalMesh
     {
@@ -16,7 +20,7 @@ public sealed partial class RoadProject
         private double[][][] values=[];
         private double[] coverage=[];
 
-        // Integral of condensed Q4 interpolation over one physical web width.
+        // Integral of condensed Q4 or Q9 interpolation over one physical web width.
         // Select a single side of a shared edge, including at the end station.
         private Dictionary<int,double> Trace(double station,double center,double width,double last)
         {
@@ -27,9 +31,10 @@ public sealed partial class RoadProject
                 double lo=Max(y[0],center-width/2),hi=Min(y[1],center+width/2);
                 if(hi<=lo)continue;
                 double r=(station-x[0])/(x[1]-x[0]),u=((lo+hi)/2-y[0])/(y[1]-y[0]);
+                var projected=order==2?Nodal(Basis9(r),Average9((lo-y[0])/(y[1]-y[0]),(hi-y[0])/(y[1]-y[0])),t):null;
                 for(int i=0;i<nodes.Length;i++)
                 {
-                    double v=(1-r)*(1-u)*t[0,i]+r*(1-u)*t[1,i]+r*u*t[2,i]+(1-r)*u*t[3,i];
+                    double v=projected!=null?projected[i]:(1-r)*(1-u)*t[0,i]+r*(1-u)*t[1,i]+r*u*t[2,i]+(1-r)*u*t[3,i];
                     if(v!=0)weights[nodes[i]]=weights.GetValueOrDefault(nodes[i])+v*(hi-lo)/width;
                 }
             }
@@ -54,6 +59,12 @@ public sealed partial class RoadProject
                 End(i,x,offsets[g]);End(j,z,offsets[g]);
             }
             if(!active)return;
+            if(order==2)
+            {
+                gauss=loc.Skip(1).Select(_=>new[]{spec["slope"],spec["tol"],0d,0d,0d,0d}).ToArray();
+                panelSpans=boxes.Select(b=>Array.FindLastIndex(loc,a=>a<=b.X[0])).ToArray();
+                foreach(var box in boxes)regions.Add(new());
+            }
             double r=spec["radius"],k=Tan(spec["skew"]*PI/180),slope=r==0?0:(1+k*k)/r;
             for(int span=0;span<loc.Length-1;span++)
             for(int g=1;g<offsets.Length-1;g++)
@@ -77,6 +88,12 @@ public sealed partial class RoadProject
                         double weight=l*(hi-lo)*(1-slope*(lo+hi)/2)/area;
                         if(!panels.TryGetValue(i,out var entries))entries=panels[i]=new();
                         entries.Add((index,weight));
+                        if(order==2)
+                        {
+                            double dx0=xs[1]-xs[0],dy=ys[1]-ys[0];
+                            regions[i].Add(new((Max(left,xs[0])-xs[0])/dx0,(Min(right,xs[1])-xs[0])/dx0,
+                                (lo-ys[0])/dy,(hi-ys[0])/dy,slope,area,dx0,dy,ys[0]));
+                        }
                         sum+=weight;
                     }
                     Check(Abs(sum-1)<1e-8);
@@ -92,6 +109,11 @@ public sealed partial class RoadProject
         public void RecordPanel(int id,int component,double[] response)
         {
             if(!panels.TryGetValue(id,out var entries))return;
+            if(order==2)
+            {
+                if(component>=54)AddScaled(values[entries[(component-54)/6].index][4+component%6],response,1);
+                return;
+            }
             foreach(var (index,w) in entries)AddScaled(values[index][4+component],response,w);
         }
 
@@ -127,8 +149,9 @@ public sealed partial class RoadProject
                 var b=v.Select(bounds).ToArray();
                 rows[i]=[left,right,y,b[0].pos,b[0].neg,b[1].Peak,b[2].Peak,b[3].Peak,stress.Peak,stress.range,
                     Max(b[4].Peak,b[5].Peak)+b[6].Peak,b.Skip(7).Max(z=>z.Peak),Max(b[4].range,b[5].range)+b[6].range];
+                if(order==2)rows[i]=[..rows[i],b[2].range,b[6].Peak,b[6].range];
             }
-            return new(width,spec["cut"],rows);
+            return new(width,spec["cut"],rows){gauss=this.gauss};
         }
     }
 }

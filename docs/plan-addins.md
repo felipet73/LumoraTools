@@ -1,6 +1,8 @@
 # Plan de los complementos de Lumora
 
-**Actualización 0.217 · CIV-02.** [Materiales del corredor y Mediciones](materiales-corredor.md). Áreas por código, volúmenes por progresiva, transporte y asociación con rubros. Queda contrastar las cantidades con un DWG nativo y ampliar el análisis a compensación de masas entre progresivas, préstamos y botaderos.
+**Actualización 0.218 · CIV-02.** [Diagrama de masas](diagrama-masas.md). Compensación, préstamos, botaderos y transporte por tramo con Presupuestos y Planificación. Pendientes de campo y materiales heterogéneos en la guía.
+
+**Actualización 0.217 · CIV-02.** [Materiales del corredor y Mediciones](materiales-corredor.md). Áreas por código, volúmenes por progresiva, transporte y asociación con rubros. Queda contrastar las cantidades con un DWG nativo.
 
 **Actualización 0.216 · CIV-02.** [Secciones, sólidos, tierras y coordinación](secciones-corredores.md). Se incorporan los ensamblajes por progresiva, las cantidades por tramo y los cruces con redes y cimentaciones. Queda contrastar el resultado con las tablas de Civil 3D en un DWG real, ampliar códigos y capas de materiales y comprobar holguras de proyecto.
 

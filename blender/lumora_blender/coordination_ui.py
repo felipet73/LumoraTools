@@ -6,6 +6,7 @@ import math
 import bpy
 from bpy_extras.io_utils import ExportHelper
 
+from .mass_chart import LUMORA_OT_mass_chart
 from .site_civil import station_index
 from . import coordination as coord, coordination_check as check, member_sync, site_review
 
@@ -283,6 +284,7 @@ def draw_road(box, ctx, meta):
     box.label(text=f"{len(meta['sections'])} secciones transversales")
     box.prop(p, "road_tin")
     box.operator("lumora.control_action", text="Medir y seleccionar cruces", icon="VIEWZOOM").action = "road"
+    box.operator("lumora.mass_chart", text="Dibujar masas desde JSON", icon="GRAPH")
     box.operator("lumora.road_csv", text="Tramos y cruces CSV", icon="EXPORT")
     if not p.road_result:
         return
@@ -455,4 +457,5 @@ CLASSES = (
     LUMORA_OT_control_csv,
     LUMORA_OT_road_factors,
     LUMORA_OT_road_csv,
+    LUMORA_OT_mass_chart,
 )

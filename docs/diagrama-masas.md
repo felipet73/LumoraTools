@@ -1,0 +1,21 @@
+# Diagrama de masas · Civil 3D y Blender 0.218
+
+## Flujo por revisión
+
+1. Actualiza ambos complementos y el [panel de LumoraNet](https://github.com/felipet73/LumoraFrontEnd/pull/217). Sigue la [guía de capas](materiales-corredor.md) para exportar con **LUMORAOBRALINEAL** el corredor y el terreno de comparación. Usa el mismo DWG y aumenta la revisión si cambia el XML.
+2. En **Terreno y CAD 3D**, compara el archivo, calcula el corredor y abre **Diagrama de masas**. Escoge la región. Revisa la relación compactado/banco, el esponjamiento y los precios del proyecto en USD. Se requiere cobertura de terreno en toda la región.
+3. Habilita el eje para transporte bidireccional entre puntos medios consecutivos o define las rutas permitidas. Cada alternativa tiene nombre único, kilómetros de ida, capacidad en m³ en banco y tarifa por m³ suelto·km. Para ambos sentidos agrega dos recorridos. Los préstamos entran por el tramo indicado, los botaderos reciben desde él. La tarifa adicional de compra o disposición se expresa por m³ en banco. Reparte la capacidad entre accesos si comparten un límite físico.
+4. Calcula y revisa el gráfico, los movimientos y los costos. Los pendientes positivos son excedentes sin salida y los negativos son faltantes. Corrige los accesos o capacidades antes de publicar. Descarga el JSON de la solución completa.
+5. En Blender aplica la misma revisión, activa el corredor, elige su TIN y pulsa **Dibujar masas desde JSON** en el panel Lumora. La primera inserción parte del cursor 3D. Observa la malla en vista frontal XZ. Sus propiedades guardan escala vertical, revisión, costo y datos calculados. Una nueva importación verifica el modelo y conserva el gráfico si hay ediciones locales.
+6. En el DWG de origen ejecuta **LUMORAMASAS**, elige el JSON y marca el origen. Se genera un bloque editable con polilínea, eje y rótulos. Al repetir confirma la sustitución de la definición del bloque, que afecta a todas sus referencias. Verifica que el DWG siga correspondiendo al XML rotulado. La identidad del dibujo y el identificador del corredor por sí solos no detectan ediciones posteriores del DWG.
+7. Guarda los tramos revisados en Presupuestos y después vincula el presupuesto guardado con Planificación. Revisa las tarifas para evitar incluir el transporte tanto en los precios de corte y relleno como en las rutas. Conserva los demás materiales del corredor por separado. Revisa las duraciones y precedencias según los rendimientos del proyecto.
+
+## Cómo se interpreta
+
+La ordenada es la suma acumulada de corte en banco menos relleno compactado dividido por la relación volumétrica. La curva representa el terreno antes de préstamos y botaderos. El saldo final más préstamos menos botaderos debe ser cero. Cada tramo compensa primero su propio material a distancia cero. El flujo de costo mínimo utiliza caminos aumentantes con arcos residuales sobre las rutas disponibles, con resolución de 0,000001 m³ en banco. Puede convenir usar simultáneamente un préstamo y un botadero si el acarreo interno resulta más caro.
+
+El costo de cada tramo incluye sus volúmenes de corte y colocación, el transporte de cada recorrido que sale de él y las tarifas de disposición. Los préstamos y su transporte se imputan al tramo de entrada. La suma de toneladas o volúmenes por recorrido contaría varias veces el material que cambia de ruta. Para transporte suma m³ sueltos·km.
+
+**Ejemplo reproducible.** En Capas-R1, región 1/1, usa 0,90 compactado/banco, 20 % de esponjamiento, corte a 2, relleno a 4 y eje a 0,50. Añade un préstamo en el segundo tramo a 5 km con capacidad 80, tarifa de transporte 0,50 y precio de banco 3. Los 30 m³ de relleno requieren 33,333333 en banco. Se reutilizan 30 y se toman 3,333333 del préstamo. El transporte es 20,36 m³·km y el costo es USD 200,18.
+
+**Alcance.** Una región continua de hasta 500 tramos y un material homogéneo reutilizable. La rasante y las secciones se mantienen fijas. Verifica aptitud geotécnica, permisos, itinerarios, tiempos, retornos y precios. El diagrama de Civil 3D es un bloque de dibujo independiente de las vistas de masas nativas. Quedan por validar el comando en Civil 3D con DWG reales, la mezcla de suelos y restricciones temporales de transporte.

@@ -217,7 +217,8 @@ def _inspect(scene, message):
     if message.get("road") and message["action"] == "preview":
         from . import road_control
 
-        result["road"] = road_control.preview(namespace, parts, frame, message["road"])
+        result["road"] = road_control.preview(namespace, parts, frame, message["road"],
+                                              (info["drawing"], revision, file_hash))
     record = dict(source=source, kind=kind, revision=revision, version=version, name=name, fileHash=file_hash, scale=scale,
                   drawing=info["drawing"], frame=frame, parts=prior)
     return result, (namespace, ledger, record, parts, objects, snapshots)

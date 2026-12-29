@@ -152,7 +152,7 @@ def rules(scene, namespace, key):
     return json.loads(scene.get(rules_key(namespace, key), "{}"))
 
 
-def preview(namespace, parts, frame, request):
+def preview(namespace, parts, frame, request, identity):
     require(isinstance(request, dict))
     corridor = parts[request["key"]]
     require(corridor.civil and corridor.civil.get("sections"), "SITE_CIVIL")
@@ -182,6 +182,15 @@ def preview(namespace, parts, frame, request):
     clashes["total"] = len(clashes["hits"])
     clashes["hits"] = clashes["hits"][:100]
     rows = result.pop("intervals")
+    result["stations"] = [dict(region=r["region"],start=r["start"],end=r["end"],
+                               valid="cut" in r and "fill" in r) for r in rows]
+    if request.get("mass") is not None:
+        from .mass_haul import packet
+        try:
+            drawing,revision,signature = identity
+            result["mass"] = packet(rows,request["mass"],drawing,corridor.key,revision,signature,terrain)
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            result["massWarning"] = str(exc) if isinstance(exc, ValueError) else "Revisa los parámetros de transporte."
     result.update(spans=len(rows), interval=next((r for r in rows if r["index"] == index), None))
     return dict(
         result,

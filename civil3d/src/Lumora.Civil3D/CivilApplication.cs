@@ -10,7 +10,7 @@ using Acad = Autodesk.AutoCAD.ApplicationServices.Core.Application;
 namespace Lumora.Civil3D;
 
 /// <summary>Lumora para Civil 3D: comandos LUMORACIVIL y LUMORACIVILRECARGAR y pestaña de cinta.</summary>
-public sealed class CivilApplication : IExtensionApplication
+public sealed partial class CivilApplication : IExtensionApplication
 {
     private const string TabId = "Lumora.Civil3D.Ribbon";
     private static readonly Guid PaletteId = new("6b0a4f52-2a31-4c55-9d3e-1f0e9a7c2b84");
@@ -122,6 +122,9 @@ public sealed class CivilApplication : IExtensionApplication
             ToolTip = "Guardar LandXML de terreno, ejes, perfiles, corredores y redes para revisar en Blender.",
             CommandHandler = new Run(ExportLinear),
         });
+        source.Items.Add(new RibbonButton { Id=TabId+".Mass", Text="Diagrama de masas", ShowText=true,
+            ToolTip="Dibujar el balance por progresivas desde el JSON de Blender.",
+            CommandHandler=new Run(() => Acad.DocumentManager.MdiActiveDocument?.SendStringToExecute("LUMORAMASAS ",true,false,false)) });
         var tab = new RibbonTab { Id = TabId, Title = "Lumora Civil" };
         tab.Panels.Add(new RibbonPanel { Source = source });
         ribbon.Tabs.Add(tab);

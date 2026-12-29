@@ -2,6 +2,8 @@
 
 Versión experimental para Windows x64. Los comandos se ejecutan dentro de la aplicación que tiene abierto el modelo. El intercambio de la selección es local, con un vínculo por equipo o archivos JSON. No requiere subir el proyecto, entregar credenciales, ejecutar scripts del modelo ni conectar con la nube. Cada aplicación necesita su propia instalación y licencia.
 
+Antes de la primera importación puedes [coordinar las barras con el DWG y el terreno](../docs/hitos-y-cotas.md) en Blender 0.214. Cada modelo conserva sus ejes de origen al devolver las ediciones. Los vínculos anteriores mantienen su posición.
+
 ## Tekla Structures 2025
 
 1. Con Tekla cerrado, coloca `LumoraTekla.dll` en una subcarpeta `Lumora` del directorio de extensiones de tu instalación, por ejemplo `C:\ProgramData\Trimble\Tekla Structures\2025.0\Environments\common\extensions\Lumora`. Comprueba la ruta de extensiones registrada en el entorno o la configuración de la empresa.

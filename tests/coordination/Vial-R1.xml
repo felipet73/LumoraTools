@@ -1,0 +1,33 @@
+<?xml version='1.0' encoding='utf-8'?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2" date="1970-01-02" time="00:00:00">
+  <Units>
+    <Metric linearUnit="meter" areaUnit="squareMeter" volumeUnit="cubicMeter" angularUnit="decimal degrees" directionUnit="decimal degrees" />
+  </Units>
+  <Project name="Corredor">
+    <Feature code="Lumora">
+      <Property label="drawingId" value="81a81f61-41db-41ed-a480-76e2b5c94fab" />
+    </Feature>
+    <Feature code="Lumora.Civil.1">
+      <Property label="item" value="{&quot;kind&quot;:&quot;corridor&quot;,&quot;id&quot;:&quot;C1&quot;,&quot;name&quot;:&quot;Corredor Norte&quot;,&quot;parent&quot;:&quot;&quot;,&quot;diameter&quot;:0,&quot;start&quot;:&quot;&quot;,&quot;end&quot;:&quot;&quot;,&quot;codes&quot;:[&quot;Top&quot;,&quot;Datum&quot;,&quot;Top&quot;,&quot;Datum&quot;,&quot;Top&quot;,&quot;Datum&quot;],&quot;sections&quot;:[{&quot;region&quot;:&quot;1/1&quot;,&quot;pk&quot;:1000,&quot;top&quot;:[[-3,785318.1,9978123.65,2809.34],[0,785321.1,9978123.65,2809.4],[3,785324.1,9978123.65,2809.34]],&quot;datum&quot;:[[-3,785318.1,9978123.65,2808.94],[0,785321.1,9978123.65,2809.0],[3,785324.1,9978123.65,2808.94]],&quot;layers&quot;:[{&quot;code&quot;:&quot;Base&quot;,&quot;area&quot;:0.8999999999999999,&quot;shapes&quot;:2},{&quot;code&quot;:&quot;Pave1&quot;,&quot;area&quot;:0.30000000000000004,&quot;shapes&quot;:1},{&quot;code&quot;:&quot;Subbase&quot;,&quot;area&quot;:1.2000000000000002,&quot;shapes&quot;:1}]},{&quot;region&quot;:&quot;1/1&quot;,&quot;pk&quot;:1050,&quot;top&quot;:[[-3,785318.1,9978173.65,2811.34],[0,785321.1,9978173.65,2811.4],[3,785324.1,9978173.65,2811.34]],&quot;datum&quot;:[[-3,785318.1,9978173.65,2810.94],[0,785321.1,9978173.65,2811.0],[3,785324.1,9978173.65,2810.94]],&quot;layers&quot;:[{&quot;code&quot;:&quot;Base&quot;,&quot;area&quot;:0.8999999999999999,&quot;shapes&quot;:2},{&quot;code&quot;:&quot;Pave1&quot;,&quot;area&quot;:0.30000000000000004,&quot;shapes&quot;:1},{&quot;code&quot;:&quot;Subbase&quot;,&quot;area&quot;:1.2000000000000002,&quot;shapes&quot;:1}]},{&quot;region&quot;:&quot;1/1&quot;,&quot;pk&quot;:1100,&quot;top&quot;:[[-3,785318.1,9978223.65,2809.34],[0,785321.1,9978223.65,2809.4],[3,785324.1,9978223.65,2809.34]],&quot;datum&quot;:[[-3,785318.1,9978223.65,2808.94],[0,785321.1,9978223.65,2809.0],[3,785324.1,9978223.65,2808.94]],&quot;layers&quot;:[{&quot;code&quot;:&quot;Base&quot;,&quot;area&quot;:0.8999999999999999,&quot;shapes&quot;:2},{&quot;code&quot;:&quot;Pave1&quot;,&quot;area&quot;:0.30000000000000004,&quot;shapes&quot;:1},{&quot;code&quot;:&quot;Subbase&quot;,&quot;area&quot;:1.2000000000000002,&quot;shapes&quot;:1}]}],&quot;paths&quot;:[[[785318.1,9978123.65,2809.34],[785321.1,9978123.65,2809.4],[785324.1,9978123.65,2809.34]],[[785318.1,9978123.65,2808.94],[785321.1,9978123.65,2809.0],[785324.1,9978123.65,2808.94]],[[785318.1,9978173.65,2811.34],[785321.1,9978173.65,2811.4],[785324.1,9978173.65,2811.34]],[[785318.1,9978173.65,2810.94],[785321.1,9978173.65,2811.0],[785324.1,9978173.65,2810.94]],[[785318.1,9978223.65,2809.34],[785321.1,9978223.65,2809.4],[785324.1,9978223.65,2809.34]],[[785318.1,9978223.65,2808.94],[785321.1,9978223.65,2809.0],[785324.1,9978223.65,2808.94]]]}" />
+      <Property label="item" value="{&quot;kind&quot;:&quot;pipe&quot;,&quot;id&quot;:&quot;P1&quot;,&quot;name&quot;:&quot;Cruce&quot;,&quot;parent&quot;:&quot;Red 1&quot;,&quot;diameter&quot;:0.2,&quot;start&quot;:&quot;&quot;,&quot;end&quot;:&quot;&quot;,&quot;codes&quot;:[],&quot;sections&quot;:[],&quot;paths&quot;:[[[785326.1,9978133.65,2810.2],[785316.1,9978133.65,2810.2]]]}" />
+      <Property label="item" value="{&quot;kind&quot;:&quot;pipe&quot;,&quot;id&quot;:&quot;P2&quot;,&quot;name&quot;:&quot;Profundo&quot;,&quot;parent&quot;:&quot;Red 1&quot;,&quot;diameter&quot;:0.2,&quot;start&quot;:&quot;&quot;,&quot;end&quot;:&quot;&quot;,&quot;codes&quot;:[],&quot;sections&quot;:[],&quot;paths&quot;:[[[785326.1,9978133.65,2808.2],[785316.1,9978133.65,2808.2]]]}" />
+    </Feature>
+  </Project>
+  <Application name="Lumora para Civil 3D" manufacturer="Lumora" version="0.217.0" />
+  <Surfaces>
+    <Surface name="Terreno existente" oID="T1">
+      <Definition surfType="TIN" area2DSurf="3264" area3DSurf="3264" elevMin="2810" elevMax="2810">
+        <Pnts>
+          <P id="1">9978122.65 785337.1 2810</P>
+          <P id="2">9978224.65 785337.1 2810</P>
+          <P id="3">9978224.65 785305.1 2810</P>
+          <P id="4">9978122.65 785305.1 2810</P>
+        </Pnts>
+        <Faces>
+          <F>1 2 3</F>
+          <F>1 3 4</F>
+        </Faces>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>

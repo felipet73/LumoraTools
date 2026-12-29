@@ -4,7 +4,7 @@ import json
 import math
 from datetime import datetime, timezone
 import bpy
-from . import member_actions as actions
+from . import member_actions as actions, coordination
 from .link import LinkError
 from .member_exchange import KEY, packet
 
@@ -70,8 +70,8 @@ def local_results(scene, objects, notes):
         if m["name"] not in objects:
             continue
         ob, base, meta = objects[m["name"]]
-        start = [v + offset for v, offset in zip(m["a"], meta["offset"])]
-        end = [v + offset for v, offset in zip(m["b"], meta["offset"])]
+        start = coordination.to_native(m["a"], meta)
+        end = coordination.to_native(m["b"], meta)
         if any(math.dist(p, base[k]) > 0.2 for p, k in ((start, "start"), (end, "end"))):
             notes.append(ob.name + " · Sentido o eje de cálculo diferente en Blender.")
             continue
@@ -169,7 +169,11 @@ def exchange(msg):
             else:
                 if ref["source"] == host:
                     continue
-                matches = [k for k in ids if aligned(found[k][1], base)]
+                matches = [
+                    k for k in ids
+                    if bool(found[k][2].get("frame")) == bool(meta.get("frame"))
+                    and aligned(*coordination.paired(found[k][1], found[k][2], base, meta))
+                ]
             if not matches:
                 continue
             entry = json.loads(ob[RESULT])

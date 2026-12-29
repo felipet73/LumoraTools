@@ -7,10 +7,12 @@ import bpy
 from bpy_extras.io_utils import ImportHelper, ExportHelper
 from mathutils import Matrix, Vector
 from .metal_scene import Kit
+from . import coordination
+from .link import LinkError
 from .member_exchange import KEY, LIMIT, packet, subset
 
 
-def insert(ctx, data, local, *, offset=None, scope=None):
+def insert(ctx, data, local, *, offset=None, scope=None, frame=None):
     if ctx.mode != "OBJECT" or ctx.scene.get("lumora_space_view"):
         raise ValueError("Usa la escena original en modo Objeto.")
     rows = data.pop("members")
@@ -18,7 +20,10 @@ def insert(ctx, data, local, *, offset=None, scope=None):
     origin = offset if scope else rows[0]["start"] if local else (0, 0, 0)
 
     def point(xyz):
-        return Vector([(x - o) / 1000 for x, o in zip(xyz, origin)])
+        values = coordination.rotate([(x - o) / 1000 for x, o in zip(xyz, origin)], frame)
+        if frame and max(map(abs, values)) > 100000:
+            raise ValueError("Revisa los hitos del modelo. El eje está a más de 100 km.")
+        return Vector(values)
 
     kit = Kit(ctx.scene, ctx.scene.cursor.location if local else (0, 0, 0))
     kit.root.name = "Lumora · " + data["source"] + " · " + data["model"]
@@ -36,7 +41,7 @@ def insert(ctx, data, local, *, offset=None, scope=None):
                 h, w, tw, tf = [n / 1000 for n in row["section"]]
                 kind = "IfcColumn" if abs(x.z) > 0.999999 else "IfcBeam"
                 obj = kit.profile(a, b, h, w, tf, tw, kit.dark, kind)
-                z = x.cross(Vector(row["normal"])).normalized()
+                z = x.cross(Vector(coordination.rotate(row["normal"], frame))).normalized()
                 if not z.length:
                     raise ValueError("No se puede orientar el perfil. Activa el origen local.")
                 obj.rotation_euler = Matrix((x, z.cross(x), z)).transposed().to_euler()
@@ -59,7 +64,7 @@ def insert(ctx, data, local, *, offset=None, scope=None):
             if scope:
                 from . import member_sync
 
-                member_sync.stamp(obj, scope, offset, kit.scale * 1000)
+                member_sync.stamp(obj, scope, offset, kit.scale * 1000, frame)
         ctx.view_layer.update()
         if not kit.dark.users:
             bpy.data.materials.remove(kit.dark)
@@ -87,6 +92,30 @@ def insert(ctx, data, local, *, offset=None, scope=None):
     return len(rows) - axes, axes
 
 
+def coordinated_file(ctx, data, update):
+    """An offline batch must not replace a comparison open in the host."""
+    from . import member_sync as sync
+
+    scope = sync.digest(["file", data["source"], data["model"]])
+    for ob in ctx.scene.objects:
+        if KEY in ob and (ob.get("Origen"), ob.get("Modelo")) == (data["source"], data["model"]):
+            if json.loads(ob.get(sync.STAMP, "{}")).get("scope") != scope:
+                raise ValueError("El modelo ya tiene otra vía de entrada. Usa el vínculo de origen.")
+    prior = sync._session.copy()
+    try:
+        review = sync.stage(dict(packet=data, scope=scope))
+        rows = review["rows"]
+        allowed = {"new", "incoming", "aligned"} if update else {"new"}
+        ids = [row["id"] for row in rows if row["state"] in allowed]
+        pending = sum(row["state"] not in allowed | {"same"} for row in rows)
+        if ids:
+            sync.pull(dict(revision=review["revision"], ids=ids))
+        return len(ids), pending
+    finally:
+        sync.reset()
+        sync._session.update(prior)
+
+
 class LUMORA_OT_members_in(bpy.types.Operator, ImportHelper):
     bl_idname = "lumora.members_in"
     bl_label = "Importar barras de Tekla o ETABS"
@@ -94,6 +123,10 @@ class LUMORA_OT_members_in(bpy.types.Operator, ImportHelper):
     bl_options = {"UNDO"}
     filename_ext = ".json"
     filter_glob: bpy.props.StringProperty(default="*.json", options={"HIDDEN"})
+    update_linked: bpy.props.BoolProperty(
+        name="Actualizar barras coordinadas sin cambios locales",
+        description="Solo para modelos con hitos. Conserva las ediciones locales y los conflictos",
+    )
     local: bpy.props.BoolProperty(
         name="Primer nudo en el cursor 3D",
         default=False,
@@ -105,13 +138,23 @@ class LUMORA_OT_members_in(bpy.types.Operator, ImportHelper):
             path = Path(self.filepath)
             if path.stat().st_size > LIMIT:
                 raise ValueError("Archivo mayor de 8 MiB.")
-            count, axes = insert(ctx, packet(json.loads(path.read_text(encoding="utf-8-sig"))), self.local)
+            data = packet(json.loads(path.read_text(encoding="utf-8-sig")))
+            if coordination.configured(ctx.scene, data["source"], data["model"]):
+                if self.local:
+                    raise ValueError("Desactiva el cursor para usar la referencia del modelo.")
+                if len(data["members"]) > 500:
+                    raise ValueError("Usa lotes de hasta 500 barras para la revisión coordinada.")
+                changed, pending = coordinated_file(ctx, data, self.update_linked)
+                self.report({"WARNING" if pending else "INFO"},
+                            f"Con hitos · {changed} aplicadas · {pending} pendientes · {len(data['members'])} leídas")
+                return {"FINISHED"}
+            count, axes = insert(ctx, data, self.local)
             self.report(
                 {"INFO"},
                 f"{count} perfiles I y {axes} ejes. Revisa orientación, uniones, cargas y apoyos antes de calcular.",
             )
             return {"FINISHED"}
-        except (OSError, ValueError, RuntimeError, ArithmeticError, RecursionError, TypeError) as exc:
+        except (OSError, ValueError, RuntimeError, ArithmeticError, RecursionError, TypeError, LinkError, KeyError) as exc:
             self.report({"WARNING"}, str(exc))
             return {"CANCELLED"}
 

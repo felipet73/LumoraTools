@@ -11,7 +11,7 @@ import bpy
 from mathutils import Vector
 
 from .link import LinkError
-from . import member_actions as actions
+from . import member_actions as actions, coordination
 from .member_exchange import KEY, packet
 
 _session = {}
@@ -37,11 +37,12 @@ def mesh_id(obj):
     )
 
 
-def stamp(obj, scope, offset, scale):
+def stamp(obj, scope, offset, scale, frame=None):
     obj[STAMP] = json.dumps(
         dict(
             scope=scope,
             offset=offset,
+            frame=frame,
             scale=scale,
             mesh=mesh_id(obj),
             modifiers=[m.type for m in obj.modifiers],
@@ -99,7 +100,9 @@ def local_row(ob, base, meta, scale):
     else:
         normal = None
         points = [v.co for v in ob.data.vertices]
-    a, b = ([x * scale + o for x, o in zip(matrix @ point, meta["offset"])] for point in points)
+    if normal is not None:
+        normal = coordination.rotate(normal, meta.get("frame"), back=True)
+    a, b = (coordination.to_native([x * scale for x in matrix @ point], meta) for point in points)
     return dict(meta.get("assignment", base), start=a, end=b, normal=normal)
 
 
@@ -131,13 +134,19 @@ def inspect():
     source, model = data["source"], data["model"]
     scale = ctx.scene.unit_settings.scale_length * 1000
     found = {}
-    offset = None
+    offset = frame = None
+    file_scope = digest(["file", source, model])
     for ob in ctx.scene.objects:
         if KEY not in ob or STAMP not in ob:
             continue
         try:
             meta = json.loads(ob[STAMP])
             if meta["scope"] != _session["scope"]:
+                # Mixing the offline and live routes would produce two editable copies.
+                if file_scope in (meta["scope"], _session["scope"]):
+                    other = json.loads(ob[KEY])
+                    if (other.get("source"), other.get("model")) == (source, model):
+                        raise LinkError("MEMBER_MODEL")
                 continue
             origin = packet(json.loads(ob[KEY]))
             if (origin["model"], origin["source"]) != (model, source) or len(origin["members"]) != 1:
@@ -145,15 +154,26 @@ def inspect():
             base = origin["members"][0]
             if base["id"] in found:
                 raise LinkError("MEMBER_DUPLICATE")
-            if offset is not None and offset != meta["offset"]:
+            if offset is not None and (offset != meta["offset"] or frame != meta.get("frame")):
                 raise LinkError("MEMBER_MODEL")
-            offset = meta["offset"]
+            offset, frame = meta["offset"], meta.get("frame")
+            if frame:
+                coordination.check_frame(frame)
+                if offset != [x * 1000 for x in frame["origin"]] or meta["scale"] != scale:
+                    raise LinkError("MEMBER_MODEL")
             found[base["id"]] = (ob, base, meta)
         except (TypeError, ValueError, KeyError, IndexError) as exc:
             raise LinkError("MEMBER_MODEL") from exc
     if offset is None:
-        point = data["members"][0]["start"]
-        offset = [v - s * scale for v, s in zip(point, ctx.scene.cursor.location)]
+        try:
+            frame = coordination.configured(ctx.scene, source, model)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise LinkError("MEMBER_MODEL") from exc
+        if frame:
+            offset = [x * 1000 for x in frame["origin"]]
+        else:
+            point = data["members"][0]["start"]
+            offset = [v - s * scale for v, s in zip(point, ctx.scene.cursor.location)]
     rows = []
     for remote in data["members"]:
         key = remote["id"]
@@ -170,8 +190,8 @@ def inspect():
                 local = None
         rows.append(dict(id=key, state=state, native=remote, blender=local, base=base))
     book = actions.book(ctx.scene, _session["scope"], _session["terms"], source)
-    revision = digest([_session["scope"], offset, scale, rows, book])
-    return dict(source=source, model=model, revision=revision, rows=rows, book=book), found, offset
+    revision = digest([_session["scope"], offset, frame, scale, rows, book])
+    return dict(source=source, model=model, revision=revision, rows=rows, book=book), found, (offset, frame)
 
 
 def review(msg):
@@ -179,7 +199,7 @@ def review(msg):
 
 
 def selection(msg, allowed):
-    report, found, offset = inspect()
+    report, found, placement = inspect()
     if msg.get("scope") is not None and msg["scope"] != _session["scope"]:
         raise LinkError("MEMBER_MODEL")
     if msg.get("revision") != report["revision"]:
@@ -197,7 +217,7 @@ def selection(msg, allowed):
         any(r["state"] == "conflict" for r in chosen) and msg.get("overwrite") is not True
     ):
         raise LinkError("MEMBER_SELECTION")
-    return chosen, found, offset
+    return chosen, found, placement
 
 
 def fetch(msg):
@@ -207,11 +227,11 @@ def fetch(msg):
 
 def pull(msg):
 
-    rows, found, offset = selection(msg, {"incoming", "new", "conflict", "aligned"})
-    return apply_rows(msg, rows, found, offset)
+    rows, found, placement = selection(msg, {"incoming", "new", "conflict", "aligned"})
+    return apply_rows(msg, rows, found, placement)
 
 
-def apply_rows(msg, rows, found, offset, assign=False):
+def apply_rows(msg, rows, found, placement, assign=False):
     from .member_ui import insert
 
     ctx = bpy.context
@@ -223,7 +243,8 @@ def apply_rows(msg, rows, found, offset, assign=False):
     payload = dict(_session["data"], members=[r["native"] for r in rows])
     # Build and validate the complete replacement before touching any live mesh.
     try:
-        root = insert(ctx, payload, False, offset=offset, scope=_session["scope"])
+        offset, frame = placement
+        root = insert(ctx, payload, False, offset=offset, scope=_session["scope"], frame=frame)
     except (RuntimeError, ValueError, ArithmeticError) as exc:
         raise LinkError("MEMBER_GEOMETRY") from exc
     touched = []
@@ -309,7 +330,8 @@ def move(msg):
     before = [ob.location.copy() for ob in objects]
     try:
         for ob in objects:
-            ob.location += Vector(delta) / scale
+            frame = json.loads(ob[STAMP]).get("frame")
+            ob.location += Vector(coordination.rotate(delta, frame)) / scale
         after = review(msg)
         by_id = {r["id"]: r["blender"] for r in after["rows"]}
         for r in rows:
@@ -347,14 +369,15 @@ def copy_axis(ctx):
         origin = packet(json.loads(ob[KEY]))
         base = origin["members"][0]
         current = local_row(ob, base, json.loads(ob[STAMP]), scale)
-        return origin["source"], base, current
+        return origin["source"], base, current, json.loads(ob[STAMP])
 
-    src, _, a = read(source)
-    dst, base, b = read(target)
+    src, _, a, first = read(source)
+    dst, base, b, second = read(target)
     if src == dst:
         raise ValueError("Elige una barra de Tekla y otra de ETABS.")
     if not same(base, b) or any(target.lock_location):
         raise ValueError("El destino tiene cambios o su posición está bloqueada.")
+    a, b = coordination.paired(a, first, b, second)
     # Copy only a translation, including when the native endpoints are reversed.
     offset = [(a["start"][i] + a["end"][i] - b["start"][i] - b["end"][i]) / 2 for i in range(3)]
     expected = [[v + x for v, x in zip(b[k], offset)] for k in ("start", "end")]
@@ -367,13 +390,14 @@ def copy_axis(ctx):
 
     if not matches(expected):
         raise ValueError(
-            "Se requieren ejes paralelos de igual longitud en las coordenadas globales de origen."
+            "Se requieren ejes paralelos de igual longitud en el mismo marco de referencia."
         )
     before = target.location.copy()
     try:
         target.location += Vector(offset) / scale
         ctx.view_layer.update()
-        _, _, updated = read(target)
+        _, _, updated, _ = read(target)
+        updated = coordination.project_row(updated, second)
         if not matches([updated["start"], updated["end"]]):
             raise ValueError("La precisión del modelo no permite copiar el eje.")
     except Exception:
@@ -427,7 +451,7 @@ def equivalent_donor(ctx, operation):
 
 
 def assign(msg):
-    rows, found, offset = selection(msg, {"same", "outgoing"})
+    rows, found, placement = selection(msg, {"same", "outgoing"})
     source = _session["data"]["source"]
     donor = next((r for r in _session["data"]["members"] if r["id"] == msg.get("donor")), None)
     if msg.get("operation") in ("profile", "material") and any(
@@ -446,7 +470,7 @@ def assign(msg):
         ]
     except (ValueError, TypeError) as exc:
         raise LinkError("MEMBER_ASSIGNMENT") from exc
-    return apply_rows(msg, changes, found, offset, True)
+    return apply_rows(msg, changes, found, placement, True)
 
 
 def factors(msg):

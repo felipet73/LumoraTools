@@ -1,8 +1,34 @@
 # Lumora para Civil 3D
 
+[Alineamiento alternativo · 0.224](../docs/eje-articulado.md) · LUMORARASANTE crea tangentes y clotoides nativas en un eje independiente.
+
+[Bordes y objetivos · 0.223](../docs/clotoides.md) · LUMORARASANTE permite asignar la propuesta y verificar el corredor reconstruido.
+
+[Peraltes · 0.222](../docs/peraltes.md) · LUMORARASANTE crea perfiles de borde y eje al confirmar la propuesta.
+
+[Visuales desde Blender · 0.221](../docs/visibilidad-3d.md) · LUMORAVISIBILIDAD muestra las líneas temporales en el dibujo.
+
+[Criterios NEVI-12 · 0.220](../docs/rasante-nevi.md) · Perfil alternativo con parábolas verticales.
+
+[Rasante alternativa · 0.219](../docs/rasante.md) · LUMORARASANTE crea un perfil de diseño para revisión.
+
+[Diagrama de masas · 0.218](../docs/diagrama-masas.md) · LUMORAMASAS inserta el gráfico desde JSON.
+
 [Próximos intercambios de terreno, obra lineal y redes con Revit, Blender y Lumora](../docs/plan-addins.md)
 
 Complemento .NET para Civil 3D 2027 (AutoCAD R26, .NET 10). Abre el panel de LumoraNet en una **paleta WebView2** y lee el modelo de obra civil.
+
+## Materiales · 0.217
+
+**LUMORAOBRALINEAL** exporta el área transversal de las formas por código de material en cada ensamblaje aplicado. [Preparar las formas y comparar las mediciones](../docs/materiales-corredor.md).
+
+## Corredores · 0.216
+
+**LUMORAOBRALINEAL** incluye las secciones calculadas de cada región con códigos Top y Datum. [Preparación, medición en Blender y límites de cobertura](../docs/secciones-corredores.md).
+
+## Obra lineal · 0.215
+
+**LUMORAOBRALINEAL** guarda el LandXML en disco. La paleta usa el mismo escritor para enviar a Archivos. Se incorporan perfiles evaluados por progresiva, líneas características principales de corredores y piezas de redes. [Ejemplo de dos revisiones, límites y verificación en Blender](../docs/obra-lineal.md).
 
 ## Proyectos
 

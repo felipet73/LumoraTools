@@ -1,6 +1,36 @@
 # LumoraTools
 
+[Ejes y vehículos articulados · 0.224](docs/eje-articulado.md) · Alternativas de trazado, seguridad y movimiento de tierras.
+
+[Clotoides, sobreanchos y camión de diseño · 0.223](docs/clotoides.md) · Barrido por sentido y asignación de objetivos.
+
+[Peraltes y transiciones · 0.222](docs/peraltes.md) · Curvas circulares, estabilidad lateral y drenaje.
+
+[Visibilidad de parada en 3D · 0.221](docs/visibilidad-3d.md) · Revisión por sentido con obstáculos de la escena y terreno.
+
+[Rasante vial de Ecuador · 0.220](docs/rasante-nevi.md) · Parábolas, parada, cunetas, taludes y estratos.
+
+[Rasante alternativa · 0.219](docs/rasante.md) · Suelos, maquinaria y plazo de Planificación.
+
+[Diagrama de masas · 0.218](docs/diagrama-masas.md) · Optimización de acarreos y costos por tramo.
+
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
+
+### Civil 3D y Blender 0.217 · Capas y Presupuestos
+
+[Medir por material, configurar factores y vincular rubros](docs/materiales-corredor.md).
+
+### Civil 3D y Blender 0.216 · Secciones y movimiento de tierras
+
+[Revisa secciones por progresiva, mide el corredor y selecciona interferencias](docs/secciones-corredores.md). Exporta el desglose por tramo a CSV.
+
+### Civil 3D y Blender 0.215 · Obra lineal
+
+[Revisa ejes, terreno y rasante por progresiva, corredores y redes](docs/obra-lineal.md). Compara dos revisiones del mismo DWG en Blender y aplica los cambios sin conflicto.
+
+### Blender 0.214 · Coordinación 3D
+
+[Implanta AutoCAD 3D, Civil 3D, Tekla y ETABS por tres hitos](docs/hitos-y-cotas.md). Compara las cotas de barras y sólidos con la superficie de Civil 3D y exporta los puntos pendientes en CSV.
 
 ### Blender 0.213 · Partes diarios
 

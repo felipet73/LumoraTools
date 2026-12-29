@@ -35,6 +35,24 @@ public class RoadRiverTests
         Assert.Equal(300,split.cases);
         Assert.Equal(8,split.contact!.pads.Length);
         Assert.InRange(split.balance,0,1e-6);
+        s["continuous"]=1;s["radius"]=75;s["skew"]=12;
+        s["samples"]=2;s["passes"]=2;s["sweeps"]=2;s["bedK"]=25000000;
+        var lift=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+        var detail=lift.contact!.nonlinear!;
+        Assert.Equal(2.05448262,lift.plate,6);
+        Assert.Equal(.125,detail.loss.Max(),7);
+        Assert.All(lift.contact.pads,pad=>Assert.True(pad[3]>0));
+        Assert.False(lift.contact.compression);
+        Assert.False(lift.contact.converged);
+        Assert.Equal(new[]{150,270,510},detail.steps.Select(t=>t.cases));
+        Assert.InRange(lift.balance,0,1e-6);
+        var detached=RoadProject.ShellSolve(s,a,p,3,.8,3,[-4,0,4]);
+        Assert.Equal(1,detached.contact!.nonlinear!.loss.Max(),6);
+        Assert.InRange(detached.balance,0,1e-6);
+        a["front"]=a["rear"]=a["tandem"]=0;
+        var zero=RoadProject.ShellSolve(s,a,p,3,.8,0,[-2,2]);
+        Assert.True(zero.contact!.converged);
+        Assert.Equal(new[]{0d,0d},zero.contact.nonlinear!.coupled);
     }
 
     [Fact]

@@ -1,5 +1,7 @@
 """Adaptive MITC4 deck with distributed wheel pressures and elastic bearing patches."""
 
+from functools import lru_cache
+import json
 from bisect import bisect_left, bisect_right
 from math import sqrt, radians, tan
 import numpy as np
@@ -24,6 +26,8 @@ BOUNDS = dict(
 def validate(r, fields):
     c = r["shell"]["contact"]
     fields(c, BOUNDS)
+    if "sweeps" in c:
+        check(type(c["sweeps"]) is int and 2 <= c["sweeps"] <= 4, "Usa de 2 a 4 refinamientos del barrido.")
     width = c["wheelW"] * (2 if c["dualGap"] else 1) + c["dualGap"]
     p = r["spatial"]
     check(
@@ -141,7 +145,7 @@ def forces(s, a, p, w, dead, loc, xs, ys, webs):
     return F
 
 
-def supports(c, xs, ys, loc, webs, K):
+def supports(c, xs, ys, loc, webs, K, patches=None):
     pads = []
     L, W = c["padL"], c["padW"]
     check(
@@ -153,19 +157,24 @@ def supports(c, xs, ys, loc, webs, K):
         for j in webs:
             y = ys[j]
             row = {}
+            points = []
             for i, _, t, dx in gauss(xs, x - L / 2, x + L / 2):
                 for b, _, u, dy in gauss(ys, y - W / 2, y + W / 2):
                     ids = [(m * len(ys) + n) * 5 + 2 for m in (i, i + 1) for n in (b, b + 1)]
                     N = np.array([(1 - t) * (1 - u), (1 - t) * u, t * (1 - u), t * u])
                     factor = dx * dy * c["bedK"]
+                    if patches is not None:
+                        points.append((ids, N, factor))
                     K[np.ix_(ids, ids)] += factor * np.outer(N, N)
                     for id, v in zip(ids, N):
                         row[id] = row.get(id, 0.0) + factor * v
+            if patches is not None:
+                patches.append(points)
             pads.append((line, x, y, row))
     return pads
 
 
-def block_solve(K, F, ny):
+def block_solve(K, F, ny, factored=False):
     # Adjacent station coupling only. Eliminate one block column at a time.
     d = ny * 5
     fixed = list(range(0, d, 5)) + [1]
@@ -177,16 +186,126 @@ def block_solve(K, F, ny):
         a = slice(i, i + d)
         if i:
             prev = slice(i - d, i)
-            K[a, a] -= K[a, prev] @ K[prev, a]
+            if not factored:
+                K[a, a] -= K[a, prev] @ K[prev, a]
             U[a] -= K[a, prev] @ U[prev]
-        inv = np.linalg.inv(K[a, a])
+        if not factored:
+            K[a, a] = np.linalg.inv(K[a, a])
+        inv = K[a, a]
         U[a] = inv @ U[a]
-        if i + d < len(F):
+        if not factored and i + d < len(F):
             b = slice(i + d, i + 2 * d)
             K[a, b] = inv @ K[a, b]
     for i in range(len(F) - 2 * d, -1, -d):
         U[i : i + d] -= K[i : i + d, i + d : i + 2 * d] @ U[i + d : i + 2 * d]
     return U
+
+
+def combinations(v, a):
+    # Return gravity, gravity + lane, loaded service and factored design columns.
+    n = (v.shape[-1] - 4) // 3
+    out = np.empty((*v.shape[:-1], 4 + 6 * n))
+    out[..., 0] = v[..., 0]
+    for i in range(3):
+        cols = slice(4 + i * n, 4 + (i + 1) * n)
+        live = v[..., cols] + v[..., 1 + i, None]
+        out[..., 1 + i] = v[..., 0] + v[..., 1 + i]
+        out[..., cols] = v[..., 0, None] + live
+        out[..., 4 + (i + 3) * n : 4 + (i + 4) * n] = (
+            a["deadFactor"] * v[..., 0, None] + a["liveFactor"] * live
+        )
+    return out
+
+
+def unilateral(K, U, patches, ny):
+    """Release tensile Gauss springs. Use the original factorization as a condensed flexibility operator."""
+    # For K=Kdeck+N'kN solve K u = F + N'k min(Nu,0).
+    pts = [pt for patch in patches for pt in patch]
+    ids = np.array([v[0] for v in pts])
+    N = np.array([v[1] for v in pts])
+    factors = np.array([v[2] for v in pts])
+
+    def disp(u):
+        return sum(u[idx] * b[:, None] for idx, b in zip(ids.T, N.T))
+
+    movement = disp(U)
+    live = np.flatnonzero(movement.min(axis=0) < 0)
+    residual = 0.0
+    iterations = 0
+    if len(live):
+        # Condense to the released springs. Reuse the band factors for unit responses.
+        influence = {}
+        for iterations in range(1, 17):
+            groups = {}
+            for i in live:
+                key = tuple(np.flatnonzero(movement[:, i] < -1e-13))
+                groups.setdefault(key, []).append(i)
+            pending = []
+            missing = sorted({int(j) for key in groups for q in key for j in ids[q]} - influence.keys())
+            if missing:
+                unit = np.zeros((len(U), len(missing)))
+                unit[missing, np.arange(len(missing))] = 1
+                for j, col in zip(missing, block_solve(K, unit, ny, True).T):
+                    influence[j] = col
+            for key, cols in groups.items():
+                nodes = sorted({int(j) for q in key for j in ids[q]})
+                attempt = U[:, cols].copy()
+                if nodes:
+                    ix = {v: i for i, v in enumerate(nodes)}
+                    G = np.column_stack([influence[j] for j in nodes])
+                    C = np.zeros((len(nodes), len(nodes)))
+                    for q in key:
+                        loc = [ix[j] for j in ids[q]]
+                        C[np.ix_(loc, loc)] += factors[q] * np.outer(N[q], N[q])
+                    system = np.eye(len(nodes)) - G[nodes] @ C
+                    try:
+                        local = np.linalg.solve(system, attempt[nodes])
+                    except np.linalg.LinAlgError:
+                        residual = max(1.0, residual)
+                        continue
+                    attempt += G @ (C @ local)
+                gap = disp(attempt)
+                mismatch = np.minimum(gap, 0.0)
+                if key:
+                    mismatch[list(key)] = np.maximum(gap[list(key)], 0.0)
+                errors = (np.abs(mismatch) * factors[:, None]).sum(axis=0)
+                for n, i in enumerate(cols):
+                    movement[:, i] = gap[:, n]
+                    if errors[n] <= 1e-7 or iterations == 16:
+                        residual = max(residual, float(errors[n]))
+                        U[:, i] = attempt[:, n]
+                    else:
+                        pending.append(i)
+            live = pending
+            if not live:
+                break
+    forces = []
+    loss = []
+    i = 0
+    for patch in patches:
+        j = i + len(patch)
+        weights = factors[i:j, None]
+        forces.append((np.maximum(movement[i:j], 0.0) * weights).sum(axis=0))
+        loss.append(float(((movement[i:j] < -1e-11) * weights).sum(axis=0).max() / weights.sum()))
+        i = j
+    return forces, loss, iterations, residual
+
+
+def combined_bounds(v, a):
+    n = (v.shape[-1] - 4) // 6
+    g = v[..., 0]
+    service = v[..., 4 : 4 + 3 * n]
+    design = v[..., 4 + 3 * n :]
+    peak = np.maximum(0, np.maximum(g * a["deadFactor"], design.max(axis=-1)))
+    low = np.maximum(0, np.maximum(-g * a["deadFactor"], -design.min(axis=-1)))
+    swing = service.reshape(*service.shape[:-1], 3, n) - v[..., 1:4, None]
+    return (
+        peak,
+        low,
+        np.maximum(0, swing.max(axis=(-1, -2))) - np.minimum(0, swing.min(axis=(-1, -2))),
+        np.maximum(0, service.max(axis=-1) - g),
+        np.minimum(0, service.min(axis=-1) - g),
+    )
 
 
 def analyze(s, a, p, w, depth, dead, lines, ys):
@@ -217,11 +336,35 @@ def analyze(s, a, p, w, depth, dead, lines, ys):
                 k, r = web(coords[ids[:2]], E, a["web"], depth - h, depth / 2)
                 K[np.ix_(idx, idx)] += k
                 beams[section].append((idx, r))
-    pads = supports(c, xs, ys, loc, webs, K)
+    patches = [] if "sweeps" in c else None
+    pads = supports(c, xs, ys, loc, webs, K, patches)
     F = forces(s, a, p, w, dead, loc, xs, ys, webs)
     U = block_solve(K, F, ny)
 
+    applied = F[2::5].sum(axis=0)
+    advanced = bool(patches)
+    loss = []
+    iterations = 0
+    nonlinear_residual = 0.0
+    if advanced:
+        # A linear superposition is valid only if every sampled patch stays closed.
+        closed = True
+        for patch in patches:
+            values = np.array([sum(n * U[i] for n, i in zip(shape, ids)) for ids, shape, _ in patch])
+            if combinations(values, a).min() < -1e-13:
+                closed = False
+                break
+        if closed:
+            loss = [0.0] * len(patches)
+            patches = None
+    if patches:
+        U = combinations(U, a)
+        applied = combinations(applied, a)
+        forces_at, loss, iterations, nonlinear_residual = unilateral(K, U, patches, ny)
+
     def extrema(v):
+        if patches:
+            return combined_bounds(v, a)
         mobile = v[..., 4:].reshape(*v.shape[:-1], 3, -1)
         low, high = mobile.min(axis=-1), mobile.max(axis=-1)
         live = v[..., 1:4]
@@ -248,18 +391,24 @@ def analyze(s, a, p, w, depth, dead, lines, ys):
                 axialSwing=float(swing[:, 4].max()),
             )
         )
-    pos, neg, swing, _, _ = extrema(np.array([r @ U[idx] for idx, r in panels]))
+
+    def panel_groups():
+        for i in range(0, len(panels), 32):
+            yield extrema(np.array([r @ U[idx] for idx, r in panels[i : i + 32]]))[:3]
+
+    pos, neg, swing = (np.concatenate(parts) for parts in zip(*panel_groups()))
     peak = np.maximum(pos, neg)
     field = (peak[:, :2].max(axis=1) + peak[:, 2]).reshape(nx - 1, ny - 1)
-    reactions = np.zeros((len(loc), F.shape[1]))
+    reactions = np.zeros((len(loc), U.shape[1]))
     pressures = []
-    for line, x, y, weights in pads:
-        v = sum(f * U[i] for i, f in weights.items())
+    for index, (line, x, y, weights) in enumerate(pads):
+        v = forces_at[index] if patches else sum(f * U[i] for i, f in weights.items())
         reactions[line] += v
         _, _, _, hi, lo = extrema(v)
         area = c["padL"] * c["padW"]
         pressures.append([line, x, y, float((v[0] + lo) / area), float((v[0] + hi) / area)])
-    residual = float(abs(F[2::5].sum(axis=0) - reactions.sum(axis=0)).max())
+    difference = applied - reactions.sum(axis=0)
+    residual = float(abs(combinations(difference, a) if advanced and not patches else difference).max())
     _, _, _, hi, lo = extrema(reactions)
     report = dict(
         nodes=nx * ny,
@@ -275,11 +424,13 @@ def analyze(s, a, p, w, depth, dead, lines, ys):
             for i, r in enumerate(reactions)
         ],
     )
+    if advanced:
+        report.update(loss=loss, iterations=iterations, residual=nonlinear_residual)
     offsets = np.cumsum([len(line) - 1 for line in lines])[:-1]
     return report, pressures, list(np.split(field, offsets))
 
 
-def refine(axis, values, marks, divisor):
+def refine(axis, values, marks, divisor, edges=()):
     """Split high-response, high-gradient and contact bands, with deterministic ties."""
     peak = max(1e-9, float(max(values)))
 
@@ -287,11 +438,20 @@ def refine(axis, values, marks, divisor):
         distance = axis[i + 1] - axis[i]
         gradient = max(abs(values[i] - values[j]) for j in (max(0, i - 1), min(len(values) - 1, i + 1)))
         contact = any(axis[i] - 1e-9 <= x <= axis[i + 1] + 1e-9 for x in marks)
-        value = distance * (0.25 + (values[i] + gradient) / peak + (0.55 if contact else 0))
+        edge = any(axis[i] + 0.2 * distance <= z <= axis[i + 1] - 0.2 * distance for z in edges)
+        value = distance * (
+            (1.0 if edge else 0.0) + 0.25 + (values[i] + gradient) / peak + (0.55 if contact else 0)
+        )
         return (-int(value * 1e6 + 0.5), i)
 
     chosen = sorted(range(len(values)), key=score)[: (len(values) + divisor - 1) // divisor]
-    return sorted(axis + [(axis[i] + axis[i + 1]) / 2 for i in chosen])
+
+    def cut(i):
+        mid = (axis[i] + axis[i + 1]) / 2
+        options = [x for x in edges if abs(x - mid) <= 0.3 * (axis[i + 1] - axis[i])]
+        return min(options, key=lambda x: (round(abs(x - mid), 9), x)) if options else mid
+
+    return sorted(axis + [cut(i) for i in chosen])
 
 
 def metrics(report, pads, s, h):
@@ -334,6 +494,15 @@ def run_level(s, a, p, w, depth, dead, lines, ys):
             **{k: sum(t[k] for t in items) for k in ("nodes", "elements", "cases")},
             **{k: max(t[k] for t in items) for k in ("balance", "plate", "membrane", "plateSwing")},
             girders=[t["girders"][0] for t in items],
+            **(
+                dict(
+                    loss=[x for t in items for x in t["loss"]],
+                    iterations=max(t["iterations"] for t in items),
+                    residual=max(t["residual"] for t in items),
+                )
+                if "loss" in items[0]
+                else {}
+            ),
             bearings=bearings,
         ),
         pads,
@@ -341,7 +510,21 @@ def run_level(s, a, p, w, depth, dead, lines, ys):
     )
 
 
+@lru_cache(maxsize=64)
+def _cached_shell(inputs):
+    # JSON snapshots isolate trial sizing and fatigue updates from cached FE output.
+    return json.dumps(_adaptive(*json.loads(inputs)), allow_nan=False)
+
+
 def adaptive(s, a, p, w, depth, dead, loc):
+    if "sweeps" not in s["contact"]:
+        return _adaptive(s, a, p, w, depth, dead, loc)
+    return json.loads(
+        _cached_shell(json.dumps([s, a, p, w, depth, dead, loc], sort_keys=True, allow_nan=False))
+    )
+
+
+def _adaptive(s, a, p, w, depth, dead, loc):
     c = s["contact"]
     m = s["panels"]
     n = a["girders"]
@@ -349,16 +532,40 @@ def adaptive(s, a, p, w, depth, dead, loc):
     ys = [-w / 2, *[w * ((j + 0.5) / n - 0.5) for j in range(n)], w / 2]
     wheels = [y for lanes in centers(a, p, w) for lane in lanes for y, _ in tires(c, lane, p["track"], False)]
     marks = [*wheels, *ys[1:-1]]
+    advanced = "sweeps" in c
+    edges = []
+    if advanced:
+        wheels += [
+            y for lanes in centers(a, p, w) for lane in lanes for y, _ in tires(c, lane, p["track"], True)
+        ]
+        edges = [
+            y + sign * c[key] / 2
+            for group, key in ((ys[1:-1], "padW"), (wheels, "wheelW"))
+            for y in group
+            for sign in (-1, 1)
+        ]
     levels = []
+    meshes = []
     previous = None
     streak = 0
     for step in range(c["passes"] + 1):
+        meshes.append((lines, ys))
         report, pads, field = run_level(s, a, p, w, depth, dead, lines, ys)
         current = metrics(report, pads, s, depth - a["slab"])
         errors = [relative(x, y) for x, y in zip(previous, current)] if previous else [0.0] * len(current)
         previous = current
+        if advanced and step:
+            errors[10] = max(errors[10], max(abs(x - y) for x, y in zip(report["loss"], last_loss)))
+        last_loss = report.get("loss")
         error = max(errors)
-        streak = streak + 1 if step and error <= c["tol"] and report["balance"] <= 1e-5 else 0
+        streak = (
+            streak + 1
+            if step
+            and error <= c["tol"]
+            and report["balance"] <= 1e-5
+            and report.get("residual", 0.0) <= 1e-7
+            else 0
+        )
         levels.append(
             dict(
                 **{k: report[k] for k in ("nodes", "elements", "balance", "plate", "membrane")},
@@ -374,19 +581,36 @@ def adaptive(s, a, p, w, depth, dead, loc):
                 error=error,
             )
         )
+        if advanced and (report["balance"] > 1e-5 or report["residual"] > 1e-7):
+            reason = 4
+            break
         if streak >= 2:
             reason = 0
             break
         if step == c["passes"]:
             reason = 1
             break
-        new_x = [refine(xs, values.max(axis=1), [xs[0], xs[-1]], 3) for xs, values in zip(lines, field)]
-        new_y = refine(ys, np.concatenate(field).max(axis=0), marks, 4)
+        new_x = []
+        for xs, values in zip(lines, field):
+            targets = []
+            if advanced:
+                for side, sign in ((xs[0], 1), (xs[-1], -1)):
+                    offset = c["padL"] if not s["continuous"] or side in (loc[0], loc[-1]) else c["padL"] / 2
+                    targets.append(side + sign * offset)
+                k = tan(radians(s["skew"]))
+                for j in range(c["samples"] + 1):
+                    x = xs[0] + (xs[-1] - xs[0]) * j / c["samples"]
+                    targets.extend(x - k * y + sign * c["wheelL"] / 2 for y in wheels for sign in (-1, 1))
+            new_x.append(refine(xs, values.max(axis=1), [xs[0], xs[-1]], 3, targets))
+        new_y = refine(ys, np.concatenate(field).max(axis=0), marks, 4, edges)
         count = (sum(map(len, new_x)) - (len(lines) - 1) * s["continuous"]) * len(new_y)
         if count > LIMIT:
             reason = 2
             break
         lines, ys = new_x, new_y
+    detail = None
+    if advanced:
+        report, pads, detail, reason = sweep(s, a, p, w, depth, dead, meshes, report, pads, reason)
     tracks = [[share, y] for lane in centers(a, p, w)[1] for y, share in tires(c, lane, p["track"], False)]
     report["contact"] = dict(
         tracks=tracks,
@@ -396,6 +620,72 @@ def adaptive(s, a, p, w, depth, dead, loc):
         pads=pads,
         reason=reason,
         converged=reason == 0,
-        compression=min(x[3] for x in pads) >= -1e-5,
+        compression=max(detail["loss"]) == 0 if advanced else min(x[3] for x in pads) >= -1e-5,
+        **(dict(nonlinear=detail) if advanced else {}),
     )
     return report
+
+
+def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason):
+    """Hold the final spatial grid fixed while halving vehicle spacing."""
+    c = s["contact"]
+    h = depth - a["slab"]
+    rows = []
+    streak = 0
+    coupled = []
+
+    def compare(old, new):
+        e = [relative(x, y) for x, y in zip(old[0], new[0])]
+        area = max(abs(x - y) for x, y in zip(old[1], new[1]))
+        return [max(e[:2]), max(e[2:7]), max(e[7:10]), max(area, *e[10:12]), max(e[12:])]
+
+    def ok(v):
+        return v["balance"] <= 1e-5 and v["residual"] <= 1e-7
+
+    for step in range(c["sweeps"] + 1):
+        samples = c["samples"] * 2**step
+        if samples * len(meshes[-1][0]) > 240 and step:
+            break
+        spec = dict(s, contact=dict(c, samples=samples))
+        if step:
+            report, pads, _ = run_level(spec, a, p, w, depth, dead, *meshes[-1])
+        current = (metrics(report, pads, s, h), report["loss"])
+        delta = compare(previous, current) if step else [0.0] * 5
+        rows.append(
+            dict(
+                samples=samples,
+                cases=report["cases"],
+                changes=delta,
+                balance=report["balance"],
+                residual=report["residual"],
+                iterations=report["iterations"],
+                loss=max(report["loss"]),
+                peak=max(t[4] for t in pads),
+                negative=max(v["negative"] for v in report["girders"]),
+                plate=report["plate"],
+                membrane=report["membrane"],
+            )
+        )
+        previous = current
+        streak = streak + 1 if step and max(delta) <= c["tol"] and ok(report) else 0
+        if not ok(report) or streak >= 2:
+            break
+    reason = 4 if not ok(report) else mesh_reason or (0 if streak >= 2 else 3)
+    if reason == 0:
+        # The two final spatial comparisons must also pass at the denser vehicle step.
+        for grid in reversed(meshes[-3:-1]):
+            trial, areas, _ = run_level(spec, a, p, w, depth, dead, *grid)
+            prev = metrics(trial, areas, s, h), trial["loss"]
+            error = max(compare(prev, current))
+            coupled.append(error)
+            if not ok(trial):
+                reason = 4
+            elif error > c["tol"] and not reason:
+                reason = 5
+            current = prev
+    detail = dict(
+        loss=report.pop("loss"), meshReason=mesh_reason, steps=rows, coupled=coupled, sweepOK=streak >= 2
+    )
+    report.pop("iterations")
+    report.pop("residual")
+    return report, pads, detail, reason

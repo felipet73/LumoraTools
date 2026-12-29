@@ -108,6 +108,7 @@ def contact_guides(row, deck, depth, point, spec):
         return name, (vertices, []), [(0, 1), (1, 2), (2, 3), (3, 0)], dict(**info, length=L, width=W)
 
     for i, (line, x, y, low, high) in enumerate(data["pads"]):
+        loss = data["nonlinear"]["loss"][i] if "nonlinear" in data else 0.0
         yield rectangle(
             f"MEF · Apoyo {line + 1} · placa {i + 1}",
             x,
@@ -116,7 +117,13 @@ def contact_guides(row, deck, depth, point, spec):
             c["padL"],
             c["padW"],
             0,
-            dict(ok=low >= -1e-5, minimumKPa=low, peakKPa=high, bedK=c["bedK"]),
+            dict(
+                ok=low >= -1e-5 and loss == 0,
+                minimumKPa=low,
+                peakKPa=high,
+                bedK=c["bedK"],
+                **(dict(openPercent=100 * loss) if "nonlinear" in data else {}),
+            ),
         )
     for i, line in enumerate(data["x"]):
         for j, (x, y) in enumerate(data["tracks"]):
@@ -179,6 +186,16 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
                         compression=contact["compression"],
                         reason=contact["reason"],
                     )
+                    if "nonlinear" in contact:
+                        d = contact["nonlinear"]
+                        step = d["steps"][-1]
+                        info.update(
+                            vehicleCases=step["cases"],
+                            sweepChange=max(step["changes"]),
+                            sweepOK=d["sweepOK"],
+                            openPercent=100 * step["loss"],
+                            contactResidualKN=step["residual"],
+                        )
                 vs = [point(x, t, deck - h / 2) for t in stations for x in cuts]
                 es = [(j, j + 1) for j in range(len(vs)) if (j + 1) % len(cuts)]
                 es.extend((j, j + len(cuts)) for j in range(len(vs) - len(cuts)))

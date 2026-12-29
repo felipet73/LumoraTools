@@ -59,15 +59,25 @@ public sealed partial class RoadProject
                 Point3 P(int i,int j)=>world(y+width*j/2,x+length*i/2-skew*(y+width*j/2),z);
                 Guides.Add((tag,[P(-1,-1),P(1,-1),P(1,1),P(-1,1),P(-1,-1)]));
             }
-            foreach(var pad in contact.pads)
-                Outline($"MEF · Apoyo {pad[0]+1} · {pad[3]:0.#} a {pad[4]:0.#} kPa",pad[1],pad[2],deck-depth,spec["padL"],spec["padW"],0);
+            for(int i=0;i<contact.pads.Length;i++){
+                var pad=contact.pads[i];
+                string label=contact.nonlinear is {} review?$" · placa {i+1} · sin contacto {review.loss[i]:P1}":"";
+                Outline($"MEF · Apoyo {pad[0]+1} · {pad[3]:0.#} a {pad[4]:0.#} kPa"+label,pad[1],pad[2],deck-depth,spec["padL"],spec["padW"],0);
+            }
             double k=Tan(spec["skew"]*PI/180);
             foreach(var stations in contact.x)foreach(var tire in contact.tracks)
                 if(Abs(tire[1]*k)+(spec["wheelL"]+Abs(k)*spec["wheelW"])/2<=(stations[^1]-stations[0])/2)
                     Outline("MEF · Huella de referencia",(stations[0]+stations[^1])/2,tire[1],deck+.01,spec["wheelL"],spec["wheelW"],k);
             var final=contact.levels[^1];
-            HydraulicResults.Add($"Lámina · {final.nodes} nudos · {final.elements} paneles · variación {final.error:P2} · presión media máxima {final.peak:0.#} kPa · "+
+            HydraulicResults.Add($"Lámina · {final.nodes} nudos · {final.elements} paneles · variación {final.error:P2} · presión media máxima {contact.pads.Max(t=>t[4]):0.#} kPa · "+
                 (contact.converged?"convergencia numérica":contact.reason==2?"revisar límite de nudos":"revisar refinamiento"));
+            if(contact.nonlinear is {} reviewSteps){
+                var step=reviewSteps.steps[^1];
+                HydraulicResults.Add($"Barrido · {step.cases} casos · variación {step.changes.Max():P2} · área sin apoyo {step.loss:P1} · residuo {step.residual:G3} kN · "+
+                    (reviewSteps.sweepOK?"barrido estable":"revisar barrido"));
+                if(contact.reason==4)HydraulicResults.Add("No se resolvió el equilibrio del contacto.");
+                if(contact.reason==5)HydraulicResults.Add("La malla cambió al densificar el barrido.");
+            }
             if(!contact.compression)HydraulicResults.Add("Revisar posible levantamiento en los apoyos.");
         }
         int segments=row.Shell==null?1:panels*a.beams.Length;

@@ -39,6 +39,7 @@ public sealed partial class RoadProject
             if(Shell!=null)
             {
                 Check((Shell.contact!=null)==shell.TryGetProperty("contact",out _));
+                if(Shell.contact!=null)Check((Shell.contact.nonlinear!=null)==shell.GetProperty("contact").TryGetProperty("nonlinear",out _));
                 CheckFoundation(JsonSerializer.SerializeToElement(Shell),shell);
             }
             if(Spatial!=null)CheckFoundation(JsonSerializer.SerializeToElement(Spatial),spatial);

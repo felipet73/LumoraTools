@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Apoyo parcial y barrido vehicular · 0.236](docs/apoyo-parcial.md) · Contacto sin tracción, refinamiento por bordes y verificación conjunta.
+
 [Contacto y refinamiento adaptativo · 0.235](docs/contacto-tablero.md) · Huellas de neumáticos, placas de apoyo y convergencia por alternativa.
 
 [Tablero de lámina · 0.234](docs/tablero-lamina.md) · Continuidad, radio, esviaje, fatiga y redimensionamiento de apoyos y cimentaciones.

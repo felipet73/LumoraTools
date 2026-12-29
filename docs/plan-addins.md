@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Apoyo parcial y barrido vehicular · 0.236](apoyo-parcial.md) · Contacto sin tracción, refinamiento por bordes y verificación conjunta.
+
 [Contacto y refinamiento adaptativo · 0.235](contacto-tablero.md) · Huellas de neumáticos, placas de apoyo y convergencia por alternativa.
 
 [Tablero de lámina · 0.234](tablero-lamina.md) · Continuidad, radio, esviaje, fatiga y redimensionamiento de apoyos y cimentaciones.

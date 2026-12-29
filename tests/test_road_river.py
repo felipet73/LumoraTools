@@ -471,11 +471,32 @@ class FoundationTests(unittest.TestCase):
         self.assertLess(r["balance"], 1e-6)
         self.assertEqual(len(r["contact"]["pads"]), 8)
         self.assertEqual(r["contact"]["reason"], 2)
+        # Keep all comparisons at identical vehicle locations. A stiff pad can
+        # lose part of its surface even when its minimum mean pressure is positive.
+        c.update(samples=2, passes=2, sweeps=2, bedK=25000000)
+        s.update(skew=12, radius=75, continuous=1)
+        partial = sh.adaptive(s, a, p, 3, 0.8, 20, [-4, 0, 4])
+        m = partial["contact"]
+        d = m["nonlinear"]
+        self.assertAlmostEqual(partial["plate"], 2.05448262, places=6)
+        self.assertAlmostEqual(max(d["loss"]), 0.125)
+        self.assertEqual([z["cases"] for z in d["steps"]], [150, 270, 510])
+        self.assertLess(partial["balance"], 1e-6)
+        self.assertFalse(m["compression"])
+        self.assertTrue(all(pad[3] > 0 for pad in m["pads"]))
+        self.assertFalse(m["converged"])
+        self.assertGreater(d["steps"][-1]["iterations"], 0)
+        m["nonlinear"]["loss"].clear()
+        detached = sh.adaptive(s, a, p, 3, 0.8, 3, [-4, 0, 4])
+        self.assertAlmostEqual(max(detached["contact"]["nonlinear"]["loss"]), 1)
+        self.assertLess(detached["balance"], 1e-6)
+        self.assertEqual(len(sh.adaptive(s, a, p, 3, 0.8, 20, [-4, 0, 4])["contact"]["nonlinear"]["loss"]), 6)
         # A null excitation is stationary from the first mesh, still needs two checks.
         a.update(front=0, rear=0, tandem=0)
         r = sh.adaptive(s, a, p, 3, 0.8, 0, [-2.0, 2.0])
         self.assertEqual(len(r["contact"]["levels"]), 3)
         self.assertTrue(r["contact"]["converged"])
+        self.assertEqual(r["contact"]["nonlinear"]["coupled"], [0.0, 0.0])
 
     def test_shell_patch_and_continuity(self):
         sh = importlib.import_module(project.__package__ + ".road_shell")

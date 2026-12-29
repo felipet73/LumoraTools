@@ -8,7 +8,7 @@ public sealed partial class CivilApplication
     // All dimensions in the exchange file are metres. Stay in the profile transaction.
     static void DrawBodies(Database db,Transaction tx,RoadProject project,string? tin,double unit)
     {
-        if(project.Conduits.Count+project.Supports.Count==0) return;
+        if(project.Conduits.Count+project.Supports.Count+project.BridgeBodies.Count==0) return;
         var table=(BlockTable)tx.GetObject(db.BlockTableId,OpenMode.ForRead);
         var space=(BlockTableRecord)tx.GetObject(table[BlockTableRecord.ModelSpace],OpenMode.ForWrite);
         Point3d Point(Point3 p,double shift=0)=>new(p.X/unit,p.Y/unit,(p.Z+shift)/unit);
@@ -94,6 +94,21 @@ public sealed partial class CivilApplication
                 }
                 previous=ring;
             }
+        }
+        foreach(var body in project.BridgeBodies)
+        {
+            var center=Point(body.Center);
+            var axis=(Point(body.Axis)-center).GetNormal();
+            using var solid=new Solid3d();
+            if(body.Round)
+            {
+                double radius=body.Width/(2*unit);
+                solid.CreateFrustum(body.Height/unit,radius,radius,radius);
+            }
+            else solid.CreateBox(body.Length/unit,body.Width/unit,body.Height/unit);
+            solid.TransformBy(Matrix3d.AlignCoordinateSystem(Point3d.Origin,Vector3d.XAxis,Vector3d.YAxis,Vector3d.ZAxis,
+                center,axis,Vector3d.ZAxis.CrossProduct(axis),Vector3d.ZAxis));
+            Add(solid,body.Color);
         }
         foreach(var piece in project.Protections)
         {

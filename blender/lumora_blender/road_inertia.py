@@ -10,6 +10,10 @@ def solve(bed, rough, dx, deck, cfg, source, interval, layout=None, exchange=Non
     import numpy as np
 
     m, n = cfg["along"], cfg["across"]
+    if "foundation" in cfg:
+        from .road_foundation import approach
+
+        abutment = [0.0, 0.0]
     q = np.zeros((2 * m + 1, 2 * n))
     p = np.zeros((2 * m, 2 * n + 1))
     depth = np.zeros_like(bed)
@@ -102,6 +106,8 @@ def solve(bed, rough, dx, deck, cfg, source, interval, layout=None, exchange=Non
                 if layout:
                     budget.advance(momentum, np.minimum(slot, tunnel), dt)
                 over += float(np.sum(abs(bypass) * sx[m - 1])) * dx * dt
+            if "foundation" in cfg:
+                approach(depth, q, dx, m, n, layout["span"], abutment)
             out += float(np.sum(q[-1])) * dx * dt
             depth += dt / dx * (q[:-1] - q[1:] + p[:, :-1] - p[:, 1:])
             np.maximum(depth, 0, out=depth)
@@ -141,5 +147,6 @@ def solve(bed, rough, dx, deck, cfg, source, interval, layout=None, exchange=Non
         outflow=exited,
         storage=storage,
         edge=edge,
+        **(dict(abutment=abutment) if "foundation" in cfg else {}),
         **(dict(sediment=budget.result()) if layout else {}),
     )

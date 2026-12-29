@@ -116,12 +116,16 @@ def river(r):
     def point(s, t, z):
         return (a + x * s - y * t, b + y * s + x * t, z)
 
+    sub = None
+    if "search" in r:
+        sub = r["search"]["rows"][r["search"]["winner"]].get("foundation")
     if r["bridge"]:
+        half = sub["width"] / 2 if sub else 0.25
         w = r["span"] / 2
         verts = [
             point(s, t, z)
             for z in (deck - r["beam"], deck)
-            for s, t in ((-0.25, -w), (0.25, -w), (0.25, w), (-0.25, w))
+            for s, t in ((-half, -w), (half, -w), (half, w), (-half, w))
         ]
         faces = [(3, 2, 1, 0), (4, 5, 6, 7)] + [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)]
         yield "Sección de puente 2D", (verts, faces), [], dict(span=r["span"], soffit=deck - r["beam"])
@@ -134,6 +138,8 @@ def river(r):
         for index, offset in enumerate(row["offsets"], 1):
             j = r["across"] + int(offset // r["step"])
             bottom = min(r["bed"][mid + j], r["bed"][mid + j - 2 * r["across"]]) - row["scour"]
+            if sub:
+                bottom = sub["supports"][index]["top"]
             vertices = [
                 point(radius * cos(k * pi / 8), offset + radius * sin(k * pi / 8), z)
                 for z in (bottom, deck - r["beam"])
@@ -142,11 +148,13 @@ def river(r):
             sides = [(k, (k + 1) % 16, (k + 1) % 16 + 16, k + 16) for k in range(16)]
             sides.extend([tuple(reversed(range(16))), tuple(range(16, 32))])
             yield (
-                f"Pila {index} · hasta cota de socavación",
+                f"Pila {index} · hasta encepado" if sub else f"Pila {index} · hasta cota de socavación",
                 (vertices, sides),
                 [],
                 dict(diameter=row["diameter"], offset=offset, scour=row["scour"], bottom=bottom),
             )
+    if sub:
+        yield from foundation_mesh(r, sub, point)
     for lo, hi in ((0.01, 0.1), (0.1, 0.3), (0.3, float("inf"))):
         verts, faces = [], []
         for i, j, z, d in event["wet"]:
@@ -169,3 +177,69 @@ def river(r):
                     area=len(faces) * r["step"] ** 2,
                 ),
             )
+
+
+def foundation_mesh(r, sub, point):
+    from math import cos, sin, pi
+
+    def prism(loop, z0, z1):
+        n = len(loop)
+        verts = [point(s, t, z) for z in (z0, z1) for s, t in loop]
+        faces = [(i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)]
+        return verts, [tuple(reversed(range(n))), tuple(range(n, 2 * n)), *faces]
+
+    def box(t, a, b, z0, z1):
+        return prism([(s * a / 2, t + u * b / 2) for s, u in ((-1, -1), (1, -1), (1, 1), (-1, 1))], z0, z1)
+
+    for i, s in enumerate(sub["supports"]):
+        t, top = s["at"], s["top"]
+        base = top - s["capDepth"]
+        label = ("Estribo A" if s["side"] < 0 else "Estribo B") if s["side"] else f"Pila {i}"
+        if s["side"]:
+            yield (
+                label,
+                box(t, sub["width"], s["stem"], top, top + s["height"]),
+                [],
+                dict(height=s["height"], thickness=s["stem"], scour=s["scour"]),
+            )
+        yield (
+            "Encepado · " + label,
+            box(t, s["capLength"], s["capWidth"], base, top),
+            [],
+            dict(count=s["count"], ratio=s["ratio"], top=top),
+        )
+        d = s["diameter"]
+        cols = s["count"] // 2
+        for k in range(s["count"]):
+            x = (k // 2 - (cols - 1) / 2) * 3 * d
+            y = t + (k % 2 - 0.5) * 3 * d
+            circle = [(x + d / 2 * cos(j * pi / 8), y + d / 2 * sin(j * pi / 8)) for j in range(16)]
+            yield (
+                f"Pilote {k + 1} · {label}",
+                prism(circle, s["toe"], base),
+                [],
+                dict(length=s["length"], diameter=d, toe=s["toe"], capacity=s["capacity"], peak=s["peak"]),
+            )
+    armor = sub["armor"]
+    n = r["across"]
+    mid = 2 * n * r["along"]
+    for is_filter in (False, True):
+        verts, faces = [], []
+        for j in range(2 * n):
+            left = max(-r["span"] / 2, (j - n) * r["step"])
+            right = min(r["span"] / 2, (j + 1 - n) * r["step"])
+            if right - left < 1e-7:
+                continue
+            z = min(r["bed"][mid + j], r["bed"][mid - 2 * n + j])
+            if is_filter:
+                z -= armor["thickness"]
+            thickness = armor["filter"] / 1000 if is_filter else armor["thickness"]
+            v, f = box((left + right) / 2, sub["width"] + 2 * armor["reach"], right - left, z - thickness, z)
+            faces.extend(tuple(k + len(verts) for k in face) for face in f)
+            verts.extend(v)
+        yield (
+            ("Filtro · puente" if is_filter else "Enrocado · puente"),
+            (verts, faces),
+            [],
+            dict(area=armor["area"], thickness=thickness, d50=armor["stone"]),
+        )

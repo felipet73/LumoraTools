@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Estribos y cimentaciones · 0.231](cimentaciones-puente.md) · Predimensionamiento de estribos, encepados, pilotes perforados, enrocado y filtro. Pendientes el estudio geotécnico por apoyo, las verificaciones estructurales y sísmicas y el ensayo en DWG real.
+
 [Puentes · 0.230](puentes-acoplados.md) · Comparación de luces y pilas, socavación preliminar, transporte de fondo y retorno del cauce a las alcantarillas. Pendientes la calibración de campo, la verificación de estribos y la validación normativa del proyecto.
 
 [Cauces 2D · 0.229](cauces-2d.md) · Envolvente de diseño por período, obstrucción por cruce y recálculo hidráulico del puente en Blender y Civil 3D.

@@ -72,6 +72,8 @@ public sealed partial class RoadProject
         double half=Value(r,"span")/2,beam=Value(r,"beam");
         var streams=w.GetProperty("crossings").EnumerateArray().ToDictionary(a=>a.GetProperty("pk").GetDouble());
         bool optimize=r.TryGetProperty("search",out _);
+        var foundation=r.TryGetProperty("foundation",out var fSpec)?FoundationInputs(fSpec):null;
+        Check(foundation==null || optimize);
         Check(optimize==data.TryGetProperty("search",out var search));
         List<BridgeLayout> options=optimize?BridgeOptions(r,step,streams.Keys):[];
         int winner=optimize?search.GetProperty("winner").GetInt32():-1;
@@ -195,6 +197,7 @@ public sealed partial class RoadProject
                 {
                     var trial=new BridgeTrial(options[b],b==winner,test.GetProperty("design").GetBoolean(),grid,r,step,
                         culverts,streams,receiving,caps,blocks,supplies,losses,spill);
+                    if(foundation!=null)trial.Abutment=new double[2];
                     var peaks=ReplayReach(grid,r,res,c[2],step,dt,trial);
                     if(b==winner)peakDepth=peaks;
                 }
@@ -232,11 +235,13 @@ public sealed partial class RoadProject
         for(int b=0;b<options.Count;b++)
         {
             var row=options[b];
+            if(foundation!=null)row.Sub=SizeFoundation(foundation,row,grid,c[2]-beam,step);
             row.Verify(search.GetProperty("rows")[b]);
-            HydraulicResults.Add($"{(b==winner?"Propuesta":"Alternativa")} · {row.Span:g} m · {row.Offsets.Length} pilas · luz {row.Bay:0.##} m · socavación {row.Scour:0.###} m · USD {row.Cost:0.##} · {(row.Ok?"filtro preliminar":"revisar")}");
+            HydraulicResults.Add($"{(b==winner?"Propuesta":"Alternativa")} · {row.Span:g} m · {row.Offsets.Length} pilas · luz {row.Bay:0.##} m · socavación {row.Scour:0.###} m · USD {row.Total:0.##} · {(row.Ok?"filtro preliminar":"revisar")}");
         }
         Check(winner==Enumerable.Range(0,options.Count).MinBy(b=>options[b].Rank));
         var best=options[winner];
+        if(best.Sub!=null)BridgeGeometry(best.Sub,best,grid,c[2],beam,step,World);
         foreach(double offset in best.Offsets)
         {
             int j=n+(int)Math.Floor(offset/step);

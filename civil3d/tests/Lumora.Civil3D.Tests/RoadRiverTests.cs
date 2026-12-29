@@ -5,6 +5,44 @@ using Xunit;
 public class RoadRiverTests
 {
     [Fact]
+    public void FoundationUsesQualifiedStoneAndIgnoresTipAboveBearingLayer()
+    {
+        using var doc=JsonDocument.Parse("""
+        {"width":9,"lineLoad":230,"horizontal":0.08,"retained":3,"gamma":19,"phi":30,"surcharge":12,"water":1,"stress":3,"bury":0.5,"abutScour":1.6,"skin":45,"tip":1500,"lateral":180,"efficiency":0.8,"bearingDepth":12,"minLength":6,"maxLength":30,"minD":0.6,"maxD":1.2,"density":2650,"absorption":1,"filter":2.5,"maxRock":1.5,"velocityFactor":1,"minApron":3,"concreteRate":480,"pileRate":320,"rockRate":68,"filterRate":8}
+        """);
+        var f=RoadProject.FoundationInputs(doc.RootElement);
+        var bridge=new RoadProject.BridgeLayout(16,14d/3,[-2.83,2.83],1,268000,2.35){Speed=3,Depth=1};
+        var a=RoadProject.BridgeProtection(f,bridge);
+        Assert.True(a.materialOK);
+        Assert.Equal(240,a.area);
+        f["density"]=2599;
+        Assert.False(RoadProject.BridgeProtection(f,bridge).materialOK);
+        f["density"]=2600;
+        f["filter"]=1.9;
+        Assert.False(RoadProject.BridgeProtection(f,bridge).materialOK);
+        f["filter"]=2;
+        f["absorption"]=2.1;
+        Assert.False(RoadProject.BridgeProtection(f,bridge).materialOK);
+        f["bearingDepth"]=48;
+        f["maxLength"]=8;
+        var b=RoadProject.SizeSupport(f,bridge,-1,-8,0,0,2,650,a);
+        Assert.False(b.competent);
+        Assert.True(b.ratio>1);
+        Assert.Equal(b.top-b.capDepth-b.length,b.toe,8);
+        Assert.Equal(f["efficiency"]*Math.PI*b.diameter*b.length*f["skin"],b.capacity,8);
+    }
+
+    [Fact]
+    public void ObstructedDischargeIsIntegratedOnEachBank()
+    {
+        double[] h=Enumerable.Repeat(1d,120).ToArray(),q=new double[132],peaks=new double[2];
+        q[24]=q[25]=q[26]=1;
+        RoadProject.Approach(h,q,60,12,1,7,peaks);
+        Assert.Equal(1+2.27*Math.Pow(2.5,.43)*Math.Pow(1/Math.Sqrt(9.81),.61),peaks[0],9);
+        Assert.Equal(0,peaks[1]);
+    }
+
+    [Fact]
     public void BridgeOptionsRespectWidthStationsAndScourBeforeCost()
     {
         using var doc=JsonDocument.Parse("""

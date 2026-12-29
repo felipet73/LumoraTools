@@ -139,6 +139,7 @@ public sealed partial class RoadProject
                     q[size+j]*=limiter[size-cols+j];
                     outflow+=q[size+j]*dx*dt;
                 }
+                if(coupling?.Abutment is {} abutment)Approach(h,q,mid,cols,dx,coupling.Layout.Span,abutment);
                 coupling?.Transport(gate,opening,crest,grid,mid,soffit,dt);
                 for(int i=0;i<size;i++)
                     h[i]=Math.Max(0,h[i]+dt/dx*(q[i]-q[i+cols]+p[i]-p[i+1]));
@@ -161,7 +162,7 @@ public sealed partial class RoadProject
             Close(h.Sum()*dx*dx,row[6].GetDouble());
             Close(over,row[7].GetDouble());
         }
-        coupling?.Finish(result,stage,soffit,Enumerable.Range(0,grid.Rows).Any(i=>
+        coupling?.Finish(result,stage,soffit,speed,peak.Max(),Enumerable.Range(0,grid.Rows).Any(i=>
             peak[i*cols]>=.01 || peak[(i+1)*cols-1]>=.01));
         if(coupling is {Verify:false}) return peak;
         bool reached=double.IsFinite(stage);

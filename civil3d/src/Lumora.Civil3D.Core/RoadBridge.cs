@@ -6,11 +6,14 @@ public sealed partial class RoadProject
 {
     internal sealed record BridgeLayout(double Span,double Bay,double[] Offsets,double Diameter,double Cost,double Limit)
     {
-        public double Scour,Deficit,Over,Spill;
+        public double Scour,Deficit,Over,Spill,Speed,Depth;
+        public double[] Banks {get;}=new double[2];
+        public Foundation? Sub;
+        public double Total=>Cost+(Sub?.cost??0);
         public bool Edge;
         public bool Ok => !Edge && Scour-Limit<=1e-5 && Deficit<=1e-5 && Over<=1e-5 && Spill<=1e-5;
-        public (bool,bool,double,double,double,double,double) Rank =>
-            (!Ok,Edge,Math.Round(Over,5),Math.Round(Deficit,5),Math.Round(Math.Max(0,Scour-Limit),5),Math.Round(Spill,5),Cost);
+        public (bool,bool,bool,double,double,double,double,double) Rank =>
+            (!Ok,Sub is {ok:false},Edge,Math.Round(Over,5),Math.Round(Deficit,5),Math.Round(Math.Max(0,Scour-Limit),5),Math.Round(Spill,5),Total);
         public double Opening(double t,double dx)
         {
             double l=t-dx/2,r=t+dx/2;
@@ -22,7 +25,9 @@ public sealed partial class RoadProject
         public void Verify(JsonElement row)
         {
             Close(Span,Value(row,"span"));Close(Bay,Value(row,"bay"));
-            Close(Diameter,Value(row,"diameter"));Close(Cost,Value(row,"cost"));
+            Close(Diameter,Value(row,"diameter"));Close(Total,Value(row,"cost"));
+            Check((Sub!=null)==row.TryGetProperty("foundation",out var foundation));
+            if(Sub!=null) CheckFoundation(JsonSerializer.SerializeToElement(Sub),foundation);
             var offsets=Vector(row.GetProperty("offsets"));
             Check(offsets.Length==Offsets.Length && Ok==row.GetProperty("ok").GetBoolean() &&
                 Edge==row.GetProperty("edge").GetBoolean());
@@ -169,11 +174,23 @@ public sealed partial class RoadProject
             forward=reverse=lost=0;
         }
 
-        public void Finish(JsonElement res,double stage,double soffit,bool edge)
+        public double[]? Abutment;
+        public void Finish(JsonElement res,double stage,double soffit,double speed,double depth,bool edge)
         {
             double scour=degradation+local+erosion;
+            if(Abutment!=null)
+            {
+                if(Verify)Check(res.GetProperty("abutment").GetArrayLength()==2);
+                for(int i=0;i<2;i++)
+                {
+                    if(design) Layout.Banks[i]=Math.Max(Layout.Banks[i],Abutment[i]+erosion+degradation);
+                    if(Verify)Close(Abutment[i],res.GetProperty("abutment")[i].GetDouble());
+                }
+            }
             if(design)
             {
+                Layout.Speed=Math.Max(Layout.Speed,speed);
+                Layout.Depth=Math.Max(Layout.Depth,depth);
                 Layout.Scour=Math.Max(Layout.Scour,scour);
                 Layout.Deficit=Math.Max(Layout.Deficit,stage+deposit+free-soffit);
                 Layout.Edge|=edge;

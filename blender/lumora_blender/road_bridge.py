@@ -201,6 +201,7 @@ def rank(row, limit):
     # Keep numerical noise out of otherwise identical alternatives.
     return (
         not row["ok"],
+        not row.get("foundation", {}).get("ok", True),
         row["edge"],
         round(row["over"], 5),
         round(row["deficit"], 5),

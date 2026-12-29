@@ -2,6 +2,8 @@
 
 Estudio preliminar de una sección del corredor. El objetivo es descartar configuraciones hidráulicamente desfavorables antes del diseño de detalle.
 
+Desde 0.231 se puede activar [Dimensionar estribos, pilotes y enrocado](cimentaciones-puente.md). En ese modo se agregan costos por apoyo y se modelan las cimentaciones por debajo de la cota de socavación.
+
 ## Uso en Lumora, Blender y Civil 3D
 
 1. Sigue la preparación de [Cauces 2D](cauces-2d.md). En el panel vial de Lumora para Blender activa **Cauce 2D y períodos de retorno**, **Puente en la sección** y **Optimizar luces y pilas**. Sin esta última opción se conserva el modo de sección fija de 0.229.

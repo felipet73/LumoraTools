@@ -228,3 +228,104 @@ class BridgeTests(unittest.TestCase):
         for j, s in enumerate(res["series"]):
             self.assertAlmostEqual(s[3] * 3, s[9] - s[10])
             self.assertAlmostEqual((s[0] - sum(s[1:4])) * 3, s[8] - (res["series"][j - 1][8] if j else 0))
+
+
+foundation = importlib.import_module(project.__package__ + ".road_foundation")
+
+
+class FoundationTests(unittest.TestCase):
+    def setUp(self):
+        self.f = {
+            "width": 9,
+            "lineLoad": 230,
+            "horizontal": 0.08,
+            "retained": 3,
+            "gamma": 19,
+            "phi": 30,
+            "surcharge": 12,
+            "water": 1,
+            "stress": 3,
+            "bury": 0.5,
+            "abutScour": 1.6,
+            "skin": 45,
+            "tip": 1500,
+            "lateral": 180,
+            "efficiency": 0.8,
+            "bearingDepth": 12,
+            "minLength": 6,
+            "maxLength": 30,
+            "minD": 0.6,
+            "maxD": 1.2,
+            "density": 2650,
+            "absorption": 1,
+            "filter": 2.5,
+            "maxRock": 1.5,
+            "velocityFactor": 1,
+            "minApron": 3,
+            "concreteRate": 480,
+            "pileRate": 320,
+            "rockRate": 68,
+            "filterRate": 8,
+        }
+        self.row = dict(span=16, diameter=1, offsets=[-2.8, 2.8], scour=2, cost=268000)
+
+    def test_material_limits_and_velocity(self):
+        f = dict(self.f, density=2600, absorption=2, filter=2)
+        p = foundation.protection(f, self.row, 3, 1)
+        self.assertTrue(p["materialOK"])
+        self.assertEqual(p["area"], 16 * (9 + 6))
+        self.assertAlmostEqual(p["rock"], p["area"] * p["thickness"])
+        for delta in [dict(filter=1.99), dict(density=2599), dict(absorption=2.001)]:
+            self.assertFalse(foundation.protection({**f, **delta}, self.row, 3, 1)["materialOK"])
+        fast = foundation.protection(f, self.row, 8, 2)
+        self.assertFalse(fast["available"])
+        self.assertGreater(fast["stone"], p["stone"])
+
+    def test_approach_strips_account_for_blocked_flow_on_one_bank_only(self):
+        h = np.ones((10, 12))
+        q = np.zeros((11, 12))
+        q[2, :3] = 1
+        peaks = [0.0, 0.0]
+        foundation.approach(h, q, 1, 5, 6, 7, peaks)
+        self.assertAlmostEqual(peaks[0], 1 + 2.27 * 2.5**0.43 * (1 / 9.81**0.5) ** 0.61)
+        self.assertEqual(peaks[1], 0)
+        q.fill(0)
+        foundation.approach(h, q, 1, 5, 6, 7, peaks)
+        self.assertGreater(peaks[0], 1)
+
+    def test_no_tip_credit_above_bearing_stratum_and_no_capacity_from_scoured_zone(self):
+        p = foundation.protection(self.f, self.row, 2, 1)
+
+        def design(f, scour):
+            return foundation.support(f, self.row, -1, -8, 0, 0, scour, 650, p)
+
+        base = design(self.f, 2)
+        deeper = design(self.f, 5)
+        self.assertAlmostEqual(deeper["top"], -5.5)
+        self.assertGreater(deeper["moment"], base["moment"])
+        self.assertAlmostEqual(deeper["toe"], deeper["top"] - deeper["capDepth"] - deeper["length"])
+        bad = design(dict(self.f, bearingDepth=48, maxLength=8), 2)
+        self.assertFalse(bad["competent"])
+        self.assertGreater(bad["ratio"], 1)
+        self.assertAlmostEqual(
+            bad["capacity"], self.f["efficiency"] * np.pi * bad["diameter"] * bad["length"] * self.f["skin"]
+        )
+
+    def test_no_piers_and_cost_mass_balance(self):
+        r = dict(
+            foundation=self.f,
+            search=dict(degradation=0.2),
+            cases=[dict(design=True), dict(design=False)],
+            beam=0.5,
+            along=5,
+            across=12,
+        )
+        ev = dict(speed=2, maxDepth=1, abutment=[2, 3], sediment=dict(erosion=0.05))
+        row = dict(self.row, offsets=[])
+        foundation.size(r, row, [ev, dict(ev, speed=25)], np.zeros((10, 24)), 1, 1)
+        sub = row["foundation"]
+        self.assertEqual([s["scour"] for s in sub["supports"]], [2.25, 3.25])
+        self.assertAlmostEqual(sum(s["reaction"] for s in sub["supports"]), 16 * 230)
+        self.assertAlmostEqual(row["cost"], 268000 + sub["cost"])
+        self.assertEqual(sub["armor"]["velocity"], 2)
+        self.assertEqual(sub["metres"], sum(s["count"] * s["length"] for s in sub["supports"]))

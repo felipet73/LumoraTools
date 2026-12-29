@@ -34,6 +34,10 @@ def validate(w, fields):
         validate_search(r, fields)
         options = list(layouts(r, step, pks))
         check(options, "Ninguna luz cabe. Revisa la malla, los cruces, las pilas y la luz máxima.")
+    if "foundation" in r:
+        from .road_foundation import validate as validate_supports
+
+        validate_supports(r, fields)
     receivers = r.get("receivers")
     check(
         type(r.get("bridge")) is bool
@@ -219,6 +223,10 @@ def simulate(report, w, grid, road_rain):
             trial.append(res)
         if layout:
             row = score(layout, r, trial, center[2])
+            if "foundation" in r:
+                from .road_foundation import size
+
+                size(r, row, trial, bed, center[2], grid.step)
             rows.append(row)
             limit = r["search"]["scourLimit"]
             if len(rows) > 1 and rank(rows[winner], limit) <= rank(row, limit):
@@ -252,6 +260,7 @@ def simulate(report, w, grid, road_rain):
             any(x["reached"] and x["stage"] > center[2] - r["beam"] - r["free"] for x in outcomes)
             and r["bridge"],
         ),
+        ("BRIDGE_FOUNDATION", rows and not rows[winner].get("foundation", {}).get("ok", True)),
         ("BRIDGE_LIMIT", rows and not rows[winner]["ok"]),
         ("RIVER_EDGE", any(x["edge"] for x in outcomes)),
         ("BLOCK_SPILL", any(x["spill"] > 1e-5 for x in outcomes)),

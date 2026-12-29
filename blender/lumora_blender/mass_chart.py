@@ -212,8 +212,18 @@ def draw(ctx, plan, diagnostic=False):
     ):
         raise ValueError("El diagrama fue modificado o copiado. Se conserva la edición local.")
     if proposed is not None:
-        from . import road_geometry
+        from . import road_geometry, road_bodies
 
+        config = (
+            plan["config"]["grade"]
+            .get("nevi", {})
+            .get("roll", {})
+            .get("alignment", {})
+            .get("project", {})
+            .get("works", {})
+        )
+        proposal = verified["grade"].get("nevi", {}).get("project", {}).get("works")
+        bodies = road_bodies.prepare(ctx, uid, config.get("hydro"), proposal, tin, site)
         guides = [o for o in ctx.scene.objects if o.get("Lumora.ObrasViales") == uid]
         if (
             len(guides) > 1
@@ -253,6 +263,11 @@ def draw(ctx, plan, diagnostic=False):
             bpy.data.meshes.remove(geom)
             raise ValueError("Geometría de rasante inválida.")
         geom.update()
+        try:
+            road_bodies.install(ctx, uid, ledger["revision"], site, bodies)
+        except Exception:
+            bpy.data.meshes.remove(geom)
+            raise
         if alt:
             model = alt[0]
             previous = model.data

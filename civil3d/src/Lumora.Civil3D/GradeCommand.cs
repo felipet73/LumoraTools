@@ -64,6 +64,9 @@ public sealed partial class CivilApplication
                     editor.WriteMessage($"\nObras incluidas USD {project.WorksCost:0.00} · {project.Guides.Count} guías 3D de anteproyecto.");
                     foreach(var guide in project.Guides.Take(20)) editor.WriteMessage("\n"+guide.Label);
                 }
+                foreach(var result in project.HydraulicResults) editor.WriteMessage("\n"+result);
+                if(project.Conduits.Count+project.Supports.Count>0)
+                    editor.WriteMessage($"\nSe generarán cuerpos de anteproyecto para {project.Conduits.Count} conductos y {project.Supports.Count} tratamientos.");
                 foreach(var warning in project.Warnings.Concat(inventory.Warnings))
                     editor.WriteMessage("\nAviso · "+warning);
             }
@@ -145,7 +148,10 @@ public sealed partial class CivilApplication
                             throw new InvalidOperationException($"Verifica el borde en PK {point.Station:0.###}.");
                 }
             }
-            if (proposal.Project?.Guides.Count>0) DrawWorkGuides(db,tx,proposal.Project,unit);
+            if (proposal.Project?.Guides.Count>0) {
+                DrawWorkGuides(db,tx,proposal.Project,unit);
+                DrawBodies(db,tx,proposal.Project,proposal.Terrain,unit);
+            }
             tx.Commit();
             editor.WriteMessage($"\nPerfil {name} creado. Revisa curvas verticales, drenaje y gálibos.");
             if (roll != null)

@@ -201,7 +201,21 @@ def preview(namespace, parts, frame, request, identity):
     if terrain:
         ground = parts[terrain]
         require(ground.terrain, "SITE_TIN_INVALID")
-        tin = road.terrain(ground.points, ground.faces)
+        points = ground.points
+        spec = request.get("mass")
+        for key in ("grade", "nevi", "roll", "alignment", "project", "works", "hydro"):
+            spec = spec.get(key) if isinstance(spec, dict) else None
+        if isinstance(spec, dict):
+            # Use the same relative float32 vertices and translation as site_review.apply.
+            # D8 must see identical flats when the proposal is replayed on the accepted mesh.
+            scale = bpy.context.scene.unit_settings.scale_length
+            base = points[0]
+            offset = Vector(tuple(v / scale for v in base))
+            points = [
+                tuple(v * scale for v in offset + Vector(tuple((a-b) / scale for a,b in zip(p,base))))
+                for p in points
+            ]
+        tin = road.terrain(points, ground.faces)
     index = request.get("index", 0)
     require(type(index) is int and 0 <= index < len(sections))
     result = road.quantities(sections, tin)

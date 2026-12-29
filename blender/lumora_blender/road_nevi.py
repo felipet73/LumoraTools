@@ -316,6 +316,12 @@ def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizon
         from .road_project import Impact
 
         impact = Impact(g["nevi"], r, site, len(rows), z0)
+        if impact.works and "hydro" in impact.works.spec and "watershed" not in site:
+            from .road_hydrology import Watershed
+
+            w = impact.works.spec
+            if any(x["auto"] for x in w["crossings"]):
+                site["watershed"] = Watershed(tin, w["hydro"]["grid"])
     facets = []
     outputs = [
         dict(

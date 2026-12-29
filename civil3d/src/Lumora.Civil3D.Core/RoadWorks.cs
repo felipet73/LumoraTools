@@ -40,9 +40,9 @@ public sealed partial class RoadProject
         var y=Vector(frame.GetProperty("y"));
         double W(string key)=>Value(w,key);
         double P(string key)=>Value(spec,key);
-        Point3[] Path(JsonElement row)
+        Point3[] Path(JsonElement row,string key="path")
         {
-            var path=row.GetProperty("path").EnumerateArray().Select(Vector).ToArray();
+            var path=row.GetProperty(key).EnumerateArray().Select(Vector).ToArray();
             Check(path.Length is >=2 and <=4000);
             return path.Select(v=>{
                 Check(v.Length==3 && v.All(a=>Math.Abs(a)<1e8));
@@ -50,6 +50,7 @@ public sealed partial class RoadProject
             }).ToArray();
         }
         static double Length(Point3 a, Point3 b) => double.Hypot(a.X-b.X,a.Y-b.Y);
+        var advanced=w.TryGetProperty("hydro",out var hydroSpec);
         var streams=w.GetProperty("crossings").EnumerateArray().ToDictionary(e=>e.GetProperty("pk").GetDouble());
         foreach(var row in result.GetProperty("culverts").EnumerateArray())
         {
@@ -72,7 +73,8 @@ public sealed partial class RoadProject
             Match(Value(pipe,"thickness"),Value(row,"thickness"));
             Match(Value(row,"cover"),Value(row,"bury")-d-Value(pipe,"thickness"));
             Check(Value(row,"cover")+1e-8>=W("cover"));
-            var flow=Value(stream,"rain")*Value(stream,"area")*Value(stream,"runoff")/360
+            Check(row.TryGetProperty("hydrology",out var hydro)==advanced);
+            var flow=(advanced?Runoff(hydroSpec,stream,hydro,a,o,x,y):Value(stream,"rain")*Value(stream,"area")*Value(stream,"runoff")/360)
                 +(stream.GetProperty("gutter").GetBoolean()?Value(report,"flow"):0);
             var slope=(a.Z-b.Z)/Length(a,b);
             double Capacity(double ratio,out double velocity)
@@ -89,10 +91,11 @@ public sealed partial class RoadProject
             Match(flow,Value(row,"flow"));
             Match(flow,Capacity(depth/d,out var velocity));
             Match(velocity,Value(row,"velocity"));
-            var head=Math.Max(depth,Value(stream,"tail"))+(1+W("inletK"))*velocity*velocity/19.62;
+            double extra=0,cutoff=0;
+            var head=advanced?CheckHeads(w,stream,row,flow,Length(a,b),slope,d,count,out extra,out cutoff):Math.Max(depth,Value(stream,"tail"))+(1+W("inletK"))*velocity*velocity/19.62;
             Match(head,Value(row,"head"));
             Check(velocity<=P("maxVelocity")+1e-6 && head<=Value(stream,"head")+1e-6 && head<Value(row,"bury"));
-            var cost=(length*Value(pipe,"rate")+W("headwalls"))*count;
+            var cost=(length*Value(pipe,"rate")+W("headwalls"))*count+extra;
             Match(cost,Value(row,"cost"));
             q[i].Pipes+=cost;
             for (int j=0;j<count;j++)
@@ -100,6 +103,8 @@ public sealed partial class RoadProject
                 var f=(j-(count-1)/2d)*(d+2*Value(pipe,"thickness")+.3)/Length(a,b);
                 Guides.Add(($"PK {pk:0.##} · Ø {d:0.##} m · Q {flow:0.###} m³/s",
                     path.Select(p=>new Point3(p.X-f*(b.Y-a.Y),p.Y+f*(b.X-a.X),p.Z)).ToArray()));
+                var axis=Guides[^1].Points;
+                if(advanced) Conduits.Add(new(axis[0],axis[1],d,Value(row,"thickness"),Value(hydroSpec,"headWidth"),cutoff));
             }
         }
         Check(streams.Count==0);
@@ -158,6 +163,12 @@ public sealed partial class RoadProject
             Match(Value(row,"initial"),samples.Min(z=>Factor(z,false)));
             Match(Value(row,"fs"),factor);
             Match(cost,Value(row,"cost"));
+            if(advanced)
+            {
+                var crest=Path(row,"crest");
+                Check(crest.Length==path.Length);
+                Supports.Add(new(kind!,path,crest,h,wall?Value(row,"base"):Value(hydroSpec,"drainDiameter")));
+            }
             Guides.Add(($"{(wall?"Muro":"Estabilización")} · {length:0.#} m · USD {cost:0.00}",path));
         }
         Match(q.Sum(v=>v.Pipes),Value(result,"pipes"));

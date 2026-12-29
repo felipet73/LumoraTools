@@ -1,5 +1,7 @@
 # Drenaje transversal y estabilización · 0.226
 
+Para delimitar cuencas y generar geometría física activa [Hidrología vial](hidrologia-vial.md). El flujo manual de esta página sigue disponible.
+
 ## Cómo utilizarlo
 
 1. Prepara las secciones, el TIN, las redes, los predios y los precios según [Planta y rasante](proyecto-vial.md). En el panel de Blender activa **Optimización integral y costos del proyecto** y **Drenaje transversal y estabilización**.

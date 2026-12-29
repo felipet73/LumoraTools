@@ -6,6 +6,7 @@ public record GradePoint(double Station, double Original, double Offset);
 public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hours, double MaxSlope, double MaxChange)
 {
     public Dictionary<int,double> Curves { get; } = new();
+    public string? Terrain {get;private set;}
     public RoadProject? Project {get; private set;}
     public RollReport? Roll { get; private set; }
     public SightReport? Visibility { get; private set; }
@@ -63,6 +64,7 @@ public record GradeProposal(MassChart Chart, List<GradePoint> Points, double Hou
                 && axisSpec.TryGetProperty("project",out var project))
                 result.Project=new RoadProject(project,report,root.GetProperty("parts"),chart.Cost);
             else Check(!report.TryGetProperty("project",out _));
+            if(result.Project?.TerrainChecks.Count>0) result.Terrain=root.GetProperty("terrain").GetString();
             if (criteria.TryGetProperty("sight",out _))
                 result.Visibility=SightReport.Parse(root,drawing,true);
             else Check(!report.TryGetProperty("sight",out _));

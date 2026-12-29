@@ -56,8 +56,19 @@ def validate(w):
         and 1 <= len(w["pipes"]) <= 20,
         "Revisa cruces, conductos y catálogo.",
     )
+    if "hydro" in w:
+        from . import road_hydrology
+
+        road_hydrology.validate(w, fields)
     for x in w["crossings"]:
-        fields(x, STREAM)
+        fields(
+            x,
+            {
+                k: v
+                for k, v in STREAM.items()
+                if "hydro" not in w or (k != "rain" and (k != "area" or not x.get("auto")))
+            },
+        )
         check(
             x["inlet"] > x["outlet"] and type(x.get("reverse")) is bool and type(x.get("gutter")) is bool,
             "La solera de entrada debe superar a la de salida. Revisa el sentido de los cruces.",
@@ -113,11 +124,22 @@ def culvert(w, x, section, ends, z0, ditch, limit, site, p):
     ends = list(reversed(ends)) if x["reverse"] else ends
     a, b = [(*e[:2], x[k] - z0) for e, k in zip(ends, ("inlet", "outlet"))]
     span = math.dist(a[:2], b[:2])
-    if span < 1e-5:
+    if span < 1e-5 or ("hydro" in w and span <= 2 * w["hydro"]["headWidth"]):
         return None
     length = math.dist(a, b)
     grade = (a[2] - b[2]) / span
-    flow = x["rain"] * x["area"] * x["runoff"] / 360 + (ditch if x["gutter"] else 0)
+    h = w.get("hydro")
+    if h:
+        from . import road_hydrology as hyd
+
+        basin = site["watershed"].basin(a, h["snap"]) if x["auto"] else None
+        if x["auto"] and not basin:
+            return None
+        area = basin["area"] if basin else x["area"]
+        rain = hyd.intensity(h["idf"], x["period"], x["duration"])
+    else:
+        area, rain = x["area"], x["rain"]
+    flow = rain * area * x["runoff"] / 360 + (ditch if x["gutter"] else 0)
     # Linear invert vs each break of the datum section.
     bury = min(v[3] - a[2] + grade * math.dist(a[:2], v[1:3]) for v in section["datum"])
     usable = 1 - w["blockage"] / 100
@@ -134,6 +156,11 @@ def culvert(w, x, section, ends, z0, ditch, limit, site, p):
             capacity, depth, speed = state
             # Uniform flow plus entrance and exit losses, drowned outlet conservative screen.
             head = max(depth, x["tail"]) + (1 + w["inletK"]) * speed**2 / 19.62
+            if h:
+                hydraulic = hyd.control(
+                    d, flow / count / usable, grade, span, w["manning"], w["inletK"], x["tail"]
+                )
+                head = max(hydraulic["inletHead"], hydraulic["outletHead"])
             if speed > limit or head > x["head"] or head >= bury:
                 continue
             radius = d / 2 + t
@@ -149,6 +176,11 @@ def culvert(w, x, section, ends, z0, ditch, limit, site, p):
             if conflicts and p["avoid"]:
                 continue
             cost = (length * pipe["rate"] + w["headwalls"]) * count
+            if h:
+                scour = hyd.scour(d, flow / count, grade, x)
+                cutoff = max(0, x["drop"] + scour["depth"] - t - 0.15) if scour else 0
+                concrete = cutoff * h["headWidth"] * (width + 0.3)
+                cost += concrete * h["footRate"]
             item = dict(
                 pk=x["pk"],
                 flow=flow,
@@ -167,6 +199,19 @@ def culvert(w, x, section, ends, z0, ditch, limit, site, p):
                 period=x["period"],
                 bury=bury,
             )
+            if h:
+                item["hydrology"] = dict(
+                    hydraulic,
+                    basin=basin,
+                    area=area,
+                    rain=rain,
+                    duration=x["duration"],
+                    source=h["source"],
+                    scour=scour,
+                    cutoff=cutoff,
+                    concrete=concrete,
+                    extra=concrete * h["footRate"],
+                )
             score = (cost, d, count)
             if not best or score < best[0]:
                 best = score, item
@@ -279,6 +324,7 @@ class Works:
         self.impact = impact
         self.spec = impact.p["works"]
         self.spans = {}
+        self.crests = {}
         self.sections = {}
         self.z0 = z0
         self.summary = dict(culverts=[], treatments=[], failed=[], pipes=0.0, walls=0.0, stabilization=0.0)
@@ -306,6 +352,7 @@ class Works:
                 if span["path"]:
                     span["length"] += math.dist(toe[:2], span["path"][-1][:2])
                 span["path"].append(toe)
+                self.crests.setdefault((i, s), []).append(foot if dz > 0 else pt)
         if s == 0:
             self.sections[a["pk"]] = (a, i, [None, None])
         self.sections[a["pk"]][2][s] = u
@@ -324,6 +371,7 @@ class Works:
 
         if not w["crossings"]:
             impact.r["warnings"].append("NO_CROSSINGS")
+        pours = set()
         for x in sorted(w["crossings"], key=lambda x: x["pk"]):
             if not self.sections:
                 break
@@ -346,6 +394,28 @@ class Works:
                 summary["failed"].append(x["pk"])
                 impact.flags.add("CULVERT")
                 continue
+            if "hydrology" in item:
+                result = item["hydrology"]
+                basin = result["basin"]
+                if basin:
+                    key = tuple(basin["pour"])
+                    if key in pours:
+                        impact.flags.add("SAME_BASIN")
+                    pours.add(key)
+                    if basin["edge"]:
+                        impact.r["warnings"].append("BASIN_EDGE")
+                    if basin["flat"] or basin["fill"] > 0:
+                        impact.r["warnings"].append("BASIN_FLAT")
+                    if basin["cells"] < 10:
+                        impact.r["warnings"].append("BASIN_SMALL")
+                if result["method"] == "approx" or result["regime"] == "transition":
+                    impact.r["warnings"].append("BACKWATER")
+                if result["scour"] is None:
+                    impact.r["warnings"].append("SCOUR_UNKNOWN")
+                if item["count"] > 1:
+                    impact.r["warnings"].append("GROUP_JET")
+                if result["concrete"] and not result["extra"]:
+                    impact.r["warnings"].append("PRICE_GAP")
             for prev in summary["culverts"]:
                 if distance(*item["path"], *prev["path"]) < sum(
                     (v["diameter"] + 2 * v["thickness"] + 0.3) * v["count"] / 2 for v in (prev, item)
@@ -366,10 +436,12 @@ class Works:
                 continue
             if not item:
                 continue
+            if "hydro" in w:
+                item["crest"] = self.crests[i, s]
             summary["treatments"].append(dict(item, index=i, side=s))
             add(i, "walls" if item["kind"] == "wall" else "stabilization", item["cost"])
         if summary["treatments"]:
             impact.r["warnings"].append("CHECK_WORKS")
         if summary["culverts"]:
-            impact.r["warnings"].append("CHECK_INLET")
+            impact.r["warnings"].append("CHECK_DISCHARGE" if "hydro" in w else "CHECK_INLET")
         return summary

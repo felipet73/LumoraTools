@@ -74,7 +74,7 @@ public sealed partial class RoadProject
             Check(path.Length==2 && a.Z>b.Z && d>0 && W("manning")>0 && W("blockage")<100);
             Match(a.Z,stream.GetProperty("inlet").GetDouble());
             Match(b.Z,stream.GetProperty("outlet").GetDouble());
-            Match(Value(row,"period"),Value(stream,"period"));
+            Match(Value(row,"period"),DesignPeriod(w,stream));
             var length=double.Hypot(Length(a,b),a.Z-b.Z);
             Match(length,Value(row,"length"));
             Match(Value(pipe,"thickness"),Value(row,"thickness"));
@@ -84,7 +84,7 @@ public sealed partial class RoadProject
             Check(row.TryGetProperty("outfall",out var outfall)==Coupled);
             double incoming=Coupled?Value(outfall,"incoming"):Value(report,"flow");
             if(Coupled && !stream.GetProperty("gutter").GetBoolean()) Check(incoming==0);
-            var flow=(advanced?Runoff(hydroSpec,stream,hydro,a,o,x,y):Value(stream,"rain")*Value(stream,"area")*Value(stream,"runoff")/360)
+            var flow=(advanced?Runoff(hydroSpec,stream,hydro,a,o,x,y,Value(row,"period")):Value(stream,"rain")*Value(stream,"area")*Value(stream,"runoff")/360)
                 *(Coupled?Value(config,"reserve"):1)+(stream.GetProperty("gutter").GetBoolean()?incoming:0);
             var slope=(a.Z-b.Z)/Length(a,b);
             double Capacity(double ratio,out double velocity)
@@ -92,7 +92,7 @@ public sealed partial class RoadProject
                 var theta=2*Math.Acos(1-2*ratio);
                 var area=d*d*(theta-Math.Sin(theta))/8;
                 velocity=Math.Pow(2*area/(theta*d),2d/3)*Math.Sqrt(slope)/W("manning");
-                return velocity*area*count*(1-W("blockage")/100);
+                return velocity*area*count*(1-Obstruction(w,stream)/100);
             }
             var capacity=Capacity(.8,out _);
             var depth=Value(row,"depth");

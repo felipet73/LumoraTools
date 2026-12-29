@@ -277,7 +277,7 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None, *, _layout=No
         if project and "network" in project.get("works", {}):
             from .road_storm import simulate
 
-            simulate(result["grade"]["nevi"], project, context)
+            simulate(result["grade"]["nevi"], project, context, criteria)
         return result
     count = int(g["limit"] / g["step"] + 1e-8)
     free = [i for i in range(1, n) if i not in g["locked"]]
@@ -458,7 +458,7 @@ def replay(obj, tin, scale, intervals, plan, obstacles=None, diagnostic=False, c
         if project and "network" in project.get("works", {}):
             from .road_storm import simulate
 
-            simulate(nevi, project, site)
+            simulate(nevi, project, site, g["nevi"])
         if "roll" in g["nevi"] or "roll" in plan["grade"]["nevi"]:
             from . import road_roll
 

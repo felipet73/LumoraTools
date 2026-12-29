@@ -9,6 +9,8 @@ from .road_drainage import route
 
 def rating(w, x, a):
     # The high-water limit and the usable Manning section both limit conveyance.
+    from .road_river import blockage
+
     d = a["diameter"]
     start, end = a["path"]
     length = math.dist(start[:2], end[:2])
@@ -17,7 +19,13 @@ def rating(w, x, a):
     for _ in range(24):
         q = (lo + hi) / 2
         r = hydro.control(
-            d, q / a["count"] / (1 - w["blockage"] / 100), slope, length, w["manning"], w["inletK"], x["tail"]
+            d,
+            q / a["count"] / (1 - blockage(w, x) / 100),
+            slope,
+            length,
+            w["manning"],
+            w["inletK"],
+            x["tail"],
         )
         if max(r["inletHead"], r["outletHead"]) <= min(a["bury"], x["head"]):
             lo = q
@@ -112,7 +120,7 @@ def spread(grid, steps, dt, bed=None):
     )
 
 
-def simulate(report, spec, site):
+def simulate(report, spec, site, criteria=None):
     works = report.get("project", {}).get("works", {})
     network = works.get("network")
     if not network or report["issues"]:
@@ -161,6 +169,12 @@ def simulate(report, spec, site):
     )
     check(abs(flood["volume"] - flood["storage"] - flood["unmapped"]) < 1e-4)
     network["flood"] = flood
+    if "river" in cfg:
+        from . import road_river
+
+        rain = road_river.design_rain(w, cfg["river"]["roadMinutes"], criteria["rain"])
+        network["roadRain"] = rain
+        road_river.simulate(report, w, grid, rain)
     for flag, active in (
         ("FLOOD", flood["volume"] > 1e-6),
         ("FLOOD_EDGE", flood["edge"] or flood["unmapped"] > 0),

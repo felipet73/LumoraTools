@@ -85,6 +85,8 @@ def network(rows, net):
             [],
             dict(volume=p["rock"], d50=p["d50"]),
         )
+    if "river" in net:
+        yield from river(net["river"])
     f = net["flood"]
     x, y = f["origin"]
     for low, high in ((0.01, 0.1), (0.1, 0.3), (0.3, float("inf"))):
@@ -102,4 +104,46 @@ def network(rows, net):
                 (verts, faces),
                 [],
                 dict(area=len(faces) * f["step"] ** 2, threshold=low),
+            )
+
+
+def river(r):
+    """Selected water envelope and bridge reference plane for physical review."""
+    a, b, deck = r["center"]
+    x, y = r["axis"]
+    event = r["cases"][r["selected"]]
+
+    def point(s, t, z):
+        return (a + x * s - y * t, b + y * s + x * t, z)
+
+    if r["bridge"]:
+        w = r["span"] / 2
+        verts = [
+            point(s, t, z)
+            for z in (deck - r["beam"], deck)
+            for s, t in ((-0.25, -w), (0.25, -w), (0.25, w), (-0.25, w))
+        ]
+        faces = [(3, 2, 1, 0), (4, 5, 6, 7)] + [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)]
+        yield "Sección de puente 2D", (verts, faces), [], dict(span=r["span"], soffit=deck - r["beam"])
+    for lo, hi in ((0.01, 0.1), (0.1, 0.3), (0.3, float("inf"))):
+        verts, faces = [], []
+        for i, j, z, d in event["wet"]:
+            if lo <= d < hi:
+                first = len(verts)
+                for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    verts.append(
+                        point((i + u - r["along"]) * r["step"], (j + v - r["across"]) * r["step"], z + d)
+                    )
+                faces.append(tuple(range(first, first + 4)))
+        if faces:
+            yield (
+                f"Inundación de cauce 2D · desde {lo * 100:g} cm",
+                (verts, faces),
+                [],
+                dict(
+                    threshold=lo,
+                    period=event["period"],
+                    scenario=r["selected"] + 1,
+                    area=len(faces) * r["step"] ** 2,
+                ),
             )

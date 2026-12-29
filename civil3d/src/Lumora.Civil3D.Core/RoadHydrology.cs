@@ -29,10 +29,10 @@ public sealed partial class RoadProject
     }
 
     private double Runoff(JsonElement h,JsonElement stream,JsonElement result, Point3 inlet,
-        double[] o,double[] x,double[] y)
+        double[] o,double[] x,double[] y,double period)
     {
         var t=Value(stream,"duration");
-        var rain=Rain(h,Value(stream,"period"),t);
+        var rain=Rain(h,period,t);
         Check(!string.IsNullOrWhiteSpace(h.GetProperty("source").GetString()) &&
               h.GetProperty("source").GetString()==result.GetProperty("source").GetString());
         Match(t,Value(result,"duration"));
@@ -153,7 +153,7 @@ public sealed partial class RoadProject
     {
         var h=w.GetProperty("hydro");
         var result=row.GetProperty("hydrology");
-        var q=flow/count/(1-Value(w,"blockage")/100);
+        var q=flow/count/(1-Obstruction(w,stream)/100);
         var area=Math.PI*d*d/4;
         var f=q/(area*Math.Sqrt(d));
         var k=Value(w,"inletK");

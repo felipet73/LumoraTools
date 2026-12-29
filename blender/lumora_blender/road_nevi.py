@@ -79,7 +79,13 @@ def hydraulic(v):
     area = d * (b + z * d)
     check(area > 0, "La cuneta no tiene sección hidráulica.")
     radius = area / (b + 2 * d * math.hypot(z, 1))
-    return v["runoff"] * v["rain"] * v["basin"] / 360, area * radius ** (2 / 3) * math.sqrt(
+    rain = v["rain"]
+    w = v.get("roll", {}).get("alignment", {}).get("project", {}).get("works", {})
+    if "river" in w.get("network", {}):
+        from .road_river import design_rain
+
+        rain = design_rain(w, w["network"]["river"]["roadMinutes"], rain)
+    return v["runoff"] * rain * v["basin"] / 360, area * radius ** (2 / 3) * math.sqrt(
         v["ditchGrade"] / 100
     ) / v["roughness"]
 

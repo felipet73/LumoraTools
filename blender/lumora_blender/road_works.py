@@ -143,6 +143,16 @@ def culvert(w, x, section, ends, z0, ditch, limit, site, p, feed=None):
         rain = hyd.intensity(h["idf"], x["period"], x["duration"])
     else:
         area, rain = x["area"], x["rain"]
+    if "river" in w.get("network", {}):
+        from .road_river import blockage
+
+        w = dict(w, blockage=blockage(w, x))
+        for case in w["network"]["river"]["cases"]:
+            if case["design"]:
+                target = hyd.intensity(h["idf"], case["period"], x["duration"])
+                if target > rain:
+                    rain = target
+                    x = dict(x, period=case["period"])
     flow = rain * area * x["runoff"] / 360 * w.get("network", {}).get("reserve", 1) + (
         ditch if x["gutter"] else 0
     )

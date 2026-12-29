@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Cauces 2D · 0.229](cauces-2d.md) · Envolvente de diseño por período, obstrucción por cruce y recálculo hidráulico del puente en Blender y Civil 3D.
+
 [Red de drenaje · 0.228](drenaje-integral.md) · Cunetas, bajantes, disipación, enrocado y simulación de desbordes sobre el terreno.
 
 [Hidrología vial · 0.227](hidrologia-vial.md) · Cuencas en TIN, IDF, control de alcantarillas, socavación y obras físicas de anteproyecto.

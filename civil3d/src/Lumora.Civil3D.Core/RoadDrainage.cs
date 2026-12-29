@@ -28,7 +28,17 @@ public sealed partial class RoadProject
         Close(Value(net,"bank"),bank);
         double area=height*(bottom+bank*height);
         double radius=area/(bottom+2*height*double.Hypot(bank,1));
-        double road=Value(v,"runoff")*Value(v,"rain")*Value(v,"basin")/360;
+        var rainfall=Value(v,"rain");
+        var river=config.TryGetProperty("river",out var reach);
+        Check(net.TryGetProperty("river",out var riverResult)==river);
+        if(river)
+        {
+            var w=spec.GetProperty("works");
+            foreach(var item in DesignCases(w))
+                rainfall=Math.Max(rainfall,Rain(w.GetProperty("hydro"),Value(item,"period"),Value(reach,"roadMinutes")));
+            Close(rainfall,Value(net,"roadRain"));
+        }
+        double road=Value(v,"runoff")*rainfall*Value(v,"basin")/360;
         Close(road,Value(report,"flow"));
         Close(road*reserve,Value(net,"road"));
         var balance=new Dictionary<(int,double),double>();
@@ -162,6 +172,7 @@ public sealed partial class RoadProject
         }
         if(cells.Count>0)Close(peak,Value(flood,"maxDepth"));
         else Check(Value(flood,"maxDepth")<.01);
+        if(river) VerifyRiver(spec.GetProperty("works"),net,result,reach,riverResult,step,minutes,road,rainfall,o,x,y);
         HydraulicResults.Add($"Cunetas × {scale:0.##} · desborde {volume:0.#} m³ · huella {Value(flood,"area"):0.#} m² · máxima {Value(flood,"maxDepth"):0.###} m");
     }
 

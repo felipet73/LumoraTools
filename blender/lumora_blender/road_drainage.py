@@ -26,6 +26,10 @@ def validate(w, fields):
             trigger=(0.1, 12),
         ),
     )
+    if "river" in n:
+        from .road_river import validate as validate_river
+
+        validate_river(w, fields)
     check(
         type(n["scales"]) is int and n["storm"] >= n["reserve"],
         "El evento debe ser igual o mayor que el factor de diseño.",

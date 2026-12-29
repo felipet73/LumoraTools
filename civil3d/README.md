@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Puentes · 0.230](../docs/puentes-acoplados.md) · Comparación de luces y pilas, socavación preliminar, transporte de fondo y retorno del cauce a las alcantarillas. Pendientes la calibración de campo, la verificación de estribos y la validación normativa del proyecto.
+
 [Cauces 2D · 0.229](../docs/cauces-2d.md) · Envolvente de diseño por período, obstrucción por cruce y recálculo hidráulico del puente en Blender y Civil 3D.
 
 [Red de drenaje · 0.228](../docs/drenaje-integral.md) · Cunetas, bajantes, disipación, enrocado y simulación de desbordes sobre el terreno.

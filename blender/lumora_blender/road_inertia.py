@@ -6,7 +6,7 @@ from .road_grade import check
 G = 9.81
 
 
-def solve(bed, rough, dx, deck, cfg, source, interval):
+def solve(bed, rough, dx, deck, cfg, source, interval, layout=None, exchange=None):
     import numpy as np
 
     m, n = cfg["along"], cfg["across"]
@@ -22,6 +22,11 @@ def solve(bed, rough, dx, deck, cfg, source, interval):
     t = (np.arange(2 * n) - n + 0.5) * dx
     width = np.clip((cfg["width"] / 2 - abs(t)) / dx + 0.5, 0, 1)
     opening = np.clip((cfg["span"] / 2 - abs(t)) / dx + 0.5, 0, 1) * (1 - cfg["piers"] / cfg["span"])
+    if layout:
+        from .road_bridge import BedBudget, aperture
+
+        opening = np.array([aperture(layout, float(x), dx) for x in t])
+        budget = BedBudget(cfg["search"], layout, dx, opening, rough[m - 1])
     soffit = deck - cfg["beam"]
     bridge = cfg["bridge"]
     if bridge:
@@ -45,9 +50,9 @@ def solve(bed, rough, dx, deck, cfg, source, interval):
             0.0,
         )
 
-    for values in source:
+    for index, values in enumerate(source):
         remaining = interval
-        vin = sum(values[3:5])
+        vin = values[4] if exchange else sum(values[3:5])
         out = over = 0.0
         q[0] = vin * width / (dx * width.sum())
         while remaining > 1e-9:
@@ -94,10 +99,14 @@ def solve(bed, rough, dx, deck, cfg, source, interval):
             q[-1] *= limit[-1]
             if bridge:
                 momentum = gate * sx[m - 1]
+                if layout:
+                    budget.advance(momentum, np.minimum(slot, tunnel), dt)
                 over += float(np.sum(abs(bypass) * sx[m - 1])) * dx * dt
             out += float(np.sum(q[-1])) * dx * dt
             depth += dt / dx * (q[:-1] - q[1:] + p[:, :-1] - p[:, 1:])
             np.maximum(depth, 0, out=depth)
+            if exchange:
+                exchange.advance(depth, index, dt)
             np.maximum(depth, peak, out=peak)
             wet = (depth[m - 1] >= 0.001) & ((opening > 0) if bridge else (width > 0))
             if np.any(wet):
@@ -106,12 +115,16 @@ def solve(bed, rough, dx, deck, cfg, source, interval):
             # Depth-averaged diagnostic, omit near-dry fronts.
             velocity = np.hypot((q[:-1] + q[1:]) * 0.5, (p[:, :-1] + p[:, 1:]) * 0.5)
             speed = max(speed, float(np.max(np.where(depth >= 0.05, velocity / np.maximum(depth, 0.05), 0))))
+        extra = exchange.flush(values, interval) if exchange else []
+        if exchange:
+            entered += extra[1]
+            exited += extra[2]
         entered += vin * interval
         exited += out
         overtopped += over
         storage = float(depth.sum()) * dx**2
         check(abs(entered - exited - storage) < 1e-6 * max(1, entered), "El balance de volumen 2D no cierra.")
-        samples.append(values + [out, storage, over])
+        samples.append(values + [out, storage, over] + extra)
     cells = [[int(i), int(j), float(bed[i, j]), float(peak[i, j])] for i, j in zip(*np.where(peak >= 0.01))]
     edge = bool((peak[:, [0, -1]] >= 0.01).any())
     return dict(
@@ -128,4 +141,5 @@ def solve(bed, rough, dx, deck, cfg, source, interval):
         outflow=exited,
         storage=storage,
         edge=edge,
+        **(dict(sediment=budget.result()) if layout else {}),
     )

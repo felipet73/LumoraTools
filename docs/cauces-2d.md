@@ -1,5 +1,7 @@
 # Cauces 2D y períodos de retorno · 0.229
 
+Esta guía describe la sección fija. Desde 0.230 se puede activar [Optimizar luces y pilas](puentes-acoplados.md) para calcular alternativas con remanso bidireccional y balance de sedimentos.
+
 ## Cómo preparar el estudio
 
 1. En Civil 3D exporta el terreno levantado, la región continua del corredor, las secciones y las redes. Usa el mismo marco para comparar versiones. En Blender selecciona el corredor y su TIN. Abre el diagrama de masas y sigue la [guía de drenaje](drenaje-integral.md).
@@ -20,7 +22,7 @@ El puente es una condición de paso que se comprueba sobre el trazado selecciona
 
 Se integran 24 intervalos de hidrograma triangular, con subpasos adaptativos. Se aplica continuidad en celdas y cantidad de movimiento con inercia local en caras escalonadas en dos direcciones, fricción de Manning semiimplícita, límite de vaciado y paso de Courant 0,42. La condición inicial es seca. Los márgenes laterales están cerrados, la salida libre se aproxima por 1,65 veces el exceso de tirante elevado a 3/2 y el tirante receptor limita la descarga. Se considera reducción de luz por pilas, orificio simplificado con coeficiente 0,62 cuando se alcanza el intradós y vertido sobre la sección de carretera. Los coeficientes son supuestos del modelo. El rebase registra el volumen bruto que cruza la sección sobre la vía, ya incluido en la continuidad. La velocidad máxima excluye celdas con menos de 5 cm de agua. La huella se informa a partir de 1 cm.
 
-El acoplamiento es unidireccional. La red vierte al borde de entrada del dominio y los desbordes locales se registran aparte. No se calcula el retorno del remanso hacia las alcantarillas, el transporte de sedimentos o residuos, la rotura del terraplén ni el tiempo de tránsito de las aportaciones exteriores. El método omite aceleración convectiva. Para frentes rápidos, cauces muy pendientes, chorros, resaltos o pilas individuales se requiere un modelo hidráulico especializado. Verifica sensibilidad a límites, discretización, tirantes, rugosidades y forma de la crecida. Si el agua alcanza los márgenes numéricos amplía el dominio. La convergencia del balance por sí sola no demuestra precisión física.
+En el modo de sección fija el acoplamiento es unidireccional. La red vierte al borde de entrada del dominio y los desbordes locales se registran aparte. No se calcula el retorno del remanso hacia las alcantarillas, el transporte de sedimentos o residuos, la rotura del terraplén ni el tiempo de tránsito de las aportaciones exteriores. El método omite aceleración convectiva. Para frentes rápidos, cauces muy pendientes, chorros, resaltos o pilas individuales se requiere un modelo hidráulico especializado. Verifica sensibilidad a límites, discretización, tirantes, rugosidades y forma de la crecida. Si el agua alcanza los márgenes numéricos amplía el dominio. La convergencia del balance por sí sola no demuestra precisión física.
 
 ## Referencias y revisión de proyecto
 

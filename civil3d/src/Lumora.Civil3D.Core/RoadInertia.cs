@@ -54,7 +54,7 @@ public sealed partial class RoadProject
         return new(bed,rough,2*m,2*n);
     }
 
-    private static double[] ReplayReach(ReachGrid grid,JsonElement r,JsonElement result,double deck,double dx,double interval)
+    private static double[] ReplayReach(ReachGrid grid,JsonElement r,JsonElement result,double deck,double dx,double interval,BridgeTrial? coupling=null)
     {
         const double g=9.81;
         var z=grid.Z;var rough=grid.N;
@@ -68,7 +68,7 @@ public sealed partial class RoadProject
         for(int j=0;j<cols;j++)
         {
             double t=Math.Abs((j-cols/2+.5)*dx);
-            opening[j]=Math.Clamp((span/2-t)/dx+.5,0,1)*clear;
+            opening[j]=coupling?.Layout.Opening((j-cols/2+.5)*dx,dx) ?? Math.Clamp((span/2-t)/dx+.5,0,1)*clear;
             inflow[j]=Math.Clamp((width/2-t)/dx+.5,0,1);
         }
         Check(!bridge || Enumerable.Range(0,cols).Any(j=>opening[j]>0 && Math.Max(z[mid+j],z[mid+j-cols])<soffit));
@@ -80,10 +80,11 @@ public sealed partial class RoadProject
             if(depth<=1e-5)return 0;
             return (flux+9.81*dt/dx*depth*(a-b))/(1+9.81*n*n*dt*Math.Abs(flux)/Math.Pow(depth,7d/3));
         }
+        int index=0;
         foreach(var row in result.GetProperty("series").EnumerateArray())
         {
             double remaining=interval,over=0,outflow=0;
-            double vin=row[3].GetDouble()+row[4].GetDouble();
+            double vin=(coupling==null?row[3].GetDouble():0)+row[4].GetDouble();
             for(int j=0;j<cols;j++)q[j]=vin*inflow[j]/full;
             double front=Math.Pow(Math.Pow(vin*inflow.Max()/full,2)/g,1d/3);
             while(remaining>1e-9)
@@ -138,10 +139,13 @@ public sealed partial class RoadProject
                     q[size+j]*=limiter[size-cols+j];
                     outflow+=q[size+j]*dx*dt;
                 }
+                coupling?.Transport(gate,opening,crest,grid,mid,soffit,dt);
+                for(int i=0;i<size;i++)
+                    h[i]=Math.Max(0,h[i]+dt/dx*(q[i]-q[i+cols]+p[i]-p[i+1]));
+                coupling?.Exchange(h,index,dt);
                 head=0;
                 for(int i=0;i<size;i++)
                 {
-                    h[i]=Math.Max(0,h[i]+dt/dx*(q[i]-q[i+cols]+p[i]-p[i+1]));
                     peak[i]=Math.Max(peak[i],h[i]);
                     head=Math.Max(head,h[i]);
                     if(h[i]>=.05)
@@ -151,10 +155,15 @@ public sealed partial class RoadProject
                         stage=Math.Max(stage,z[i]+h[i]);
                 }
             }
+            coupling?.Interval(index++,row,interval,over);
+            if(coupling is {Verify:false}) continue;
             Close(outflow,row[5].GetDouble());
             Close(h.Sum()*dx*dx,row[6].GetDouble());
             Close(over,row[7].GetDouble());
         }
+        coupling?.Finish(result,stage,soffit,Enumerable.Range(0,grid.Rows).Any(i=>
+            peak[i*cols]>=.01 || peak[(i+1)*cols-1]>=.01));
+        if(coupling is {Verify:false}) return peak;
         bool reached=double.IsFinite(stage);
         Check(count==result.GetProperty("steps").GetInt32() && reached==result.GetProperty("reached").GetBoolean());
         Close(reached?stage:z.Skip(mid-cols).Take(cols).Min(),result.GetProperty("stage").GetDouble());

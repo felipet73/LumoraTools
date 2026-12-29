@@ -28,6 +28,12 @@ def validate(w, fields):
     )
     step = w["hydro"]["grid"]
     pks = {x["pk"] for x in w["crossings"]}
+    if "search" in r:
+        from .road_bridge import layouts, validate as validate_search
+
+        validate_search(r, fields)
+        options = list(layouts(r, step, pks))
+        check(options, "Ninguna luz cabe. Revisa la malla, los cruces, las pilas y la luz máxima.")
     receivers = r.get("receivers")
     check(
         type(r.get("bridge")) is bool
@@ -35,7 +41,7 @@ def validate(w, fields):
         and all(type(r[k]) is int for k in ("along", "across"))
         and max(r["span"], r["width"] + 2 * abs(r["bend"])) < 2 * r["across"] * step
         and r["width"] >= 2 * step
-        and r["span"] - r["piers"] >= step
+        and ("search" in r or r["span"] - r["piers"] >= step)
         and (not r["bridge"] or all(abs(pk - r["pk"]) > r["span"] / 2 for pk in pks)),
         "Revisa la malla, la luz libre y el PK del puente. Separa los cruces de alcantarilla.",
     )
@@ -47,6 +53,11 @@ def validate(w, fields):
     )
     cases = r.get("cases")
     check(isinstance(cases, list) and 1 <= len(cases) <= 8, "Indica de uno a ocho eventos.")
+    if "search" in r:
+        check(
+            len(options) * len(cases) <= 48,
+            "Reduce las alternativas del puente o los eventos a 48 simulaciones.",
+        )
     seen = set()
     for c in cases:
         fields(c, dict(period=(1, 10000), blockage=(0, 100), peak=(0, 10000)))
@@ -163,6 +174,9 @@ def hydrographs(w, works, case, road_rain):
             captured = min(q, tube["capacity"]) if tube else 0.0
             demand = inlet["peak"] * f
             through = min(inlet["capacity"], captured + demand)
+            if "search" in r and pk in r["receivers"]:
+                through = captured + demand
+                inlet.setdefault("supply", []).append(through)
             spill = max(0.0, q + demand - through)
             inlet["spill"] += spill * dt
             lost += spill
@@ -186,14 +200,31 @@ def simulate(report, w, grid, road_rain):
     center, axis = section(net, r)
     probes = {}
     bed, rough = terrain(grid, center, axis, r, probes)
-    outcomes = []
-    for c in r["cases"]:
-        inlets, series = hydrographs(w, works, c, road_rain)
-        res = solve(bed, rough, grid.step, center[2], r, series, n["minutes"] * 60 / 24)
-        res.update(
-            inlets=inlets, period=c["period"], spill=sum(s[2] for s in series) * n["minutes"] * 60 / 24
-        )
-        outcomes.append(res)
+    from .road_bridge import Exchange, layouts, rank, score
+
+    streams = {x["pk"]: x for x in w["crossings"]}
+    options = layouts(r, grid.step, streams) if "search" in r else [None]
+    interval = n["minutes"] * 60 / 24
+    rows = []
+    winner = 0
+    for layout in options:
+        trial = []
+        for c in r["cases"]:
+            inlets, series = hydrographs(w, works, c, road_rain)
+            exchange = Exchange(r, bed, grid.step, works["culverts"], inlets, streams) if layout else None
+            res = solve(bed, rough, grid.step, center[2], r, series, interval, layout, exchange)
+            for inlet in inlets:
+                inlet.pop("supply", None)
+            res.update(inlets=inlets, period=c["period"], spill=sum(s[2] for s in series) * interval)
+            trial.append(res)
+        if layout:
+            row = score(layout, r, trial, center[2])
+            rows.append(row)
+            limit = r["search"]["scourLimit"]
+            if len(rows) > 1 and rank(rows[winner], limit) <= rank(row, limit):
+                continue
+            winner = len(rows) - 1
+        outcomes = trial
     selected = max(
         range(len(outcomes)),
         key=lambda i: (outcomes[i]["reached"], outcomes[i]["stage"], outcomes[i]["area"]),
@@ -208,7 +239,8 @@ def simulate(report, w, grid, road_rain):
         cases=outcomes,
         along=r["along"],
         across=r["across"],
-        span=r["span"],
+        span=rows[winner]["span"] if rows else r["span"],
+        **(dict(search=dict(winner=winner, rows=rows)) if rows else {}),
         beam=r["beam"],
         minutes=n["minutes"],
         free=r["free"],
@@ -220,6 +252,7 @@ def simulate(report, w, grid, road_rain):
             any(x["reached"] and x["stage"] > center[2] - r["beam"] - r["free"] for x in outcomes)
             and r["bridge"],
         ),
+        ("BRIDGE_LIMIT", rows and not rows[winner]["ok"]),
         ("RIVER_EDGE", any(x["edge"] for x in outcomes)),
         ("BLOCK_SPILL", any(x["spill"] > 1e-5 for x in outcomes)),
     ):

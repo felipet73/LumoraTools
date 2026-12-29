@@ -117,3 +117,114 @@ class RiverTests(unittest.TestCase):
         self.assertEqual(water[1][0][0], (4, 5, 1.25))
         self.assertEqual(water[1][0][2], (2, 7, 1.25))
         self.assertEqual(water[-1]["period"], 25)
+
+
+bridge = importlib.import_module(project.__package__ + ".road_bridge")
+
+
+class BridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.s = dict(
+            sizes=2,
+            increment=6,
+            maxPiers=2,
+            diameter=1,
+            maxBay=9,
+            deckRate=13500,
+            pierCost=26000,
+            pool=20,
+            d50=12,
+            load=0.2,
+            porosity=0.38,
+            reach=18,
+            erodible=0.1,
+            degradation=0.2,
+            scourLimit=2.35,
+        )
+        self.r = dict(
+            pk=0,
+            span=10,
+            across=12,
+            along=5,
+            width=10,
+            beam=0.5,
+            free=0.6,
+            tail=0,
+            bridge=True,
+            search=self.s,
+            piers=1,
+            cases=[dict(design=True), dict(design=False)],
+        )
+
+    def test_position_projection_and_station_conflicts(self):
+        options = list(bridge.layouts(self.r, 2.5, [20]))
+        self.assertEqual(len(options), 4)
+        self.assertEqual(len(list(bridge.layouts(self.r, 2.5, [7]))), 2)
+        for row in options:
+            widths = [bridge.aperture(row, (j - 11.5) * 2.5, 2.5) * 2.5 for j in range(24)]
+            self.assertAlmostEqual(sum(widths), row["span"] - len(row["offsets"]))
+            np.testing.assert_allclose(widths, widths[::-1], atol=1e-12)
+        self.assertAlmostEqual(options[-1]["bay"], 14 / 3)
+        self.assertEqual(options[-1]["cost"], 268000)
+
+    def test_ranking_design_envelope_not_emergency(self):
+        def event(scour):
+            return dict(
+                sediment=dict(scour=scour, deposit=0),
+                stage=1,
+                edge=False,
+                reached=True,
+                overtopped=0,
+                spill=0,
+            )
+
+        options = list(bridge.layouts(self.r, 2.5, []))
+        rows = [
+            bridge.score(row, self.r, [event(q), event(20)], 3)
+            for row, q in zip(options, [2.4, 2.8, 2.4, 2.25])
+        ]
+        self.assertTrue(rows[3]["ok"])
+        self.assertEqual(min(rows, key=lambda row: bridge.rank(row, 2.35)), rows[3])
+        self.assertFalse(bridge.score(options[0], self.r, [event(1), event(0)], 2)["ok"])
+
+    def test_multiple_inlets_donation_and_full_closure(self):
+        bed = np.zeros((10, 24))
+        inlets = [
+            dict(pk=k, blockage=100 if k == 3 else 0, capacity=200, spill=0, supply=[0, 1]) for k in (1, 2, 3)
+        ]
+        pipes = [dict(diameter=2, count=1, path=[[0, 0, 0.1], [0, 0, 0]], bury=3)] * 3
+        x = bridge.Exchange(self.r, bed, 1, pipes, inlets, {k: dict(head=2) for k in (1, 2, 3)})
+        h = bed.copy()
+        h[0, x.at] = 1
+        x.advance(h, 0, 100)
+        self.assertGreater(x.reverse, 0)
+        self.assertAlmostEqual(x.reverse + h.sum(), 1)
+        self.assertAlmostEqual(inlets[0]["held"], inlets[1]["held"])
+        self.assertEqual(inlets[2]["held"], 0)
+        h.fill(0)
+        x.advance(h, 1, 2)
+        self.assertGreater(x.forward, 0)
+        self.assertEqual(inlets[2]["forward"], 0)
+        self.assertAlmostEqual(h.sum(), x.forward)
+
+    def test_scour_solid_and_water_balances(self):
+        bed = np.zeros((10, 24))
+        layout = next(bridge.layouts(self.r, 1, []))
+        flows = [[0.1, 0, 0, 0.1, 10] for _ in range(24)]
+        pipe = dict(diameter=1, count=1, path=[[0, 0, 0], [0, 0, -0.2]], bury=1)
+        inlet = dict(pk=1, blockage=20, capacity=1, spill=0, supply=[0.1] * 24)
+        x = bridge.Exchange(self.r, bed, 1, [pipe], [inlet], {1: dict(head=0.4)})
+        res = solver.solve(bed, bed + 0.035, 1, 3, self.r, flows, 3, layout, x)
+        m = res["sediment"]
+        self.assertGreater(m["local"], 0)
+        self.assertLessEqual(m["local"], 3)
+        self.assertLessEqual(m["erosion"], 0.1000001)
+        self.assertAlmostEqual(m["incoming"] - m["exported"], m["bedChange"] * 9 * 18 * 0.62)
+        self.assertAlmostEqual(m["scour"], 0.2 + m["local"] + m["erosion"])
+        self.assertGreater(inlet["reverse"], 0)
+        self.assertAlmostEqual(
+            72 * 10.1, sum(v[5] for v in res["series"]) + inlet["held"] + inlet["spill"] + res["storage"]
+        )
+        for j, s in enumerate(res["series"]):
+            self.assertAlmostEqual(s[3] * 3, s[9] - s[10])
+            self.assertAlmostEqual((s[0] - sum(s[1:4])) * 3, s[8] - (res["series"][j - 1][8] if j else 0))

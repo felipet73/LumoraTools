@@ -125,6 +125,28 @@ def river(r):
         ]
         faces = [(3, 2, 1, 0), (4, 5, 6, 7)] + [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)]
         yield "Sección de puente 2D", (verts, faces), [], dict(span=r["span"], soffit=deck - r["beam"])
+    if "search" in r:
+        from math import cos, sin, pi
+
+        row = r["search"]["rows"][r["search"]["winner"]]
+        mid = 2 * r["across"] * r["along"]
+        radius = row["diameter"] / 2
+        for index, offset in enumerate(row["offsets"], 1):
+            j = r["across"] + int(offset // r["step"])
+            bottom = min(r["bed"][mid + j], r["bed"][mid + j - 2 * r["across"]]) - row["scour"]
+            vertices = [
+                point(radius * cos(k * pi / 8), offset + radius * sin(k * pi / 8), z)
+                for z in (bottom, deck - r["beam"])
+                for k in range(16)
+            ]
+            sides = [(k, (k + 1) % 16, (k + 1) % 16 + 16, k + 16) for k in range(16)]
+            sides.extend([tuple(reversed(range(16))), tuple(range(16, 32))])
+            yield (
+                f"Pila {index} · hasta cota de socavación",
+                (vertices, sides),
+                [],
+                dict(diameter=row["diameter"], offset=offset, scour=row["scour"], bottom=bottom),
+            )
     for lo, hi in ((0.01, 0.1), (0.1, 0.3), (0.3, float("inf"))):
         verts, faces = [], []
         for i, j, z, d in event["wet"]:

@@ -70,8 +70,18 @@ public sealed partial class RoadProject
         }
         Close(c[2],Math.Min(left[2],right[2])+Value(net,"height"));
         double half=Value(r,"span")/2,beam=Value(r,"beam");
+        var streams=w.GetProperty("crossings").EnumerateArray().ToDictionary(a=>a.GetProperty("pk").GetDouble());
+        bool optimize=r.TryGetProperty("search",out _);
+        Check(optimize==data.TryGetProperty("search",out var search));
+        List<BridgeLayout> options=optimize?BridgeOptions(r,step,streams.Keys):[];
+        int winner=optimize?search.GetProperty("winner").GetInt32():-1;
+        if(optimize)
+        {
+            Check(winner>=0 && winner<options.Count && search.GetProperty("rows").GetArrayLength()==options.Count);
+            half=options[winner].Span/2;
+        }
         Close(2*half,Value(data,"span"));Close(beam,Value(data,"beam"));
-        Check(half<n*step && 2*half-Value(r,"piers")>=step && beam>0);
+        Check(half<n*step && (optimize || 2*half-Value(r,"piers")>=step) && beam>0);
         Point3 World(double s,double t,double z)
         {
             var u=c[0]+dir[0]*s-dir[1]*t;
@@ -82,7 +92,6 @@ public sealed partial class RoadProject
             foreach(double z in new[]{c[2],c[2]-beam})
                 Guides.Add(("Puente · sección de control",[World(0,-half,z),World(0,half,z)]));
 
-        var streams=w.GetProperty("crossings").EnumerateArray().ToDictionary(a=>a.GetProperty("pk").GetDouble());
         var receiving=Vector(r.GetProperty("receivers"));
         Check(receiving.All(streams.ContainsKey) && receiving.Distinct().Count()==receiving.Length);
         var h=w.GetProperty("hydro");
@@ -121,11 +130,14 @@ public sealed partial class RoadProject
                 loads.Add((at,peak,cap,tube.ValueKind==JsonValueKind.Null?0:Value(tube,"capacity")));
             }
             var spill=new double[loads.Count];
+            var supplies=new double[24,loads.Count];var losses=new double[24];
+            double held=0;
             double input=0,output=0,over=0,lost=0;
             for(int i=0;i<24;i++)
             {
                 var values=Vector(series[i]);
-                Check(values.Length==8 && values.All(a=>a>=0 && double.IsFinite(a)));
+                Check(values.Length==(optimize?11:8) && values.All(double.IsFinite) &&
+                    values.Where((_,col)=>!optimize || col!=3).All(a=>a>=0));
                 var f=1-Math.Abs((i+.5)/12-1);
                 double scale=f*qs/Value(net,"road"),excess=0,toRiver=0;
                 var nodes=new Dictionary<(int,double),double>();
@@ -146,21 +158,49 @@ public sealed partial class RoadProject
                     int side=streams[at].GetProperty("reverse").GetBoolean()?-1:0;
                     var q=Captured(side,at)?nodes.GetValueOrDefault((side,at)):0;
                     var through=Math.Min(cap,peak*f+Math.Min(q,drop));
+                    if(optimize && receiving.Contains(at))
+                        through=supplies[i,j]=peak*f+Math.Min(q,drop);
                     excess+=q+peak*f-through;
                     spill[j]+=(q+peak*f-through)*dt;
                     if(receiving.Contains(at))toRiver+=through;
                 }
                 Close(values[0],f*(qs+loads.Sum(a=>a.Q)));
-                Close(values[0],values[1]+values[2]+values[3]);
-                Close(values[2],excess);Close(values[3],toRiver);Close(values[4],f*Value(test,"peak"));
-                lost+=dt*excess;
-                input+=dt*(values[3]+values[4]);output+=values[5];over+=values[7];
+                Close(values[0],values[1]+excess+toRiver);
+                Close(values[4],f*Value(test,"peak"));
+                if(optimize)
+                {
+                    losses[i]=excess;
+                    Close(held+dt*(values[0]-values[1]-values[2]-values[3]),values[8]);
+                    held=values[8];
+                    input+=values[9]+values[4]*dt;output+=values[10];
+                }
+                else
+                {
+                    Close(values[2],excess);Close(values[3],toRiver);
+                    input+=dt*(values[3]+values[4]);
+                }
+                lost+=dt*values[2];output+=values[5];over+=values[7];
                 Close(input-output,values[6]);
             }
-            for(int j=0;j<loads.Count;j++) Close(spill[j],Value(inlets[j],"spill"));
+            if(!optimize)for(int j=0;j<loads.Count;j++) Close(spill[j],Value(inlets[j],"spill"));
             Close(input,Value(res,"inflow"));Close(output,Value(res,"outflow"));
             Close(input-output,Value(res,"storage"));Close(over,Value(res,"overtopped"));Close(lost,Value(res,"spill"));
-            var peakDepth=ReplayReach(grid,r,res,c[2],step,dt);
+            double[] peakDepth=[];
+            if(!optimize)peakDepth=ReplayReach(grid,r,res,c[2],step,dt);
+            else
+            {
+                var blocks=loads.Select(a=>Applies(test,a.At)?block:Value(w,"blockage")).ToArray();
+                var caps=loads.Select(a=>a.Cap).ToArray();
+                for(int b=0;b<options.Count;b++)
+                {
+                    var trial=new BridgeTrial(options[b],b==winner,test.GetProperty("design").GetBoolean(),grid,r,step,
+                        culverts,streams,receiving,caps,blocks,supplies,losses,spill);
+                    var peaks=ReplayReach(grid,r,res,c[2],step,dt,trial);
+                    if(b==winner)peakDepth=peaks;
+                }
+                var sed=res.GetProperty("sediment");
+                HydraulicResults.Add($"T {period:g} · bloqueo {block:g}% · socavación {Value(sed,"scour"):0.###} m · sólidos salientes {Value(sed,"exported"):0.##} m³ · retorno {series.EnumerateArray().Sum(v=>v[10].GetDouble()):0.##} m³");
+            }
             var wet=res.GetProperty("wet");
             var area=Value(res,"area");var stage=res.GetProperty("stage").GetDouble();
             Check(double.IsFinite(stage) && res.GetProperty("steps").GetInt32() is >=24 and <=60000 && (bridge || over==0));
@@ -188,5 +228,23 @@ public sealed partial class RoadProject
             HydraulicResults.Add($"Cauce 2D T {period:g} años · bloqueo {block:g}% · desborde {lost:0.#} m³ · rebase {over:0.#} m³ · huella {area:0.#} m²{gap}");
         }
         Check(selected==governing);
+        if(!optimize)return;
+        for(int b=0;b<options.Count;b++)
+        {
+            var row=options[b];
+            row.Verify(search.GetProperty("rows")[b]);
+            HydraulicResults.Add($"{(b==winner?"Propuesta":"Alternativa")} · {row.Span:g} m · {row.Offsets.Length} pilas · luz {row.Bay:0.##} m · socavación {row.Scour:0.###} m · USD {row.Cost:0.##} · {(row.Ok?"filtro preliminar":"revisar")}");
+        }
+        Check(winner==Enumerable.Range(0,options.Count).MinBy(b=>options[b].Rank));
+        var best=options[winner];
+        foreach(double offset in best.Offsets)
+        {
+            int j=n+(int)Math.Floor(offset/step);
+            double bottom=Math.Min(grid.Z[2*n*m+j],grid.Z[2*n*(m-1)+j])-best.Scour;
+            Guides.Add(("Eje de pila · cota de socavación",[World(0,offset,bottom),World(0,offset,c[2]-beam)]));
+            foreach(double z in new[]{bottom,c[2]-beam})
+                Guides.Add(("Pila · contorno",Enumerable.Range(0,17).Select(i=>World(best.Diameter/2*Math.Cos(i*Math.PI/8),
+                    offset+best.Diameter/2*Math.Sin(i*Math.PI/8),z)).ToArray()));
+        }
     }
 }

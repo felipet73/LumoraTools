@@ -5,6 +5,24 @@ using Xunit;
 public class RoadRiverTests
 {
     [Fact]
+    public void MovingAxlesIncludePartialTrainsAndBothAdjacentSpans()
+    {
+        Assert.Equal(250,RoadProject.TrainMoment(10,[(0,100)]),7);
+        Assert.Equal(125,RoadProject.TrainMoment(5,[(0,100),(8,90)]),7);
+        Assert.Equal(180,RoadProject.TrainReaction(5,5,[(0,100),(1,100)]),7);
+        Assert.Equal(100,RoadProject.TrainReaction(0,3,[(0,90),(5,100)]),7);
+    }
+
+    [Fact]
+    public void BarSearchCannotApproveAnOverloadedSection()
+    {
+        var a=new Dictionary<string,double>{{"cover",40},{"fc",35},{"fy",420}};
+        var steel=RoadProject.DesignBars(a,.45,.6,300,200);
+        Assert.True(steel.ok && steel.links>0 && steel.area>=steel.minimum);
+        Assert.False(RoadProject.DesignBars(a,.45,.6,300,10000).ok);
+    }
+
+    [Fact]
     public void FoundationUsesQualifiedStoneAndIgnoresTipAboveBearingLayer()
     {
         using var doc=JsonDocument.Parse("""

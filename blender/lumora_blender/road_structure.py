@@ -1,0 +1,339 @@
+"""Preliminary reinforced-concrete bridge: simple spans, moving loads and longitudinal SSI."""
+
+from math import pi, sqrt, ceil, floor
+from .road_grade import check
+
+BOUNDS = dict(
+    stripWidth=(0.5, 4),
+    slab=(0.14, 0.8),
+    girders=(2, 16),
+    web=(0.2, 2),
+    head=(0.35, 3),
+    finish=(0, 30),
+    fc=(18, 60),
+    fy=(280, 550),
+    cover=(25, 100),
+    lanes=(1, 6),
+    front=(1, 500),
+    rear=(1, 750),
+    firstGap=(1, 15),
+    rearGap=(1, 15),
+    tandem=(1, 500),
+    tandemGap=(0.5, 5),
+    lane=(0, 100),
+    impact=(0, 2),
+    share=(0.05, 1),
+    deadFactor=(1, 3),
+    liveFactor=(1, 3),
+    sa=(0.01, 3),
+    corner=(0.05, 5),
+    cracked=(0.1, 1),
+    kh=(100, 100000000),
+    kv=(100, 1000000000),
+    bearing=(100, 1000000000),
+    drift=(1, 500),
+    differential=(1, 300),
+)
+
+
+def validate(r, fields):
+    a = r["structure"]
+    check("foundation" in r, "Activa estribos y cimentaciones.")
+    fields(a, BOUNDS)
+    w = r["foundation"]["width"]
+    check(
+        all(type(a[k]) is int for k in ("girders", "lanes"))
+        and w >= 3 * a["lanes"]
+        and a["web"] < w / a["girders"]
+        and a["slab"] >= 2 * a["cover"] / 1000 + 0.065
+        and r["beam"] - a["slab"] >= max(0.25, 2 * a["cover"] / 1000 + 0.12)
+        and r["search"]["diameter"] < w
+        and a["stripWidth"] <= w / 2,
+        "Revisa vigas, carriles, ancho eficaz, losa y canto total.",
+    )
+    check(
+        r["span"] + (r["search"]["sizes"] - 1) * r["search"]["increment"] <= 150
+        and r["search"]["diameter"] >= 0.4
+        and a["web"] >= 2 * a["cover"] / 1000 + 0.1,
+        "Revisa luces, ancho de viga y diámetro de pila para armar el puente.",
+    )
+
+
+def vehicles(a):
+    return [
+        [(0, a["front"]), (a["firstGap"], a["rear"]), (a["firstGap"] + a["rearGap"], a["rear"])],
+        [(0, a["tandem"]), (a["tandemGap"], a["tandem"])],
+    ]
+
+
+def train_moment(length, train):
+    """Piecewise parabolic influence ordinate under each axle including partial trains."""
+    best = 0.0
+    for anchor, _ in train:
+        shifts = [(x - anchor, p) for x, p in train]
+        breaks = sorted({0, length, *[b for d, _ in shifts for b in (-d, length - d) if 0 < b < length]})
+        for l, r in zip(breaks, breaks[1:]):
+            live = [(d, p) for d, p in shifts if 0 <= (l + r) / 2 + d <= length]
+            x = min(r, max(l, (length - sum(d * p for d, p in live) / sum(p for _, p in live)) / 2))
+            m = sum(p * min(x, x + d) * (length - max(x, x + d)) / length for d, p in live)
+            best = max(best, m)
+    return best
+
+
+def train_reaction(left, right, train):
+    # At each kink a wheel enters, crosses the support or leaves the adjacent span.
+    result = 0.0
+    for direction in (1, -1):
+        for x, _ in train:
+            for corner in (-left, 0, right):
+                value = 0.0
+                for y, p in train:
+                    t = corner + direction * (y - x)
+                    if abs(t) < 1e-9:
+                        value += p
+                    elif -left < t < 0:
+                        value += p * (1 + t / left)
+                    elif 0 < t < right:
+                        value += p * (1 - t / right)
+                result = max(value, result)
+    return result
+
+
+def loads(a, w, h, locations):
+    spans = [b - x for x, b in zip(locations, locations[1:])]
+    dead = (24 * a["slab"] + a["finish"]) * w + 24 * a["web"] * (h - a["slab"]) * a["girders"]
+    vehicles_list = vehicles(a)
+    stations = []
+    for i in range(len(locations)):
+        l = spans[i - 1] if i else 0
+        r = spans[i] if i < len(spans) else 0
+        truck, tandem = [train_reaction(l, r, v) for v in vehicles_list]
+        live = (max(truck, tandem) * (1 + a["impact"]) + a["lane"] * (l + r) / 2) * a["lanes"]
+        stations.append(dict(dead=dead * (l + r) / 2, live=live, tandem=tandem > truck))
+    return dead, spans, stations
+
+
+def cage(a, width, height, mu, vu, axial=0.0, kind="beam"):
+    """Rectangular compression block, circular pier screened with a reduced tensile half-ring."""
+    b, h = width * 1000, height * 1000
+    fc, fy, c = a["fc"], a["fy"], a["cover"]
+    pier = kind == "pier"
+    sheet = kind in ("slab", "wall")
+    best = None
+    for db in (12, 16, 20, 25, 32):
+        if sheet and db > 20:
+            continue
+        edge = c + (0 if sheet else 10) + db / 2
+        d = h - edge
+        if pier:
+            d = 0.75 * h - edge / 2
+        if d <= 0:
+            continue
+        length = pi * (b - 2 * edge) if pier else b - 2 * edge
+        space = max(25.0, db)
+        limit = min(120, floor(length / (space + db)) + (0 if pier else 1))
+        minimum = max(8 if pier else 2, ceil(length / (200 if sheet or pier else 300)) + (0 if pier else 1))
+        for n in range(minimum, limit + 1):
+            if pier and n % 2:
+                continue
+            area = n * pi * db**2 / 4
+            tension = area * 0.5 if pier else area
+            gross = pi * b * b / 4 if pier else b * h
+            amin = (
+                0.01 * gross if pier else 0.0018 * b * h if sheet else max(0.25 * sqrt(fc), 1.4) * b * d / fy
+            )
+            block = tension * fy / (0.85 * fc * b)
+            if block >= 0.45 * d:
+                continue
+            mr = 0.9 * tension * fy * (d - block / 2) / 1e6
+            pn = 0.52 * (0.85 * fc * (gross - area) + fy * area) / 1000
+            vc = 0.17 * sqrt(fc) * b * d / 1000
+            spacing = 0
+            if not sheet:
+                for trial in (200, 175, 150, 125, 100, 75, 50):
+                    if trial > d / 2:
+                        continue
+                    spacing = trial
+                    if 0.75 * (vc + 2 * pi * 25 * fy * d / trial / 1000) >= vu:
+                        break
+            vs = 2 * pi * 25 * fy * d / spacing / 1000 if spacing else 0
+            vr = 0.75 * (vc + min(vs, 0.66 * sqrt(fc) * b * d / 1000))
+            flex = mu / mr + axial / pn
+            ratio = max(flex, vu / vr, amin / area)
+            ok = ratio <= 1 + 1e-8 and (sheet or spacing > 0)
+            key = (not ok, round(max(1.0, ratio), 7), round(area, 4))
+            if best is None or key < best[0]:
+                best = (
+                    key,
+                    dict(
+                        moment=mu,
+                        shear=vu,
+                        axial=axial,
+                        mr=mr,
+                        vr=vr,
+                        pn=pn,
+                        ratio=ratio,
+                        area=area,
+                        minimum=amin,
+                        count=n,
+                        bar=db,
+                        links=spacing,
+                        ok=ok,
+                    ),
+                )
+    if best:
+        return best[1]
+    return dict(
+        moment=mu,
+        shear=vu,
+        axial=axial,
+        mr=0.0,
+        vr=0.0,
+        pn=0.0,
+        ratio=1e6,
+        area=0.0,
+        minimum=0.0,
+        count=0,
+        bar=0,
+        links=0,
+        ok=False,
+    )
+
+
+def superstructure(a, w, h, dead, spans):
+    n = a["girders"]
+    pitch = w / n
+    gd, gl = a["deadFactor"], a["liveFactor"]
+    share = max(a["share"], 1 / n) * a["lanes"]
+    beams = []
+    for l in spans:
+        truck, tandem = [train_moment(l, v) for v in vehicles(a)]
+        shear = max(train_reaction(0, l, v) for v in vehicles(a))
+        wD = gd * dead / n + gl * share * a["lane"]
+        mu = wD * l * l / 8 + gl * share * (1 + a["impact"]) * max(truck, tandem)
+        vu = wD * l / 2 + gl * share * (1 + a["impact"]) * shear
+        steel = cage(a, a["web"], h - a["slab"], mu, vu)
+        stiffness = 4700 * sqrt(a["fc"]) * 1000 * a["cracked"] * a["web"] * (h - a["slab"]) ** 3 / 12
+        # Upper bound from coincident axle loads at midspan.
+        point = max(sum(p for _, p in v) for v in vehicles(a)) * share * (1 + a["impact"])
+        deflection = 1000 * (5 * (dead / n + share * a["lane"]) * l**4 / 384 + point * l**3 / 48) / stiffness
+        beams.append(dict(length=l, truck=truck, tandem=tandem, steel=steel, deflection=deflection))
+    wheel = gl * max(a["front"], a["rear"], a["tandem"]) * (1 + a["impact"]) / (2 * a["stripWidth"])
+    pressure = gd * (24 * a["slab"] + a["finish"]) + gl * a["lane"] / 3
+    # Unit strip: exterior cantilever and simply supported interior bay.
+    slab = cage(
+        a,
+        1,
+        a["slab"],
+        pressure * pitch**2 / 8 + wheel * pitch / 2,
+        pressure * pitch / 2 + wheel,
+        kind="slab",
+    )
+    return beams, slab
+
+
+def seismic(a, f, supports, actions):
+    E = 4700 * sqrt(a["fc"]) * 1000 * a["cracked"]
+    nodes = []
+    for s, load in zip(supports, actions):
+        wall = bool(s["side"])
+        h = s["height"]
+        b = s["stem"]
+        inertia = f["width"] * b**3 / 12 if wall else pi * b**4 / 64
+        volume = h * (f["width"] * b if wall else pi * b * b / 4)
+        group = s["count"] * f["efficiency"]
+        kx = a["kh"] * group
+        kz = a["kv"] * group
+        rot = kz * (1.5 * s["diameter"]) ** 2
+        stiffness = 1 / (
+            1 / a["bearing"] + h**3 / (3 * E * inertia) + 1 / kx + (h + s["capDepth"]) ** 2 / rot
+        )
+        cap = s["capLength"] * s["capWidth"] * s["capDepth"]
+        weight = load["dead"] + load["headWeight"] + 12 * volume
+        nodes.append(
+            dict(
+                stiffness=stiffness,
+                weight=weight,
+                settlement=1000 * (s["reaction"] + 24 * (cap + volume)) / kz,
+            )
+        )
+    weight = sum(v["weight"] for v in nodes)
+    K = sum(v["stiffness"] for v in nodes)
+    period = 2 * pi * sqrt(weight / (9.81 * K))
+    force = weight * a["sa"] * min(1, a["corner"] / period)
+    for node in nodes:
+        node["force"] = force * node["stiffness"] / K
+    delta = max(v["settlement"] for v in nodes) - min(v["settlement"] for v in nodes)
+    return dict(
+        nodes=nodes, weight=weight, period=period, base=force, drift=1000 * force / K, differential=delta
+    )
+
+
+def design(r, row, locations, sections):
+    from .road_foundation import support
+
+    a, f = r["structure"], r["foundation"]
+    w = f["width"]
+    dead, spans, loads_at = loads(a, w, r["beam"], locations)
+    beams, slab = superstructure(a, w, r["beam"], dead, spans)
+    forces = [0.0] * len(sections)
+    for load, section in zip(loads_at, sections):
+        d = row["diameter"]
+        load["headWeight"] = 0.0 if section[0] else 24 * a["head"] * (w * d - pi * d * d / 4)
+    for iteration in range(1, 9):
+        supports = []
+        for section, load, force in zip(sections, loads_at, forces):
+            side, at, bed, soffit, scour, armor = section
+            gravity = load["dead"] + load["headWeight"]
+            service = gravity + load["live"]
+            load["used"] = max(service * f["horizontal"], force)
+            s = support(f, row, side, at, bed, soffit, scour, service, armor, load["used"], gravity)
+            supports.append(s)
+        quake = seismic(a, f, supports, loads_at)
+        settled = all(n["force"] <= p["used"] + 1e-6 for n, p in zip(quake["nodes"], loads_at))
+        if settled:
+            break
+        forces = [max(x, v["force"]) for x, v in zip(forces, quake["nodes"])]
+    ok = settled and quake["drift"] <= a["drift"] and quake["differential"] <= a["differential"]
+    ok = (
+        ok
+        and slab["ok"]
+        and all(b["steel"]["ok"] and b["deflection"] <= b["length"] * 1000 / 500 for b in beams)
+    )
+    for s, load in zip(supports, loads_at):
+        wall = bool(s["side"])
+        mu = s["moment"] - s["horizontal"] * s["capDepth"]
+        gd, gl = a["deadFactor"], a["liveFactor"]
+        axial = gd * (load["dead"] + load["headWeight"]) + gl * load["live"]
+        q = w if wall else 1.0
+        load["steel"] = cage(
+            a,
+            1 if wall else s["stem"],
+            s["stem"],
+            gl * mu / q,
+            gl * s["horizontal"] / q,
+            (axial + gd * 24 * s["height"] * (w * s["stem"] if wall else pi * s["stem"] ** 2 / 4)) / q,
+            "wall" if wall else "pier",
+        )
+        load["header"] = None
+        if not wall:
+            head = cage(a, s["stem"], a["head"], axial * w / 8, axial / 2)
+            load["header"] = head
+            ok = ok and head["ok"] and s["height"] > a["head"] + 0.15
+        ok = ok and load["steel"]["ok"]
+    row["structure"] = dict(
+        slab=slab,
+        beams=beams,
+        actions=loads_at,
+        quake=quake,
+        dead=dead,
+        iterations=iteration,
+        settled=settled,
+        ok=ok,
+        cover=a["cover"],
+        web=a["web"],
+        slabDepth=a["slab"],
+        head=a["head"],
+        girders=a["girders"],
+    )
+    return supports

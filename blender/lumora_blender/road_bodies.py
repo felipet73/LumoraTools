@@ -209,6 +209,8 @@ def install(ctx, uid, revision, site, prepared):
             if label.startswith(("Alcantarilla", "Cuenca", "Subdrén", "Cuneta", "Bajante"))
             else (0.94, 0.46, 0.12, 1)
         )
+        if label.startswith("Armado · "):
+            obj.color = (0.12, 0.8, 0.55, 1) if info["ok"] else (1, 0.05, 0.03, 1)
         if label.startswith("Inundación"):
             obj.color = {
                 0.01: (0.15, 0.75, 1, 0.6),

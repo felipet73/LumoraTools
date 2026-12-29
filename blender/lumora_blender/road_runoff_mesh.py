@@ -116,15 +116,17 @@ def river(r):
     def point(s, t, z):
         return (a + x * s - y * t, b + y * s + x * t, z)
 
+    structure = None
     sub = None
     if "search" in r:
         sub = r["search"]["rows"][r["search"]["winner"]].get("foundation")
+        structure = r["search"]["rows"][r["search"]["winner"]].get("structure")
     if r["bridge"]:
         half = sub["width"] / 2 if sub else 0.25
-        w = r["span"] / 2
+        w = r["span"] / 2 + (0.15 if structure else 0)
         verts = [
             point(s, t, z)
-            for z in (deck - r["beam"], deck)
+            for z in (deck - (structure["slabDepth"] if structure else r["beam"]), deck)
             for s, t in ((-half, -w), (half, -w), (half, w), (-half, w))
         ]
         faces = [(3, 2, 1, 0), (4, 5, 6, 7)] + [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)]
@@ -140,9 +142,12 @@ def river(r):
             bottom = min(r["bed"][mid + j], r["bed"][mid + j - 2 * r["across"]]) - row["scour"]
             if sub:
                 bottom = sub["supports"][index]["top"]
+            head = (
+                structure["head"] if structure and deck - r["beam"] - bottom > structure["head"] + 0.15 else 0
+            )
             vertices = [
                 point(radius * cos(k * pi / 8), offset + radius * sin(k * pi / 8), z)
-                for z in (bottom, deck - r["beam"])
+                for z in (bottom, deck - r["beam"] - head)
                 for k in range(16)
             ]
             sides = [(k, (k + 1) % 16, (k + 1) % 16 + 16, k + 16) for k in range(16)]
@@ -155,6 +160,10 @@ def river(r):
             )
     if sub:
         yield from foundation_mesh(r, sub, point)
+        if structure:
+            from .road_bridge_steel import reinforcement
+
+            yield from reinforcement(row, deck, r["beam"], point)
     for lo, hi in ((0.01, 0.1), (0.1, 0.3), (0.3, float("inf"))):
         verts, faces = [], []
         for i, j, z, d in event["wet"]:

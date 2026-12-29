@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Estructura de puentes · 0.232](docs/estructura-puente.md) · Anteproyecto de hormigón armado con trenes móviles, interacción suelo–estructura y ejes de barras en Blender y Civil 3D.
+
 [Estribos y cimentaciones · 0.231](docs/cimentaciones-puente.md) · Predimensionamiento de estribos, encepados, pilotes perforados, enrocado y filtro. Pendientes el estudio geotécnico por apoyo, las verificaciones estructurales y sísmicas y el ensayo en DWG real.
 
 [Puentes · 0.230](docs/puentes-acoplados.md) · Comparación de luces y pilas, socavación preliminar, transporte de fondo y retorno del cauce a las alcantarillas. Pendientes la calibración de campo, la verificación de estribos y la validación normativa del proyecto.

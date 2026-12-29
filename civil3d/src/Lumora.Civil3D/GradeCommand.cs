@@ -19,7 +19,7 @@ public sealed partial class CivilApplication
                 pts.Add(new Autodesk.AutoCAD.Geometry.Point3d(p.X/unit,p.Y/unit,p.Z/unit));
             using var line=new Polyline3d(Poly3dType.SimplePoly,pts,false);
             line.SetDatabaseDefaults(db);
-            line.ColorIndex=guide.Label.StartsWith("PK ")?(short)4:(short)30;
+            line.ColorIndex=guide.Label.StartsWith("Armado · ")?(short)3:guide.Label.StartsWith("PK ")?(short)4:(short)30;
             space.AppendEntity(line);
             tx.AddNewlyCreatedDBObject(line,true);
         }

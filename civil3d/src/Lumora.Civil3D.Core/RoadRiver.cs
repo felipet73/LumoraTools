@@ -73,6 +73,9 @@ public sealed partial class RoadProject
         var streams=w.GetProperty("crossings").EnumerateArray().ToDictionary(a=>a.GetProperty("pk").GetDouble());
         bool optimize=r.TryGetProperty("search",out _);
         var foundation=r.TryGetProperty("foundation",out var fSpec)?FoundationInputs(fSpec):null;
+        var structural=r.TryGetProperty("structure",out var spec);
+        Check(!structural || foundation!=null);
+        var designInputs=structural?StructuralInputs(r,spec,foundation!,beam):null;
         Check(foundation==null || optimize);
         Check(optimize==data.TryGetProperty("search",out var search));
         List<BridgeLayout> options=optimize?BridgeOptions(r,step,streams.Keys):[];
@@ -235,8 +238,10 @@ public sealed partial class RoadProject
         for(int b=0;b<options.Count;b++)
         {
             var row=options[b];
-            if(foundation!=null)row.Sub=SizeFoundation(foundation,row,grid,c[2]-beam,step);
+            if(foundation!=null)row.Sub=SizeFoundation(foundation,row,grid,c[2]-beam,step,designInputs,beam);
             row.Verify(search.GetProperty("rows")[b]);
+            if(row.Structure is {} st)
+                HydraulicResults.Add($"Estructura {row.Span:g} m · T {st.quake.period:0.###} s · corte {st.quake.@base:0.#} kN · desplazamiento {st.quake.drift:0.##} mm · {(st.ok?"filtro preliminar":"revisar estructura")}");
             HydraulicResults.Add($"{(b==winner?"Propuesta":"Alternativa")} · {row.Span:g} m · {row.Offsets.Length} pilas · luz {row.Bay:0.##} m · socavación {row.Scour:0.###} m · USD {row.Total:0.##} · {(row.Ok?"filtro preliminar":"revisar")}");
         }
         Check(winner==Enumerable.Range(0,options.Count).MinBy(b=>options[b].Rank));

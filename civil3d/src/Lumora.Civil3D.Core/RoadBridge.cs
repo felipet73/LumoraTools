@@ -9,11 +9,12 @@ public sealed partial class RoadProject
         public double Scour,Deficit,Over,Spill,Speed,Depth;
         public double[] Banks {get;}=new double[2];
         public Foundation? Sub;
+        public BridgeStructure? Structure;
         public double Total=>Cost+(Sub?.cost??0);
         public bool Edge;
         public bool Ok => !Edge && Scour-Limit<=1e-5 && Deficit<=1e-5 && Over<=1e-5 && Spill<=1e-5;
-        public (bool,bool,bool,double,double,double,double,double) Rank =>
-            (!Ok,Sub is {ok:false},Edge,Math.Round(Over,5),Math.Round(Deficit,5),Math.Round(Math.Max(0,Scour-Limit),5),Math.Round(Spill,5),Total);
+        public (bool,bool,bool,bool,double,double,double,double,double) Rank =>
+            (!Ok,Sub is {ok:false},Structure is {ok:false},Edge,Math.Round(Over,5),Math.Round(Deficit,5),Math.Round(Math.Max(0,Scour-Limit),5),Math.Round(Spill,5),Total);
         public double Opening(double t,double dx)
         {
             double l=t-dx/2,r=t+dx/2;
@@ -28,6 +29,8 @@ public sealed partial class RoadProject
             Close(Diameter,Value(row,"diameter"));Close(Total,Value(row,"cost"));
             Check((Sub!=null)==row.TryGetProperty("foundation",out var foundation));
             if(Sub!=null) CheckFoundation(JsonSerializer.SerializeToElement(Sub),foundation);
+            Check((Structure!=null)==row.TryGetProperty("structure",out var structure));
+            if(Structure!=null)CheckFoundation(JsonSerializer.SerializeToElement(Structure),structure);
             var offsets=Vector(row.GetProperty("offsets"));
             Check(offsets.Length==Offsets.Length && Ok==row.GetProperty("ok").GetBoolean() &&
                 Edge==row.GetProperty("edge").GetBoolean());

@@ -38,6 +38,10 @@ def validate(w, fields):
         from .road_foundation import validate as validate_supports
 
         validate_supports(r, fields)
+    if "structure" in r:
+        from .road_structure import validate as validate_structure
+
+        validate_structure(r, fields)
     receivers = r.get("receivers")
     check(
         type(r.get("bridge")) is bool
@@ -260,6 +264,7 @@ def simulate(report, w, grid, road_rain):
             any(x["reached"] and x["stage"] > center[2] - r["beam"] - r["free"] for x in outcomes)
             and r["bridge"],
         ),
+        ("BRIDGE_STRUCTURE", rows and not rows[winner].get("structure", {}).get("ok", True)),
         ("BRIDGE_FOUNDATION", rows and not rows[winner].get("foundation", {}).get("ok", True)),
         ("BRIDGE_LIMIT", rows and not rows[winner]["ok"]),
         ("RIVER_EDGE", any(x["edge"] for x in outcomes)),

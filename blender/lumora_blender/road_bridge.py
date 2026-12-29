@@ -202,6 +202,7 @@ def rank(row, limit):
     return (
         not row["ok"],
         not row.get("foundation", {}).get("ok", True),
+        not row.get("structure", {}).get("ok", True),
         row["edge"],
         round(row["over"], 5),
         round(row["deficit"], 5),

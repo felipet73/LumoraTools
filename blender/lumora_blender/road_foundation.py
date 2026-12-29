@@ -96,14 +96,14 @@ def protection(f, row, velocity, depth):
     )
 
 
-def support(f, row, side, at, bed, soffit, scour, reaction, armor):
+def support(f, row, side, at, bed, soffit, scour, reaction, armor, lateral=None, gravity=None):
     width = f["width"]
     top = min(
         bed - max(scour, armor["thickness"] + f["filter"] / 1000) - f["bury"],
         soffit - (max(f["retained"], f["water"]) if side else 0.25),
     )
     height = soffit - top
-    horizontal = reaction * f["horizontal"]
+    horizontal = reaction * f["horizontal"] if lateral is None else lateral
     moment = horizontal * height
     if side:
         ka = math.tan(math.radians(45 - f["phi"] / 2)) ** 2
@@ -131,7 +131,7 @@ def support(f, row, side, at, bed, soffit, scour, reaction, armor):
             cap = capLength * capWidth * capDepth
             count = 2 * cols
             axial = reaction + 24 * (cap + volume)
-            stabilizing = reaction + 14 * (cap + volume)
+            stabilizing = (reaction if gravity is None else gravity) + 14 * (cap + volume)
             overturn = moment + horizontal * capDepth
             peak = (axial + 2 * overturn / spacing) / count
             toe = math.pi * d * d / 4 * f["tip"]
@@ -193,6 +193,7 @@ def size(r, row, outcomes, bed, deck, dx):
     armor = protection(f, row, max(a["speed"] for a in design), max(a["maxDepth"] for a in design))
     locations = [-row["span"] / 2, *row["offsets"], row["span"] / 2]
     supports = []
+    sections = []
     for i, at in enumerate(locations):
         side = -1 if i == 0 else 1 if i == len(locations) - 1 else 0
         # Use the lowest level under the envelope of possible cap footprints.
@@ -210,9 +211,16 @@ def size(r, row, outcomes, bed, deck, dx):
                 ),
             )
         length = (locations[min(i + 1, len(locations) - 1)] - locations[max(0, i - 1)]) / 2
+        if "structure" in r:
+            sections.append((side, at, level, deck - r["beam"], scour, armor))
+            continue
         supports.append(
             support(f, row, side, at, level, deck - r["beam"], scour, length * f["lineLoad"], armor)
         )
+    if sections:
+        from .road_structure import design as design_bridge
+
+        supports = design_bridge(r, row, locations, sections)
     clear = all(
         b["at"] - a["at"] >= (a["capWidth"] + b["capWidth"]) / 2 + 0.15 - 1e-8
         for a, b in zip(supports, supports[1:])

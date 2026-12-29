@@ -99,12 +99,12 @@ public sealed partial class RoadProject
     }
 
     internal static BridgeSupport SizeSupport(Dictionary<string,double> f,BridgeLayout row,int side,double at,
-        double bed,double soffit,double scour,double reaction,Armor armor)
+        double bed,double soffit,double scour,double reaction,Armor armor,double? lateralForce=null,double? gravity=null)
     {
         double width=f["width"];
         double top=Math.Min(bed-Math.Max(scour,armor.thickness+armor.filter/1000)-f["bury"],
             soffit-(side!=0?Math.Max(f["retained"],f["water"]):.25));
-        double height=soffit-top,horizontal=reaction*f["horizontal"],moment=horizontal*height;
+        double height=soffit-top,horizontal=lateralForce??reaction*f["horizontal"],moment=horizontal*height;
         double stem=row.Diameter,volume=Math.PI*stem*stem/4*height;
         if(side!=0)
         {
@@ -128,7 +128,7 @@ public sealed partial class RoadProject
             {
                 double capLength=Math.Max(width,spacing*(cols-1)+2*edge),cap=capLength*capWidth*capDepth;
                 int count=2*cols;
-                double axial=reaction+24*(cap+volume),stabilizing=reaction+14*(cap+volume);
+                double axial=reaction+24*(cap+volume),stabilizing=(gravity??reaction)+14*(cap+volume);
                 double overturn=moment+horizontal*capDepth,peak=(axial+2*overturn/spacing)/count;
                 double toe=Math.PI*d*d/4*f["tip"],shaft=Math.PI*d*f["skin"];
                 double required=Math.Max(0,peak/f["efficiency"]-toe),requiredDepth=f["bearingDepth"]-(bed-top+capDepth);
@@ -150,12 +150,13 @@ public sealed partial class RoadProject
     }
 
     private static Foundation SizeFoundation(Dictionary<string,double> f,BridgeLayout row,ReachGrid grid,
-                                             double soffit,double dx)
+                                             double soffit,double dx,Dictionary<string,double>? inputs,double beam)
     {
         var armor=BridgeProtection(f,row);
         double[] stations=[-row.Span/2,..row.Offsets,row.Span/2];
         int n=grid.Columns/2,mid=grid.Z.Length/2;
         BridgeSupport[] supports=new BridgeSupport[stations.Length];
+        var sections=new BedSection[stations.Length];
         bool clear=true;
         for(int i=0;i<stations.Length;i++)
         {
@@ -167,10 +168,17 @@ public sealed partial class RoadProject
             double bed=double.PositiveInfinity;
             for(int j=start;j<end;j++)bed=Math.Min(bed,Math.Min(grid.Z[mid+j],grid.Z[mid-grid.Columns+j]));
             double scour=side==0?row.Scour:Math.Max(f["abutScour"],row.Banks[side<0?0:1]);
+            sections[i]=new(side,t,bed,scour);
+            if(inputs!=null)continue;
             double length=(stations[Math.Min(i+1,stations.Length-1)]-stations[Math.Max(i-1,0)])/2;
             var a=SizeSupport(f,row,side,t,bed,soffit,scour,length*f["lineLoad"],armor);
             supports[i]=a;
-            if(i>0 && a.at-supports[i-1].at<(a.capWidth+supports[i-1].capWidth)/2+.15-1e-8)clear=false;
+        }
+        if(inputs!=null)SizeStructure(inputs,f,row,beam,soffit,armor,stations,sections,supports);
+        for(int i=1;i<supports.Length;i++)
+        {
+            var a=supports[i];
+            if(a.at-supports[i-1].at<(a.capWidth+supports[i-1].capWidth)/2+.15-1e-8)clear=false;
         }
         bool ok=clear && armor.available && armor.materialOK && supports.All(s=>s.ratio<=1+1e-8);
         double cost=supports.Sum(s=>s.cost)+armor.rock*f["rockRate"]+armor.area*f["filterRate"];
@@ -203,12 +211,18 @@ public sealed partial class RoadProject
             double z=top-h/2;
             BridgeBodies.Add(new(world(x,y,z),world(x+1,y,z),a,b,h,round,color));
         }
-        Body(0,0,deck,sub.width,row.Span,beam,9);
+        if(row.Structure is {} design)
+        {
+            Body(0,0,deck,sub.width,row.Span+.30,design.slabDepth,9);
+            BridgeSteel(row,design,deck,beam,world);
+        }
+        else Body(0,0,deck,sub.width,row.Span,beam,9);
         foreach(var s in sub.supports)
         {
             string label=s.side<0?"Estribo A":s.side>0?"Estribo B":"Pila";
             HydraulicResults.Add($"{label} · {s.count} pilotes Ø {s.diameter:g} × {s.length:g} m · demanda/capacidad {s.ratio:0.###} · socavación {s.scour:0.##} m");
-            Body(0,s.at,deck-beam,s.side==0?s.stem:sub.width,s.stem,s.height,9,s.side==0);
+            double head=s.side==0 && row.Structure is {} st && s.height>st.head+.15?st.head:0;
+            Body(0,s.at,deck-beam-head,s.side==0?s.stem:sub.width,s.stem,s.height-head,9,s.side==0);
             Body(0,s.at,s.top,s.capLength,s.capWidth,s.capDepth,30);
             for(int k=0;k<s.count;k++)
                 Body((k/2-(s.count/2-1)/2d)*3*s.diameter,s.at+(k%2-.5)*3*s.diameter,s.top-s.capDepth,

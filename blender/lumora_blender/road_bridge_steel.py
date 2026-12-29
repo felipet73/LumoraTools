@@ -1,0 +1,122 @@
+"""Bridge body solids and nominal bar axes in bridge coordinates, in metres."""
+
+from math import ceil, cos, sin, pi
+
+
+def between(a, b, n):
+    for i in range(n + 1):
+        yield a + (b - a) * i / n
+
+
+def boxes(point, x, y, top, b, l, h):
+    vertices = [
+        point(x + i * b / 2, y + j * l / 2, z)
+        for z in (top - h, top)
+        for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    ]
+    return vertices, [
+        (3, 2, 1, 0),
+        (4, 5, 6, 7),
+        *((i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)),
+    ]
+
+
+def mat(p, b, l, h, c, s):
+    # Local axes across, along and normal to each mat. Main bars outermost.
+    db = s["bar"] / 1000
+    e = c + db / 2
+    for z, sign in ((e, 1), (h - e, -1)):
+        for y in between(e, l - e, ceil(l * s["count"])):
+            yield [p(c, y, z), p(b - c, y, z)]
+        for x in between(e, b - e, ceil(b * s["count"])):
+            yield [p(x, c, z + sign * db), p(x, l - c, z + sign * db)]
+
+
+def beam(p, b, l, h, c, s):
+    e = c + 0.01 + s["bar"] / 2000
+    for x in between(e, b - e, s["count"] - 1):
+        for z in (e, h - e):
+            yield [p(x, c, z), p(x, l - c, z)]
+    e = c + 0.005
+    if s["links"] and l > 2 * e:
+        for y in between(e, l - e, ceil(1000 * (l - 2 * e) / s["links"])):
+            yield [p(x, y, z) for x, z in ((e, e), (b - e, e), (b - e, h - e), (e, h - e), (e, e))]
+
+
+def column(p, d, h, c, s):
+    radius = d / 2 - c - 0.01 - s["bar"] / 2000
+    for k in range(s["count"]):
+        angle = 2 * pi * k / s["count"]
+        yield [p(radius * cos(angle), radius * sin(angle), z) for z in (c, h - c)]
+    radius = d / 2 - c - 0.005
+    if s["links"]:
+        for z in between(c + 0.005, h - c - 0.005, ceil(1000 * (h - 2 * c - 0.01) / s["links"])):
+            yield [p(radius * cos(k * pi / 16), radius * sin(k * pi / 16), z) for k in range(33)]
+
+
+def axes(label, s, paths):
+    if not s["count"]:
+        return
+    verts = []
+    edges = []
+    for path in paths:
+        edges.extend((i, i + 1) for i in range(len(verts), len(verts) + len(path) - 1))
+        verts.extend(path)
+    yield (
+        "Armado · " + label,
+        (verts, []),
+        edges,
+        dict(
+            bar=s["bar"],
+            count=s["count"],
+            links=s["links"],
+            ratio=s["ratio"],
+            moment=s["moment"],
+            shear=s["shear"],
+            axial=s["axial"],
+            ok=s["ok"],
+        ),
+    )
+
+
+def reinforcement(row, deck, depth, point):
+    a = row["structure"]
+    c = a["cover"] / 1000
+    w = row["foundation"]["width"]
+    l = row["span"] + 0.30
+    h = a["slabDepth"]
+    yield from axes(
+        "Losa",
+        a["slab"],
+        mat(lambda x, y, z: point(x - w / 2, y - l / 2, deck - h + z), w, l, h, c, a["slab"]),
+    )
+    length0 = -l / 2
+    for i, b in enumerate(a["beams"]):
+        length = b["length"] + 0.15 * (i == 0) + 0.15 * (i == len(a["beams"]) - 1)
+        for k in range(a["girders"]):
+            x0 = w * ((k + 0.5) / a["girders"] - 0.5)
+            label = f"Viga {i + 1}.{k + 1}"
+            yield (
+                label,
+                boxes(point, x0, length0 + length / 2, deck - h, a["web"], length, depth - h),
+                [],
+                dict(length=length, deflection=b["deflection"]),
+            )
+            p = lambda x, y, z: point(x0 + x - a["web"] / 2, length0 + y, deck - depth + z)
+            yield from axes(label, b["steel"], beam(p, a["web"], length, depth - h, c, b["steel"]))
+        length0 += length
+    for i, (v, s) in enumerate(zip(a["actions"], row["foundation"]["supports"])):
+        d, t, height = s["stem"], s["at"], s["height"]
+        if s["side"]:
+            label = "Estribo A" if s["side"] < 0 else "Estribo B"
+            p = lambda x, y, z: point(y - w / 2, t + z - d / 2, s["top"] + x)
+            yield from axes(label, v["steel"], mat(p, height, w, d, c, v["steel"]))
+        elif height > a["head"] + 0.15:
+            h = a["head"]
+            label = f"Cabezal {i}"
+            yield label, boxes(point, 0, t, deck - depth, w, d, h), [], dict(depth=h)
+            p = lambda x, y, z: point(y - w / 2, t + x - d / 2, deck - depth - h + z)
+            yield from axes(label, v["header"], beam(p, d, w, h, c, v["header"]))
+            p = lambda x, y, z: point(x, t + y, s["top"] + z)
+            if height - h > 2 * c + 0.01:
+                yield from axes(f"Pila {i}", v["steel"], column(p, d, height - h, c, v["steel"]))

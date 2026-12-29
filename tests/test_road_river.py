@@ -329,3 +329,86 @@ class FoundationTests(unittest.TestCase):
         self.assertAlmostEqual(row["cost"], 268000 + sub["cost"])
         self.assertEqual(sub["armor"]["velocity"], 2)
         self.assertEqual(sub["metres"], sum(s["count"] * s["length"] for s in sub["supports"]))
+
+    def test_structural_balances_soil_and_cages(self):
+        design = importlib.import_module(project.__package__ + ".road_structure")
+        steel = importlib.import_module(project.__package__ + ".road_bridge_steel")
+        a = {
+            "slab": 0.2,
+            "girders": 6,
+            "web": 0.45,
+            "head": 0.95,
+            "finish": 2,
+            "fc": 35,
+            "fy": 420,
+            "cover": 40,
+            "lanes": 2,
+            "front": 35,
+            "rear": 145,
+            "firstGap": 4.3,
+            "rearGap": 4.3,
+            "tandem": 110,
+            "tandemGap": 1.2,
+            "lane": 9.3,
+            "impact": 0.33,
+            "share": 0.25,
+            "deadFactor": 1.25,
+            "liveFactor": 1.75,
+            "sa": 0.25,
+            "corner": 0.55,
+            "cracked": 0.45,
+            "kh": 18000,
+            "kv": 160000,
+            "bearing": 60000,
+            "drift": 60,
+            "differential": 20,
+            "stripWidth": 1.8,
+        }
+        r = dict(
+            foundation=self.f,
+            structure=a,
+            search=dict(degradation=0.2, diameter=1, sizes=1, increment=1),
+            span=16,
+            cases=[dict(design=True)],
+            beam=0.8,
+            along=5,
+            across=12,
+        )
+        ev = dict(speed=2, maxDepth=1, abutment=[2, 3], sediment=dict(erosion=0.05))
+
+        def run(**changes):
+            row = dict(self.row)
+            foundation.size(dict(r, structure={**a, **changes}), row, [ev], np.zeros((10, 24)), 3, 1)
+            return row
+
+        row = run()
+        x = row["structure"]
+        q = x["quake"]
+        self.assertAlmostEqual(sum(p["force"] for p in q["nodes"]), q["base"])
+        self.assertAlmostEqual(sum(p["dead"] for p in x["actions"]), 16 * x["dead"])
+        self.assertTrue(x["settled"])
+        for p, l, v in zip(q["nodes"], x["actions"], row["foundation"]["supports"]):
+            self.assertLessEqual(p["force"], l["used"] + 1e-6)
+            self.assertAlmostEqual(l["dead"] + l["headWeight"] + l["live"], v["reaction"])
+            self.assertEqual(l["header"] is None, bool(v["side"]))
+        self.assertGreater(run(kh=1000)["structure"]["quake"]["period"], q["period"])
+        self.assertFalse(run(drift=1)["structure"]["ok"])
+        self.assertGreater(
+            run(rear=400)["structure"]["beams"][0]["steel"]["moment"], x["beams"][0]["steel"]["moment"]
+        )
+        shapes = list(steel.reinforcement(row, 3, 0.8, lambda x, y, z: (x, y, z)))
+        self.assertEqual(len(set(v[0] for v in shapes)), len(shapes))
+        self.assertEqual(sum(label.startswith("Armado · ") for label, *_ in shapes), 25)
+        for label, (verts, faces), edges, info in shapes:
+            self.assertTrue(verts and (faces or edges))
+            self.assertTrue(all(verts[i] != verts[j] for i, j in edges))
+        design.validate(r, lambda *_: None)
+        with self.assertRaises(ValueError):
+            design.validate(dict(r, beam=0.21), lambda *_: None)
+
+    def test_moving_load_kinks_and_partial_vehicle(self):
+        design = importlib.import_module(project.__package__ + ".road_structure")
+        self.assertAlmostEqual(design.train_moment(10, [(0, 100)]), 250)
+        self.assertAlmostEqual(design.train_moment(5, [(0, 100), (8, 90)]), 125)
+        self.assertAlmostEqual(design.train_reaction(5, 5, [(0, 100), (1, 100)]), 180)
+        self.assertAlmostEqual(design.train_reaction(0, 3, [(0, 90), (5, 100)]), 100)

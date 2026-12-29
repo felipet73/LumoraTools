@@ -262,12 +262,12 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
                                 )
                             loop.append(nodes[u, v])
                         if order == 2:
-                            for a in range(3):
-                                for b in range(2):
+                            for line in range(3):
+                                for edge in range(2):
                                     es.extend(
                                         (
-                                            (loop[3 * a + b], loop[3 * a + b + 1]),
-                                            (loop[3 * b + a], loop[3 * b + a + 3]),
+                                            (loop[3 * line + edge], loop[3 * line + edge + 1]),
+                                            (loop[3 * edge + line], loop[3 * edge + line + 3]),
                                         )
                                     )
                         else:

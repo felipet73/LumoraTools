@@ -909,6 +909,53 @@ class FoundationTests(unittest.TestCase):
         self.assertGreater(abs(deck[0][1] - deck[1][1]), 0.5)
         self.assertGreater(abs(deck[24][0] - (deck[0][0] + deck[-4][0]) / 2), 0.1)
         self.assertNotIn("shell", report)
+        # Exercise the entire drawing generator, including the girders after each Q9 mesh.
+        solver = importlib.import_module(project.__package__ + ".road_shell")
+        spec = dict(
+            r["shell"],
+            panels=2,
+            contact=dict(
+                order=2,
+                cut=0.6,
+                local=5,
+                samples=2,
+                passes=2,
+                sweeps=2,
+                tol=0.05,
+                wheelL=0.25,
+                wheelW=0.22,
+                dualGap=0.06,
+                padL=0.3,
+                padW=0.32,
+                bedK=2500000,
+            ),
+        )
+        deckInputs = dict(a, web=tight["structure"]["web"], slab=tight["structure"]["slabDepth"])
+        half = tight["span"] / 2
+        tight["shell"].update(
+            solver.solve(
+                spec,
+                deckInputs,
+                p,
+                tight["foundation"]["width"],
+                0.8,
+                tight["structure"]["dead"],
+                [-half, *tight["offsets"], half],
+            )
+        )
+        drawing = list(bodies.geometry({}, works, None, shell=spec))
+        panels = [
+            (shape, edges, props) for tag, shape, edges, props in drawing if tag.startswith("MEF · Lámina")
+        ]
+        self.assertEqual(len(panels), 3)
+        for (vertices, _), edges, props in panels:
+            self.assertEqual(props["shellOrder"], 2)
+            self.assertGreater(props["peakTwistKNmPerM"], 0)
+            self.assertEqual(len(vertices), len({v for edge in edges for v in edge}))
+        self.assertEqual(
+            sum(tag.startswith("MEF · Corte") and props["gaussPoints"] == 9 for tag, _, _, props in drawing),
+            90,
+        )
         del r["shell"]
         z = run(modes=1)
         self.assertFalse(z["spatial"]["massOK"])

@@ -13,6 +13,8 @@ public sealed partial class RoadProject
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public ContactResult? contact {get;set;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Endurance? review {get;set;}
         public double traffic {get;set;}
         public FatigueResult[] fatigue {get;set;}=[];
         public FatigueResult deck {get;set;}=null!;
@@ -52,6 +54,7 @@ public sealed partial class RoadProject
             && Value(search,"diameter")+s["pierSteps"]*s["pierStep"]<=Min(width-.05,6)
             && (Value(a,"girders")+2)*(Value(search,"maxPiers")+1)*(s["panels"]+1)<=200);
         if(spec.TryGetProperty("contact",out var c))ContactInputs(s,c,r);
+        if(spec.TryGetProperty("review",out var review))ReviewInputs(s,review);
         return s;
     }
     internal static (double x,double y) ShellPoint(Inputs s,double x,double y)

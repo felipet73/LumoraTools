@@ -1,0 +1,65 @@
+using System.Text.Json;
+using Lumora.Civil3D;
+using Xunit;
+
+public class RoadEnduranceTests
+{
+    [Fact]
+    public void LifeIncludesTrafficGrowthCycleMultiplicityAndLoadFactor()
+    {
+        var s=new Dictionary<string,double>
+        {
+            ["trucks"]=100,["growth"]=0,["cycles"]=365000,["slope"]=3,["stress"]=125,
+            ["factor"]=1,["events"]=1,["limit"]=100
+        };
+        RoadProject.ServiceDetail Run(double area=1000)=>RoadProject.ServiceLife(s,730000,50,0,.5,area);
+        Assert.Equal(10,Run().years,9);
+        Assert.Equal(2,Run().damage);
+        Assert.Equal(1.25,Run().rangeRatio);
+        s["growth"]=.05;
+        Assert.Equal(8+(10-Enumerable.Range(0,8).Sum(i=>Math.Pow(1.05,i)))/Math.Pow(1.05,8),Run().years,8);
+        s["events"]=2;
+        Assert.Equal(4,Run().damage);
+        s["factor"]=.5;
+        Assert.Equal(.5,Run().damage);
+        Assert.True(Run(0).damage>1);
+        Assert.Equal(120,RoadProject.ServiceLife(s,730000,0,0,.5,1000).years);
+    }
+
+    [Fact]
+    public void ReviewUsesThreeAxlesInOneLaneAndPreservesTheDesignTruck()
+    {
+        var a=new Dictionary<string,double>
+        {
+            ["fc"]=35,["cracked"]=.45,["slab"]=.2,["web"]=.45,["girders"]=2,["lanes"]=1,
+            ["firstGap"]=6,["rearGap"]=6,["front"]=100,["rear"]=50,["tandem"]=10,["tandemGap"]=1.2,
+            ["lane"]=0,["impact"]=0,["deadFactor"]=1,["liveFactor"]=1
+        };
+        var p=new Dictionary<string,double>{{"track",1.5},{"edge",.75}};
+        var s=new Dictionary<string,double>
+        {
+            ["wheelL"]=.25,["wheelW"]=.22,["dualGap"]=.06,["padL"]=.3,["padW"]=.32,["bedK"]=2500000,
+            ["samples"]=2,["passes"]=2,["sweeps"]=2,["tol"]=.05,["panels"]=3,["skew"]=0,["radius"]=0,
+            ["continuous"]=1,["slope"]=3,["years"]=50,["trucks"]=100,["growth"]=0,["cycles"]=2e6,
+            ["stress"]=150,["factor"]=1,["events"]=1,["limit"]=120,["gap"]=9.144,["dynamic"]=.15
+        };
+        var shell=RoadProject.ShellSolve(s,a,p,3,.8,100,[-4,0,4]);
+        shell.traffic=1825000;shell.punching=[.4,.4,.4];
+        var bars=new RoadProject.BarSet(6,1,0,10,5,1,.6,1000,360,5,16,100,true);
+        var beam=new RoadProject.BeamResult(4,0,0,bars,0);
+        var load=new RoadProject.BearingLoad(0,0,false,0){steel=bars};
+        var model=new RoadProject.BridgeStructure(bars,[beam,beam],[load,load,load],null!,100,1,true,true,40,.45,.2,.75,2);
+        var seat=JsonSerializer.Deserialize<RoadProject.BridgeSupport>("{\"ratio\":1.2}")!;
+        RoadProject.Endurance Run(Dictionary<string,double> inputs)=>
+            RoadProject.ReviewLife(s,inputs,p,3,.8,model,shell,[seat,seat,seat]);
+        var result=Run(a);
+        Assert.Equal(JsonSerializer.Serialize(result),JsonSerializer.Serialize(Run(new(a){
+            ["tandem"]=500,["lanes"]=2,["lane"]=30,["impact"]=.5,["rearGap"]=8})));
+        Assert.False(result.within);
+        Assert.Equal(1.2,result.peak);
+        Assert.Equal(shell.cases*3,result.steps[^1].cases*5);
+        Assert.InRange(result.steps[^1].balance,0,1e-5);
+        Assert.NotEqual(result.steps[^1].details[0].damage,Run(new(a){["rear"]=100}).steps[^1].details[0].damage);
+        Assert.False(s.ContainsKey("_fatigue"));
+    }
+}

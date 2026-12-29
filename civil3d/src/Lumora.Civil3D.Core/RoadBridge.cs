@@ -38,6 +38,7 @@ public sealed partial class RoadProject
             Check((Shell!=null)==row.TryGetProperty("shell",out var shell));
             if(Shell!=null)
             {
+                Check((Shell.review!=null)==shell.TryGetProperty("review",out _));
                 Check((Shell.contact!=null)==shell.TryGetProperty("contact",out _));
                 if(Shell.contact!=null)Check((Shell.contact.local!=null)==shell.GetProperty("contact").TryGetProperty("local",out _));
                 if(Shell.contact!=null)Check((Shell.contact.nonlinear!=null)==shell.GetProperty("contact").TryGetProperty("nonlinear",out _));

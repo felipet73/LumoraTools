@@ -134,7 +134,8 @@ def forces(s, a, p, w, dead, loc, xs, ys, webs, mesh=None):
     ]
     if "_stations" in s:
         anchors = [x for line in s["_stations"] for x in line[:-1]] + [loc[-1]]
-    count = 10 * len(anchors)
+    trains = vehicles(a)[:1] if s.get("_fatigue") else vehicles(a)
+    count = 2 * sum(map(len, trains)) * len(anchors)
     F = np.zeros((mesh.K.size if mesh else len(xs) * len(ys) * 5, 4 + 3 * count))
     k = tan(radians(s["skew"]))
     if mesh:
@@ -160,7 +161,7 @@ def forces(s, a, p, w, dead, loc, xs, ys, webs, mesh=None):
                 F[id + 5, 1 + band] += weight * t
         cache = {}
         col = 4 + band * count
-        for v in vehicles(a):
+        for v in trains:
             for sign in (1, -1):
                 for x, _ in v:
                     for anchor in anchors:

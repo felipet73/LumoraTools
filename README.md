@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Resistencia y vida a fatiga · 0.242](docs/verificacion-puente.md) · Contraste con OpenSees. Sigue pendiente la sensibilidad del voladizo y la transferencia de torsión y cortante.
+
 [Submodelo jerárquico Q9 · 0.241](docs/submodelo-q9.md) · Detalle de cortes, equilibrio local y contraste de mallas con los ejes finales.
 
 [Refinamiento por errores de torsión y fatiga · 0.240](docs/refinamiento-dirigido.md) · Cortes pendientes, paneles intervenidos y nuevas posiciones de ejes móviles.

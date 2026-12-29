@@ -236,6 +236,8 @@ public sealed partial class RoadProject
             if(!changed)break;
         }
         row.Spatial=row.Spatial! with {history=history.ToArray()};
+        if(shell!=null && shell.ContainsKey("events"))
+            row.Shell!.review=ReviewLife(shell,initial,p,w,h,row.Structure!,row.Shell,supports);
     }
 
     private static void SizeOnce(Inputs a,Inputs f,BridgeLayout row,double h,double soffit,Armor armor,

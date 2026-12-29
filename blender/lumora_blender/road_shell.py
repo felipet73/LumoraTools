@@ -27,6 +27,7 @@ BOUNDS = dict(
 def validate(r, fields):
     s = r["shell"]
     fields(s, BOUNDS)
+    check("_fatigue" not in s and "_stations" not in s, "Claves internas de barrido reservadas.")
     check(
         "spatial" in r and all(type(s[k]) is int for k in ("panels", "pierSteps", "continuous", "years")),
         "Activa la parrilla espacial y usa valores enteros en paneles, años y diámetros adicionales.",
@@ -36,6 +37,9 @@ def validate(r, fields):
         from .road_contact import validate as validate_contact
 
         validate_contact(r, fields)
+    if "review" in s:
+        from .road_endurance import validate as validate_review
+        validate_review(s, fields)
     w = f["width"]
     length = r["span"] + b["increment"] * (b["sizes"] - 1)
     check(

@@ -351,6 +351,29 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
                         jointMPa=max(t[0] for t in joints),
                         jointRangeMPa=max(t[1] for t in joints),
                     )
+                if "review" in sh:
+                    review = sh["review"]
+                    last_step = review["steps"][-1]
+                    beam_life = last_step["details"][i + 1]
+                    deck_life = last_step["details"][0]
+                    info.update(
+                        strengthRatio=review["strength"][i + 1]["ratio"],
+                        momentRatio=review["strength"][i + 1]["flexure"],
+                        shearRatio=review["strength"][i + 1]["shear"],
+                        deckStrengthRatio=review["strength"][0]["ratio"],
+                        bridgePeakRatio=review["peak"],
+                        startSupportRatio=max(review["supports"][i].values()),
+                        endSupportRatio=max(review["supports"][i + 1].values()),
+                        truckCases=last_step["cases"],
+                        truckStressMPa=beam_life["stress"],
+                        truckDamage=beam_life["damage"],
+                        truckYearsToDamageOneCapped120=beam_life["years"],
+                        truckDeckStressMPa=deck_life["stress"],
+                        truckDeckDamage=deck_life["damage"],
+                        truckDeckYearsToDamageOneCapped120=deck_life["years"],
+                        truckStable=review["stable"],
+                        internalChecks=review["within"],
+                    )
                 yield (
                     f"MEF · Lámina {i + 1}",
                     (vs, []),

@@ -68,6 +68,16 @@ public sealed partial class RoadProject
             foreach(var stations in contact.x)foreach(var tire in contact.tracks)
                 if(Abs(tire[1]*k)+(spec["wheelL"]+Abs(k)*spec["wheelW"])/2<=(stations[^1]-stations[0])/2)
                     Outline("MEF · Huella de referencia",(stations[0]+stations[^1])/2,tire[1],deck+.01,spec["wheelL"],spec["wheelW"],k);
+            if(row.Shell.review is {} life)
+            {
+                var step=life.steps[^1];
+                HydraulicResults.Add($"Resistencia D/C {life.peak:0.000} · camión de fatiga {step.cases} casos · variación D {step.change:P2} · {(life.within?"dentro de hipótesis":"revisar")} · requiere contraste externo.");
+                for(int j=0;j<step.details.Length;j++)
+                {
+                    var part=step.details[j];var limit=life.strength[j];
+                    HydraulicResults.Add($"{(j==0?"Losa":$"Vano {j}")} · M/Mr {limit.flexure:0.000} · V/Vr {limit.shear:0.000} · Δσ {part.stress:0.00} MPa · D {part.damage:0.0000} · vida S-N {(part.years>=120?"≥120":part.years.ToString("0.0"))} años");
+                }
+            }
             var final=contact.levels[^1];
             HydraulicResults.Add($"Lámina · {final.nodes} nudos · {final.elements} paneles · variación {final.error:P2} · presión media máxima {contact.pads.Max(t=>t[4]):0.#} kPa · "+
                 (contact.converged?"convergencia numérica":contact.reason==2?"revisar límite de nudos":"revisar refinamiento"));

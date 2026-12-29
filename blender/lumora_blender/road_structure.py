@@ -502,6 +502,12 @@ def design(r, row, locations, sections):
     _, trial, supports, selected = best
     if shell:
         row["shell"] = trial["shell"]
+        if "review" in shell:
+            from .road_endurance import verify
+
+            row["shell"]["review"] = verify(
+                shell, initial, p, w, r["beam"], trial["structure"], row["shell"], supports
+            )
     extra = history[selected]["extra"]
     row.update(
         structure=trial["structure"],

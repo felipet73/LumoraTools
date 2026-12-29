@@ -129,7 +129,8 @@ public sealed partial class RoadProject
         for(int i=0;i<loc.Length-1;i++)for(int j=0;j<m;j++)anchors.Add(loc[i]+(loc[i+1]-loc[i])*j/m);
         anchors.Add(loc[^1]);
         if(stations!=null)anchors=[..stations.SelectMany(line=>line.SkipLast(1)),loc[^1]];
-        int count=10*anchors.Count;
+        bool fatigue=s.ContainsKey("_fatigue");
+        int count=(fatigue?6:10)*anchors.Count;
         var f=Enumerable.Range(0,mesh?.Size??xs.Length*ys.Length*5).Select(_=>new double[4+3*count]).ToArray();
         double Length(int i)=>(xs[Min(xs.Length-1,i+1)]-xs[Max(0,i-1)])/2;
         double k=Tan(PI*s["skew"]/180);
@@ -138,6 +139,7 @@ public sealed partial class RoadProject
         (double x,double load)[][] vehicles=[
             [(0,a["front"]),(a["firstGap"],a["rear"]),(a["firstGap"]+a["rearGap"],a["rear"])],
             [(0,a["tandem"]),(a["tandemGap"],a["tandem"])]];
+        if(fatigue)vehicles=[vehicles[0]];
         var centers=LaneCenters(a,p,w);
         for(int band=0;band<3;band++)
         {

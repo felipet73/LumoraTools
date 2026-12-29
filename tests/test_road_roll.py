@@ -77,6 +77,11 @@ class Banking(unittest.TestCase):
             with self.assertRaises(ValueError):
                 roll.verify(stale, a)
 
+    def test_near_zero_daylight_fill_stays_positive(self):
+        fill = road._positive(3, [-1, 1e-14, 2e-14])
+        self.assertAlmostEqual(fill / 1e-28, 7, places=10)
+        self.assertAlmostEqual(road._positive(3, [-1, 1, 2]), 2 + 1 / 6)
+
     def test_diagnostics(self):
         self.assertIn("ROLL_DRAIN", self.result(corridor(slope=0))["issues"])
         self.assertIn(

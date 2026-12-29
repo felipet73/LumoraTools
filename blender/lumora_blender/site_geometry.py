@@ -135,7 +135,9 @@ def _positive(area, dz):
         return area*(a+b+c)/3
     if b <= 0:
         return area*c**3/(3*(c-a)*(c-b))
-    return area*((a+b+c)-a**3/((b-a)*(c-a)))/3
+    # Two positive vertices near a daylight edge. Expand the numerator to
+    # avoid subtracting nearly equal volumes when -a >> b,c.
+    return area*(b*c*(b+c)-a*(b*b+b*c+c*c))/(3*(b-a)*(c-a))
 
 
 def _domain(part):

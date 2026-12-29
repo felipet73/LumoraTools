@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Uniones losa–viga · 0.237](docs/lamina-local.md) · Matrices dispersas, refinamiento local independiente y recuperación equilibrada para comparar esfuerzos y fatiga.
+
 [Apoyo parcial y barrido vehicular · 0.236](docs/apoyo-parcial.md) · Contacto sin tracción, refinamiento por bordes y verificación conjunta.
 
 [Contacto y refinamiento adaptativo · 0.235](docs/contacto-tablero.md) · Huellas de neumáticos, placas de apoyo y convergencia por alternativa.

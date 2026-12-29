@@ -1,0 +1,269 @@
+"""Independent quadtree panels, constrained edges and sparse deck solve (SI)."""
+
+from bisect import bisect_right
+import numpy as np
+from .road_shell import panel, plan, web
+
+UNIT = 64
+LIMIT = 1800
+
+
+def initial(lines, ys):
+    return [
+        (i * UNIT, j * UNIT, UNIT) for i in range(sum(len(x) - 1 for x in lines)) for j in range(len(ys) - 1)
+    ]
+
+
+def corners(cell):
+    i, j, d = cell
+    return [(i, j), (i + d, j), (i + d, j + d), (i, j + d)]
+
+
+def coord(axis, i):
+    k, r = divmod(i, UNIT)
+    return axis[k] + (axis[k + 1] - axis[k]) * r / UNIT if r else axis[k]
+
+
+def refine(cells, field, fraction, m, xs, ys, tracks):
+    """Rank locally, favouring high moments and bearing/tyre strips. No through cuts."""
+    peak = max(1e-9, max(field))
+
+    def key(item):
+        (i, j, d), v = item
+        pad = i % (m * UNIT) == 0 or (i + d) % (m * UNIT) == 0
+        y, z = coord(ys, j), coord(ys, j + d)
+        area = (coord(xs, i + d) - coord(xs, i)) * (z - y)
+        score = area * (
+            0.12 + v / peak + (0.5 if pad else 0) + (0.18 if any(y <= t <= z for t in tracks) else 0)
+        )
+        return (-int(score * 1e6 + 0.5), i, j)
+
+    count = (len(cells) * fraction + 99) // 100
+    selected = {c for c, _ in sorted(zip(cells, field), key=key)[:count]}
+    out = []
+    for c in cells:
+        if c not in selected:
+            out.append(c)
+        else:
+            i, j, d = c
+            h = d // 2
+            out.extend((x, y, h) for x in (i, i + h) for y in (j, j + h))
+    return out
+
+
+def node_count(cells, m, continuous):
+    return len(
+        {(0 if continuous else i // (m * UNIT), x, y) for i, j, d in cells for x, y in corners((i, j, d))}
+    )
+
+
+class Sparse:
+    """Lower block storage. Allocate fill on demand and reuse LDLᵀ for all load cases."""
+
+    def __init__(self, size, fixed):
+        self.rows = [slice(i, min(i + 50, size)) for i in range(0, size, 50)]
+        self.cols = [{} for _ in self.rows]
+        self.fixed = set(fixed)
+        self.size = size
+        self.ready = False
+
+    def add(self, ids, k):
+        parts = {}
+        for pos, i in enumerate(ids):
+            if i not in self.fixed:
+                parts.setdefault(i // 50, []).append((i % 50, pos))
+        for j, cols in parts.items():
+            col, src = zip(*cols)
+            for i, rows in parts.items():
+                if i < j:
+                    continue
+                row, dst = zip(*rows)
+                if i not in self.cols[j]:
+                    self.cols[j][i] = np.zeros(tuple(self.rows[t].stop - self.rows[t].start for t in (i, j)))
+                self.cols[j][i][np.ix_(row, col)] += k[np.ix_(dst, src)]
+
+    def factor(self):
+        for i in self.fixed:
+            self.cols[i // 50][i // 50][i % 50, i % 50] = 1
+        for j, col in enumerate(self.cols):
+            D = col.pop(j)
+            # Cholesky rejects a mechanism rather than regularizing it.
+            R = np.linalg.inv(np.linalg.cholesky((D + D.T) * 0.5))
+            inv = R.T @ R
+            others = sorted(col)
+            for i in others:
+                L = col[i] @ inv
+                for t in others:
+                    if t > i:
+                        continue
+                    block = L @ col[t].T
+                    if i in self.cols[t]:
+                        self.cols[t][i] -= block
+                    else:
+                        self.cols[t][i] = -block
+            for i in others:
+                col[i] = col[i] @ inv
+            col[j] = inv
+        self.ready = True
+
+    def solve(self, F):
+        if not self.ready:
+            self.factor()
+        u = F.copy()
+        u[list(self.fixed)] = 0
+        for j, col in enumerate(self.cols):
+            v = u[self.rows[j]]
+            for i, L in col.items():
+                if i != j:
+                    u[self.rows[i]] -= L @ v
+            v[:] = col[j] @ v
+        for j in reversed(range(len(self.cols))):
+            for i, L in self.cols[j].items():
+                if i != j:
+                    u[self.rows[j]] -= L.T @ u[self.rows[i]]
+        return u
+
+
+class Mesh:
+    def __init__(self, cells, xs, ys, s):
+        self.cells = cells
+        self.boxes = []
+        nodes = {p for c in cells for p in corners(c)}
+        self.count = len(nodes)
+        slaves = {}
+        for i, j, d in cells:
+            for r in range(1, d):
+                for k in (0, d):
+                    if (i + r, j + k) in nodes:
+                        slaves[i + r, j + k] = ((i, j + k), (i + d, j + k), r / d)
+                    if (i + k, j + r) in nodes:
+                        slaves[i + k, j + r] = ((i + k, j), (i + k, j + d), r / d)
+        free = sorted(nodes - slaves.keys())
+        self.K = Sparse(5 * len(free), [1] + [5 * k for k, (i, j) in enumerate(free) if i == 0])
+        self.xy = np.array([plan(s, coord(xs, i), coord(ys, j)) for i, j in free])
+        self.weights = {p: {k: 1.0} for k, p in enumerate(free)}
+
+        def expand(p):
+            if p not in self.weights:
+                a, b, t = slaves[p]
+                w = {i: v * (1 - t) for i, v in expand(a).items()}
+                for i, v in expand(b).items():
+                    w[i] = w.get(i, 0) + v * t
+                self.weights[p] = w
+            return self.weights[p]
+
+        for i, j, d in cells:
+            coeff = [expand(v) for v in corners((i, j, d))]
+            ids = sorted(set().union(*coeff))
+            T = np.array([[row.get(k, 0) for k in ids] for row in coeff])
+            self.boxes.append(([coord(xs, i), coord(xs, i + d)], [coord(ys, j), coord(ys, j + d)], ids, T))
+        self.segments = []
+        for g in range(1, len(ys) - 1):
+            row = [(coord(xs, i), k) for k, (i, j) in enumerate(free) if j == UNIT * g]
+            for (x, i), (z, j) in zip(row, row[1:]):
+                self.segments.append((g, x, z, i, j))
+
+    def assemble(self, E, h, width, depth, loc):
+        panels = []
+        beams = [[] for _ in loc[:-1]]
+        self.unions = []
+        self.moments = {}
+        self.degree = {}
+        for _, _, _, i, j in self.segments:
+            for node in (i, j):
+                self.degree[node] = self.degree.get(node, 0) + 1
+                self.moments[node] = {}
+
+        def assemble(idx, k):
+            self.K.add(idx, k)
+            # Only w carries applied loads or springs. The two rotational
+            # balances on each common node are therefore homogeneous.
+            for z in range(0, len(idx), 5):
+                node = idx[z] // 5
+                if node in self.moments:
+                    rows = self.moments[node]
+                    for j, c in enumerate(idx):
+                        rows[c] = rows.get(c, 0) + k[z + 3 : z + 5, j]
+
+        for _, _, ids, T in self.boxes:
+            k, r = panel(T @ self.xy[ids], E, h)
+            A = np.kron(T, np.eye(5))
+            idx = [i * 5 + d for i in ids for d in range(5)]
+            assemble(idx, A.T @ k @ A)
+            panels.append((idx, r @ A))
+        for g, x, z, i, j in self.segments:
+            idx = [v * 5 + d for v in (i, j) for d in range(5)]
+            xy = self.xy[[i, j]]
+            k, r = web(xy, E, width, depth - h, depth / 2)
+            assemble(idx, k)
+            b = bisect_right(loc, x) - 1
+            beams[b].append((idx, r))
+            self.unions.append((b, g, idx, r, float(np.linalg.norm(xy[1] - xy[0]))))
+        return panels, beams
+
+    def line(self, F, y, col, load):
+        for (x, z), (l, h), ids, T in self.boxes:
+            if l <= y < h:
+                t = (y - l) / (h - l)
+                f = np.array([1 - t, 1 - t, t, t]) @ T * (load * (z - x) / 2)
+                for i, v in zip(ids, f):
+                    F[5 * i + 2, col] += v
+
+    def wheel(self, at, y, c, k, footprint):
+        out = {}
+        width = c["wheelW"] / 2
+        reach = c["wheelL"] / 2 + abs(k) * width
+        center = at - k * y
+        for xs, ys, ids, T in self.boxes:
+            if xs[1] <= center - reach or xs[0] >= center + reach or ys[1] <= y - width or ys[0] >= y + width:
+                continue
+            for j, v in footprint(xs, ys, at, y, c, k).items():
+                for i, t in zip(ids, T[(0, 3, 1, 2)[j // 5]]):
+                    if t:
+                        out[5 * i + 2] = out.get(5 * i + 2, 0) + t * v
+        return out
+
+    def springs(self, x, y, L, W, gauss):
+        for xs, ys, ids, T in self.boxes:
+            if xs[1] <= x - L / 2 or xs[0] >= x + L / 2 or ys[1] <= y - W / 2 or ys[0] >= y + W / 2:
+                continue
+            for _, _, t, dx in gauss(xs, x - L / 2, x + L / 2):
+                for _, _, u, dy in gauss(ys, y - W / 2, y + W / 2):
+                    N = np.array([(1 - t) * (1 - u), t * (1 - u), t * u, (1 - t) * u]) @ T
+                    yield [5 * i + 2 for i in ids], N, dx * dy
+
+    def recover(self, U, extrema, b, h):
+        """Reconstruct a statically admissible section at the web–slab interface.
+        Impose M0-M1=VL with least change to the end couples, preserve N.
+        Combine axial and bending at the upper web fibre BEFORE enveloping.
+        """
+        err = 0.0
+        joints = {}
+        gaps = {}
+        for i, row in self.moments.items():
+            gaps[i] = np.array(list(row.values())).T @ U[list(row)]
+            err = max(err, float(abs(gaps[i]).max()))
+        for span, g, idx, r, L in self.unions:
+            left, right, V, _, N = r @ U[idx]
+            err = max(err, float(abs(left - right - V * L).max()))
+            i, j = idx[0] // 5, idx[5] // 5
+            direction = (self.xy[j] - self.xy[i]) / L
+            left = left - direction @ gaps[i] / self.degree[i]
+            right = right + direction @ gaps[j] / self.degree[j]
+            mid = (left + right) / 2
+            peak, ran = joints.get((span, g), (0.0, 0.0))
+            for M in (mid + V * L / 2, mid - V * L / 2):
+                # Same sign as the eccentric axial row. At the top z=-h/2, curvature=-M/EI.
+                pos, neg, swing, *_ = extrema((N + 6 * M / h) / (1000 * b * h))
+                peak = max(peak, float(pos), float(neg))
+                ran = max(ran, float(swing))
+            joints[span, g] = peak, ran
+        return dict(masters=len(self.xy), equilibrium=err, joints=[list(joints[k]) for k in sorted(joints)])
+
+
+def merge(items):
+    return dict(
+        masters=sum(x["masters"] for x in items),
+        equilibrium=max(x["equilibrium"] for x in items),
+        joints=[v for x in items for v in x["joints"]],
+    )

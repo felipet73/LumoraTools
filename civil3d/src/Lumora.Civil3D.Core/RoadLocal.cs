@@ -1,0 +1,321 @@
+using static System.Math;
+using Inputs=System.Collections.Generic.Dictionary<string,double>;
+
+namespace Lumora.Civil3D;
+public sealed partial class RoadProject
+{
+    internal sealed record JointBalance(int masters,double equilibrium,double[][] joints);
+    internal sealed record LocalReview(int[][] cells,JointBalance[] history,JointBalance final);
+    private const int UnitCell=64;
+    private const int LocalLimit=1800;
+    private readonly record struct Tile(int X,int Y,int D)
+    {
+        public (int x,int y)[] Corners()=>[(X,Y),(X+D,Y),(X+D,Y+D),(X,Y+D)];
+    }
+
+    private static double AtCell(double[] axis,int i)
+    {
+        int k=i/UnitCell,r=i%UnitCell;
+        return r==0?axis[k]:axis[k]+(axis[k+1]-axis[k])*r/UnitCell;
+    }
+
+    private static Tile[] Subdivide(Tile[] cells,double[] field,int share,int m,double[] xs,double[] ys,double[] tracks)
+    {
+        double peak=Max(1e-9,field.Max());
+        long Score(Tile v,int index)
+        {
+            var (i,j,d)=v;
+            bool pad=i%(m*UnitCell)==0 || (i+d)%(m*UnitCell)==0;
+            double y=AtCell(ys,j),z=AtCell(ys,j+d);
+            double area=(AtCell(xs,i+d)-AtCell(xs,i))*(z-y);
+            double value=area*(.12+field[index]/peak+(pad?.5:0)+(tracks.Any(t=>y<=t && t<=z)?.18:0));
+            return (long)(value*1e6+.5);
+        }
+        var chosen=cells.Select((v,i)=>(v,score:Score(v,i))).OrderByDescending(t=>t.score)
+            .ThenBy(t=>t.v.X).ThenBy(t=>t.v.Y).Take((cells.Length*share+99)/100).Select(t=>t.v).ToHashSet();
+        var result=new List<Tile>();
+        foreach(var v in cells)
+        {
+            if(!chosen.Contains(v)){result.Add(v);continue;}
+            var (i,j,d)=v;
+            int h=d/2;
+            result.AddRange([new(i,j,h),new(i,j+h,h),new(i+h,j,h),new(i+h,j+h,h)]);
+        }
+        return result.ToArray();
+    }
+
+    // Sparse symmetric skyline. Store only the lower profile and reuse its
+    // Cholesky factor for all vehicle cases and released bearing springs.
+    private sealed class ProfileMatrix(int size,HashSet<int> fixedDofs)
+    {
+        private readonly double[][] rows=Enumerable.Range(0,size).Select(_=>new double[1]).ToArray();
+        private bool ready;
+        public void Add(int i,int j,double value)
+        {
+            if(j>i || fixedDofs.Contains(i) || fixedDofs.Contains(j) || value==0)return;
+            if(rows[i].Length<=i-j)Array.Resize(ref rows[i],i-j+1);
+            rows[i][i-j]+=value;
+        }
+
+        private void Factor()
+        {
+            foreach(int i in fixedDofs)rows[i][0]=1;
+            for(int i=0;i<size;i++)
+            {
+                var a=rows[i];
+                for(int d=a.Length-1;d>=0;d--)
+                {
+                    var b=rows[i-d];
+                    double v=a[d];
+                    int stop=Min(a.Length-d,b.Length);
+                    for(int t=1;t<stop;t++)v-=a[t+d]*b[t];
+                    if(d==0)Check(v>0 && double.IsFinite(v));
+                    a[d]=d==0?Sqrt(v):v/b[0];
+                }
+            }
+            ready=true;
+        }
+        public void Solve(double[][] u)
+        {
+            if(!ready)Factor();
+            foreach(int i in fixedDofs)Array.Clear(u[i]);
+            for(int i=0;i<size;i++)
+            {
+                var a=rows[i];
+                for(int d=1;d<a.Length;d++)if(a[d]!=0)AddScaled(u[i],u[i-d],-a[d]);
+                for(int t=0;t<u[i].Length;t++)u[i][t]/=a[0];
+            }
+            for(int i=size-1;i>=0;i--)
+            {
+                var a=rows[i];
+                for(int t=0;t<u[i].Length;t++)u[i][t]/=a[0];
+                for(int d=1;d<a.Length;d++)if(a[d]!=0)AddScaled(u[i-d],u[i],-a[d]);
+            }
+        }
+    }
+
+    private sealed class LocalMesh
+    {
+        private sealed record Box(double[] X,double[] Y,int[] Nodes,double[,] T);
+        private readonly List<Box> boxes=new();
+        private readonly List<(int g,double x,double z,int i,int j)> segments=new();
+        private readonly List<(int span,int g,ResponseMatrix beam,double length)> joints=new();
+        private readonly Dictionary<int,int> degree=new();
+        private readonly Dictionary<int,Dictionary<int,double>> moments=new();
+        private readonly (double x,double y)[] xy;
+        public int Count {get;}
+        public int Size=>5*xy.Length;
+        public ProfileMatrix Matrix {get;}
+        public LocalMesh(Tile[] cells,double[] xs,double[] ys,Inputs s)
+        {
+            var nodes=cells.SelectMany(t=>t.Corners()).ToHashSet();
+            Count=nodes.Count;
+            var slaves=new Dictionary<(int,int),((int,int) a,(int,int) b,double r)>();
+            foreach(var (i,j,d) in cells)
+            for(int r=1;r<d;r++)
+            foreach(int k in new[]{0,d})
+            {
+                if(nodes.Contains((i+r,j+k)))slaves[(i+r,j+k)]=((i,j+k),(i+d,j+k),(double)r/d);
+                if(nodes.Contains((i+k,j+r)))slaves[(i+k,j+r)]=((i+k,j),(i+k,j+d),(double)r/d);
+            }
+            var free=nodes.Where(p=>!slaves.ContainsKey(p)).Order().ToArray();
+            xy=free.Select(p=>ShellPoint(s,AtCell(xs,p.x),AtCell(ys,p.y))).ToArray();
+            Matrix=new(Size,Enumerable.Range(0,free.Length).Where(i=>free[i].x==0).Select(i=>5*i).Append(1).ToHashSet());
+            var weights=Enumerable.Range(0,free.Length).ToDictionary(i=>free[i],i=>new Dictionary<int,double>{{i,1}});
+            Dictionary<int,double> Expand((int,int) p)
+            {
+                if(weights.TryGetValue(p,out var known))return known;
+                var (a,b,r)=slaves[p];
+                var result=Expand(a).ToDictionary(v=>v.Key,v=>v.Value*(1-r));
+                foreach(var (k,v) in Expand(b))result[k]=result.GetValueOrDefault(k)+r*v;
+                return weights[p]=result;
+            }
+            foreach(var c in cells)
+            {
+                var (i,j,d)=c;
+                var coeff=c.Corners().Select(Expand).ToArray();
+                int[] ids=coeff.SelectMany(v=>v.Keys).Distinct().Order().ToArray();
+                var t=new double[4,ids.Length];
+                for(int r=0;r<4;r++)for(int z=0;z<ids.Length;z++)t[r,z]=coeff[r].GetValueOrDefault(ids[z]);
+                boxes.Add(new([AtCell(xs,i),AtCell(xs,i+d)],[AtCell(ys,j),AtCell(ys,j+d)],ids,t));
+            }
+            for(int g=1;g<ys.Length-1;g++)
+            {
+                int prior=-1;
+                for(int j=0;j<free.Length;j++)if(free[j].y==g*UnitCell)
+                {
+                    if(prior>=0)
+                    {
+                        segments.Add((g,AtCell(xs,free[prior].x),AtCell(xs,free[j].x),prior,j));
+                        foreach(int i in new[]{prior,j})
+                        {
+                            degree[i]=degree.GetValueOrDefault(i)+1;
+                            moments[5*i+3]=new();moments[5*i+4]=new();
+                        }
+                    }
+                    prior=j;
+                }
+            }
+        }
+
+        private void Add(int[] ids,double[,] k)
+        {
+            for(int i=0;i<ids.Length;i++)
+            for(int j=0;j<ids.Length;j++)
+            {
+                Matrix.Add(ids[i],ids[j],k[i,j]);
+                if(moments.TryGetValue(ids[i],out var row))
+                    row[ids[j]]=row.GetValueOrDefault(ids[j])+k[i,j];
+            }
+        }
+
+        public void Build(double e,double h,double width,double depth,double[] loc,List<ResponseMatrix> blocks)
+        {
+            foreach(var (_,_,nodes,t) in boxes)
+            {
+                var coords=new double[4,2];
+                int[] ids=nodes.SelectMany(i=>Enumerable.Range(5*i,5)).ToArray();
+                for(int r=0;r<4;r++)for(int i=0;i<nodes.Length;i++)
+                {
+                    coords[r,0]+=t[r,i]*xy[nodes[i]].x;coords[r,1]+=t[r,i]*xy[nodes[i]].y;
+                }
+                var (k,response)=ShellPanel(coords,e,h);
+                // T maps master displacements to the four Q4 corners.
+                double[,] Project(double[,] src)
+                {
+                    var v=new double[src.GetLength(0),ids.Length];
+                    for(int r=0;r<v.GetLength(0);r++)for(int j=0;j<ids.Length;j++)
+                    for(int a=0;a<4;a++)v[r,j]+=src[r,a*5+j%5]*t[a,j/5];
+                    return v;
+                }
+                var kt=Project(k);
+                var local=new double[ids.Length,ids.Length];
+                for(int i=0;i<ids.Length;i++)for(int j=0;j<ids.Length;j++)
+                for(int a=0;a<4;a++)local[i,j]+=t[a,i/5]*kt[5*a+i%5,j];
+                Add(ids,local);
+                blocks.Add(new(ids,Project(response),-1));
+            }
+            foreach(var (g,x,_,i,j) in segments)
+            {
+                var coords=new double[,]{{xy[i].x,xy[i].y},{xy[j].x,xy[j].y}};
+                int[] ids=[..Enumerable.Range(5*i,5),..Enumerable.Range(5*j,5)];
+                var (k,r)=ShellWeb(coords,e,width,depth-h,depth/2);
+                Add(ids,k);
+                int span=Array.FindLastIndex(loc,y=>y<=x);
+                var block=new ResponseMatrix(ids,r,span);
+                blocks.Add(block);
+                joints.Add((span,g,block,Sqrt(Pow(xy[j].x-xy[i].x,2)+Pow(xy[j].y-xy[i].y,2))));
+            }
+        }
+
+        public void Gravity(double[][] f,double weight)
+        {
+            foreach(var (_,x,z,i,j) in segments)
+            {
+                f[5*i+2][0]+=weight*(z-x)/2;
+                f[5*j+2][0]+=weight*(z-x)/2;
+            }
+        }
+
+        public void Lane(double[][] f,double y,int col,double load)
+        {
+            foreach(var (xs,ys,nodes,t) in boxes)if(ys[0]<=y && y<ys[1])
+            {
+                double u=(y-ys[0])/(ys[1]-ys[0]);
+                for(int i=0;i<nodes.Length;i++)
+                    f[5*nodes[i]+2][col]+=((1-u)*(t[0,i]+t[1,i])+u*(t[2,i]+t[3,i]))*load*(xs[1]-xs[0])/2;
+            }
+        }
+
+        public Dictionary<int,double> Wheel(double at,double y,Inputs s,double k)
+        {
+            var result=new Dictionary<int,double>();
+            double width=s["wheelW"]/2,reach=s["wheelL"]/2+Abs(k)*width,center=at-k*y;
+            int[] order=[0,3,1,2];
+            foreach(var (xs,ys,nodes,t) in boxes)
+            {
+                if(xs[1]<=center-reach || xs[0]>=center+reach || ys[1]<=y-width || ys[0]>=y+width)continue;
+                foreach(var (id,v) in Footprint(xs,ys,at,y,s,k))
+                for(int i=0;i<nodes.Length;i++)
+                {
+                    double q=t[order[id/5],i];
+                    int key=5*nodes[i]+2;
+                    if(q!=0)result[key]=result.GetValueOrDefault(key)+v*q;
+                }
+            }
+            return result;
+        }
+
+        public void Pad(double x,double y,double l,double w,double bed,int index,Dictionary<int,double> weights,List<Spring> springs)
+        {
+            foreach(var (xs,ys,nodes,t) in boxes)
+            {
+                if(xs[1]<=x-l/2 || xs[0]>=x+l/2 || ys[1]<=y-w/2 || ys[0]>=y+w/2)continue;
+                foreach(var (_,a,dx) in Gauss(xs,x-l/2,x+l/2))
+                foreach(var (_,b,dy) in Gauss(ys,y-w/2,y+w/2))
+                {
+                    var ids=nodes.Select(i=>5*i+2).ToArray();
+                    var n=new double[ids.Length];
+                    double factor=bed*dx*dy;
+                    for(int i=0;i<ids.Length;i++)
+                    {
+                        n[i]=(1-a)*(1-b)*t[0,i]+a*(1-b)*t[1,i]+a*b*t[2,i]+(1-a)*b*t[3,i];
+                        weights[ids[i]]=weights.GetValueOrDefault(ids[i])+factor*n[i];
+                    }
+                    for(int i=0;i<ids.Length;i++)for(int j=0;j<=i;j++)Matrix.Add(ids[i],ids[j],factor*n[i]*n[j]);
+                    springs.Add(new(ids,n,factor,index));
+                }
+            }
+        }
+
+
+        // Rotational test functions give slab + eccentric web balance on each
+        // shared node. Project onto the web, then impose M0 - M1 = V L.
+        public JointBalance Recover(double[][] u,Func<double[],ShellBounds> bounds,double width,double h)
+        {
+            double error=0;
+            var gaps=new Dictionary<int,double[]>();
+            int n=u[0].Length;
+            foreach(var (id,row) in moments)
+            {
+                var values=gaps[id]=new double[n];
+                foreach(var (j,v) in row)AddScaled(values,u[j],v);
+                foreach(double v in values)error=Max(error,Abs(v));
+            }
+            var result=new SortedDictionary<(int,int),double[]>();
+            var stress=new double[n];
+            double[][] r=[new double[n],new double[n],new double[n],new double[n]];
+            int[] components=[0,1,2,4];
+            foreach(var (span,g,beam,l) in joints)
+            {
+                int i=beam.ids[0]/5,j=beam.ids[5]/5;
+                double x=(xy[j].x-xy[i].x)/l,y=(xy[j].y-xy[i].y)/l;
+                if(!result.TryGetValue((span,g),out var pair))pair=result[(span,g)]=new double[2];
+                for(int a=0;a<4;a++)
+                {
+                    Array.Clear(r[a]);
+                    for(int b=0;b<10;b++)AddScaled(r[a],u[beam.ids[b]],beam.result[components[a],b]);
+                }
+                for(int q=0;q<n;q++)
+                {
+                    error=Max(error,Abs(r[0][q]-r[1][q]-r[2][q]*l));
+                    double Gap(int v)=>(x*gaps[5*v+3][q]+y*gaps[5*v+4][q])/degree[v];
+                    r[0][q]=(r[0][q]-Gap(i)+r[1][q]+Gap(j))/2;
+                }
+                foreach(int sign in new[]{1,-1})
+                {
+                    for(int q=0;q<n;q++)
+                    {
+                        double m=r[0][q]+sign*r[2][q]*l/2;
+                        stress[q]=(r[3][q]+6*m/h)/(1000*width*h);
+                    }
+                    var envelope=bounds(stress);
+                    pair[0]=Max(pair[0],envelope.Peak);
+                    pair[1]=Max(pair[1],envelope.range);
+                }
+            }
+            return new(xy.Length,error,result.Values.ToArray());
+        }
+    }
+}
+

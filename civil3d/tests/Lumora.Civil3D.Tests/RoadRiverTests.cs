@@ -49,10 +49,31 @@ public class RoadRiverTests
         var detached=RoadProject.ShellSolve(s,a,p,3,.8,3,[-4,0,4]);
         Assert.Equal(1,detached.contact!.nonlinear!.loss.Max(),6);
         Assert.InRange(detached.balance,0,1e-6);
+        s["local"]=17;
+        var graded=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+        var mesh=graded.contact!.local!;
+        Assert.Equal(84,graded.nodes);
+        Assert.Equal(60,mesh.cells.Length);
+        Assert.Equal(67,mesh.final.masters);
+        Assert.InRange(mesh.final.equilibrium,0,1e-7);
+        Assert.InRange(graded.balance,0,1e-7);
+        Assert.Equal(1.70903293,graded.plate,6);
+        Assert.Equal(.54358658,mesh.final.joints[0][0],6);
+        Assert.Equal(.49692607,mesh.final.joints[3][1],6);
+        Assert.Equal(.125,graded.contact.nonlinear!.loss.Max(),7);
+        Assert.False(graded.contact.converged);
+        s["continuous"]=0;
+        var independent=RoadProject.ShellSolve(s,a,p,3,.8,20,[-4,0,4]);
+        Assert.Equal(90,independent.nodes);
+        Assert.Equal(1.79148344,independent.plate,6);
+        Assert.Equal(160,independent.bearings.Sum(v=>v.dead),6);
+        s["continuous"]=1;s.Remove("local");
         a["front"]=a["rear"]=a["tandem"]=0;
         var zero=RoadProject.ShellSolve(s,a,p,3,.8,0,[-2,2]);
         Assert.True(zero.contact!.converged);
         Assert.Equal(new[]{0d,0d},zero.contact.nonlinear!.coupled);
+        s["local"]=17;
+        Assert.True(RoadProject.ShellSolve(s,a,p,3,.8,0,[-2,2]).contact!.converged);
     }
 
     [Fact]

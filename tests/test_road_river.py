@@ -492,11 +492,47 @@ class FoundationTests(unittest.TestCase):
         self.assertLess(detached["balance"], 1e-6)
         self.assertEqual(len(sh.adaptive(s, a, p, 3, 0.8, 20, [-4, 0, 4])["contact"]["nonlinear"]["loss"]), 6)
         # A null excitation is stationary from the first mesh, still needs two checks.
+        c.update(local=17)
+        graded = sh.adaptive(s, a, p, 3, 0.8, 20, [-4, 0, 4])
+        mesh = graded["contact"]["local"]
+        self.assertEqual((graded["nodes"], graded["elements"], mesh["final"]["masters"]), (84, 60, 67))
+        self.assertLess(mesh["final"]["equilibrium"], 1e-7)
+        self.assertLess(graded["balance"], 1e-7)
+        self.assertAlmostEqual(graded["plate"], 1.70903293, places=6)
+        self.assertAlmostEqual(mesh["final"]["joints"][0][0], 0.54358658, places=6)
+        self.assertAlmostEqual(mesh["final"]["joints"][3][1], 0.49692607, places=6)
+        self.assertAlmostEqual(max(graded["contact"]["nonlinear"]["loss"]), 0.125)
+        self.assertFalse(graded["contact"]["converged"])
+        split = sh.adaptive(dict(s, continuous=0), a, p, 3, 0.8, 20, [-4, 0, 4])
+        self.assertEqual(split["nodes"], 90)
+        self.assertAlmostEqual(split["plate"], 1.79148344, places=6)
+        self.assertAlmostEqual(sum(x["dead"] for x in split["bearings"]), 160, places=6)
         a.update(front=0, rear=0, tandem=0)
+        self.assertTrue(sh.adaptive(s, a, p, 3, 0.8, 0, [-2, 2])["contact"]["converged"])
+        del c["local"]
         r = sh.adaptive(s, a, p, 3, 0.8, 0, [-2.0, 2.0])
         self.assertEqual(len(r["contact"]["levels"]), 3)
         self.assertTrue(r["contact"]["converged"])
         self.assertEqual(r["contact"]["nonlinear"]["coupled"], [0.0, 0.0])
+
+    def test_sparse_deck_reuses_factor_and_projects_hanging_loads(self):
+        sh = importlib.import_module(project.__package__ + ".road_contact")
+        rng = np.random.default_rng(99)
+        A = rng.normal(size=(175, 175))
+        A = A.T @ A + np.eye(175)
+        K = sh.local.Sparse(175, [0, 1])
+        K.add(list(range(175)), A)
+        for n in (5, 2):
+            F = rng.normal(size=(175, n))
+            U = K.solve(F)
+            np.testing.assert_allclose(U[:2], 0)
+            np.testing.assert_allclose(A[2:] @ U, F[2:], atol=1e-10)
+        cells = [(0, 0, 64), (64, 0, 32), (64, 32, 32), (96, 0, 32), (96, 32, 32)]
+        mesh = sh.local.Mesh(cells, [-1, 0, 1], [-1, 1], dict(skew=0, radius=0))
+        self.assertEqual(mesh.count, len(mesh.xy) + 1)
+        f = mesh.wheel(0.04, 0.02, dict(wheelL=0.25, wheelW=0.22), 0, sh.footprint)
+        self.assertAlmostEqual(sum(f.values()), 1.0)
+        np.testing.assert_allclose(sum(v * mesh.xy[k // 5] for k, v in f.items()), [0.04, 0.02], atol=1e-11)
 
     def test_shell_patch_and_continuity(self):
         sh = importlib.import_module(project.__package__ + ".road_shell")

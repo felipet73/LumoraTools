@@ -199,6 +199,33 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
                 vs = [point(x, t, deck - h / 2) for t in stations for x in cuts]
                 es = [(j, j + 1) for j in range(len(vs)) if (j + 1) % len(cuts)]
                 es.extend((j, j + len(cuts)) for j in range(len(vs) - len(cuts)))
+                if contact and "local" in contact:
+                    from .road_local import UNIT, coord, corners
+
+                    detail = contact["local"]
+                    last = detail["final"]
+                    width = UNIT * (len(stations) - 1)
+                    nodes = {}
+                    vs, es = [], []
+                    for x, y, d in detail["cells"]:
+                        if x // width != i:
+                            continue
+                        loop = []
+                        for u, v in corners((x - i * width, y, d)):
+                            if (u, v) not in nodes:
+                                nodes[u, v] = len(vs)
+                                vs.append(point(coord(cuts, v), coord(stations, u), deck - h / 2))
+                            loop.append(nodes[u, v])
+                        es.extend(zip(loop, loop[1:] + loop[:1]))
+                    es = list(dict.fromkeys(tuple(sorted(pair)) for pair in es))
+                    n = len(last["joints"]) // len(contact["x"])
+                    joints = last["joints"][i * n : (i + 1) * n]
+                    info.update(
+                        independentNodes=last["masters"],
+                        jointResidualKNm=last["equilibrium"],
+                        jointMPa=max(t[0] for t in joints),
+                        jointRangeMPa=max(t[1] for t in joints),
+                    )
                 yield (
                     f"MEF · Lámina {i + 1}",
                     (vs, []),

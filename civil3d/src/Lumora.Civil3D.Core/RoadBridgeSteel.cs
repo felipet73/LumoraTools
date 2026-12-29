@@ -71,6 +71,11 @@ public sealed partial class RoadProject
             var final=contact.levels[^1];
             HydraulicResults.Add($"Lámina · {final.nodes} nudos · {final.elements} paneles · variación {final.error:P2} · presión media máxima {contact.pads.Max(t=>t[4]):0.#} kPa · "+
                 (contact.converged?"convergencia numérica":contact.reason==2?"revisar límite de nudos":"revisar refinamiento"));
+            if(contact.local is {} detail)
+            {
+                var end=detail.final;
+                HydraulicResults.Add($"Unión losa–viga · {end.masters} nudos independientes · residuo {end.equilibrium:E2} kNm · tensión {end.joints.Max(v=>v[0]):0.###} MPa · rango {end.joints.Max(v=>v[1]):0.###} MPa");
+            }
             if(contact.nonlinear is {} reviewSteps){
                 var step=reviewSteps.steps[^1];
                 HydraulicResults.Add($"Barrido · {step.cases} casos · variación {step.changes.Max():P2} · área sin apoyo {step.loss:P1} · residuo {step.residual:G3} kN · "+
@@ -103,10 +108,24 @@ public sealed partial class RoadProject
                     double mid=deck-a.slabDepth/2;
                     var stations=sh.contact?.x[i]??Steps(at,at+b.length,panels).ToArray();
                     if(sh.contact!=null)tag+=sh.contact.converged?" · convergente":" · revisar malla";
+                    if(sh.contact?.local is {} local)
+                    {
+                        int stride=(stations.Length-1)*UnitCell;
+                        var values=local.final.joints.Skip(i*a.girders).Take(a.girders).ToArray();
+                        tag+=$" · σ {values.Max(v=>v[0]):0.###} MPa · Δσ {values.Max(v=>v[1]):0.###} MPa";
+                        foreach(var cell in local.cells.Where(v=>v[0]/stride==i))
+                        {
+                            var corners=new Tile(cell[0]%stride,cell[1],cell[2]).Corners();
+                            Guides.Add((tag,corners.Append(corners[0]).Select(p=>world(AtCell(sh.contact.y,p.y),AtCell(stations,p.x),mid)).ToArray()));
+                        }
+                    }
+                    else
+                    {
                     foreach(double t in stations)
                         Guides.Add((tag,[world(-w/2,t,mid),world(w/2,t,mid)]));
                     foreach(double x in sh.contact?.y??new[]{-w/2,w/2}.Concat(Enumerable.Range(0,a.girders).Select(g=>w*((g+.5)/a.girders-.5))))
                         Guides.Add((tag,stations.Select(t=>world(x,t,mid)).ToArray()));
+                    }
                 }
                 for(int j=0;j<=m;j++)
                 {

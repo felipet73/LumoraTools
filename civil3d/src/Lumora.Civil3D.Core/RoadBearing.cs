@@ -43,7 +43,7 @@ public sealed partial class RoadProject
         foreach(var q in springs)
         {
             Array.Clear(row);
-            for(int j=0;j<4;j++)AddScaled(row,u[q.Id[j]],q.N[j]);
+            for(int j=0;j<q.Id.Length;j++)AddScaled(row,u[q.Id[j]],q.N[j]);
             if(Combinations(row,a).Any(t=>t< -1e-13))return true;
         }
         return false;
@@ -76,7 +76,7 @@ public sealed partial class RoadProject
         return true;
     }
 
-    private static double[][] Release(double[,] k,double[][] u,int ny,List<Spring> springs,double[] loss,
+    private static double[][] Release(Action<double[][]> solve,double[][] u,List<Spring> springs,double[] loss,
                                       out int iterations,out double residual)
     {
         // For K=Kdeck+N'kN solve K u = F + N'k min(Nu,0). Each open set
@@ -85,7 +85,7 @@ public sealed partial class RoadProject
         static double Gap(double[][] v,Spring q,int col)
         {
             double z=0;
-            for(int t=0;t<4;t++)z+=v[q.Id[t]][col]*q.N[t];
+            for(int t=0;t<q.Id.Length;t++)z+=v[q.Id[t]][col]*q.N[t];
             return z;
         }
         int[] Open(double[][] v,int c)=>Enumerable.Range(0,springs.Count).Where(i=>Gap(v,springs[i],c)<-1e-13).ToArray();
@@ -101,7 +101,7 @@ public sealed partial class RoadProject
             {
                 var unit=u.Select(_=>new double[missing.Length]).ToArray();
                 for(int j=0;j<missing.Length;j++)unit[missing[j]][j]=1;
-                ContactSolve(k,unit,ny,true);
+                solve(unit);
                 for(int j=0;j<missing.Length;j++)influence[missing[j]]=unit.Select(row=>row[j]).ToArray();
             }
             var next=new List<(int Col,int[] Set)>();
@@ -114,7 +114,7 @@ public sealed partial class RoadProject
                 foreach(int id in set)
                 {
                     var q=springs[id];
-                    for(int i=0;i<4;i++)for(int j=0;j<4;j++)
+                    for(int i=0;i<q.Id.Length;i++)for(int j=0;j<q.Id.Length;j++)
                         C[Array.BinarySearch(nodes,q.Id[i]),Array.BinarySearch(nodes,q.Id[j])]+=q.K*q.N[i]*q.N[j];
                 }
                 for(int i=0;i<n;i++)for(int j=0;j<n;j++)

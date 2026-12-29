@@ -7,6 +7,7 @@ from math import sqrt, radians, tan
 import numpy as np
 from .road_grade import check
 from .road_structure import vehicles
+from . import road_local as local
 from .road_shell import panel, web, plan
 
 LIMIT = 720
@@ -28,6 +29,11 @@ def validate(r, fields):
     fields(c, BOUNDS)
     if "sweeps" in c:
         check(type(c["sweeps"]) is int and 2 <= c["sweeps"] <= 4, "Usa de 2 a 4 refinamientos del barrido.")
+    if "local" in c:
+        check(
+            "sweeps" in c and type(c["local"]) is int and 5 <= c["local"] <= 30,
+            "Activa el barrido y refina entre el 5 y el 30 % de los paneles.",
+        )
     width = c["wheelW"] * (2 if c["dualGap"] else 1) + c["dualGap"]
     p = r["spatial"]
     check(
@@ -101,20 +107,26 @@ def centers(a, p, w):
     return [[start + 3 * j - w / 2 for j in range(a["lanes"])] for start in (lo, (lo + hi) / 2, hi)]
 
 
-def forces(s, a, p, w, dead, loc, xs, ys, webs):
+def forces(s, a, p, w, dead, loc, xs, ys, webs, mesh=None):
     c = s["contact"]
     anchors = [x + (z - x) * j / c["samples"] for x, z in zip(loc, loc[1:]) for j in range(c["samples"])] + [
         loc[-1]
     ]
     count = 10 * len(anchors)
-    F = np.zeros((len(xs) * len(ys) * 5, 4 + 3 * count))
+    F = np.zeros((mesh.K.size if mesh else len(xs) * len(ys) * 5, 4 + 3 * count))
     k = tan(radians(s["skew"]))
-    for i, x in enumerate(xs):
+    if mesh:
+        for _, x, z, i, j in mesh.segments:
+            F[[5 * i + 2, 5 * j + 2], 0] += dead * (z - x) / (2 * len(webs))
+    for i, x in enumerate([] if mesh else xs):
         length = (xs[min(len(xs) - 1, i + 1)] - xs[max(0, i - 1)]) / 2
         for j in webs:
             F[(i * len(ys) + j) * 5 + 2, 0] = dead * length / len(webs)
     for band, lanes in enumerate(centers(a, p, w)):
         for y in lanes:
+            if mesh:
+                mesh.line(F, y, 1 + band, a["lane"])
+                continue
             j = min(len(ys) - 2, max(0, bisect_left(ys, y) - 1))
             t = (y - ys[j]) / (ys[j + 1] - ys[j])
             for i in range(len(xs)):
@@ -136,7 +148,11 @@ def forces(s, a, p, w, dead, loc, xs, ys, webs):
                                 if xs[0] - w <= at <= xs[-1] + w:
                                     for lane in lanes:
                                         for y, f in tires(c, lane, p["track"], single):
-                                            for id, value in footprint(xs, ys, at, y, c, k).items():
+                                            for id, value in (
+                                                mesh.wheel(at, y, c, k, footprint)
+                                                if mesh
+                                                else footprint(xs, ys, at, y, c, k)
+                                            ).items():
                                                 values[id] = values.get(id, 0.0) + value * f
                                 cache[at, single] = values
                             for id, value in cache[at, single].items():
@@ -145,7 +161,7 @@ def forces(s, a, p, w, dead, loc, xs, ys, webs):
     return F
 
 
-def supports(c, xs, ys, loc, webs, K, patches=None):
+def supports(c, xs, ys, loc, webs, K, patches=None, mesh=None):
     pads = []
     L, W = c["padL"], c["padW"]
     check(
@@ -158,7 +174,14 @@ def supports(c, xs, ys, loc, webs, K, patches=None):
             y = ys[j]
             row = {}
             points = []
-            for i, _, t, dx in gauss(xs, x - L / 2, x + L / 2):
+            if mesh:
+                for ids, N, area in mesh.springs(x, y, L, W, gauss):
+                    factor = area * c["bedK"]
+                    points.append((ids, N, factor))
+                    K.add(ids, factor * np.outer(N, N))
+                    for id, v in zip(ids, N):
+                        row[id] = row.get(id, 0) + factor * v
+            for i, _, t, dx in gauss([] if mesh else xs, x - L / 2, x + L / 2):
                 for b, _, u, dy in gauss(ys, y - W / 2, y + W / 2):
                     ids = [(m * len(ys) + n) * 5 + 2 for m in (i, i + 1) for n in (b, b + 1)]
                     N = np.array([(1 - t) * (1 - u), (1 - t) * u, t * (1 - u), t * u])
@@ -175,6 +198,8 @@ def supports(c, xs, ys, loc, webs, K, patches=None):
 
 
 def block_solve(K, F, ny, factored=False):
+    if isinstance(K, local.Sparse):
+        return K.solve(F)
     # Adjacent station coupling only. Eliminate one block column at a time.
     d = ny * 5
     fixed = list(range(0, d, 5)) + [1]
@@ -221,8 +246,9 @@ def unilateral(K, U, patches, ny):
     """Release tensile Gauss springs. Use the original factorization as a condensed flexibility operator."""
     # For K=Kdeck+N'kN solve K u = F + N'k min(Nu,0).
     pts = [pt for patch in patches for pt in patch]
-    ids = np.array([v[0] for v in pts])
-    N = np.array([v[1] for v in pts])
+    width = max(len(v[0]) for v in pts)
+    ids = np.array([i + [i[0]] * (width - len(i)) for i, _, _ in pts])
+    N = np.array([list(w) + [0.0] * (width - len(w)) for _, w, _ in pts])
     factors = np.array([v[2] for v in pts])
 
     def disp(u):
@@ -255,8 +281,9 @@ def unilateral(K, U, patches, ny):
                     G = np.column_stack([influence[j] for j in nodes])
                     C = np.zeros((len(nodes), len(nodes)))
                     for q in key:
-                        loc = [ix[j] for j in ids[q]]
-                        C[np.ix_(loc, loc)] += factors[q] * np.outer(N[q], N[q])
+                        active, shape, _ = pts[q]
+                        loc = [ix[j] for j in active]
+                        C[np.ix_(loc, loc)] += factors[q] * np.outer(shape, shape)
                     system = np.eye(len(nodes)) - G[nodes] @ C
                     try:
                         local = np.linalg.solve(system, attempt[nodes])
@@ -308,7 +335,7 @@ def combined_bounds(v, a):
     )
 
 
-def analyze(s, a, p, w, depth, dead, lines, ys):
+def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
     c = s["contact"]
     h = a["slab"]
     loc = [x[0] for x in lines] + [lines[-1][-1]]
@@ -317,12 +344,17 @@ def analyze(s, a, p, w, depth, dead, lines, ys):
     webs = [ys.index(w * ((j + 0.5) / n - 0.5)) for j in range(n)]
     ny = len(ys)
     nx = len(xs)
-    coords = np.array([plan(s, x, y) for x in xs for y in ys])
-    K = np.zeros((5 * len(coords), 5 * len(coords)))
+    mesh = local.Mesh(cells, xs, ys, s) if cells else None
     E = 4700 * sqrt(a["fc"]) * 1000 * a["cracked"]
     panels = []
     beams = [[] for line in lines]
-    for i in range(nx - 1):
+    if mesh:
+        K = mesh.K
+        panels, beams = mesh.assemble(E, h, a["web"], depth, loc)
+    else:
+        coords = np.array([plan(s, x, y) for x in xs for y in ys])
+        K = np.zeros((5 * len(coords), 5 * len(coords)))
+    for i in range(0 if mesh else nx - 1):
         section = bisect_right(loc, xs[i]) - 1
         for j in range(ny - 1):
             b = i * ny + j
@@ -337,8 +369,8 @@ def analyze(s, a, p, w, depth, dead, lines, ys):
                 K[np.ix_(idx, idx)] += k
                 beams[section].append((idx, r))
     patches = [] if "sweeps" in c else None
-    pads = supports(c, xs, ys, loc, webs, K, patches)
-    F = forces(s, a, p, w, dead, loc, xs, ys, webs)
+    pads = supports(c, xs, ys, loc, webs, K, patches, mesh)
+    F = forces(s, a, p, w, dead, loc, xs, ys, webs, mesh)
     U = block_solve(K, F, ny)
 
     applied = F[2::5].sum(axis=0)
@@ -398,7 +430,9 @@ def analyze(s, a, p, w, depth, dead, lines, ys):
 
     pos, neg, swing = (np.concatenate(parts) for parts in zip(*panel_groups()))
     peak = np.maximum(pos, neg)
-    field = (peak[:, :2].max(axis=1) + peak[:, 2]).reshape(nx - 1, ny - 1)
+    field = peak[:, :2].max(axis=1) + peak[:, 2]
+    if not mesh:
+        field = field.reshape(nx - 1, ny - 1)
     reactions = np.zeros((len(loc), U.shape[1]))
     pressures = []
     for index, (line, x, y, weights) in enumerate(pads):
@@ -411,7 +445,7 @@ def analyze(s, a, p, w, depth, dead, lines, ys):
     residual = float(abs(combinations(difference, a) if advanced and not patches else difference).max())
     _, _, _, hi, lo = extrema(reactions)
     report = dict(
-        nodes=nx * ny,
+        nodes=mesh.count if mesh else nx * ny,
         elements=len(panels),
         cases=F.shape[1] - 4,
         balance=residual,
@@ -426,6 +460,9 @@ def analyze(s, a, p, w, depth, dead, lines, ys):
     )
     if advanced:
         report.update(loss=loss, iterations=iterations, residual=nonlinear_residual)
+    if mesh:
+        report["_local"] = mesh.recover(U, extrema, a["web"], depth - h)
+        return report, pressures, [field]
     offsets = np.cumsum([len(line) - 1 for line in lines])[:-1]
     return report, pressures, list(np.split(field, offsets))
 
@@ -457,7 +494,7 @@ def refine(axis, values, marks, divisor, edges=()):
 def metrics(report, pads, s, h):
     # Relative variation of equivalent fatigue damage with the steel area held fixed.
     g = report["girders"]
-    return [
+    data = [
         [report["plate"]],
         [report["membrane"]],
         *[[v[k] for v in g] for k in ("positive", "negative", "shear", "torque", "axial")],
@@ -467,6 +504,18 @@ def metrics(report, pads, s, h):
         [report["plateSwing"] ** s["slope"]],
         [(v["swing"] + 0.4 * h * v["axialSwing"]) ** s["slope"] for v in g],
     ]
+    if "_local" in report:
+        joints = report["_local"]["joints"]
+        data.extend([[v[0] for v in joints], [v[1] ** s["slope"] for v in joints]])
+    return data
+
+
+def changes(previous, current):
+    errors = [relative(x, y) for x, y in zip(previous, current)]
+    if len(errors) > 14:
+        errors[2] = max(errors[2], errors[14])
+        errors[12] = max(errors[12], errors[15])
+    return errors[:14]
 
 
 def relative(a, b):
@@ -474,10 +523,14 @@ def relative(a, b):
     return max(abs(x - y) for x, y in zip(a, b)) / den
 
 
-def run_level(s, a, p, w, depth, dead, lines, ys):
+def run_level(s, a, p, w, depth, dead, lines, ys, cells=None):
     if s["continuous"] or len(lines) == 1:
-        return analyze(s, a, p, w, depth, dead, lines, ys)
-    parts = [analyze(s, a, p, w, depth, dead, [line], ys) for line in lines]
+        return analyze(s, a, p, w, depth, dead, lines, ys, cells)
+    parts = []
+    step = s["panels"] * local.UNIT
+    for k, line in enumerate(lines):
+        part = [(i - k * step, j, d) for i, j, d in cells if i // step == k] if cells else None
+        parts.append(analyze(s, a, p, w, depth, dead, [line], ys, part))
     bearings = [dict(dead=0.0, live=0.0, minimum=0.0) for _ in range(len(lines) + 1)]
     pads = []
     fields = []
@@ -503,6 +556,7 @@ def run_level(s, a, p, w, depth, dead, lines, ys):
                 if "loss" in items[0]
                 else {}
             ),
+            **(dict(_local=local.merge([t["_local"] for t in items])) if cells else {}),
             bearings=bearings,
         ),
         pads,
@@ -546,13 +600,17 @@ def _adaptive(s, a, p, w, depth, dead, loc):
         ]
     levels = []
     meshes = []
+    cells = local.initial(lines, ys) if "local" in c else None
+    history = []
     previous = None
     streak = 0
     for step in range(c["passes"] + 1):
-        meshes.append((lines, ys))
-        report, pads, field = run_level(s, a, p, w, depth, dead, lines, ys)
+        meshes.append((lines, ys, cells))
+        report, pads, field = run_level(s, a, p, w, depth, dead, lines, ys, cells)
+        if cells:
+            history.append(report["_local"])
         current = metrics(report, pads, s, depth - a["slab"])
-        errors = [relative(x, y) for x, y in zip(previous, current)] if previous else [0.0] * len(current)
+        errors = changes(previous, current) if previous else [0.0] * len(current)
         previous = current
         if advanced and step:
             errors[10] = max(errors[10], max(abs(x - y) for x, y in zip(report["loss"], last_loss)))
@@ -581,7 +639,11 @@ def _adaptive(s, a, p, w, depth, dead, loc):
                 error=error,
             )
         )
-        if advanced and (report["balance"] > 1e-5 or report["residual"] > 1e-7):
+        if advanced and (
+            report["balance"] > 1e-5
+            or report["residual"] > 1e-7
+            or report.get("_local", {}).get("equilibrium", 0) > 1e-5
+        ):
             reason = 4
             break
         if streak >= 2:
@@ -590,6 +652,14 @@ def _adaptive(s, a, p, w, depth, dead, loc):
         if step == c["passes"]:
             reason = 1
             break
+        if cells:
+            xs = [x for line in lines for x in line[:-1]] + [loc[-1]]
+            refined = local.refine(cells, np.concatenate(field), c["local"], m, xs, ys, wheels)
+            if local.node_count(refined, m, s["continuous"]) > local.LIMIT:
+                reason = 2
+                break
+            cells = refined
+            continue
         new_x = []
         for xs, values in zip(lines, field):
             targets = []
@@ -623,6 +693,8 @@ def _adaptive(s, a, p, w, depth, dead, loc):
         compression=max(detail["loss"]) == 0 if advanced else min(x[3] for x in pads) >= -1e-5,
         **(dict(nonlinear=detail) if advanced else {}),
     )
+    if cells:
+        report["contact"]["local"] = dict(cells=cells, history=history, final=report.pop("_local"))
     return report
 
 
@@ -635,12 +707,16 @@ def sweep(s, a, p, w, depth, dead, meshes, report, pads, mesh_reason):
     coupled = []
 
     def compare(old, new):
-        e = [relative(x, y) for x, y in zip(old[0], new[0])]
+        e = changes(old[0], new[0])
         area = max(abs(x - y) for x, y in zip(old[1], new[1]))
         return [max(e[:2]), max(e[2:7]), max(e[7:10]), max(area, *e[10:12]), max(e[12:])]
 
     def ok(v):
-        return v["balance"] <= 1e-5 and v["residual"] <= 1e-7
+        return (
+            v["balance"] <= 1e-5
+            and v["residual"] <= 1e-7
+            and v.get("_local", {}).get("equilibrium", 0) <= 1e-5
+        )
 
     for step in range(c["sweeps"] + 1):
         samples = c["samples"] * 2**step

@@ -96,12 +96,21 @@ cfg = dict(
     axis=True,
     links=[dict(name="Cantera", kind="borrow", at=1, to=0, capacity=80, fee=3, km=5, rate=0.5)],
 )
-for msg in [one, two]:
+vial = "--nevi" in sys.argv
+if vial:
+    one["base64"] = base64.b64encode((root / "coordination/Vial-R1.xml").read_bytes()).decode()
+    one["name"] = "Vial-R1.xml"
+    for link in cfg["links"]:
+        link["capacity"] = 1000
+    cfg["links"].extend(
+        dict(name=f"D{i}", kind="dump", at=i, to=1, capacity=1000, fee=1, km=5, rate=0.5) for i in range(2)
+    )
+for msg in [one] if vial else [one, two]:
     prev = site.review(dict(msg, road={**req, "mass": cfg}))
     report = prev["road"]
     assert "mass" in report, report.get("massWarning")
     plan = report["mass"]
-    assert math.isclose(plan["cost"], 200.18 if msg["revision"] == 1 else 266.91, abs_tol=0.01)
+    assert vial or math.isclose(plan["cost"], 200.18 if msg["revision"] == 1 else 266.91, abs_tol=0.01)
     assert plan["complete"] and len(report["stations"]) == 2
     apply(msg, prev)
     obj = items()[key]
@@ -124,6 +133,10 @@ for msg in [one, two]:
     from test_road_grade import config
 
     request_grade = config()
+    if vial:
+        from test_road_nevi import settings
+
+        request_grade = settings()
     preview = site.review(dict(msg, road={**req, "mass": request_grade}))
     proposal = preview["road"]["mass"]
     assert proposal["complete"]
@@ -134,6 +147,9 @@ for msg in [one, two]:
     assert len(designs) == 1 and designs[0]["Lumora.Revision"] == msg["revision"]
     assert site._stamp(obj) == original
     assert designs[0].data.polygons
+    if vial:
+        assert len(designs[0].data.polygons) > 40 and proposal["grade"]["nevi"]["curves"]
+        print("Blender NEVI OK")
 designs[0].data.vertices[0].co.x += 1
 try:
     mass_chart.draw(ctx, proposal)

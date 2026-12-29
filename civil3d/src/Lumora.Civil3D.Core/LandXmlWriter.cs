@@ -100,7 +100,7 @@ public static class LandXmlWriter
             w.WriteStartElement("Application", Ns);
             w.WriteAttributeString("name", "Lumora para Civil 3D");
             w.WriteAttributeString("manufacturer", "Lumora");
-            w.WriteAttributeString("version", "0.219.0");
+            w.WriteAttributeString("version", "0.220.0");
             w.WriteEndElement();
 
             var tins = drawing.Surfaces.Where(s => s.Triangles.Count > 0).ToList();

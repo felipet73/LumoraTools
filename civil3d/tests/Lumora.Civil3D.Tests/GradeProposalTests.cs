@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Lumora.Civil3D;
 using Xunit;
 
@@ -23,6 +24,25 @@ public class GradeProposalTests
                     new {pk=20,@base=102,z=102d,dz=0d}
                 }}
             });
+        var data=JsonNode.Parse(Pack())!;
+        var config=data["config"]!["grade"]!;
+        config["nevi"]=JsonSerializer.SerializeToNode(new { speed=40,terrain=0,friction=.35 });
+        var report=data["grade"]!;
+        var profile=report["profile"]!;
+        profile[1]!["base"]=100.4;
+        profile[1]!["dz"]=0;
+        profile[1]!["z"]=100.4;
+        profile[2]!["base"]=100.6;
+        profile[2]!["z"]=100.6;
+        report["nevi"]=JsonSerializer.SerializeToNode(new {
+            speed=40,required=50,flow=.15,capacity=.37,issues=Array.Empty<string>(),
+            curves=new[]{new {index=1,start=6.2,end=13.8,length=7.6,g1=4,g2=2}}
+        });
+        var road=GradeProposal.Parse(data.ToJsonString(),drawing);
+        Assert.Equal(100.381,road.Checkpoints([100,100.4,100.6]).ElementAt(1).Elevation,6);
+        Assert.Throws<InvalidDataException>(()=>road.VerifyGrades([100,100.401,100.6]));
+        report["nevi"]!["curves"]![0]!["length"]=6;
+        Assert.Throws<InvalidDataException>(()=>GradeProposal.Parse(data.ToJsonString(),drawing));
         var result=GradeProposal.Parse(Pack(),drawing);
         var sections=Enumerable.Range(0,3).Select(i => new CrossSection("1/1",10000*i,
             [new(-1,new(0,0,(100+i)*1000-10)),new(1,new(0,0,(100+i)*1000+10))],[])).ToArray();

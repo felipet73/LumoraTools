@@ -57,6 +57,10 @@ def validate(config, n):
         )
         check(mass.number(s["dig"], 1e6) >= 0.001, "Revisa el rendimiento de excavación por suelo.")
         mass.number(s["reuse"], 100)
+    if "nevi" in g:
+        from . import road_nevi
+
+        road_nevi.validate(g)
     window = g.get("window")
     if window is not None:
         check(
@@ -83,7 +87,8 @@ def evaluate(rows, config, urgency=0):
     missing = 0
     for i, (row, soil) in enumerate(zip(rows, g["soils"])):
         cut = round(row["cut"] * mass.SCALE)
-        reject = round(cut * (1 - soil["reuse"] / 100))
+        deep = min(cut, round(row.get("deep", 0) * mass.SCALE))
+        reject = round((cut - deep) * (1 - soil["reuse"] / 100) + deep * (1 - soil.get("deepReuse", 0) / 100))
         available.append(dict(row, cut=(cut - reject) / mass.SCALE))
         removed.append(reject / mass.SCALE)
         exits = sorted(
@@ -137,7 +142,12 @@ def evaluate(rows, config, urgency=0):
             p["cost"] -= m["haul"] * adjustment
     total_hours = balance = 0
     for i, (p, row, soil) in enumerate(zip(result["parts"], rows, g["soils"])):
-        digging = row["cut"] / soil["dig"]
+        deep = min(row["cut"], row.get("deep", 0))
+        digging = (row["cut"] - deep) / soil["dig"] + deep / soil.get("deepDig", 1)
+        if "deep" in row:
+            p.update(
+                {key: row[key] for key in ("deep", "depth", "fillHeight", "reach", "sideCut", "sideFill")}
+            )
         placing = p["fill"] / g["place"]
         moving = haul[i] / g["haul"]
         hours = digging + placing + moving
@@ -170,7 +180,7 @@ def evaluate(rows, config, urgency=0):
     return result
 
 
-def assess(rows, sections, offsets, config, z0):
+def assess(rows, sections, offsets, config, z0, nevi=None):
     g = config["grade"]
     result = evaluate(rows, config)
     if result["complete"] and not result["noDump"] and result["hours"] > g["hours"] and result["haul"]:
@@ -209,7 +219,13 @@ def assess(rows, sections, offsets, config, z0):
         noDump=result["noDump"],
     )
     result.update(complete=complete, grade=grade)
-    score = (excess, incomplete, delay, round(result["cost"], 7), sum(map(abs, offsets)))
+    faults = 0
+    if nevi:
+        grade["nevi"] = nevi
+        faults = len(set(nevi["issues"]))
+        if faults:
+            result["complete"] = False
+    score = (faults, excess, incomplete, delay, round(result["cost"], 7), sum(map(abs, offsets)))
     return score, result
 
 
@@ -230,6 +246,8 @@ def optimise(sections, tin, config, z0, intervals):
     seen = set()
     best = None
     cap = max(120, min(1500, 16000 // n))
+    if "nevi" in g:
+        cap = max(50, min(250, 3000 // n))
 
     def visit(path):
         nonlocal best
@@ -237,15 +255,21 @@ def optimise(sections, tin, config, z0, intervals):
             return
         seen.add(path)
         offsets = [round(v * g["step"], 9) for v in path]
-        updated = []
-        for i, (a, b) in enumerate(zip(path, path[1:])):
-            if (i, a, b) not in cache:
-                pair = [shifted(src[j], offsets[j]) for j in (i, i + 1)]
-                row = road.quantities(pair, tin)["intervals"][0]
-                check("cut" in row, "No se pudo integrar la rasante en el TIN.")
-                cache[i, a, b] = dict(row, index=rows[i]["index"])
-            updated.append(cache[i, a, b])
-        score, proposal = assess(updated, src, offsets, config, z0)
+        nevi = None
+        if "nevi" in g:
+            from . import road_nevi
+
+            updated, nevi, _ = road_nevi.analyse(src, tin, offsets, g, rows, z0)
+        else:
+            updated = []
+            for i, (a, b) in enumerate(zip(path, path[1:])):
+                if (i, a, b) not in cache:
+                    pair = [shifted(src[j], offsets[j]) for j in (i, i + 1)]
+                    row = road.quantities(pair, tin)["intervals"][0]
+                    check("cut" in row, "No se pudo integrar la rasante en el TIN.")
+                    cache[i, a, b] = dict(row, index=rows[i]["index"])
+                updated.append(cache[i, a, b])
+        score, proposal = assess(updated, src, offsets, config, z0, nevi)
         if best is None or score < best[0]:
             best = (score, path, proposal)
 
@@ -312,10 +336,28 @@ def replay(obj, tin, scale, intervals, plan):
         [tuple(v * scale for v in tin.matrix_world @ p.co) for p in tin.data.vertices],
         [tuple(f.vertices) for f in tin.data.polygons],
     )
-    moved = [shifted(s, d) for s, d in zip(src, offsets)]
-    fresh = road.quantities(moved, ground)["intervals"]
+    nevi = None
+    if "nevi" in g:
+        from . import road_nevi
+
+        fresh, nevi, moved = road_nevi.analyse(src, ground, offsets, g, rows, z0, build=True)
+        curves = plan["grade"]["nevi"]["curves"]
+        check(
+            not nevi["issues"]
+            and moved
+            and len(curves) == len(nevi["curves"])
+            and all(
+                abs(a[k] - b[k]) < 1e-6
+                for a, b in zip(curves, nevi["curves"])
+                for k in ("index", "start", "end", "g1", "g2", "length")
+            ),
+            "Revisa las curvas, terreno y restricciones viales.",
+        )
+    else:
+        moved = [shifted(s, d) for s, d in zip(src, offsets)]
+        fresh = road.quantities(moved, ground)["intervals"]
     mass.solve(fresh, config)
-    _, verified = assess(fresh, src, offsets, config, z0)
+    _, verified = assess(fresh, src, offsets, config, z0, nevi)
     check(
         verified["complete"] and abs(verified["cost"] - plan["cost"]) <= max(0.01, plan["cost"] * 0.0001),
         "Verifica el costo, las restricciones y el terreno del archivo.",

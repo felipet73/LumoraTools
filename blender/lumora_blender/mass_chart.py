@@ -68,6 +68,11 @@ def draw(ctx, plan):
         ):
             raise ValueError("La rasante alternativa tiene cambios locales. Se conserva la edición.")
         verts, faces = road_geometry.mesh(*road_geometry.loft(proposed))
+        for station in proposed:
+            for tri in station.get("sides", []):
+                first = len(verts)
+                verts.extend(tri)
+                faces.append((first, first + 1, first + 2))
         geom = bpy.data.meshes.new("Rasante propuesta")
         geom.from_pydata(
             [tuple(v / ctx.scene.unit_settings.scale_length for v in pt) for pt in verts], [], faces

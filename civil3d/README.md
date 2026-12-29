@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Criterios NEVI-12 · 0.220](../docs/rasante-nevi.md) · Perfil alternativo con parábolas verticales.
+
 [Rasante alternativa · 0.219](../docs/rasante.md) · LUMORARASANTE crea un perfil de diseño para revisión.
 
 [Diagrama de masas · 0.218](../docs/diagrama-masas.md) · LUMORAMASAS inserta el gráfico desde JSON.

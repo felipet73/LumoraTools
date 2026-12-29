@@ -57,7 +57,7 @@ public sealed partial class CivilApplication
                 labels?.GetType().GetProperty("Item",new[]{typeof(int)})?.GetValue(labels,new object[]{0}) is not ObjectId labelSet)
                 throw new InvalidOperationException("Revisa los estilos de perfil y conjuntos de etiquetas.");
             var answer = editor.GetKeywords(
-                $"\n{name} · {z.Length} puntos · {proposal.Hours:0.##} h · USD {chart.Cost:0.00}. ¿Crear perfil alternativo de tangentes sin cambiar el corredor? [Si/No] <No>: ","Si No");
+                $"\n{name} · {z.Length} puntos · {proposal.Hours:0.##} h · USD {chart.Cost:0.00}. ¿Crear perfil alternativo con {proposal.Curves.Count} parábolas sin cambiar el corredor? [Si/No] <No>: ","Si No");
             if (answer.Status != PromptStatus.OK || answer.StringResult != "Si") return;
             var profileType = Type.GetType("Autodesk.Civil.DatabaseServices.Profile, AeccDbMgd",true)!;
             var oid = typeof(ObjectId);
@@ -66,9 +66,20 @@ public sealed partial class CivilApplication
                 throw new InvalidOperationException("No se pudo crear el perfil de diseño.");
             var profile = tx.GetObject(newId,OpenMode.ForWrite);
             var pvis = CivilGeometry.Property(profile,"PVIs") ?? throw new InvalidOperationException("No se encontraron los PVI.");
-            for (int i=0; i<z.Length; i++)
-                if (CivilGeometry.Invoke(pvis,"AddPVI",proposal.Points[i].Station/unit,z[i]/unit) == null)
-                    throw new InvalidOperationException($"No se pudo insertar el PVI {i+1}.");
+            // Establish the complete domain before adding an interior symmetric parabola.
+            foreach (int i in new[]{0,z.Length-1}.Concat(Enumerable.Range(1,z.Length-2)))
+            {
+                var pk=proposal.Points[i].Station/unit;
+                var added=proposal.Curves.TryGetValue(i,out double length)
+                    ? CivilGeometry.Invoke(pvis,"AddPVISymParabola",pk,z[i]/unit,length/unit)
+                    : CivilGeometry.Invoke(pvis,"AddPVI",pk,z[i]/unit);
+                if (added==null)
+                    throw new InvalidOperationException($"No se pudo insertar el PVI o parábola {i+1}.");
+            }
+            foreach (var (station,elevation) in proposal.Checkpoints(z))
+                if (CivilGeometry.Invoke(profile,"ElevationAt",station/unit) is not double actual ||
+                    !(Math.Abs(actual*unit-elevation)<.001))
+                    throw new InvalidOperationException($"La curva en PK {station:0.###} no reproduce la propuesta.");
             tx.Commit();
             editor.WriteMessage($"\nPerfil {name} creado. Revisa curvas verticales, drenaje y gálibos antes de asignarlo.");
         }

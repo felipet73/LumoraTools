@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+**Actualización 0.216 · CIV-02.** [Secciones, sólidos, tierras y coordinación](secciones-corredores.md). Se incorporan los ensamblajes por progresiva, las cantidades por tramo y los cruces con redes y cimentaciones. Queda contrastar el resultado con las tablas de Civil 3D en un DWG real, ampliar códigos y capas de materiales y comprobar holguras de proyecto.
+
 **Actualización 0.215 · CIV-02.** [Obra lineal y redes](obra-lineal.md). El enlace de terreno compara también alineamientos, perfiles, rasantes, líneas características de corredores, tuberías, pozos y accesorios. Prueba sintética de dos revisiones en Blender. Pendiente contraste con un DWG nativo en Windows.
 
 **Entrega 0.214 · Coordinación de los cuatro conectores.** [Tres hitos, barras y control de cotas](hitos-y-cotas.md). Se ensayaron dos revisiones de terreno y CAD, giros entre barras, conflictos y relectura de JSON en Blender. Falta contrastar el circuito con un proyecto real en los cuatro programas de Windows.

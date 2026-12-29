@@ -72,16 +72,83 @@ public static class CivilGeometry
         return values.Count < 2 ? null : new(id, Property(profile, "Name") as string ?? id, kind, values);
     }
 
+    // The link order reported by Civil is not necessarily the transverse order.
+    // Chain only edges with matching endpoints. Gaps split the longitudinal run.
+    private static IReadOnlyList<SectionPoint> Chain(object assembly, string code, ref double? station)
+    {
+        var links = Each(Invoke(assembly, "GetLinksByCode", code)).ToList();
+        if (links.Count == 0)
+        {
+            links = Each(Property(assembly, "AppliedSubassemblies"))
+                .SelectMany(sub => Each(Property(sub, "Links")))
+                .Where(link => Each(Property(link, "CorridorCodes"))
+                    .Any(c => string.Equals(c.ToString(), code, StringComparison.OrdinalIgnoreCase))).ToList();
+        }
+        var edges = new List<(SectionPoint Start, SectionPoint End)>();
+        foreach (var link in links)
+        {
+            SectionPoint? previous = null;
+            foreach (var node in Each(Property(link, "CalculatedPoints")))
+            {
+                var soe = Property(node, "StationOffsetElevationToBaseline");
+                var pk = Number(soe, "X") ?? Number(node, "Station") ?? station;
+                var offset = Number(soe, "Y") ?? Number(node, "Offset");
+                if (Point(Property(node, "XYZ")) is not { } xyz || pk is null || offset is null)
+                    return [];
+                station ??= pk;
+                if (Math.Abs(pk.Value - station.Value) > 1e-4) return [];
+                var next = new SectionPoint(offset.Value, xyz);
+                if (previous is { } last)
+                {
+                    if (Math.Abs(last.Offset - next.Offset) < 1e-8) return [];
+                    edges.Add(last.Offset < next.Offset ? (last, next) : (next, last));
+                }
+                previous = next;
+            }
+        }
+        var path = new List<SectionPoint>();
+        foreach (var (a,b) in edges.Distinct().OrderBy(e => e.Start.Offset))
+        {
+            if (path.Count == 0) path.Add(a);
+            var q = path[^1];
+            if (Math.Abs(a.Offset-q.Offset)>1e-5 || Math.Abs(a.XYZ.X-q.XYZ.X)>1e-5 ||
+                Math.Abs(a.XYZ.Y-q.XYZ.Y)>1e-5 || Math.Abs(a.XYZ.Z-q.XYZ.Z)>1e-5)
+                return [];
+            path.Add(b);
+        }
+        return path;
+    }
+
+    private static void ReadSections(object baseline, int index, List<CrossSection> result)
+    {
+        int group = 0;
+        foreach (var region in Each(Property(baseline, "BaselineRegions")))
+        {
+            string regionId = $"{index}/{++group}";
+            foreach (var assembly in Each(Property(region, "AppliedAssemblies")))
+            {
+                double? station = Number(assembly, "Station");
+                var top = Chain(assembly, "Top", ref station);
+                var datum = Chain(assembly, "Datum", ref station);
+                result.Add(new(regionId, station, top, datum));
+            }
+        }
+    }
+
+
     // One object per corridor, with independent feature lines for each baseline, code and side.
     public static CivilItem? Corridor(object corridor, string id)
     {
         var lines = new List<IReadOnlyList<Point3>>();
         var codes = new List<string>();
+        var sections = new List<CrossSection>();
+        int index = 0;
         foreach (var baseline in Each(Property(corridor, "Baselines")))
         {
+            ReadSections(baseline, ++index, sections);
             var features = Property(baseline, "MainBaselineFeatureLines");
             var map = Property(features, "FeatureLineCollectionMap");
-            if (map is null) return null;
+            if (map is null) continue;
             foreach (var group in Each(map))
             foreach (var line in Each(Property(group, "Value") ?? group))
             {
@@ -96,8 +163,17 @@ public static class CivilGeometry
                 codes.Add((Property(line, "CodeName") ?? Property(group, "CodeName") ?? "").ToString()!);
             }
         }
+        // Section-only corridors keep their open linework even if no volume can be formed.
+        if (lines.Count == 0)
+            foreach (var s in sections)
+                foreach (var path in new[] {s.Top,s.Datum})
+                    if (path.Count >= 2)
+                    {
+                        lines.Add(path.Select(p => p.XYZ).ToList());
+                        codes.Add(path == s.Top ? "Top" : "Datum");
+                    }
         return lines.Count == 0 ? null :
-            new CivilItem("corridor", id, Property(corridor, "Name") as string ?? id, "", lines) { Codes = codes };
+            new CivilItem("corridor", id, Property(corridor, "Name") as string ?? id, "", lines) { Codes = codes, Sections = sections };
     }
 
     public static CivilItem? NetworkPart(object part, string id, string network, string kind)

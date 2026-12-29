@@ -7,7 +7,7 @@ from xml.etree.ElementTree import ParseError
 import bpy
 from mathutils import Vector
 
-from . import model_files, revit_exchange, revit_link, revit_review, site_civil, site_dxf, site_solids
+from . import model_files, revit_exchange, revit_link, revit_review, road_geometry, site_civil, site_dxf, site_solids
 from .link import LinkError
 from .coordination import SITE_PREFIX, survey_sites
 from .site_geometry import MAX_BYTES, earthwork, landxml, local, require, triple
@@ -167,6 +167,17 @@ def _inspect(scene, message):
         if references:
             row["xref"] = references
         item.points = [local(frame, p) for p in item.points]
+        if item.civil and "sections" in item.civil:
+            road_geometry.place(item.civil["sections"], frame)
+        if key.startswith("CORRIDOR/"):
+            # An incomplete Civil export must not silently downgrade a verified solid to linework.
+            sections = item.civil.get("sections", [])
+            cells = road_geometry.loft(sections)[1]
+            solid = sum(bool(c.triangles) for c in cells)
+            snapshots[key]["solidSpans"] = solid
+            if (state == "update" and baseline.get("solidSpans") and
+                    (not solid or solid < len(cells) or any(not s["top"] or not s["datum"] for s in sections))):
+                row["state"] = "conflict"
         if item.civil and item.civil["kind"] == "alignment":
             # A horizontal axis has no elevation. Its associated profiles carry the actual Z.
             item.points = [(x, y, 0.) for x,y,_ in item.points]
@@ -199,6 +210,10 @@ def _inspect(scene, message):
                   earthwork=_measure(parts, message), fileHash=file_hash,
                   revit=sum(bool(o.get(revit_link.DOCUMENT)) for o in scene.objects),
                   plan=sum(bool(o.get("CAD.Handle")) for o in scene.objects))
+    if message.get("road") and message["action"] == "preview":
+        from . import road_control
+
+        result["road"] = road_control.preview(namespace, parts, frame, message["road"])
     record = dict(source=source, kind=kind, revision=revision, version=version, name=name, fileHash=file_hash, scale=scale,
                   drawing=info["drawing"], frame=frame, parts=prior)
     return result, (namespace, ledger, record, parts, objects, snapshots)
@@ -285,6 +300,8 @@ def _apply(scene, message, result, data):
         if discard:
             bpy.data.batch_remove(ids=discard)
         raise
+    if hasattr(scene, "lumora_control"):
+        scene.lumora_control.road_result = ""
     unused = [mesh for _, mesh, _ in swaps if not mesh.users]
     if unused:
         bpy.data.batch_remove(ids=unused)

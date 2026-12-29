@@ -76,11 +76,17 @@ public static class LandXmlWriter
                     w.WriteAttributeString("value", value);
                     w.WriteEndElement();
                 }
+                IEnumerable<double[]> Section(IEnumerable<SectionPoint> points) =>
+                    points.Select(p => new[] { p.Offset*factor, p.XYZ.X*factor, p.XYZ.Y*factor, p.XYZ.Z*factor });
                 foreach (var item in drawing.Items)
                     Property("item", JsonSerializer.Serialize(new
                     {
                         kind = item.Kind, id = item.Handle, name = item.Name, parent = item.Parent,
                         diameter = item.Diameter * factor, start = item.Start, end = item.End, codes = item.Codes,
+                        sections = item.Sections.Select(s => new
+                        {
+                            region = s.Region, pk = s.Station*factor, top = Section(s.Top), datum = Section(s.Datum)
+                        }),
                         paths = item.Paths.Select(path => path.Select(p => new[] { p.X * factor, p.Y * factor, p.Z * factor }))
                     }));
                 foreach (var warning in drawing.Warnings.Distinct().Take(100)) Property("warning", warning);
@@ -90,7 +96,7 @@ public static class LandXmlWriter
             w.WriteStartElement("Application", Ns);
             w.WriteAttributeString("name", "Lumora para Civil 3D");
             w.WriteAttributeString("manufacturer", "Lumora");
-            w.WriteAttributeString("version", "0.215.0");
+            w.WriteAttributeString("version", "0.216.0");
             w.WriteEndElement();
 
             var tins = drawing.Surfaces.Where(s => s.Triangles.Count > 0).ToList();

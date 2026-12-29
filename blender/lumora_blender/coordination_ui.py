@@ -13,6 +13,12 @@ ERRORS = (ValueError, KeyError, IndexError, TypeError, ArithmeticError, RuntimeE
 
 
 class LUMORA_PG_control(bpy.types.PropertyGroup):
+    road_tin: bpy.props.PointerProperty(
+        type=bpy.types.Object,
+        name="Terreno natural",
+        poll=lambda self, obj: obj.type == "MESH" and obj.get(site_review.PART, "").startswith("TIN/"),
+    )
+    road_result: bpy.props.StringProperty(options={"SKIP_SAVE"})
     station: bpy.props.StringProperty(name="PK (m)", description="Ejemplo 1+025,50 o 1025.5")
     expanded: bpy.props.BoolProperty(name="Coordinación 3D")
     source: bpy.props.EnumProperty(
@@ -90,6 +96,8 @@ class LUMORA_OT_control_action(bpy.types.Operator):
     def description(cls, ctx, properties):
         if properties.action in ("a", "b", "c"):
             return "Usar la posición del cursor 3D para el hito " + properties.action.upper()
+        if properties.action == "road":
+            return "Medir el corredor y seleccionar las interferencias de la escena sin sustituir objetos"
         if properties.action == "station":
             return "Situar el cursor en la progresiva sobre la geometría actual de Blender"
         if properties.action == "review":
@@ -112,6 +120,19 @@ class LUMORA_OT_control_action(bpy.types.Operator):
                     raise ValueError("Compara primero en Tekla o ETABS.")
                 p.source = session["data"]["source"]
                 p.model = session["data"]["model"]
+                return {"FINISHED"}
+            if self.action == "road":
+                from . import road_control
+
+                p.road_result = ""
+                result, names = road_control.analyse(ctx)
+                p.road_result = json.dumps(
+                    dict(result, object=ctx.active_object.name, tin=p.road_tin.name if p.road_tin else "")
+                )
+                for obj in ctx.view_layer.objects:
+                    if obj.visible_get():
+                        obj.select_set(obj == ctx.active_object or obj.name in names)
+                self.report({"INFO"}, f"{len(result['clashes']['hits'])} interferencias · revisa el panel")
                 return {"FINISHED"}
             if self.action == "station":
                 position, _, _ = at_station(ctx.active_object, p.station)
@@ -171,6 +192,53 @@ class LUMORA_OT_control_csv(bpy.types.Operator, ExportHelper):
             return {"CANCELLED"}
 
 
+class LUMORA_OT_road_csv(bpy.types.Operator, ExportHelper):
+    bl_idname = "lumora.road_csv"
+    bl_label = "Exportar tramos y cruces"
+    bl_description = "Recalcular la escena actual y exportar por PK las cantidades y las interferencias"
+    filename_ext = ".csv"
+    filter_glob: bpy.props.StringProperty(default="*.csv", options={"HIDDEN"})
+
+    def execute(self, ctx):
+        from . import road_control
+
+        try:
+            result, _ = road_control.analyse(ctx)
+            road_control.write_csv(self.filepath, ctx, result)
+            return {"FINISHED"}
+        except ERRORS as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+
+
+def draw_road(box, ctx, meta):
+    p = ctx.scene.lumora_control
+    box.label(text=f"{len(meta['sections'])} secciones transversales")
+    box.prop(p, "road_tin")
+    box.operator("lumora.control_action", text="Medir y seleccionar cruces", icon="VIEWZOOM").action = "road"
+    box.operator("lumora.road_csv", text="Tramos y cruces CSV", icon="EXPORT")
+    if not p.road_result:
+        return
+    result = json.loads(p.road_result)
+    if result["object"] != ctx.active_object.name or result["tin"] != (p.road_tin.name if p.road_tin else ""):
+        return
+    box.label(text="Último cálculo · repite tras editar")
+    if not result["valid"]:
+        box.label(text="Edición local · medición pendiente", icon="ERROR")
+    else:
+        for k, title in (("volume", "Sólido"), ("cut", "Corte"), ("fill", "Relleno")):
+            v = result[k]
+            box.label(text=title + " · " + ("Pendiente" if v is None else f"{v:.3f} m³"))
+        total = len(result["intervals"])
+        box.label(text=f"Sólidos {result['solid']}/{total} · Tierra {result['covered']}/{total}")
+        if result["covered"] != total or not total:
+            box.label(text="Medición parcial · revisa el CSV", icon="INFO")
+    clashes = result["clashes"]
+    box.label(text=f"{len(clashes['hits'])} cruces · {len(clashes['unchecked'])} sin evaluar")
+    for hit in clashes["hits"][:5]:
+        box.label(text=hit["a"] + " / " + hit["b"], icon="ERROR")
+
+
 def at_station(obj, text):
     if not obj or obj.type != "MESH" or obj.mode != "OBJECT":
         raise ValueError("Selecciona un perfil en modo Objeto")
@@ -223,6 +291,8 @@ def draw_civil(layout, ctx):
             box.label(text=f"{meta.get('start', '?')} → {meta.get('end', '?')}")
         if meta.get("codes"):
             box.label(text=f"{len(meta['codes'])} líneas características")
+        if meta.get("sections"):
+            draw_road(box, ctx, meta)
         if "stations" not in meta:
             return
         stations = meta["stations"]
@@ -300,4 +370,4 @@ def draw(layout, ctx):
     box.operator("lumora.control_csv", text="Exportar control CSV", icon="EXPORT")
 
 
-CLASSES = (LUMORA_PG_control, LUMORA_OT_control_action, LUMORA_OT_control_csv)
+CLASSES = (LUMORA_PG_control, LUMORA_OT_control_action, LUMORA_OT_control_csv, LUMORA_OT_road_csv)

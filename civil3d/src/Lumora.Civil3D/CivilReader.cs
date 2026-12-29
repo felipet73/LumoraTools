@@ -50,7 +50,13 @@ internal static class CivilReader
                             var item = kind == "corridor" ? CivilGeometry.Corridor(entity, handle)
                                 : CivilGeometry.NetworkPart(entity, handle, network, kind);
                             if (item is null) warnings.Add($"{kind} · {handle} · geometría no compatible");
-                            else items.Add(item);
+                            else
+                            {
+                                items.Add(item);
+                                if (kind == "corridor" && (item.Sections.Count < 2 || item.Sections.Any(s =>
+                                    s.Station == null || s.Top.Count < 2 || s.Datum.Count < 2)))
+                                    warnings.Add($"{item.Name} · revisar estaciones y enlaces Top / Datum");
+                            }
                         }
                         catch (System.Exception e) when (e is not OutOfMemoryException)
                         {

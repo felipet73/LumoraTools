@@ -4,6 +4,7 @@ from bisect import bisect_right
 import json
 import math
 
+from . import road_geometry
 from .site_geometry import NS, Part, require, triple
 
 LIMIT = 250_000
@@ -122,6 +123,8 @@ def _network(item, unit):
     codes = item.get("codes", [])
     require(isinstance(codes, list) and len(codes) <= len(paths))
     meta = dict(kind=kind, diameter=diameter, codes=[label(x) if x else "" for x in codes])
+    if kind == "corridor" and item.get("sections"):
+        meta["sections"] = road_geometry.decode(item["sections"], unit)
     for k in ("parent", "start", "end"):
         if item.get(k):
             meta[k] = label(item[k])
@@ -136,7 +139,9 @@ def read(root, unit):
 
     def add(part):
         nonlocal total
-        total += len(part.points)
+        total += len(part.points) + sum(
+            len(s["top"]) + len(s["datum"]) for s in part.civil.get("sections", [])
+        )
         require(total <= LIMIT and len(result) < 2000, "SITE_LIMIT")
         if not part.edges and len(part.points) > 1:
             part.edges = [(i, i + 1) for i in range(len(part.points) - 1)]
@@ -185,8 +190,10 @@ def read(root, unit):
 def summary(part):
     meta = part.civil
     zs = [p[2] for p in part.points]
-    out = {k: v for k, v in meta.items() if k not in ("stations", "codes")}
+    out = {k: v for k, v in meta.items() if k not in ("stations", "codes", "sections")}
     out["length"] = math.fsum(math.dist(part.points[i], part.points[j]) for i, j in part.edges)
+    if "sections" in meta:
+        out["stationsCount"] = len(meta["sections"])
     if "stations" in meta:
         pk = meta["stations"]
         out.update(first=pk[0], last=pk[-1], count=len(pk))
@@ -225,6 +232,9 @@ def outline(part, budget):
 def geometry(part):
     """Editable edges and indicative pipe envelopes. A cross indicates a point fitting."""
     points, diameter = part.points, part.civil.get("diameter", 0)
+    if part.civil.get("sections"):
+        vertices, faces = road_geometry.mesh(*road_geometry.loft(part.civil["sections"]))
+        return points + vertices, part.edges, [tuple(i + len(points) for i in f) for f in faces]
     if len(points) == 1:
         center = points[0]
         size = diameter / 2 or 0.12

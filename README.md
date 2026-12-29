@@ -2,6 +2,10 @@
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)
 
+### Civil 3D y Blender 0.216 · Secciones y movimiento de tierras
+
+[Revisa secciones por progresiva, mide el corredor y selecciona interferencias](docs/secciones-corredores.md). Exporta el desglose por tramo a CSV.
+
 ### Civil 3D y Blender 0.215 · Obra lineal
 
 [Revisa ejes, terreno y rasante por progresiva, corredores y redes](docs/obra-lineal.md). Compara dos revisiones del mismo DWG en Blender y aplica los cambios sin conflicto.

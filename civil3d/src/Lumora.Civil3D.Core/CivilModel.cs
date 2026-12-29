@@ -15,10 +15,15 @@ public sealed record AlignmentData(
 
 public sealed record LongSection(string Handle, string Name, string Kind, IReadOnlyList<(double Station, double Elevation)> Samples);
 
+public readonly record struct SectionPoint(double Offset, Point3 XYZ);
+public sealed record CrossSection(string Region, double? Station,
+    IReadOnlyList<SectionPoint> Top, IReadOnlyList<SectionPoint> Datum);
+
 // A path is independent of its neighbours. A missing section never becomes a connector.
 public sealed record CivilItem(string Kind, string Handle, string Name, string Parent,
     IReadOnlyList<IReadOnlyList<Point3>> Paths, double Diameter = 0, string Start = "", string End = "")
 {
+    public IReadOnlyList<CrossSection> Sections { get; init; } = [];
     public IReadOnlyList<string> Codes { get; init; } = [];
 }
 

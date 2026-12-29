@@ -28,6 +28,10 @@ def validate(v):
         and 0 <= p["minRun"] <= 2000,
         "Peraltes · Selecciona 40–90 km/h, zona, carriles sin mediana, bombeo y transición.",
     )
+    if "truck" in p:
+        from . import road_widen
+
+        road_widen.validate(v)
 
 
 def design(radius, v, half):
@@ -95,6 +99,13 @@ def plan(src, v, r):
                 ),
                 "Peraltes · Usa calzada sin mediana con ancho constante y bordes Top y Datum coincidentes.",
             )
+    if "truck" in p:
+        from . import road_widen
+
+        b = r["roll"] = dict(
+            left=left, right=right, cap=CAP[p["zone"]], crown=p["crown"], stations=[], drain=[]
+        )
+        return road_widen.design(src, frames, v, r, b, design)
     for j, ((x, y, t), (u, w, h)) in enumerate(zip(frames, frames[1:])):
         a, b = src[j]["pk"], src[j + 1]["pk"]
         turn = math.remainder(h - t, math.tau)
@@ -176,7 +187,15 @@ def slopes(report, pk):
     p = report["crown"]
     for c in report["curves"]:
         if c["run"] and c["begin"] - 1e-6 <= pk <= c["end"] + 1e-6:
-            outside = max(-p, c["e"] * min(1, (pk - c["zeroIn"]) / c["run"], (c["zeroOut"] - pk) / c["run"]))
+            outside = max(
+                -p,
+                c["e"]
+                * min(
+                    1,
+                    (pk - c["zeroIn"]) / c.get("inLength", c["run"]),
+                    (c["zeroOut"] - pk) / c.get("outLength", c["run"]),
+                ),
+            )
             inside = -max(p, outside)
             return (inside, outside) if c["side"] > 0 else (outside, inside)
     return -p, -p
@@ -186,7 +205,11 @@ def bend(s, a, b, ratio, report):
     """Circular interpolation in plan. Replace the pavement crossfall, keep vertical layer thickness."""
     x, y, t = frame(a)
     turn = math.remainder(frame(b)[2] - t, math.tau)
-    if abs(turn) >= 1e-7:
+    if "widths" in report:
+        from . import road_widen
+
+        x, y, t = road_widen.point([a["pk"], b["pk"]], [(x, y, t), frame(b)], report, s["pk"])
+    elif abs(turn) >= 1e-7:
         radius = (b["pk"] - a["pk"]) / turn
         x += radius * (math.cos(t + turn * ratio) - math.cos(t))
         y += radius * (math.sin(t + turn * ratio) - math.sin(t))
@@ -212,6 +235,9 @@ def bend(s, a, b, ratio, report):
             out.append([o, x + o * math.cos(t), y + o * math.sin(t), h])
         return out
 
+    if "widths" in report:
+        new_left, new_right = road_widen.widths(report, s["pk"])
+        report["widths"].append([new_left, new_right])
     top = rebuild(s["top"])
     for key in ("datum", "top"):
         s[key] = rebuild(s[key])
@@ -221,6 +247,9 @@ def bend(s, a, b, ratio, report):
                 (u, w) for u, w in zip(top, top[1:]) if u[0] - 1e-8 <= o <= w[0] + 1e-8 and w[0] > u[0]
             )
             original = lerp(u, w, (o - u[0]) / (w[0] - u[0]))[3]
+            if "widths" in report:
+                o *= new_left / report["left"] if o < 0 else new_right / report["right"]
+                pt[:3] = [o, x + o * math.cos(t), y + o * math.sin(t)]
             pt[3] += z - original + abs(o) * (l if o < 0 else r) / 100
 
 
@@ -234,7 +263,7 @@ def drainage(moved, r, v, z0):
         rows.append([s["pk"], *slopes(report, s["pk"]), z + z0, s["top"][0][3] + z0, s["top"][-1][3] + z0])
     critical = set()
     previous = [None, None]
-    for a, b in zip(rows, rows[1:]):
+    for j, (a, b) in enumerate(zip(rows, rows[1:])):
         length = b[0] - a[0]
         grade = 100 * (b[3] - a[3]) / length
         # Vertical grade is linear between knots, including on a parabola.
@@ -242,20 +271,28 @@ def drainage(moved, r, v, z0):
         change = (curve["g2"] - curve["g1"]) * length / curve["length"] if curve else 0
         for i, width in enumerate((report["left"], report["right"])):
             start, end = a[i + 1], b[i + 1]
-            extra = width * (end - start) / length
-            for pk, cross, g in [(a[0], start, grade - change / 2), (b[0], end, grade + change / 2)]:
+            w0, w1 = (
+                (report["widths"][j][i], report["widths"][j + 1][i]) if "widths" in report else (width, width)
+            )
+            dw = (w1 - w0) / length
+            extra0 = w0 * (end - start) / length + start * dw
+            extra1 = w1 * (end - start) / length + end * dw
+            for pk, cross, g, extra in [
+                (a[0], start, grade - change / 2, extra0),
+                (b[0], end, grade + change / 2, extra1),
+            ]:
                 if v["roll"]["ice"] and math.hypot(cross, max(abs(g), abs(g + extra))) > 10 + 1e-6:
                     r["issues"].append("ROLL_ICE")
                 if abs(cross) < 1e-5 and min(abs(g), abs(g + extra)) < 0.5 - 1e-6:
                     critical.add(pk)
                 if abs(cross) < 1e-5 and g * (g + extra) <= 0:
                     critical.add(pk)
-            first, last = grade - change / 2 + extra, grade + change / 2 + extra
+            first, last = grade - change / 2 + extra0, grade + change / 2 + extra1
             low = None
             if previous[i] is not None and previous[i] < -1e-7 and first >= -1e-7:
                 low = 0
             elif first < 0 < last:
-                low = -first / change
+                low = -first / (last - first)
             if low is not None and start + (end - start) * low <= 0:
                 pk = a[0] + low * length
                 if not any(

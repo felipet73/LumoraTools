@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../../blender/lumora_blender/road_roll.json" LogicalName="road_roll.json" />
+    <EmbeddedResource Include="../../../blender/lumora_blender/road_widen.json" LogicalName="road_widen.json" />
   </ItemGroup>
 </Project>

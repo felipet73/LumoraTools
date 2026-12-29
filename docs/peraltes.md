@@ -1,5 +1,7 @@
 # Peraltes y transiciones de calzada · CIV-02 · 0.222
 
+Para calzadas con clotoides o sobreancho consulta la [ampliación 0.223](clotoides.md).
+
 ## Probar una alternativa
 
 1. En Civil 3D 2027 incluye secciones normales al eje en cada principio y fin de curva circular (PC y PT). Exporta la obra lineal y el TIN con **LUMORAOBRALINEAL**. Usa una región continua de ancho constante, sin mediana, con offsets positivos hacia la derecha al avanzar las progresivas. Top debe representar la calzada que gira, con los mismos bordes que Datum. Se mantienen los espesores verticales. Se sustituye la pendiente transversal existente dentro de la alternativa.

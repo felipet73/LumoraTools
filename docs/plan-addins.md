@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+**Actualización 0.223 · CIV-02.** [Clotoides, sobreanchos y camión rígido](clotoides.md). Se incorporan espirales del eje original y objetivos por región. Pendientes el contraste en DWG y en campo, diseño de nuevos ejes, semirremolques, drenaje por lado y estabilidad de taludes.
+
 **Actualización 0.222 · CIV-02.** [Peraltes y transiciones](peraltes.md) en arcos circulares. Pendientes prueba nativa en DWG, clotoides, sobreanchos, objetivos automáticos, drenaje por lado y estabilidad de taludes.
 
 **Actualización 0.221 · CIV-02.** [Visibilidad en 3D](visibilidad-3d.md) por carril y sentido contra la calzada, los taludes, el TIN y obstáculos marcados. Pendientes el contraste en DWG y en campo, peraltes y transiciones, estabilidad de taludes y redes de drenaje.

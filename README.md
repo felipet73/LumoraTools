@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Clotoides, sobreanchos y camión de diseño · 0.223](docs/clotoides.md) · Barrido por sentido y asignación de objetivos.
+
 [Peraltes y transiciones · 0.222](docs/peraltes.md) · Curvas circulares, estabilidad lateral y drenaje.
 
 [Visibilidad de parada en 3D · 0.221](docs/visibilidad-3d.md) · Revisión por sentido con obstáculos de la escena y terreno.

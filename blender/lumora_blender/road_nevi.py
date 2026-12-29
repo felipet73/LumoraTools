@@ -175,13 +175,23 @@ def at(curve, pvi, pk):
     )
 
 
-def sections(src, z, r, v=None):
+def sections(src, z, r, v=None, horizontal=None):
     pks = [s["pk"] for s in src]
     stations = set(pks)
     if v and "roll" in v:
         from . import road_roll
 
-        stations.update(road_roll.plan(src, v, r))
+        if horizontal is None or "truck" not in v["roll"]:
+            stations.update(road_roll.plan(src, v, r))
+        else:
+            if not horizontal:
+                report = dict(issues=[], warnings=[])
+                horizontal.update(knots=road_roll.plan(src, v, report), report=report)
+            report = horizontal["report"]
+            stations.update(horizontal["knots"])
+            for k in ("issues", "warnings"):
+                r[k].extend(report[k])
+            r["roll"] = dict(report["roll"], stations=[], widths=[], drain=[])
     for c in r["curves"]:
         # Chord error <= 5 mm on each parabola, always include the PVI and extremum.
         n = max(8, math.ceil(math.sqrt(abs(c["g2"] - c["g1"]) * c["length"] / 4)))
@@ -267,14 +277,14 @@ def integrate(triangle, tin, layer):
     return cut, fill, deep, depth, height
 
 
-def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None):
+def analyse(src, tin, offsets, g, rows, z0, build=False, obstacles=None, horizontal=None):
     pks = [s["pk"] for s in src]
     z = [centre(s) + d for s, d in zip(src, offsets)]
     r = vertical(pks, z, g)
     issues = r["issues"]
     if "OVERLAP" in issues or "STOP" in issues:
         return rows, r, []
-    moved = sections(src, z, r, g["nevi"])
+    moved = sections(src, z, r, g["nevi"], horizontal)
     if "roll" in r:
         from . import road_roll
 

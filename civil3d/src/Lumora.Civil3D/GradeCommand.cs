@@ -25,7 +25,8 @@ public sealed partial class CivilApplication
             var proposal = GradeProposal.Parse(System.IO.File.ReadAllText(dialog.FileName), Guid.Parse(db.FingerprintGuid));
             var chart = proposal.Chart;
             using var tx = db.TransactionManager.StartTransaction();
-            var corridor = tx.GetObject(db.GetObjectId(false,new Handle(chart.Handle),0), OpenMode.ForRead);
+            var corridorId=db.GetObjectId(false,new Handle(chart.Handle),0);
+            var corridor = tx.GetObject(corridorId, OpenMode.ForRead);
             var index = int.Parse(chart.Region.Split('/')[0]) - 1;
             if (corridor.GetType().Name != "Corridor" || index < 0 ||
                 CivilGeometry.Property(corridor,"Baselines") is not IEnumerable baselines ||
@@ -83,6 +84,7 @@ public sealed partial class CivilApplication
                 if (CivilGeometry.Invoke(profile,"ElevationAt",station/unit) is not double actual ||
                     !(Math.Abs(actual*unit-elevation)<.001))
                     throw new InvalidOperationException($"La curva en PK {station:0.###} no reproduce la propuesta.");
+            var edgeIds=new ObjectId[2];
             if (roll != null)
             {
                 // Independent native layout profiles, never overwrite a baseline or its targets.
@@ -91,6 +93,7 @@ public sealed partial class CivilApplication
                 {
                     if (create!.Invoke(null,new object[]{names[side],axisId,layer,style,labelSet}) is not ObjectId edgeId)
                         throw new InvalidOperationException("No se pudo crear el perfil de borde.");
+                    edgeIds[side-1]=edgeId;
                     var edge = tx.GetObject(edgeId,OpenMode.ForWrite);
                     var pv = CivilGeometry.Property(edge,"PVIs") ?? throw new InvalidOperationException("Faltan PVI de borde.");
                     foreach (var point in roll.Edges)
@@ -106,8 +109,16 @@ public sealed partial class CivilApplication
                 }
             }
             tx.Commit();
-            if (roll != null) editor.WriteMessage($"\nBordes {names[1]} y {names[2]} creados. Revisa los objetivos del corredor.");
-            editor.WriteMessage($"\nPerfil {name} creado. Revisa curvas verticales, drenaje y gálibos antes de asignarlo.");
+            editor.WriteMessage($"\nPerfil {name} creado. Revisa curvas verticales, drenaje y gálibos.");
+            if (roll != null)
+            {
+                editor.WriteMessage($"\nBordes {names[1]} y {names[2]} creados · {roll.SpiralCount} clotoides.");
+                try { ConnectEdges(db,editor,corridorId,axisId,newId,edgeIds,proposal,unit,z[0]-proposal.Points[0].Original); }
+                catch (System.Exception ex)
+                {
+                    editor.WriteMessage("\nPerfiles disponibles. Se mantuvo el corredor original. "+ex.GetBaseException().Message);
+                }
+            }
         }
         catch (System.Exception ex)
         {

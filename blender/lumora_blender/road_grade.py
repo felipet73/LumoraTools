@@ -262,6 +262,8 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None):
     if "nevi" in g:
         cap = max(50, min(250, 3000 // n))
 
+    horizontal = {}
+
     def visit(path):
         nonlocal best
         if path in seen or len(seen) >= cap:
@@ -272,7 +274,9 @@ def optimise(sections, tin, config, z0, intervals, obstacles=None):
         if "nevi" in g:
             from . import road_nevi
 
-            updated, nevi, _ = road_nevi.analyse(src, tin, offsets, g, rows, z0, obstacles=obstacles)
+            updated, nevi, _ = road_nevi.analyse(
+                src, tin, offsets, g, rows, z0, obstacles=obstacles, horizontal=horizontal
+            )
         else:
             updated = []
             for i, (a, b) in enumerate(zip(path, path[1:])):

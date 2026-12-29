@@ -7,6 +7,66 @@ import bpy
 from bpy_extras.io_utils import ImportHelper
 
 
+def _truck_lines(ctx, uid, plan, sections, previous, site):
+    """Keep swept paths separate from the measured pavement mesh."""
+    from bisect import bisect_right
+
+    report = plan["grade"].get("nevi", {}).get("roll", {})
+    if not report.get("sweeps"):
+        if previous:
+            bpy.data.objects.remove(previous[0], do_unlink=True)
+        return
+    from .road_grade import centre
+
+    stations = [s["pk"] for s in sections]
+    scale = ctx.scene.unit_settings.scale_length
+    verts, edges = [], []
+
+    def height(pk, shift):
+        k = max(1, min(len(stations) - 1, bisect_right(stations, pk)))
+        levels = []
+        for i in (k - 1, k):
+            slope = report["stations"][i][1 if shift < 0 else 2]
+            levels.append(centre(sections[i]) + abs(shift) * slope / 100)
+        return (
+            levels[0]
+            + (pk - stations[k - 1]) * (levels[1] - levels[0]) / (stations[k] - stations[k - 1])
+            + 0.03
+        )
+
+    for sweep in report["sweeps"]:
+        origin = len(verts)
+        for pk, shift, _, x, y in sweep["track"]:
+            verts.append((x / scale, y / scale, height(pk, shift) / scale))
+        edges.extend((j, j + 1) for j in range(origin, len(verts) - 1))
+        z = height(sweep["pk"], 0)
+        origin = len(verts)
+        verts.extend((x / scale, y / scale, z / scale) for x, y in sweep["footprint"])
+        edges.extend((origin + i, origin + (i + 1) % 4) for i in range(4))
+    mesh = bpy.data.meshes.new("Barrido de camión")
+    mesh.from_pydata(verts, edges, [])
+    mesh.update()
+    if previous:
+        line = previous[0]
+        old = line.data
+        line.data = mesh
+        if not old.users:
+            bpy.data.meshes.remove(old)
+    else:
+        line = bpy.data.objects.new("Camión · Ejes delanteros y posiciones críticas", mesh)
+        ctx.collection.objects.link(line)
+        line.color = (1, 0.43, 0.08, 1)
+        line.show_in_front = True
+    line["Lumora.Barrido"] = uid
+    line["Lumora.Revision"] = plan["revision"]
+    for s in report["sweeps"]:
+        side = "Ida" if s["direction"] == 1 else "Vuelta"
+        line[side + " · PK"] = s["pk"]
+        line[side + " · Holgura m"] = s["gap"]
+    ctx.view_layer.update()
+    line["Lumora.Sello"] = site._stamp(line)
+
+
 def draw(ctx, plan, diagnostic=False):
     from . import road_control, site_review as site, mass_haul
 
@@ -75,6 +135,15 @@ def draw(ctx, plan, diagnostic=False):
     if proposed is not None:
         from . import road_geometry
 
+        paths = [o for o in ctx.scene.objects if o.get("Lumora.Barrido") == uid]
+        if (
+            len(paths) > 1
+            or paths
+            and (not site._stamp(paths[0]) or site._stamp(paths[0]) != paths[0].get("Lumora.Sello"))
+        ):
+            raise ValueError(
+                "Se conserva el barrido editado localmente. Revisa la copia antes de actualizar."
+            )
         alt = [o for o in ctx.scene.objects if o.get("Lumora.Rasante") == uid]
         if (
             len(alt) > 1
@@ -115,6 +184,7 @@ def draw(ctx, plan, diagnostic=False):
         model["Horas de equipo"] = verified["hours"]
         ctx.view_layer.update()
         model["Lumora.Sello"] = site._stamp(model)
+        _truck_lines(ctx, uid, plan, proposed, paths, site)
     start = rows[0]["start"]
     length = rows[-1]["end"] - start
     scale = ctx.scene.unit_settings.scale_length

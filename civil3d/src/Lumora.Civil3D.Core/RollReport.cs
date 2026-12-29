@@ -2,19 +2,20 @@ using System.Text.Json;
 
 namespace Lumora.Civil3D;
 
-public record BankStation(double Station, double Left, double Right);
-public sealed class RollReport
+public record BankStation(double Station, double Left, double Right, double LeftWidth, double RightWidth);
+public sealed partial class RollReport
 {
     public List<BankStation> Edges { get; } = new();
     public int Count => arcs.Count;
     private readonly List<Arc> arcs = new();
-    private record Arc(double PC, double PT, double Radius, int Side, double E, double Run, double Start, double End);
+    private record Arc(double PC, double PT, double Radius, int Side, double E, double Run, double Start, double End,
+        double Width, double In, double Out, double Entry, double Exit);
     private readonly double left, right;
     private static readonly JsonElement Table = Load();
 
-    private static JsonElement Load()
+    private static JsonElement Load(string key="road_roll.json")
     {
-        using var stream = typeof(RollReport).Assembly.GetManifestResourceStream("road_roll.json")!;
+        using var stream = typeof(RollReport).Assembly.GetManifestResourceStream(key)!;
         using var json = JsonDocument.Parse(stream);
         return json.RootElement.Clone();
     }
@@ -47,6 +48,13 @@ public sealed class RollReport
             && factor > 0 && minRun is >= 0 and <= 2000 && left > .1 && right > .1
             && crown is >= 1.5 and <= 3 && crown == D(r,"crown") && r.GetProperty("applied").GetBoolean()
             && r.GetProperty("drain").GetArrayLength() == 0);
+        HasTruck=p.TryGetProperty("truck",out var truck);
+        if(HasTruck)
+        {
+            Check(p.GetProperty("lanes").GetInt32()==2);
+            VerifyTruck(truck,r,points[0].Station,points[^1].Station);
+        }
+        else Check(!r.TryGetProperty("widths",out _) && !r.TryGetProperty("sweeps",out _));
         var limit = Table.GetProperty("friction")[i].GetDouble();
         double q = speed * speed / 127d;
         var minimum = Math.Max(Table.GetProperty("radii").GetProperty(cap.ToString())[i].GetDouble(), q/(limit+cap/100d));
@@ -73,14 +81,25 @@ public sealed class RollReport
             double pc = D(c,"pc"), pt = D(c,"pt");
             int side = c.GetProperty("side").GetInt32();
             var key = (2*(int)Math.Ceiling(e/2)).ToString();
+            double width=HasTruck ? Widen(c,truck,speed,left,right) : 0;
+            double si=HasTruck ? D(c,"spiralIn") : 0, so=HasTruck ? D(c,"spiralOut") : 0;
+            double half=Math.Max(left,right)+(si>0?width/2:width);
             double run = e <= 0 ? 0 : Math.Max(minRun, Table.GetProperty("run").GetProperty(key)[i].GetDouble()
-                * Math.Max(factor, Math.Max(left,right)/3.65));
-            double tangent = run*crown/Math.Abs(e), start = pc-run-tangent, end = pt+run+tangent;
+                * Math.Max(factor, half/3.65));
+            double entry=si>0 ? si : Math.Max(run,width>0 ? 30 : 0);
+            double exit=so>0 ? so : Math.Max(run,width>0 ? 30 : 0);
+            double ratio=run>0 ? crown/e : 0, start=pc-entry*(1+ratio), end=pt+exit*(1+ratio);
+            if(HasTruck)
+                Check(si>=0 && so>=0 && (si==0)==(so==0) && entry+1e-6>=run && exit+1e-6>=run &&
+                    Near(pc-si,D(c,"ts")) && Near(pt+so,D(c,"st")) &&
+                    Near(Math.Sqrt(si*radius),D(c,"Ain")) && Near(Math.Sqrt(so*radius),D(c,"Aout")) &&
+                    Near(entry,D(c,"inLength")) && Near(exit,D(c,"outLength")) &&
+                    Near(pc-entry,D(c,"wideStart")) && Near(pt+exit,D(c,"wideEnd")));
             Check(pt>pc && side is 1 or -1 && start+1e-6 >= (arcs.Count>0 ? arcs[^1].End : points[0].Station)
                 && end<=points[^1].Station+1e-6 && Near(run,D(c,"run")) && Near(start,D(c,"begin"))
-                && Near(end,D(c,"end")) && Near(pc-run,D(c,"zeroIn")) && Near(pt+run,D(c,"zeroOut")));
-            arcs.Add(new(pc,pt,radius,side,e,run,start,end));
-            required.AddRange([start,pc-run,pc-run+tangent,pc,pt,pt+run-tangent,pt+run,end]);
+                && Near(end,D(c,"end")) && Near(pc-entry,D(c,"zeroIn")) && Near(pt+exit,D(c,"zeroOut")));
+            arcs.Add(new(pc,pt,radius,side,e,run,start,end,width,si,so,entry,exit));
+            required.AddRange([start,pc-entry,pc-entry*(1-ratio),pc,pt,pt+exit*(1-ratio),pt+exit,end]);
         }
 
         var rows = r.GetProperty("stations");
@@ -103,7 +122,7 @@ public sealed class RollReport
             var arc = arcs.Find(c=>c.Run>0 && pk>=c.Start-1e-6 && pk<=c.End+1e-6);
             if (arc != null)
             {
-                double outside = Math.Max(-crown,arc.E*Math.Min(1, Math.Min((pk-arc.PC+arc.Run)/arc.Run,(arc.PT+arc.Run-pk)/arc.Run)));
+                double outside = Math.Max(-crown,arc.E*Math.Min(1, Math.Min((pk-arc.PC+arc.Entry)/arc.Entry,(arc.PT+arc.Exit-pk)/arc.Exit)));
                 double inside = -Math.Max(crown,outside);
                 (l,h) = arc.Side>0 ? (inside,outside) : (outside,inside);
             }
@@ -117,8 +136,14 @@ public sealed class RollReport
                 if (distance>=0 && distance<=len)
                     z = Z(k)+(distance-len/2)*G(k-1)+(G(k)-G(k-1))*distance*distance/(2*len);
             }
+            var (wl,wr)=WidthAt(pk);
+            if (HasTruck)
+            {
+                var widths=r.GetProperty("widths")[Edges.Count];
+                Check(Near(wl,widths[0].GetDouble()) && Near(wr,widths[1].GetDouble()));
+            }
             Check(Near(a[1],l) && Near(a[2],h) && Near(a[3],z)
-                && Near(a[4],z+l*left/100) && Near(a[5],z+h*right/100));
+                && Near(a[4],z+l*wl/100) && Near(a[5],z+h*wr/100));
             if (before != null)
             {
                 double length = pk-before[0], g = 100*(z-before[3])/length, change=0;
@@ -128,21 +153,23 @@ public sealed class RollReport
                         change = 100*(G(k)-G(k-1))*length/len;
                 for (int j=0;j<2;j++)
                 {
-                    double u=before[j+1], w=a[j+1], delta=(w-u)*(j==0 ? left : right)/length;
-                    foreach (var (cross,grade) in new[]{(u,g-change/2),(w,g+change/2)})
+                    double u=before[j+1], w=a[j+1];
+                    double w0=j==0?Edges[^1].LeftWidth:Edges[^1].RightWidth, w1=j==0?wl:wr;
+                    double d0=(w0*(w-u)+u*(w1-w0))/length, d1=(w1*(w-u)+w*(w1-w0))/length;
+                    foreach (var (cross,grade,delta) in new[]{(u,g-change/2,d0),(w,g+change/2,d1)})
                     {
                         var edge = grade+delta;
                         if (ice) Check(double.Hypot(cross,Math.Max(Math.Abs(edge),Math.Abs(grade)))<=10.000001);
                         if (Math.Abs(cross)<1e-5) Check(grade*edge>0 && Math.Min(Math.Abs(edge),Math.Abs(grade))>=.499999);
                     }
-                    double first=g-change/2+delta, last=g+change/2+delta;
-                    double t = prior[j]<-1e-7 && first>=-1e-7 ? 0 : first<0 && last>0 ? -first/change : -1;
+                    double first=g-change/2+d0, last=g+change/2+d1;
+                    double t = prior[j]<-1e-7 && first>=-1e-7 ? 0 : first<0 && last>0 ? -first/(last-first) : -1;
                     if (t>=0 && u+(w-u)*t<=0)
                         Check(outlets.Any(x=>Math.Abs(x-before[0]-t*length)<=capture));
                     prior[j]=last;
                 }
             }
-            Edges.Add(new(pk,z+l*left/100,z+h*right/100));
+            Edges.Add(new(pk,z+l*wl/100,z+h*wr/100,wl,wr));
             before=a;
         }
         Check(required.All(pk=>Edges.Any(x=>Near(x.Station,pk))));
@@ -163,14 +190,24 @@ public sealed class RollReport
                 y:(a.XYZ.Y-dy*a.Offset)*unit,t:Math.Atan2(dy,dx));
         }).ToArray();
         foreach (var c in arcs)
-            Check(frames.Any(x=>Near(x.pk,c.PC)) && frames.Any(x=>Near(x.pk,c.PT)));
+            Check(frames.Any(x=>Near(x.pk,c.PC)) && frames.Any(x=>Near(x.pk,c.PT)) &&
+                frames.Any(x=>Near(x.pk,c.PC-c.In)) && frames.Any(x=>Near(x.pk,c.PT+c.Out)));
         for (int j=1;j<frames.Length;j++)
         {
             var a=frames[j-1];
             var b=frames[j];
             double turn=Math.IEEERemainder(b.t-a.t,2*Math.PI), length=b.pk-a.pk;
             double mid=a.t+turn/2;
-            var c=arcs.Find(x=>a.pk>=x.PC-1e-6 && b.pk<=x.PT+1e-6);
+            var c=arcs.Find(x=>a.pk>=x.PC-x.In-1e-6 && b.pk<=x.PT+x.Out+1e-6);
+            if(c!=null && (a.pk<c.PC-1e-6 || b.pk>c.PT+1e-6))
+            {
+                double K(double pk) => c.Side/c.Radius*Math.Clamp(pk<c.PC-1e-6 ? 1+(pk-c.PC)/c.In :
+                    pk>c.PT+1e-6 ? 1+(c.PT-pk)/c.Out : 1,0,1);
+                var s=Spiral(a.t,length,K(a.pk),K(b.pk));
+                Check(Math.Abs(turn)<=Math.PI/2 && Math.Abs(turn-s.Angle)<=1e-6 &&
+                    double.Hypot(b.x-a.x-s.X,b.y-a.y-s.Y)<=.005);
+                continue;
+            }
             var d=length;
             if (c==null) Check(Math.Abs(turn)<1e-7);
             else

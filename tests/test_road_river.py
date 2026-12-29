@@ -412,3 +412,146 @@ class FoundationTests(unittest.TestCase):
         self.assertAlmostEqual(design.train_moment(5, [(0, 100), (8, 90)]), 125)
         self.assertAlmostEqual(design.train_reaction(5, 5, [(0, 100), (1, 100)]), 180)
         self.assertAlmostEqual(design.train_reaction(0, 3, [(0, 90), (5, 100)]), 100)
+
+    def test_grillage_closed_form_symmetric_axle_and_eccentricity(self):
+        g = importlib.import_module(project.__package__ + ".road_grillage")
+        a = {
+            "slab": 0.2,
+            "girders": 2,
+            "web": 0.45,
+            "head": 0.95,
+            "finish": 2,
+            "fc": 35,
+            "fy": 420,
+            "cover": 40,
+            "lanes": 1,
+            "front": 100,
+            "rear": 50,
+            "firstGap": 6,
+            "rearGap": 6,
+            "tandem": 10,
+            "tandemGap": 1.2,
+            "lane": 0,
+            "impact": 0,
+            "share": 0.25,
+            "deadFactor": 1,
+            "liveFactor": 1,
+            "sa": 0.25,
+            "corner": 0.55,
+            "cracked": 0.45,
+            "kh": 18000,
+            "kv": 160000,
+            "bearing": 60000,
+            "drift": 60,
+            "differential": 20,
+            "stripWidth": 1.8,
+        }
+        p = {
+            "panels": 6,
+            "tolerance": 0.12,
+            "track": 1.5,
+            "edge": 0.75,
+            "eccentric": 0.05,
+            "damping": 0.05,
+            "target": 0.9,
+            "modes": 12,
+            "steps": 4,
+            "increment": 0.05,
+        }
+        x = g.solve(a, p, 3, 0.8, 0, 4, 8)
+        self.assertAlmostEqual(x["moment"], 50, places=7)
+        self.assertAlmostEqual(x["torque"], 0, places=7)
+        ei = 4700 * np.sqrt(a["fc"]) * 1000 * a["cracked"] * a["web"] * 0.6**3 / 12
+        self.assertAlmostEqual(x["deflection"], 1000 * 50 * 4**3 / (48 * ei), places=7)
+        p["edge"] = 0.2
+        y = g.solve(a, p, 3, 0.8, 0, 4, 8)
+        self.assertGreater(y["torque"], 1)
+        for shift in (0.95, 1.5, 2.05):
+            wheel, _ = g.transverse(a, p, 3, shift)
+            self.assertAlmostEqual(sum(wheel[::3]), 1)
+            self.assertAlmostEqual(0.75 * wheel[0] + 2.25 * wheel[3] + sum(wheel[2::3]), shift)
+
+    def test_spatial_modal_mass_and_resize(self):
+        m = importlib.import_module(project.__package__ + ".road_modal")
+        self.assertAlmostEqual(m.combine(np.array([2.0, 2.0]), 0.05, np.array([[4.0], [-1.0]]))[0], 3.0)
+        g = importlib.import_module(project.__package__ + ".road_grillage")
+        a = {
+            "slab": 0.2,
+            "girders": 6,
+            "web": 0.35,
+            "head": 0.75,
+            "finish": 2,
+            "fc": 35,
+            "fy": 420,
+            "cover": 40,
+            "lanes": 2,
+            "front": 35,
+            "rear": 145,
+            "firstGap": 4.3,
+            "rearGap": 4.3,
+            "tandem": 110,
+            "tandemGap": 1.2,
+            "lane": 9.3,
+            "impact": 0.33,
+            "share": 0.25,
+            "deadFactor": 1.25,
+            "liveFactor": 1.75,
+            "sa": 0.25,
+            "corner": 0.55,
+            "cracked": 0.45,
+            "kh": 18000,
+            "kv": 160000,
+            "bearing": 60000,
+            "drift": 60,
+            "differential": 20,
+            "stripWidth": 1.8,
+        }
+        p = {
+            "panels": 4,
+            "tolerance": 0.12,
+            "track": 1.8,
+            "edge": 0.65,
+            "eccentric": 0.05,
+            "damping": 0.05,
+            "target": 0.9,
+            "modes": 12,
+            "steps": 4,
+            "increment": 0.05,
+        }
+        r = dict(
+            foundation=self.f,
+            structure=a,
+            spatial=p,
+            search=dict(degradation=0.2),
+            cases=[dict(design=True)],
+            beam=0.8,
+            along=5,
+            across=12,
+        )
+        g.validate(r, lambda *_: None)
+        with self.assertRaises(ValueError):
+            g.validate(dict(r, spatial={**p, "edge": 3}), lambda *_: None)
+        ev = dict(speed=2, maxDepth=1, abutment=[2, 3], sediment=dict(erosion=0.05))
+
+        def run(**changes):
+            row = dict(self.row)
+            foundation.size(dict(r, spatial={**p, **changes}), row, [ev], np.zeros((10, 24)), 3, 1)
+            return row
+
+        y = run()
+        v = y["spatial"]
+        q = v["spectrum"]
+        self.assertAlmostEqual(q["massX"], 1)
+        self.assertAlmostEqual(q["massY"], 1)
+        self.assertGreater(q["baseX"], 0)
+        self.assertGreater(q["baseY"], 0)
+        self.assertGreater(len(v["history"]), 1)
+        self.assertEqual(v["history"][v["selected"]]["web"], y["structure"]["web"])
+        self.assertAlmostEqual(y["cost"], self.row["cost"] + y["foundation"]["cost"] + v["extra"])
+        self.assertEqual(a["web"], 0.35)
+        for node, action in zip(q["nodes"], y["structure"]["actions"]):
+            self.assertLessEqual(node["force"], action["used"] + 1e-6)
+        z = run(modes=1)
+        self.assertFalse(z["spatial"]["massOK"])
+        self.assertFalse(z["structure"]["ok"])
+        self.assertFalse(run(steps=0, tolerance=0.005)["spatial"]["meshOK"])

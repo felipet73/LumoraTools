@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Parrilla espacial de puentes · 0.233](puente-espacial.md) · Cargas móviles, torsión, espectro multimodal CQC y redimensionamiento de vigas y cabezales.
+
 [Estructura de puentes · 0.232](estructura-puente.md) · Anteproyecto de hormigón armado con trenes móviles, interacción suelo–estructura y ejes de barras en Blender y Civil 3D.
 
 [Estribos y cimentaciones · 0.231](cimentaciones-puente.md) · Predimensionamiento de estribos, encepados, pilotes perforados, enrocado y filtro. Pendientes el estudio geotécnico por apoyo, las verificaciones estructurales y sísmicas y el ensayo en DWG real.

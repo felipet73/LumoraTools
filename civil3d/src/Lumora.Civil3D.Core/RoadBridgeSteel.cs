@@ -44,6 +44,22 @@ public sealed partial class RoadProject
         for(int i=0;i<a.beams.Length;i++)
         {
             var b=a.beams[i];
+            if(row.Spatial is {} sp)
+            {
+                int m=sp.transverse[i].panels;
+                double at=start+(i==0?.15:0),z=deck-(depth+a.slabDepth)/2;
+                string label=$"MEF · Vano {i+1} · torsión {sp.transverse[i].torque:0.##} kNm";
+                for(int g=0;g<a.girders;g++)
+                {
+                    double x=w*((g+.5)/a.girders-.5);
+                    Guides.Add((label,[world(x,at,z),world(x,at+b.length,z)]));
+                }
+                for(int j=0;j<=m;j++)
+                {
+                    double y=at+b.length*j/m,edge=w*(.5-.5/a.girders);
+                    Guides.Add((label,[world(-edge,y,z),world(edge,y,z)]));
+                }
+            }
             double length=b.length+(i==0?.15:0)+(i==a.beams.Length-1?.15:0);
             HydraulicResults.Add($"Vano {i+1} · {b.length:0.##} m · M {b.steel.moment:0.#} kNm · V {b.steel.shear:0.#} kN · {b.steel.count} Ø{b.steel.bar} por cara · flecha {b.deflection:0.##} mm");
             for(int k=0;k<a.girders;k++)

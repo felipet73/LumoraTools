@@ -150,7 +150,7 @@ public sealed partial class RoadProject
     }
 
     private static Foundation SizeFoundation(Dictionary<string,double> f,BridgeLayout row,ReachGrid grid,
-                                             double soffit,double dx,Dictionary<string,double>? inputs,double beam)
+                                             double soffit,double dx,Dictionary<string,double>? inputs,double beam,Dictionary<string,double>? spatial)
     {
         var armor=BridgeProtection(f,row);
         double[] stations=[-row.Span/2,..row.Offsets,row.Span/2];
@@ -174,7 +174,7 @@ public sealed partial class RoadProject
             var a=SizeSupport(f,row,side,t,bed,soffit,scour,length*f["lineLoad"],armor);
             supports[i]=a;
         }
-        if(inputs!=null)SizeStructure(inputs,f,row,beam,soffit,armor,stations,sections,supports);
+        if(inputs!=null)SizeStructure(inputs,f,row,beam,soffit,armor,stations,sections,supports,spatial);
         for(int i=1;i<supports.Length;i++)
         {
             var a=supports[i];

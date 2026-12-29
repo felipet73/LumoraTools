@@ -177,9 +177,54 @@ public sealed partial class RoadProject
         return new(nodes,weight,period,force,1000*force/K,nodes.Max(v=>v.settlement)-nodes.Min(v=>v.settlement));
     }
 
-    private static void SizeStructure(Inputs a,Inputs f,BridgeLayout row,double h,double soffit,Armor armor,
-        double[] stations,BedSection[] sections,BridgeSupport[] supports)
+    private static void SizeStructure(Inputs initial,Inputs f,BridgeLayout row,double h,double soffit,Armor armor,
+        double[] stations,BedSection[] sections,BridgeSupport[] supports,Inputs? p)
     {
+        if(p==null)
+        {
+            SizeOnce(initial,f,row,h,soffit,armor,stations,sections,supports,null);
+            return;
+        }
+        Inputs a=new(initial);
+        var history=new List<ResizeStep>();
+        (bool,bool,bool,double,double) rank=default;
+        double w=f["width"],step=p["increment"];
+        for(int i=0;i<=p["steps"];i++)
+        {
+            var trial=row with {};
+            var group=new BridgeSupport[stations.Length];
+            SizeOnce(a,f,trial,h,soffit,armor,stations,sections,group,p);
+            var st=trial.Structure!;var sp=trial.Spatial!;
+            double beam=st.beams.Max(b=>Max(b.steel.ratio,b.deflection/(b.length*2)));
+            double head=st.actions.Max(b=>b.header?.ratio??0),pile=group.Max(x=>x.ratio);
+            double extra=f["concreteRate"]*((a["web"]-initial["web"])*a["girders"]*(h-a["slab"])*row.Span+
+                (a["head"]-initial["head"])*(w*row.Diameter-PI*row.Diameter*row.Diameter/4)*row.Offsets.Length);
+            bool subOK=pile<=1+1e-8 && group.Zip(group.Skip(1)).All(t=>t.Second.at-t.First.at>=(t.First.capWidth+t.Second.capWidth)/2+.15-1e-8);
+            bool ok=st.ok && subOK;
+            double ratio=new[]{beam,head,pile,st.slab.ratio,st.actions.Max(x=>x.steel.ratio)}.Max();
+            history.Add(new(a["web"],a["head"],beam,head,pile,extra,ok));
+            var score=(!ok,!subOK,!sp.meshOK,Round(ratio,6),extra);
+            if(i==0 || score.CompareTo(rank)<0)
+            {
+                rank=score;
+                group.CopyTo(supports,0);
+                row.Structure=st;row.Spatial=sp with {selected=i,extra=extra};
+            }
+            if(ok || !sp.massOK)break;
+            bool changed=false;
+            if(beam>1 && a["web"]+step<=Min(2,w/a["girders"]-.05)){a["web"]+=step;changed=true;}
+            if(head>1 && a["head"]+step<=3 && group.All(x=>x.side!=0 || x.height>a["head"]+step+.15))
+            {a["head"]+=step;changed=true;}
+            if(!changed)break;
+        }
+        row.Spatial=row.Spatial! with {history=history.ToArray()};
+    }
+
+    private static void SizeOnce(Inputs a,Inputs f,BridgeLayout row,double h,double soffit,Armor armor,
+        double[] stations,BedSection[] sections,BridgeSupport[] supports,Inputs? p)
+    {
+        var spatial=new List<SpanEnvelope>();
+        ModalReport? modal=null;
         int n=(int)a["girders"];
         double w=f["width"],d=row.Diameter,pitch=w/n,web=a["web"],slabDepth=a["slab"],depth=h-slabDepth;
         double dead=(24*slabDepth+a["finish"])*w+24*web*depth*n;
@@ -203,6 +248,17 @@ public sealed partial class RoadProject
             double stiffness=4700*Sqrt(a["fc"])*1000*a["cracked"]*web*Pow(depth,3)/12;
             double point=Max(truck.Sum(t=>t.Item2),tandem.Sum(t=>t.Item2))*share*impact;
             double delta=1000*(5*(dead/n+share*a["lane"])*Pow(l,4)/384+point*Pow(l,3)/48)/stiffness;
+            if(p!=null)
+            {
+                var env=Envelope(a,p,w,h,dead,l);
+                spatial.Add(env);
+                double edge=(a["cover"]+5)/1000,ao=.85*(web-2*edge)*(depth-2*edge);
+                double perimeter=2*(web+depth-4*edge),torsion=env.torque*depth/ao;
+                mu=Max(mu,env.moment)+torsion*perimeter*.9/(4*.75);
+                vu=Max(Max(vu,env.shear),.75*.17*Sqrt(a["fc"])*web*depth*1000)+torsion;
+                steel=DesignBars(a,web,depth,mu,vu);
+                delta=Max(delta,env.deflection);
+            }
             beams[i-1]=new(l,mt,mr,steel,delta);
         }
         double wheel=gl*Max(Max(a["front"],a["rear"]),a["tandem"])*impact/(2*a["stripWidth"]);
@@ -218,11 +274,12 @@ public sealed partial class RoadProject
             {
                 var s=sections[i];var load=actions[i];
                 double gravity=load.dead+load.headWeight,service=gravity+load.live;
-                load.used=Max(service*f["horizontal"],Max(load.used,quake?.nodes[i].force??0));
+                load.used=Max(service*f["horizontal"],Max(load.used,Max(quake?.nodes[i].force??0,modal?.nodes[i].force??0)));
                 supports[i]=SizeSupport(f,row,s.Side,s.At,s.Bed,soffit,s.Scour,service,armor,load.used,gravity);
             }
             quake=Seismic(a,f,supports,actions);
-            settled=quake.nodes.Select((v,i)=>v.force<=actions[i].used+1e-6).All(v=>v);
+            if(p!=null)modal=Modal(a,p,f,h,stations,supports,quake);
+            settled=quake.nodes.Select((v,i)=>Max(v.force,modal?.nodes[i].force??0)<=actions[i].used+1e-6).All(v=>v);
         }while(!settled && iteration<8);
         bool ok=settled && quake.drift<=a["drift"] && quake.differential<=a["differential"]
             && slab.ok && beams.All(b=>b.steel.ok && b.deflection<=b.length*1000/500);
@@ -238,6 +295,14 @@ public sealed partial class RoadProject
                 ok=ok && load.header.ok && s.height>a["head"]+.15;
             }
             ok=ok && load.steel.ok;
+        }
+        if(p!=null && modal!=null)
+        {
+            bool meshOK=spatial.All(x=>x.change<=p["tolerance"]);
+            bool massOK=Min(modal.massX,modal.massY)>=p["target"]-1e-8;
+            bool driftOK=modal.nodes.All(x=>x.drift<=a["drift"]);
+            row.Spatial=new(spatial.ToArray(),modal,meshOK,massOK,driftOK,0,[],0);
+            ok=ok && meshOK && massOK && driftOK;
         }
         row.Structure=new(slab,beams,actions,quake,dead,iteration,settled,ok,a["cover"],web,slabDepth,a["head"],n);
     }

@@ -5,6 +5,32 @@ using Xunit;
 public class RoadRiverTests
 {
     [Fact]
+    public void GrillageMatchesPointLoadAndResolvesEccentricWheelTorque()
+    {
+        var a=new Dictionary<string,double>
+        {
+            ["fc"]=35,["cracked"]=.45,["slab"]=.2,["web"]=.45,["girders"]=2,["lanes"]=1,
+            ["firstGap"]=6,["rearGap"]=6,["front"]=100,["rear"]=50,["tandem"]=10,["tandemGap"]=1.2,
+            ["lane"]=0,["impact"]=0,["deadFactor"]=1,["liveFactor"]=1
+        };
+        var p=new Dictionary<string,double>{{"track",1.5},{"edge",.75}};
+        var x=RoadProject.Grillage(a,p,3,.8,0,4,8);
+        Assert.Equal(50,x.moment,7);
+        Assert.Equal(0,x.torque,7);
+        double ei=4700*Math.Sqrt(35)*1000*.45*.45*Math.Pow(.6,3)/12;
+        Assert.Equal(1000*50*64/(48*ei),x.deflection,7);
+        p["edge"]=.2;
+        Assert.True(RoadProject.Grillage(a,p,3,.8,0,4,8).torque>1);
+    }
+
+    [Fact]
+    public void CqcPreservesSignsOfCoincidentModes()
+    {
+        Assert.Equal(3,RoadProject.Cqc([2,2],.05,[4,-1]),7);
+        Assert.Equal(5,RoadProject.Cqc([2,2],.05,[4,1]),7);
+    }
+
+    [Fact]
     public void MovingAxlesIncludePartialTrainsAndBothAdjacentSpans()
     {
         Assert.Equal(250,RoadProject.TrainMoment(10,[(0,100)]),7);

@@ -269,13 +269,36 @@ def seismic(a, f, supports, actions):
     )
 
 
-def design(r, row, locations, sections):
+def design_once(r, row, locations, sections):
     from .road_foundation import support
 
     a, f = r["structure"], r["foundation"]
     w = f["width"]
     dead, spans, loads_at = loads(a, w, r["beam"], locations)
     beams, slab = superstructure(a, w, r["beam"], dead, spans)
+    p = r.get("spatial")
+    if p:
+        from .road_grillage import envelope
+        from .road_modal import modal
+
+        transverse = []
+        web = a["web"]
+        dh = r["beam"] - a["slab"]
+        c = (a["cover"] + 5) / 1000
+        ao = 0.85 * (web - 2 * c) * (dh - 2 * c)
+        perimeter = 2 * (web + dh - 4 * c)
+        for beam in beams:
+            env = envelope(a, p, w, r["beam"], dead, beam["length"])
+            transverse.append(env)
+            old = beam["steel"]
+            # Closed thin-wall shear flow. Reserve one link leg and longitudinal steel
+            # on both faces for torsion before screening bending and shear.
+            torsion = env["torque"] * dh / ao
+            moment = max(old["moment"], env["moment"]) + torsion * perimeter * 0.9 / (4 * 0.75)
+            shear = max(old["shear"], env["shear"], 0.75 * 0.17 * sqrt(a["fc"]) * web * dh * 1000) + torsion
+            beam.update(
+                steel=cage(a, web, dh, moment, shear), deflection=max(beam["deflection"], env["deflection"])
+            )
     forces = [0.0] * len(sections)
     for load, section in zip(loads_at, sections):
         d = row["diameter"]
@@ -290,10 +313,14 @@ def design(r, row, locations, sections):
             s = support(f, row, side, at, bed, soffit, scour, service, armor, load["used"], gravity)
             supports.append(s)
         quake = seismic(a, f, supports, loads_at)
-        settled = all(n["force"] <= p["used"] + 1e-6 for n, p in zip(quake["nodes"], loads_at))
+        demand = [v["force"] for v in quake["nodes"]]
+        if p:
+            spectrum = modal(a, p, f, r["beam"], locations, supports, quake)
+            demand = [max(x, node["force"]) for x, node in zip(demand, spectrum["nodes"])]
+        settled = all(x <= load["used"] + 1e-6 for x, load in zip(demand, loads_at))
         if settled:
             break
-        forces = [max(x, v["force"]) for x, v in zip(forces, quake["nodes"])]
+        forces = [max(x, y) for x, y in zip(forces, demand)]
     ok = settled and quake["drift"] <= a["drift"] and quake["differential"] <= a["differential"]
     ok = (
         ok
@@ -321,6 +348,14 @@ def design(r, row, locations, sections):
             load["header"] = head
             ok = ok and head["ok"] and s["height"] > a["head"] + 0.15
         ok = ok and load["steel"]["ok"]
+    if p:
+        meshOK = all(x["change"] <= p["tolerance"] for x in transverse)
+        massOK = min(spectrum["massX"], spectrum["massY"]) >= p["target"] - 1e-8
+        driftOK = all(x["drift"] <= a["drift"] for x in spectrum["nodes"])
+        row["spatial"] = dict(
+            transverse=transverse, spectrum=spectrum, meshOK=meshOK, massOK=massOK, driftOK=driftOK
+        )
+        ok = ok and meshOK and massOK and driftOK
     row["structure"] = dict(
         slab=slab,
         beams=beams,
@@ -335,5 +370,65 @@ def design(r, row, locations, sections):
         slabDepth=a["slab"],
         head=a["head"],
         girders=a["girders"],
+    )
+    return supports
+
+
+def design(r, row, locations, sections):
+    if "spatial" not in r:
+        return design_once(r, row, locations, sections)
+    a = dict(r["structure"])
+    initial = a.copy()
+    p = r["spatial"]
+    f = r["foundation"]
+    w = f["width"]
+    best = None
+    history = []
+    for step in range(p["steps"] + 1):
+        trial = dict(row)
+        supports = design_once(dict(r, structure=a), trial, locations, sections)
+        st = trial["structure"]
+        sp = trial["spatial"]
+        beam = max(max(x["steel"]["ratio"], x["deflection"] / (x["length"] * 2)) for x in st["beams"])
+        head = max((x["header"]["ratio"] for x in st["actions"] if x["header"]), default=0.0)
+        pile = max(x["ratio"] for x in supports)
+        extra = f["concreteRate"] * (
+            (a["web"] - initial["web"]) * a["girders"] * (r["beam"] - a["slab"]) * row["span"]
+            + (a["head"] - initial["head"])
+            * (w * row["diameter"] - pi * row["diameter"] ** 2 / 4)
+            * len(row["offsets"])
+        )
+        clear = all(
+            b["at"] - s["at"] >= (s["capWidth"] + b["capWidth"]) / 2 + 0.15 - 1e-8
+            for s, b in zip(supports, supports[1:])
+        )
+        subOK = clear and pile <= 1 + 1e-8
+        ok = st["ok"] and subOK
+        ratio = max(beam, head, pile, st["slab"]["ratio"], *(x["steel"]["ratio"] for x in st["actions"]))
+        history.append(dict(web=a["web"], head=a["head"], beam=beam, cap=head, pile=pile, extra=extra, ok=ok))
+        score = (not ok, not subOK, not sp["meshOK"], round(ratio, 6), extra)
+        if best is None or score < best[0]:
+            best = (score, trial, supports, step)
+        if ok or not sp["massOK"]:
+            break
+        changed = False
+        if beam > 1 and a["web"] + p["increment"] <= min(2, w / a["girders"] - 0.05):
+            a["web"] += p["increment"]
+            changed = True
+        if (
+            head > 1
+            and a["head"] + p["increment"] <= 3
+            and all(s["side"] or s["height"] > a["head"] + p["increment"] + 0.15 for s in supports)
+        ):
+            a["head"] += p["increment"]
+            changed = True
+        if not changed:
+            break
+    _, trial, supports, selected = best
+    extra = history[selected]["extra"]
+    row.update(
+        structure=trial["structure"],
+        spatial=dict(**trial["spatial"], selected=selected, history=history, extra=extra),
+        cost=row["cost"] + extra,
     )
     return supports

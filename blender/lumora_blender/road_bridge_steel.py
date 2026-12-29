@@ -93,6 +93,38 @@ def reinforcement(row, deck, depth, point):
     length0 = -l / 2
     for i, b in enumerate(a["beams"]):
         length = b["length"] + 0.15 * (i == 0) + 0.15 * (i == len(a["beams"]) - 1)
+        if "spatial" in row:
+            sp = row["spatial"]
+            env = sp["transverse"][i]
+            q = sp["spectrum"]
+            m = env["panels"]
+            n = a["girders"]
+            at = length0 + 0.15 * (i == 0)
+            vertices = [
+                point(w * ((g + 0.5) / n - 0.5), at + b["length"] * j / m, deck - (depth + h) / 2)
+                for j in range(m + 1)
+                for g in range(n)
+            ]
+            edges = [(j, j + n) for j in range(n * m)] + [
+                (j, j + 1) for j in range(len(vertices)) if (j + 1) % n
+            ]
+            yield (
+                f"MEF · Vano {i + 1}",
+                (vertices, []),
+                edges,
+                dict(
+                    **env,
+                    baseX=q["baseX"],
+                    baseY=q["baseY"],
+                    massX=q["massX"],
+                    massY=q["massY"],
+                    modes=len(q["modes"]),
+                    web=a["web"],
+                    head=a["head"],
+                    increments=sp["selected"],
+                    ok=a["ok"] and row["foundation"]["ok"] and row["ok"],
+                ),
+            )
         for k in range(a["girders"]):
             x0 = w * ((k + 0.5) / a["girders"] - 0.5)
             label = f"Viga {i + 1}.{k + 1}"

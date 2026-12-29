@@ -42,6 +42,10 @@ def validate(w, fields):
         from .road_structure import validate as validate_structure
 
         validate_structure(r, fields)
+    if "spatial" in r:
+        from .road_grillage import validate as validate_spatial
+
+        validate_spatial(r, fields)
     receivers = r.get("receivers")
     check(
         type(r.get("bridge")) is bool

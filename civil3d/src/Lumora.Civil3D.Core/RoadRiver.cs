@@ -76,6 +76,9 @@ public sealed partial class RoadProject
         var structural=r.TryGetProperty("structure",out var spec);
         Check(!structural || foundation!=null);
         var designInputs=structural?StructuralInputs(r,spec,foundation!,beam):null;
+        var spatial=r.TryGetProperty("spatial",out var spatialSpec);
+        Check(!spatial || structural);
+        var spatialInputs=spatial?SpatialInputs(spatialSpec,designInputs!,foundation!):null;
         Check(foundation==null || optimize);
         Check(optimize==data.TryGetProperty("search",out var search));
         List<BridgeLayout> options=optimize?BridgeOptions(r,step,streams.Keys):[];
@@ -238,8 +241,18 @@ public sealed partial class RoadProject
         for(int b=0;b<options.Count;b++)
         {
             var row=options[b];
-            if(foundation!=null)row.Sub=SizeFoundation(foundation,row,grid,c[2]-beam,step,designInputs,beam);
+            if(foundation!=null)row.Sub=SizeFoundation(foundation,row,grid,c[2]-beam,step,designInputs,beam,spatialInputs);
             row.Verify(search.GetProperty("rows")[b]);
+            if(row.Spatial is {} sp)
+            {
+                var q=sp.spectrum;
+                HydraulicResults.Add($"MEF {row.Span:g} m · CQC {q.modes.Length} modos · masa X/Y {q.massX:P1}/{q.massY:P1} · corte {q.baseX:0.#}/{q.baseY:0.#} kN · malla {(sp.meshOK?"estable":"revisar")} · intento {sp.selected+1}/{sp.history.Length} · adicional USD {sp.extra:0.##}");
+                for(int j=0;j<sp.transverse.Length;j++)
+                {
+                    var e=sp.transverse[j];
+                    HydraulicResults.Add($"Vano {j+1} · {e.positions} casos · M {e.moment:0.#} · torsión {e.torque:0.#} kNm · giro {e.twist:0.###} mrad · cambio {e.change:P1}");
+                }
+            }
             if(row.Structure is {} st)
                 HydraulicResults.Add($"Estructura {row.Span:g} m · T {st.quake.period:0.###} s · corte {st.quake.@base:0.#} kN · desplazamiento {st.quake.drift:0.##} mm · {(st.ok?"filtro preliminar":"revisar estructura")}");
             HydraulicResults.Add($"{(b==winner?"Propuesta":"Alternativa")} · {row.Span:g} m · {row.Offsets.Length} pilas · luz {row.Bay:0.##} m · socavación {row.Scour:0.###} m · USD {row.Total:0.##} · {(row.Ok?"filtro preliminar":"revisar")}");

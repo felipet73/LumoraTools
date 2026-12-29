@@ -10,7 +10,8 @@ public sealed partial class RoadProject
         public double[] Banks {get;}=new double[2];
         public Foundation? Sub;
         public BridgeStructure? Structure;
-        public double Total=>Cost+(Sub?.cost??0);
+        public SpatialResult? Spatial;
+        public double Total=>Cost+(Sub?.cost??0)+(Spatial?.extra??0);
         public bool Edge;
         public bool Ok => !Edge && Scour-Limit<=1e-5 && Deficit<=1e-5 && Over<=1e-5 && Spill<=1e-5;
         public (bool,bool,bool,bool,double,double,double,double,double) Rank =>
@@ -31,6 +32,8 @@ public sealed partial class RoadProject
             if(Sub!=null) CheckFoundation(JsonSerializer.SerializeToElement(Sub),foundation);
             Check((Structure!=null)==row.TryGetProperty("structure",out var structure));
             if(Structure!=null)CheckFoundation(JsonSerializer.SerializeToElement(Structure),structure);
+            Check((Spatial!=null)==row.TryGetProperty("spatial",out var spatial));
+            if(Spatial!=null)CheckFoundation(JsonSerializer.SerializeToElement(Spatial),spatial);
             var offsets=Vector(row.GetProperty("offsets"));
             Check(offsets.Length==Offsets.Length && Ok==row.GetProperty("ok").GetBoolean() &&
                 Edge==row.GetProperty("edge").GetBoolean());

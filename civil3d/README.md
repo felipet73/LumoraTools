@@ -1,5 +1,7 @@
 # Lumora para Civil 3D
 
+[Rasante alternativa · 0.219](../docs/rasante.md) · LUMORARASANTE crea un perfil de diseño para revisión.
+
 [Diagrama de masas · 0.218](../docs/diagrama-masas.md) · LUMORAMASAS inserta el gráfico desde JSON.
 
 [Próximos intercambios de terreno, obra lineal y redes con Revit, Blender y Lumora](../docs/plan-addins.md)

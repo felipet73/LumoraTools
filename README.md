@@ -1,5 +1,7 @@
 # LumoraTools
 
+[Rasante alternativa · 0.219](docs/rasante.md) · Suelos, maquinaria y plazo de Planificación.
+
 [Diagrama de masas · 0.218](docs/diagrama-masas.md) · Optimización de acarreos y costos por tramo.
 
 **[Plan de complementos · Civil 3D, AutoCAD 3D, Revit, Blender, ETABS y Tekla](docs/plan-addins.md)** · [Historial de entregas](docs/continuidad-addins.md)

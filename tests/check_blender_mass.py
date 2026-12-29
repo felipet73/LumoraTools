@@ -13,6 +13,7 @@ import bpy
 assert bpy.app.background and "--factory-startup" in sys.argv and not bpy.data.filepath
 root = Path(__file__).parent
 sys.path.insert(0, os.getenv("FRAME_ADDON", str(root.parent / "blender")))
+sys.path.insert(0, str(root))
 import lumora_blender as addon
 from lumora_blender import site_review as site, revit_link
 from lumora_blender.link import LinkError
@@ -120,6 +121,25 @@ for msg in [one, two]:
         assert False
     except ValueError:
         pass
+    from test_road_grade import config
+
+    request_grade = config()
+    preview = site.review(dict(msg, road={**req, "mass": request_grade}))
+    proposal = preview["road"]["mass"]
+    assert proposal["complete"]
+    original = site._stamp(obj)
+    for _ in range(2):
+        mass_chart.draw(ctx, proposal)
+    designs = [o for o in ctx.scene.objects if o.get("Lumora.Rasante")]
+    assert len(designs) == 1 and designs[0]["Lumora.Revision"] == msg["revision"]
+    assert site._stamp(obj) == original
+    assert designs[0].data.polygons
+designs[0].data.vertices[0].co.x += 1
+try:
+    mass_chart.draw(ctx, proposal)
+    assert False
+except ValueError:
+    pass
 charts[0].data.vertices[0].co.x += 1
 try:
     mass_chart.draw(ctx, plan)

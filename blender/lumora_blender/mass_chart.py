@@ -27,7 +27,17 @@ def draw(ctx, plan):
     ):
         raise ValueError("El diagrama corresponde a otro dibujo, corredor, terreno o revisión.")
     current, _ = road_control.analyse(ctx)
-    verified = mass_haul.solve(current["intervals"], plan["config"])
+    proposed = None
+    if "grade" in plan["config"]:
+        from . import road_grade
+
+        if not current["valid"] or not plan["complete"]:
+            raise ValueError("Revisa el corredor y la viabilidad de la propuesta.")
+        verified, proposed = road_grade.replay(
+            obj, tin, ctx.scene.unit_settings.scale_length, current["intervals"], plan
+        )
+    else:
+        verified = mass_haul.solve(current["intervals"], plan["config"])
     rows = verified["parts"]
     if (
         not verified["complete"]
@@ -47,6 +57,44 @@ def draw(ctx, plan):
         and (not site._stamp(found[0]) or site._stamp(found[0]) != found[0].get("Lumora.Sello"))
     ):
         raise ValueError("El diagrama fue modificado o copiado. Se conserva la edición local.")
+    if proposed is not None:
+        from . import road_geometry
+
+        alt = [o for o in ctx.scene.objects if o.get("Lumora.Rasante") == uid]
+        if (
+            len(alt) > 1
+            or alt
+            and (not site._stamp(alt[0]) or site._stamp(alt[0]) != alt[0].get("Lumora.Sello"))
+        ):
+            raise ValueError("La rasante alternativa tiene cambios locales. Se conserva la edición.")
+        verts, faces = road_geometry.mesh(*road_geometry.loft(proposed))
+        geom = bpy.data.meshes.new("Rasante propuesta")
+        geom.from_pydata(
+            [tuple(v / ctx.scene.unit_settings.scale_length for v in pt) for pt in verts], [], faces
+        )
+        if geom.validate():
+            bpy.data.meshes.remove(geom)
+            raise ValueError("Geometría de rasante inválida.")
+        geom.update()
+        if alt:
+            model = alt[0]
+            previous = model.data
+            model.data = geom
+            if not previous.users:
+                bpy.data.meshes.remove(previous)
+        else:
+            model = bpy.data.objects.new("Rasante propuesta · " + obj.name + " · " + verified["region"], geom)
+            ctx.collection.objects.link(model)
+            model.display_type = "WIRE"
+            model.show_in_front = True
+            model.color = (0.05, 0.88, 0.64, 1.0)
+        model["Lumora.Rasante"] = uid
+        model["Lumora.Revision"] = ledger["revision"]
+        model["Lumora.Propuesta"] = json.dumps(plan, ensure_ascii=False)
+        model["Costo USD"] = verified["cost"]
+        model["Horas de equipo"] = verified["hours"]
+        ctx.view_layer.update()
+        model["Lumora.Sello"] = site._stamp(model)
     start = rows[0]["start"]
     length = rows[-1]["end"] - start
     scale = ctx.scene.unit_settings.scale_length

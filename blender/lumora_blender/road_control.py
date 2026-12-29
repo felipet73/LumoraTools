@@ -188,7 +188,14 @@ def preview(namespace, parts, frame, request, identity):
         from .mass_haul import packet
         try:
             drawing,revision,signature = identity
-            result["mass"] = packet(rows,request["mass"],drawing,corridor.key,revision,signature,terrain)
+            config=request["mass"]
+            if isinstance(config,dict) and "grade" in config:
+                from .road_grade import optimise
+                plan=optimise(sections,tin,config,frame["origin"][2],rows)
+                result["mass"]=dict(plan,schema="Lumora.Mass.1",drawing=drawing,
+                                    corridor=corridor.key,revision=revision,hash=signature,terrain=terrain)
+            else:
+                result["mass"] = packet(rows,config,drawing,corridor.key,revision,signature,terrain)
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
             result["massWarning"] = str(exc) if isinstance(exc, ValueError) else "Revisa los parámetros de transporte."
     result.update(spans=len(rows), interval=next((r for r in rows if r["index"] == index), None))

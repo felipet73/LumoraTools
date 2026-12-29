@@ -284,7 +284,7 @@ def draw_road(box, ctx, meta):
     box.label(text=f"{len(meta['sections'])} secciones transversales")
     box.prop(p, "road_tin")
     box.operator("lumora.control_action", text="Medir y seleccionar cruces", icon="VIEWZOOM").action = "road"
-    box.operator("lumora.mass_chart", text="Dibujar masas desde JSON", icon="GRAPH")
+    box.operator("lumora.mass_chart", text="Masas y rasante desde JSON", icon="GRAPH")
     box.operator("lumora.road_csv", text="Tramos y cruces CSV", icon="EXPORT")
     if not p.road_result:
         return

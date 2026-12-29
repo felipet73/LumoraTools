@@ -1,0 +1,26 @@
+# Rasante alternativa · Civil 3D y Blender 0.219
+
+## Preparar la comparación
+
+1. Actualiza ambos complementos y el [panel de Lumora](https://github.com/felipet73/LumoraFrontEnd/pull/217). En Civil 3D reconstruye el corredor y usa **LUMORAOBRALINEAL** para exportar sus secciones Top y Datum junto con el TIN.
+2. En **Terreno y CAD 3D** del panel de Blender calcula el corredor y abre [Diagrama de masas](diagrama-masas.md). Selecciona una región y configura factores, rutas, préstamos y botaderos. Comprueba los precios del proyecto. Los costos horarios se suman a las tarifas base. Descuenta de ellas la maquinaria que ya esté incluida.
+3. Activa **Optimizar rasante**. Ajusta el desplazamiento vertical máximo, paso, pendiente absoluta máxima y salto máximo de pendiente en puntos porcentuales. Los extremos permanecen fijos. Marca las secciones interiores de control que deben conservar su elevación. Define por tramo el suelo predominante, porcentaje de corte apto y rendimiento efectivo del equipo de excavación en banco. Configura el rendimiento de colocación en compactado y el de acarreo en m³ sueltos·km por hora.
+4. Elige un límite manual de horas o consulta un cronograma de obra del contexto activo en Planificación. Usa una actividad pendiente que delimite el plazo de la región. Revisa las fechas, los días laborables, el límite efectivo de horas y la versión. Si cambia la programación vuelve a obtener la ventana y recalcula. Una tarea de control debe representar el plazo disponible sin duplicar los costos de las actividades de tramo.
+5. Calcula, compara la rasante inicial y la propuesta y revisa los movimientos. Si falta una salida de material no apto, agrega un botadero accesible directamente desde ese tramo. Solo las propuestas completas permiten exportar o guardar tramos. La valoración de una alternativa con saldo pendiente es parcial.
+6. Descarga el JSON y conserva la referencia del XML. El guardado en Presupuestos y la vinculación de tramos con Planificación son confirmaciones independientes. Verifica la programación y las precedencias de las actividades resultantes.
+
+## Revisar en ambas aplicaciones
+
+En Blender aplica la misma revisión del XML, activa el corredor, elige su terreno y usa **Masas y rasante desde JSON**. La alternativa aparece como una malla en alambre superpuesta al corredor. El original sigue vinculado a Civil 3D. Al repetir, se comprueban el archivo, el trazado, las cantidades, los costos y las ediciones locales.
+
+En el DWG original usa **LUMORARASANTE** y elige el JSON. El comando contrasta la huella del dibujo, corredor, región, estaciones y cotas centrales de Top. Crea, previa confirmación, un **perfil de diseño nativo de tangentes** en el alineamiento de la línea base, aplicando los desplazamientos calculados a sus cotas de perfil. Requiere una línea base con alineamiento, perfil y estilos disponibles. Los perfiles del mismo nombre se conservan. **LUMORAMASAS** dibuja el balance.
+
+Verifica las curvas verticales, transiciones, taludes, visibilidad, gálibos, interferencias y drenaje con el proyectista. Tras aceptar el diseño, asígnalo al corredor en Civil 3D, reconstruye y exporta una nueva revisión para verificar las cantidades reales. El comando deja intacta la asignación original. Los comandos de Civil 3D requieren validación en la aplicación de escritorio.
+
+## Criterios y límites
+
+- La búsqueda mantiene la sección transversal y desplaza verticalmente Top y Datum en cada progresiva. Reintegra las superficies trianguladas contra el terreno y recalcula transporte y maquinaria. Usa la cota interpolada de Top en el eje para controlar las pendientes. Si la cota del perfil original difiere, el comando comprueba además la pendiente del perfil resultante.
+- Se admiten 2 a 100 tramos continuos, hasta 100 accesos o rutas y hasta diez pasos por sentido. Se enumeran las combinaciones pequeñas. Para espacios mayores se ensayan movimientos conjuntos y mejoras locales hasta el límite de evaluaciones. Se indica si la búsqueda fue exhaustiva sobre la malla discreta. La búsqueda acotada puede omitir soluciones factibles.
+- Todo el porcentaje apto es intercambiable dentro de la región. El rechazo reserva capacidad en los botaderos directos antes de compensar el resto. Se usa una relación de compactación y un esponjamiento comunes. Quedan fuera los estratos por profundidad, la mezcla de materiales incompatibles y el rediseño de ensamblajes.
+- Se suman las horas de excavación, transporte y colocación como trabajo en serie. Si el transporte económico supera el plazo se ensayan tres penalizaciones temporales para buscar rutas más rápidas, retirándolas del costo publicado. Es una aproximación a la optimización conjunta de costo y plazo. La ventana representa las horas de una actividad por región. La disponibilidad simultánea de varias flotas y la nivelación de todos los recursos requieren revisión en Planificación.
+- Caso sintético Capas-R1 con 13 posiciones del punto medio, grava con 70 % aprovechable, arcilla con 85 % y un turno disponible de 8 horas. El desplazamiento de −0,25 m en PK 1010 reduce el costo de USD 402,96 a USD 322,45. Comprueba las tarifas y los factores propios antes de utilizar resultados en obra.

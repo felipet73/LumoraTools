@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+**Actualización 0.219 · CIV-02.** [Optimización de rasante](rasante.md) con aprovechamiento por suelo, equipos y ventana de obra. Pendientes de validación en Civil 3D, curvas verticales, estratos y nivelación de flotas.
+
 **Actualización 0.218 · CIV-02.** [Diagrama de masas](diagrama-masas.md). Compensación, préstamos, botaderos y transporte por tramo con Presupuestos y Planificación. Pendientes de campo y materiales heterogéneos en la guía.
 
 **Actualización 0.217 · CIV-02.** [Materiales del corredor y Mediciones](materiales-corredor.md). Áreas por código, volúmenes por progresiva, transporte y asociación con rubros. Queda contrastar las cantidades con un DWG nativo.

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Xml;
+using System.Text.Json;
 
 namespace Lumora.Civil3D;
 
@@ -63,11 +64,33 @@ public static class LandXmlWriter
                 w.WriteEndElement();
                 w.WriteEndElement();
             }
+            // LandXML Feature extension. All ordinates follow the declared linear unit.
+            if (drawing.Items.Count > 0 || drawing.Warnings.Count > 0)
+            {
+                w.WriteStartElement("Feature", Ns);
+                w.WriteAttributeString("code", "Lumora.Civil.1");
+                void Property(string label, string value)
+                {
+                    w.WriteStartElement("Property", Ns);
+                    w.WriteAttributeString("label", label);
+                    w.WriteAttributeString("value", value);
+                    w.WriteEndElement();
+                }
+                foreach (var item in drawing.Items)
+                    Property("item", JsonSerializer.Serialize(new
+                    {
+                        kind = item.Kind, id = item.Handle, name = item.Name, parent = item.Parent,
+                        diameter = item.Diameter * factor, start = item.Start, end = item.End, codes = item.Codes,
+                        paths = item.Paths.Select(path => path.Select(p => new[] { p.X * factor, p.Y * factor, p.Z * factor }))
+                    }));
+                foreach (var warning in drawing.Warnings.Distinct().Take(100)) Property("warning", warning);
+                w.WriteEndElement();
+            }
             w.WriteEndElement();
             w.WriteStartElement("Application", Ns);
             w.WriteAttributeString("name", "Lumora para Civil 3D");
             w.WriteAttributeString("manufacturer", "Lumora");
-            w.WriteAttributeString("version", "0.1.0");
+            w.WriteAttributeString("version", "0.215.0");
             w.WriteEndElement();
 
             var tins = drawing.Surfaces.Where(s => s.Triangles.Count > 0).ToList();
@@ -133,6 +156,7 @@ public static class LandXmlWriter
     {
         w.WriteStartElement("Alignment", Ns);
         w.WriteAttributeString("name", a.Name);
+        if (!string.IsNullOrWhiteSpace(a.Handle)) w.WriteAttributeString("oID", a.Handle);
         w.WriteAttributeString("length", N(a.Length * f));
         w.WriteAttributeString("staStart", N(a.StartStation * f));
         w.WriteStartElement("CoordGeom", Ns);
@@ -148,6 +172,23 @@ public static class LandXmlWriter
             w.WriteEndElement();
         }
         w.WriteEndElement();
+        if (a.Sections.Count > 0)
+        {
+            w.WriteStartElement("Profile", Ns);
+            w.WriteAttributeString("name", a.Name);
+            foreach (var section in a.Sections)
+            {
+                // Sample the evaluated Civil profile, including vertical curves. Never imply native PVIs.
+                w.WriteStartElement("ProfSurf", Ns);
+                w.WriteAttributeString("name", section.Name);
+                w.WriteAttributeString("oID", section.Handle);
+                w.WriteAttributeString("desc", "Lumora." + section.Kind);
+                w.WriteElementString("PntList2D", Ns, string.Join(" ", section.Samples.Select(
+                    p => N(p.Station * f) + " " + N(p.Elevation * f))));
+                w.WriteEndElement();
+            }
+            w.WriteEndElement();
+        }
         w.WriteEndElement();
     }
 }

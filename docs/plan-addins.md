@@ -1,6 +1,8 @@
 # Plan de los complementos de Lumora
 
-**Actualización 0.214 · Coordinación de los cuatro conectores.** [Tres hitos, barras y control de cotas](hitos-y-cotas.md). Se ensayaron dos revisiones de terreno y CAD, giros entre barras, conflictos y relectura de JSON en Blender. Falta contrastar el circuito con un proyecto real en los cuatro programas de Windows.
+**Actualización 0.215 · CIV-02.** [Obra lineal y redes](obra-lineal.md). El enlace de terreno compara también alineamientos, perfiles, rasantes, líneas características de corredores, tuberías, pozos y accesorios. Prueba sintética de dos revisiones en Blender. Pendiente contraste con un DWG nativo en Windows.
+
+**Entrega 0.214 · Coordinación de los cuatro conectores.** [Tres hitos, barras y control de cotas](hitos-y-cotas.md). Se ensayaron dos revisiones de terreno y CAD, giros entre barras, conflictos y relectura de JSON en Blender. Falta contrastar el circuito con un proyecto real en los cuatro programas de Windows.
 
 **Piloto 0.192.** [Sólidos y Xref de AutoCAD, retorno de superficies y datos de Revit en Bonsai](coordinar-terreno.md). Próxima validación en Windows con AutoCAD y Civil 3D 2027, un RVT real y la interfaz instalada de Bonsai. Comprobar dos empresas, las cantidades contra la tabla de Revit y la preservación de ediciones. Queda pendiente el retorno paramétrico ACIS y Toposolid.
 
@@ -16,7 +18,7 @@ En la fase 3 ya se pueden ensayar los encuentros volumétricos y contrastar el b
 | REV-01 a 03 · Revit ↔ Blender | Lotes, recuperación de errores por pieza, comparación y recuperación nativa parcial | Probar RVT local y Autodesk Docs con más de 5.000 objetos en Revit 2027. Interrumpir y reanudar, mover y borrar en ambos lados, resolver por lote. Verificar PBR, unidades, norte, anfitriones, cotas, familias purgadas, armaduras, acopladores y conectividad MEP. |
 | CAD-01 y 02 · AutoCAD 2D → Revit y Blender | Lectura de plantas, bloques dinámicos, referencias externas y asistencia de clasificación | Usar dos versiones DWG con unidades distintas. Revisar niveles, ejes, vanos, estructura, instalaciones, cambios locales, armado y pasos. Repetir el envío sin duplicar. |
 | CAD3D-01 a 03 · AutoCAD 3D | DXF 3D y sólidos teselados .lmcad con identidad de inserción, Xref, comparación y control de bases en Blender. | Validar cambios de vaciados y Xref en un DWG real, materiales y retorno de geometría nativa ACIS. |
-| CIV-01 y 02 · Civil 3D | LandXML, superficies TIN, balance con triangulación común y control de cotas con tres hitos. | Contrastar el datum y las revisiones en obra. Continuar con perfiles por progresiva, corredores y redes. |
+| CIV-01 y 02 · Civil 3D | LandXML, superficies TIN, balance con triangulación común y control de cotas con tres hitos. | Contrastar el datum y las revisiones en obra. Validar PK y conectividad en Civil 3D. Completar secciones transversales, subensamblajes, curvas de tuberías y coberturas. |
 | MEP-01 · Instalaciones | Alternativas de recorrido, hidráulica y calibración compartida | Verificar derivaciones, pendientes, accesorios comerciales, costos y resultados con un proyecto real. Separar calibración y validación independiente con curvas y ensayos de LumoraCloud. |
 | ETA-01 y 02 · Blender, ETABS, SAP2000 y OpenSees | Barras y resultados con ejes coordinados en Blender, contraste global por combinación y recortes HEX8. | Comparar apoyos, reacciones y esfuerzos de un edificio real con ETABS y OpenSees. Verificar por separado los tres apoyos y dos esquinas de muro. |
 | TEK-01 · Tekla Structures | Vínculo y comparación parcial de barras, orientación coordinada con ETABS y cotas contra el TIN. | Actualizar en taller por GUID y fase. Revisar placas, cartelas, pernos, soldaduras, anclajes y armaduras, planos y cantidades. |

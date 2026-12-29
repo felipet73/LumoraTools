@@ -15,7 +15,7 @@ namespace Lumora.Civil3D;
 internal static class CivilReader
 {
     private const int MaxTriangles = 250_000;
-    private const int MaxStations = 2_000;
+
 
     internal static DrawingData Read(Document document, bool withGeometry)
     {
@@ -25,13 +25,59 @@ internal static class CivilReader
             ?? throw new CivilException("CIVIL_UNAVAILABLE");
 
         var db = document.Database;
+        var items = new List<CivilItem>();
+        var warnings = new List<string>();
+        var unit = db.Insunits == UnitsValue.Undefined ? 1d :
+            UnitsConverter.GetConversionFactor(db.Insunits, UnitsValue.Meters);
         var alignments = new List<AlignmentData>();
         var surfaces = new List<SurfaceData>();
         using (document.LockDocument())
         using (var tr = db.TransactionManager.StartOpenCloseTransaction())
         {
             foreach (var id in Ids(Call(civil, "GetAlignmentIds")))
-                alignments.Add(ReadAlignment(tr.GetObject(id, OpenMode.ForRead), withGeometry));
+                alignments.Add(ReadAlignment(tr, id, withGeometry, unit, warnings));
+            if (withGeometry)
+            {
+                void ReadParts(object? ids, string kind, string network = "")
+                {
+                    if (ids is null) warnings.Add($"{kind} · lectura no disponible");
+                    foreach (var id in Ids(ids))
+                    {
+                        var handle = id.Handle.ToString();
+                        try
+                        {
+                            var entity = tr.GetObject(id, OpenMode.ForRead);
+                            var item = kind == "corridor" ? CivilGeometry.Corridor(entity, handle)
+                                : CivilGeometry.NetworkPart(entity, handle, network, kind);
+                            if (item is null) warnings.Add($"{kind} · {handle} · geometría no compatible");
+                            else items.Add(item);
+                        }
+                        catch (System.Exception e) when (e is not OutOfMemoryException)
+                        {
+                            warnings.Add($"{kind} · {handle} · {e.GetType().Name}");
+                        }
+                    }
+                }
+                ReadParts(Get(civil, "CorridorCollection") ?? Call(civil, "GetCorridorIds"), "corridor");
+                foreach (var pressure in new[] { false, true })
+                {
+                    var ids = pressure ? PressureNetworks(civil) : Call(civil, "GetPipeNetworkIds");
+                    if (ids is null)
+                        warnings.Add(pressure ? "Redes a presión · API no disponible" : "Redes de gravedad · API no disponible");
+                    foreach (var networkId in Ids(ids))
+                    {
+                        var net = tr.GetObject(networkId, OpenMode.ForRead);
+                        var parent = $"{networkId.Handle} · {Get(net, "Name")}";
+                        ReadParts(Call(net, "GetPipeIds"), pressure ? "pressure" : "pipe", parent);
+                        if (!pressure) ReadParts(Call(net, "GetStructureIds"), "structure", parent);
+                        else
+                        {
+                            ReadParts(Call(net, "GetFittingIds"), "fitting", parent);
+                            ReadParts(Call(net, "GetAppurtenanceIds"), "accessory", parent);
+                        }
+                    }
+                }
+            }
             foreach (var id in Ids(Call(civil, "GetSurfaceIds")))
                 surfaces.Add(ReadSurface(tr.GetObject(id, OpenMode.ForRead), withGeometry) with { Handle = id.Handle.ToString() });
             tr.Commit();
@@ -41,37 +87,45 @@ internal static class CivilReader
             "Civil 3D " + Acad.Version,
             UnitsName(db.Insunits),
             alignments,
-            surfaces) { DrawingId = db.FingerprintGuid.ToString() };
+            surfaces) { DrawingId = db.FingerprintGuid.ToString(), Items = items, Warnings = warnings };
     }
 
-    private static AlignmentData ReadAlignment(object a, bool withGeometry)
+    private static object? PressureNetworks(object civil)
     {
+        if (Call(civil, "GetPressurePipeNetworkIds") is { } ids) return ids;
+        foreach (var ns in new[] { "ApplicationServices", "DatabaseServices" })
+        {
+            var ext = Type.GetType($"Autodesk.Civil.{ns}.CivilDocumentPressurePipesExtension, AeccPressurePipesMgd", false);
+            var method = ext?.GetMethod("GetPressurePipeNetworkIds", [civil.GetType()]);
+            try { if (method is not null) return method.Invoke(null, [civil]); }
+            catch (TargetInvocationException) { return null; }
+        }
+        return null;
+    }
+
+    private static AlignmentData ReadAlignment(Transaction tr, ObjectId id, bool withGeometry,
+                                               double unit, List<string> warnings)
+    {
+        var a = tr.GetObject(id, OpenMode.ForRead);
+        var name = Get(a, "Name") as string ?? id.Handle.ToString();
         var start = Num(Get(a, "StartingStation")) ?? 0;
         var end = Num(Get(a, "EndingStation")) ?? 0;
-        var profiles = Get(Call(a, "GetProfileIds"), "Count") is int n ? n : 0;
-        var points = new List<StationPoint>();
-        var locate = withGeometry
-            ? a.GetType().GetMethods().FirstOrDefault(m => m.Name == "PointLocation" && m.GetParameters().Length == 4)
-            : null;
-        if (locate is not null && end > start)
-        {
-            var step = Math.Max(1.0, (end - start) / MaxStations);
-            for (var station = start; ; station = Math.Min(end, station + step))
+        var ids = Ids(Call(a, "GetProfileIds")).ToList();
+        var points = withGeometry ? CivilGeometry.Axis(a, start, end, unit) : [];
+        var sections = new List<LongSection>();
+        if (withGeometry && points.Count < 2) warnings.Add($"{name} · eje incompleto");
+        if (withGeometry && Get(Get(a, "StationEquations"), "Count") is int n && n > 0)
+            warnings.Add($"{name} · revisar ecuaciones de progresiva, se usan PK sin corregir");
+        if (points.Count >= 2)
+            foreach (var profileId in ids)
             {
-                var args = new object[] { station, 0.0, 0.0, 0.0 };
-                try
-                {
-                    locate.Invoke(a, args);
-                    points.Add(new StationPoint(station, (double)args[2], (double)args[3]));
-                }
-                catch (TargetInvocationException)
-                {
-                    // Stations outside the geometry (equations, gaps) are skipped.
-                }
-                if (station >= end) break;
+                var profile = tr.GetObject(profileId, OpenMode.ForRead);
+                var section = CivilGeometry.Section(profile, profileId.Handle.ToString(), start, end, unit);
+                if (section is not null) sections.Add(section);
+                else warnings.Add($"{name} · perfil {profileId.Handle} sin cobertura continua");
             }
-        }
-        return new AlignmentData(Get(a, "Name") as string ?? "", Num(Get(a, "Length")) ?? 0, start, end, profiles, points);
+        return new AlignmentData(name, Num(Get(a, "Length")) ?? 0, start, end, ids.Count, points)
+            { Handle = id.Handle.ToString(), Sections = sections };
     }
 
     private static SurfaceData ReadSurface(object s, bool withGeometry)

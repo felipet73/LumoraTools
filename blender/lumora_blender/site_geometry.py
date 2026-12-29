@@ -40,6 +40,8 @@ class Part:
     points: list
     faces: list
     terrain: bool = False
+    edges: list | None = None
+    civil: dict | None = None
 
     def measure(self):
         edges = set()
@@ -111,9 +113,16 @@ def landxml(raw):
         remap = {k: j for j, k in enumerate(used)}
         parts.append(Part(key, name, [points[i] for i in used],
                           [tuple(remap[i] for i in tri) for tri in faces], True))
-    require(parts, "SITE_TIN_INVALID")
+    from . import site_civil
+
+    linear, missing = site_civil.read(root, factor)
+    for item in linear:
+        require(item.key not in keys, "SITE_ID")
+        keys.add(item.key)
+        parts.append(item)
+    require(parts, "SITE_CIVIL" if missing else "SITE_TIN_INVALID")
     return parts, dict(unit=unit, epsg=epsg, drawing=source.get("value") if source is not None else "",
-                       ignored=len(root.findall(NS+"Alignments/"+NS+"Alignment")))
+                       ignored=len(missing), missing=missing[:100])
 
 
 def _positive(area, dz):

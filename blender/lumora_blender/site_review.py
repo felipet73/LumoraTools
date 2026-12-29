@@ -7,7 +7,7 @@ from xml.etree.ElementTree import ParseError
 import bpy
 from mathutils import Vector
 
-from . import model_files, revit_exchange, revit_link, revit_review, site_dxf, site_solids
+from . import model_files, revit_exchange, revit_link, revit_review, site_civil, site_dxf, site_solids
 from .link import LinkError
 from .coordination import SITE_PREFIX, survey_sites
 from .site_geometry import MAX_BYTES, earthwork, landxml, local, require, triple
@@ -48,6 +48,11 @@ def _stamp(obj):
         return None
     mesh = obj.data
     h = sha256(_dump([[*v] for v in obj.matrix_basis]).encode())
+    if obj.get(PART, "").startswith(("AXIS/", "PROFILE/", "CORRIDOR/", "NETWORK/")):
+        metadata = [mesh.get("Lumora.Civil"), mesh.get("Lumora.Marco")]
+        if not all(isinstance(x, str) for x in metadata):
+            return None
+        h.update(_dump(metadata).encode())
     for items, prop, width, code in ((mesh.vertices, "co", 3, "f"), (mesh.loops, "vertex_index", 1, "i"),
                                      (mesh.polygons, "loop_total", 1, "i"), (mesh.edges, "vertices", 2, "i")):
         data = array(code, [0]) * (len(items)*width)
@@ -138,7 +143,10 @@ def _inspect(scene, message):
     for key, item in parts.items():
         obj = objects.get(key)
         baseline = prior.get(key)
-        remote = _digest([item.name, item.points, item.faces])
+        signature = [item.name, item.points, item.faces]
+        if item.civil:
+            signature.extend([item.edges, item.civil])
+        remote = _digest(signature)
         stamp = _stamp(obj) if obj else None
         safe = baseline and obj and stamp and baseline["stamp"] == stamp
         references = info.get("references", {}).get(key, [])
@@ -154,15 +162,24 @@ def _inspect(scene, message):
         else:
             state = "update" if safe else "conflict"
         snapshots[key] = dict(stamp=stamp, remote=remote, name=item.name, references=references)
-        row = dict(key=key, name=item.name, state=state, **item.measure())
+        quantities = site_civil.summary(item) if item.civil else item.measure()
+        row = dict(key=key, name=item.name, state=state, **quantities)
         if references:
             row["xref"] = references
         item.points = [local(frame, p) for p in item.points]
+        if item.civil and item.civil["kind"] == "alignment":
+            # A horizontal axis has no elevation. Its associated profiles carry the actual Z.
+            item.points = [(x, y, 0.) for x,y,_ in item.points]
+            row.pop("minimum")
+            row.pop("maximum")
         require(all(max(map(abs, p)) <= 100000 for p in item.points), "SITE_DISTANCE")
         # Bounded XY linework in the same metric frame as the existing scene.
-        stride = max(1, len(item.faces) // max(1, 1500 // len(items)))
+        segments = item.faces
+        if item.civil:
+            segments = site_civil.outline(item, max(4, 2400 // len(items)))
+        stride = 1 if item.civil else max(1, len(item.faces) // max(1, 1500 // len(items)))
         row["outline"] = [[[round(item.points[i][j], 4) for j in range(2)] for i in face]
-                          for face in item.faces[::stride]]
+                          for face in segments[::stride]]
         rows.append(row)
     for key in sorted(prior.keys()-parts.keys()):
         rows.append(dict(key=key, name=prior[key]["name"], state="absent"))
@@ -210,7 +227,8 @@ def _apply(scene, message, result, data):
             mesh = bpy.data.meshes.new(part.name)
             meshes.append(mesh)
             base = part.points[0]
-            mesh.from_pydata([tuple((p[i]-base[i])/scale for i in range(3)) for p in part.points], [], part.faces)
+            points,edges,faces = (site_civil.geometry(part) if part.civil else (part.points, [], part.faces))
+            mesh.from_pydata([tuple((p[i]-base[i])/scale for i in range(3)) for p in points], edges, faces)
             require(not mesh.validate(), "SITE_INVALID")
             mesh.update()
             if obj is None:
@@ -227,10 +245,17 @@ def _apply(scene, message, result, data):
                     obj["Lumora.DWG"] = record["drawing"]
                 if snapshots[key]["references"]:
                     obj["Lumora.Xref"] = "/".join(snapshots[key]["references"])
-                obj["ifc_class"] = "IfcGeographicElement" if part.terrain else "IfcBuildingElementProxy"
+                if part.civil:
+                    obj["ifc_class"] = {"pressure":"IfcPipeSegment", "pipe":"IfcPipeSegment",
+                        "fitting":"IfcPipeFitting", "structure":"IfcDistributionChamberElement"
+                    }.get(part.civil["kind"],"IfcBuildingElementProxy")
+                else:
+                    obj["ifc_class"] = "IfcGeographicElement" if part.terrain else "IfcBuildingElementProxy"
                 obj["Lumora.Origen"] = result["source"]
                 obj["Lumora.Elemento"] = key
                 obj.color = (.28, .52, .25, 1.) if part.terrain else (.34, .56, .76, 1.)
+                if part.civil:
+                    obj.color = site_civil.color(part.civil["kind"])
                 collection.objects.link(obj)
             else:
                 swaps.append((obj, obj.data, obj.location.copy()))
@@ -238,6 +263,8 @@ def _apply(scene, message, result, data):
                     mesh.materials.append(material)
                 obj.data = mesh
             obj.location = tuple(v/scale for v in base)
+            if part.civil:
+                mesh["Lumora.Civil"] = _dump(dict(part.civil, name=part.name))
             mesh["Lumora.Revision"] = record["revision"]
             mesh["Lumora.Archivo"] = record["name"]
             mesh["Lumora.Huella"] = record["fileHash"]

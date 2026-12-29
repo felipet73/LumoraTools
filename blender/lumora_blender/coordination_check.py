@@ -100,6 +100,8 @@ def survey(ctx, tolerance, target, selected):
     for obj in objects:
         if KEY not in obj and not (site_review.PART in obj and not obj[site_review.PART].startswith("TIN/")):
             continue
+        if obj.type == "MESH" and "Lumora.Civil" in obj.data:
+            continue  # Civil axes and networks are not solid CAD foundations.
         if not obj.visible_get():
             continue
         identity = [

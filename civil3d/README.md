@@ -4,6 +4,10 @@
 
 Complemento .NET para Civil 3D 2027 (AutoCAD R26, .NET 10). Abre el panel de LumoraNet en una **paleta WebView2** y lee el modelo de obra civil.
 
+## Obra lineal · 0.215
+
+**LUMORAOBRALINEAL** guarda el LandXML en disco. La paleta usa el mismo escritor para enviar a Archivos. Se incorporan perfiles evaluados por progresiva, líneas características principales de corredores y piezas de redes. [Ejemplo de dos revisiones, límites y verificación en Blender](../docs/obra-lineal.md).
+
 ## Proyectos
 
 | Proyecto | Contenido |

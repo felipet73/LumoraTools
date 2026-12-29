@@ -47,11 +47,12 @@ internal static class CivilBridge
         if (CivilProtocol.Text(request, "format") != "landxml")
             return CivilProtocol.Fail(request, "EXPORT_UNSUPPORTED");
         var drawing = Read(true);
-        if (drawing.Alignments.Count == 0 && drawing.Surfaces.Count == 0)
+        if (!drawing.Alignments.Any(a => a.Points.Count >= 2) && !drawing.Surfaces.Any(s => s.Triangles.Count > 0) && drawing.Items.Count == 0)
             return CivilProtocol.Fail(request, "NO_ELEMENTS");
         string xml;
         try { xml = LandXmlWriter.Write(drawing, DateTime.Now); }
         catch (InvalidDataException) { return CivilProtocol.Fail(request, "CIVIL_UNITS"); }
+        if (Encoding.UTF8.GetByteCount(xml) > 32 * 1024 * 1024) return CivilProtocol.Fail(request, "SITE_LIMIT");
         var name = Path.GetFileNameWithoutExtension(drawing.Document) + ".xml";
         return CivilProtocol.Ok(request, new
         {

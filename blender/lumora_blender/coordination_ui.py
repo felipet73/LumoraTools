@@ -6,12 +6,14 @@ import math
 import bpy
 from bpy_extras.io_utils import ExportHelper
 
+from .site_civil import station_index
 from . import coordination as coord, coordination_check as check, member_sync, site_review
 
 ERRORS = (ValueError, KeyError, IndexError, TypeError, ArithmeticError, RuntimeError, OSError)
 
 
 class LUMORA_PG_control(bpy.types.PropertyGroup):
+    station: bpy.props.StringProperty(name="PK (m)", description="Ejemplo 1+025,50 o 1025.5")
     expanded: bpy.props.BoolProperty(name="Coordinación 3D")
     source: bpy.props.EnumProperty(
         name="Destino",
@@ -88,6 +90,8 @@ class LUMORA_OT_control_action(bpy.types.Operator):
     def description(cls, ctx, properties):
         if properties.action in ("a", "b", "c"):
             return "Usar la posición del cursor 3D para el hito " + properties.action.upper()
+        if properties.action == "station":
+            return "Situar el cursor en la progresiva sobre la geometría actual de Blender"
         if properties.action == "review":
             return "Comparar con la superficie activa. Al revisar todo se seleccionan las piezas con avisos"
         if properties.action == "model":
@@ -108,6 +112,10 @@ class LUMORA_OT_control_action(bpy.types.Operator):
                     raise ValueError("Compara primero en Tekla o ETABS.")
                 p.source = session["data"]["source"]
                 p.model = session["data"]["model"]
+                return {"FINISHED"}
+            if self.action == "station":
+                position, _, _ = at_station(ctx.active_object, p.station)
+                scene.cursor.location = position
                 return {"FINISHED"}
             if self.action == "review":
                 rows, flagged = check.survey(ctx, p.limit, p.target, p.selected)
@@ -163,7 +171,81 @@ class LUMORA_OT_control_csv(bpy.types.Operator, ExportHelper):
             return {"CANCELLED"}
 
 
+def at_station(obj, text):
+    if not obj or obj.type != "MESH" or obj.mode != "OBJECT":
+        raise ValueError("Selecciona un perfil en modo Objeto")
+    stations = json.loads(obj.data["Lumora.Civil"])["stations"]
+    if len(stations) != len(obj.data.vertices) or obj.modifiers or obj.data.shape_keys:
+        raise ValueError("Revisa la correspondencia de los vértices")
+    value = text.strip().replace(",", ".")
+    if "+" in value:
+        km, meters = value.split("+")
+        if not 0 <= float(meters) < 1000:
+            raise ValueError("Progresiva fuera de rango")
+        pk = (-1 if km.startswith("-") else 1) * (abs(int(km)) * 1000 + float(meters))
+    else:
+        pk = stations[0] if not value else float(value)
+    i, t = station_index(stations, pk)
+    a, b = (obj.matrix_world @ obj.data.vertices[j].co for j in (i, i + 1))
+    return (
+        a.lerp(b, t),
+        pk,
+        (b.z - a.z) / math.hypot(b.x - a.x, b.y - a.y) if (a.x, a.y) != (b.x, b.y) else None,
+    )
+
+
+def draw_civil(layout, ctx):
+    obj = ctx.active_object
+    if not obj or obj.type != "MESH" or "Lumora.Civil" not in obj.data:
+        return
+    box = layout.box()
+    try:
+        meta = json.loads(obj.data["Lumora.Civil"])
+        label = {
+            "alignment": "Eje horizontal",
+            "surface": "Terreno",
+            "grade": "Rasante",
+            "profile": "Perfil",
+            "corridor": "Corredor",
+            "pressure": "Tubería a presión",
+            "pipe": "Colector",
+            "structure": "Estructura",
+            "fitting": "Accesorio",
+            "accessory": "Dispositivo",
+        }[meta["kind"]]
+        box.label(text=f"Civil 3D · {label} · R{obj.data['Lumora.Revision']}")
+        box.label(text=meta["name"])
+        if meta.get("parent"):
+            box.label(text=meta["parent"])
+        if meta.get("diameter"):
+            box.label(text=f"Dimensión de referencia · {meta['diameter'] * 1000:.1f} mm")
+        if meta.get("start") or meta.get("end"):
+            box.label(text=f"{meta.get('start', '?')} → {meta.get('end', '?')}")
+        if meta.get("codes"):
+            box.label(text=f"{len(meta['codes'])} líneas características")
+        if "stations" not in meta:
+            return
+        stations = meta["stations"]
+        box.label(text=f"{stations[0]:.3f} – {stations[-1]:.3f} m · {len(stations)} PK")
+        p = ctx.scene.lumora_control
+        box.prop(p, "station")
+        position, pk, slope = at_station(obj, p.station)
+        scale = ctx.scene.unit_settings.scale_length
+        frame = json.loads(obj.data["Lumora.Marco"])
+        box.label(text=f"PK {pk:.3f} m · posición actual")
+        if meta["kind"] != "alignment":
+            box.label(text=f"Cota {position.z * scale + frame['origin'][2]:.3f} m")
+            if slope is not None:
+                box.label(text=f"Pendiente de tramo {slope * 100:.3f} %")
+        box.operator(
+            "lumora.control_action", text="Cursor a la progresiva", icon="PIVOT_CURSOR"
+        ).action = "station"
+    except ERRORS + (AttributeError,):
+        box.label(text="Revisa el PK y la geometría actual", icon="INFO")
+
+
 def draw(layout, ctx):
+    draw_civil(layout, ctx)
     scene = ctx.scene
     p = scene.lumora_control
     layout.prop(

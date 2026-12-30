@@ -92,3 +92,13 @@ Las pruebas `tests/test_joint_catalog.py` y `tests/check_blender_joint_catalog.p
 En `tests/test_joint_design.py` se comprueba también el descarte de un manguito que invade el recubrimiento. En `tests/check_blender_joint_design.py` el ejemplo sintético pasa de cabezas Ø32 × 12 y Ø45 × 15 a Ø32 × 13 y Ø45 × 16 mm, y de acopladores Ø38 × 80 a Ø38 × 90 mm. Se mantienen 216 dispositivos, 27 revisiones y cero controles fuera de límite en el caso de prueba.
 
 En `tests/test_joint_market.py` los 216 dispositivos cuestan USD 652,50 con plazo de ocho días y prioridad de costo. Se asignan 90 unidades al proveedor A y 126 a B. La prioridad de rapidez asigna las 216 a B por USD 756,00. La oferta C tarda nueve días y se excluye. Son datos ficticios.
+
+## Cotizaciones de proveedores en Blender 0.264
+
+En el panel de nudos de Lumora en Blender, sincroniza la demanda y solicita ofertas desde MRP. Vuelve a consultar el saldo cuando respondan los proveedores. Blender revisa el armado y los ensayos hasta la fecha de necesidad. Compara las respuestas de la última ronda del mismo modelo, revisión, fabricante, referencia, dimensiones, grado y lote. Para cambiar de producto se debe volver a validar el diseño y sincronizar la demanda.
+
+Elige la fecha prevista de pedido y prioriza menor costo o menor plazo. Para cada faltante se ordenan las ofertas habilitadas por el criterio elegido, luego por el otro criterio y finalmente por capacidad e identificador. Se asignan unidades enteras hasta agotar cada oferta. Se supone precio unitario entregado en la moneda del pedido y días calendario, sin mínimos, fletes fijos ni descuentos por volumen. Una oferta vencida o que llegaría tarde queda fuera. Los precios orientativos del catálogo se mantienen separados.
+
+Comprueba el desglose antes de preparar borradores. Solo se incluyen referencias con cobertura completa. La acción cierra sus rondas y genera planes y órdenes en borrador por proveedor y fecha de entrega. Las referencias incompletas conservan el faltante. Compras revisa y aprueba cada pedido en Lumora. Actualiza la comparación si cambian la obra, las ofertas o el saldo. Los datos comerciales de esta consulta no se escriben en el archivo de Blender.
+
+Prueba con datos ficticios de 60 unidades pendientes. A ofrece 40 a USD 2,50 en cinco días y B ofrece 60 a USD 3,50 en dos. Con seis días disponibles, la propuesta económica cuesta USD 170 y la más rápida USD 210. Una tercera oferta de ocho días queda fuera.

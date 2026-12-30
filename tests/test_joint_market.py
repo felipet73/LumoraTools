@@ -159,3 +159,64 @@ class Library(unittest.TestCase):
         groups[0]["count"] -= 1
         groups[0]["state"] = "REVISAR"
         self.assertIsNone(market.requirements(review))
+
+
+class ActualQuotes(unittest.TestCase):
+    def setUp(self):
+        from analytical_addon import joint_quotes
+
+        self.optimize = joint_quotes.optimize
+        part = dict(item="Prueba", lot="XYZ", quantity=80)
+        self.demand = dict(need=TERMS["need"], lines=[part])
+        self.bids = [
+            dict(
+                quoteId=str(uuid.uuid4()),
+                supplierId=str(uuid.uuid4()),
+                version=2,
+                days=days,
+                capacity=cap,
+                cents=cents,
+                until=until,
+            )
+            for days, cap, cents, until in [
+                (5, 40, 250, "2027-01-03"),
+                (2, 60, 350, "2027-01-05"),
+                (9, 60, 100, "2027-01-05"),
+                (0, 80, 30, TODAY),
+            ]
+        ]
+        self.book = dict(
+            today=TODAY, need=TERMS["need"], rows=[dict(part=part.copy(), gap=60, bids=self.bids)]
+        )
+
+    def plan(self, p="cost", d=TERMS["order"]):
+        return self.optimize(self.demand, self.book, p, d)
+
+    def test_only_net_whole_on_time(self):
+        cost = self.plan()
+        self.assertEqual([x["units"] for x in cost["picks"]], [40, 20])
+        self.assertEqual(cost["cents"], 17000)
+        self.assertEqual(self.plan("speed")["cents"], 21000)
+        self.assertEqual(self.plan(d="2027-01-04")["cents"], 21000)
+        self.assertEqual({x["reason"] for x in cost["rows"][0]["offers"]}, {None, "late", "expired"})
+        self.bids.reverse()
+        self.assertEqual(cost, self.plan())
+        self.book["rows"][0]["gap"] = 0
+        self.assertEqual(self.plan()["picks"], [])
+
+    def test_insufficient(self):
+        self.bids[1]["capacity"] = 15
+        p = self.plan()
+        self.assertEqual((p["missing"], p["units"], p["cents"], p["picks"]), (5, 0, 0, []))
+        self.assertEqual(p["rows"][0]["cents"], 15250)
+
+    def test_mismatch_and_double_count(self):
+        with self.assertRaises(ValueError):
+            self.plan(d="2025-01-01")
+        self.bids.append(self.bids[0])
+        with self.assertRaises(ValueError):
+            self.plan()
+        self.bids.pop()
+        self.book["rows"][0]["part"]["lot"] = "OTHER"
+        with self.assertRaises(ValueError):
+            self.plan()

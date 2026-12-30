@@ -10,6 +10,7 @@ import bpy
 from . import (
     joint_design,
     joint_market,
+    joint_quotes,
     steel_compare,
     frame_panel,
     joint_catalog as catalog,
@@ -160,6 +161,7 @@ def handle(ctx, message):
             ),
             revision=token,
             marketVersion=1,
+            quoteVersion=1,
             terms=saved.get("terms") if saved else None,
             linked=bool(saved),
             sources=list(docs.values()),
@@ -169,6 +171,23 @@ def handle(ctx, message):
         )
     if message.get("revision") != token:
         raise LinkError("JOINT_STALE")
+    if operation == "quotes":
+        review = steel_checks.audit(model, cages).get("jointReview")
+        demand = joint_market.requirements(review)
+        if (
+            not demand
+            or not message.get("modelId")
+            or message["modelId"] != ctx.scene.get("lumora_joint_model_id")
+            or message.get("modelRevision") != digest([revision, demand])
+        ):
+            raise LinkError("JOINT_STALE")
+        if any(
+            t.get("validoHasta") and t["validoHasta"] < demand["need"]
+            for g in review["groups"]
+            for t in catalog.selected(g)["tests"]
+        ):
+            raise LinkError("JOINT_EXPIRY")
+        return joint_quotes.optimize(demand, message["book"], message["priority"], message["order"])
     if operation == "remove" and saved:
         updated = model.copy()
         updated.pop("jointLibrary")

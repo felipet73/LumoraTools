@@ -90,6 +90,41 @@ if market:
     assert updated["sources"][-1]["source"]["shelf"] == files[-1]["source"]["shelf"]
     # New delivery priorities can change the allocation without replacing any geometry.
     originalObjects = {x.as_pointer() for x in ctx.scene.objects}
+    from uuid import uuid4
+
+    bids = [
+        dict(
+            quoteId=str(uuid4()),
+            supplierId=str(uuid4()),
+            version=2,
+            days=days,
+            capacity=cap,
+            cents=cents,
+            until="2027-01-03",
+        )
+        for days, cap, cents in [(5, 40, 250), (2, 60, 350), (8, 60, 100)]
+    ]
+    book = dict(
+        today="2027-01-01",
+        need=demand["need"],
+        rows=[
+            dict(part=p, gap=60 if p["quantity"] == 120 else 0, bids=bids if p["quantity"] == 120 else [])
+            for p in demand["lines"]
+        ],
+    )
+    live = dict(
+        source,
+        operation="quotes",
+        revision=updated["revision"],
+        modelId=demand["modelId"],
+        modelRevision=demand["revision"],
+        order=book["today"],
+        book=book,
+    )
+    assert updated["quoteVersion"] == 1
+    assert action(dict(live, priority="cost"))["cents"] == 17000
+    assert action(dict(live, priority="speed"))["cents"] == 21000
+    print("PASS · MRP live bids · 60 units · 170 vs 210")
     again = dict(payload, revision=updated["revision"], terms=dict(payload["terms"], priority="speed"))
     another = action(dict(again, operation="design"))
     while "turn" in another:

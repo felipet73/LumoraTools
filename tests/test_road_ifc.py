@@ -23,6 +23,8 @@ class RoadLedgerTests(unittest.TestCase):
         self.assertEqual(result["intervals"][0]["quantities"], [["Base", 80]])
         self.assertEqual(sum(len(x["quantities"]) for x in result["intervals"]), 1)
         self.assertEqual(result["profiles"][0]["top"][0], [-2, 501])
+        self.assertEqual(result["profiles"][0]["ribbon"][0], [50, -2, 1])
+        self.assertEqual(result["profiles"][1]["ribbon"][-1], [70, 2, 1])
         self.assertEqual(json.loads(unquote(roads.encode(result))), result)
 
     def test_assembly_and_hoop(self):
@@ -45,6 +47,9 @@ class RoadLedgerTests(unittest.TestCase):
             )
             stations = info["estacionesCuneta"]
             self.assertEqual(stations, [1000, 1010, 1020])
+            size = len(v) // len(stations)
+            markers = [roads.ribbon(v[i:i + size]) for i in range(0, len(v), size)]
+            self.assertEqual([m[0][0] for m in markers], [0, 12, 20])
             triangles = [t for a, b, c, d in faces for t in ((a, b, c), (c, d, a))]
             intervals = roads.ditch_panels(v, triangles, stations)
             for i, (a, b, area) in enumerate(intervals):

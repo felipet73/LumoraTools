@@ -50,3 +50,13 @@ En **Presupuestos** guarda las mediciones de todo el rubro con los tramos del IF
 - Para longitud, pintura por factor y otros conceptos uniformes se usa la fracción longitudinal del intervalo. Las cunetas regeneradas con 0.247 aportan la superficie desarrollada de cada panel entre estaciones. Dentro del panel se prorratea por longitud y se conserva el factor de espesor cuando corresponde.
 - Los puntos aislados y las piezas sin intervalo válido conservan el flujo por pieza o porcentaje. No se infiere la posición de un trabajo a partir de su fecha o porcentaje.
 - Caso de control de Base en Capas-R1. Entre 1+002 y 1+015 corresponden 7,20 y 4,50 m³. Si el contrato contempla 18 m³ y no hay otros cobros, quedan 6,30 m³. Un pedido posterior de 1+012 a 1+020 solo incorpora los 4,50 m³ entre 1+015 y 1+020.
+
+### Ubicar una medición manual en el IFC (Blender 0.249)
+
+Al exportar el corredor o una cuneta panelizada, el IFC conserva tres puntos de cada sección (extremos y referencia intermedia) en las coordenadas locales de la malla, en metros. Las cotas de levantamiento siguen en los perfiles. La guía de selección interpola esos puntos entre estaciones. La cuantificación usa las áreas y factores originales de Presupuestos.
+
+1. Exporta el IFC y vincula sus mediciones a los rubros en Presupuestos. En archivos anteriores a 0.249 actualiza la medición desde el nuevo IFC para incorporar las referencias. Conserva los respaldos de las versiones ya planilladas.
+2. En Planillas abre la memoria del rubro, digita una medición manual y pulsa **Ubicar en 3D**. Elige el tramo, marca la primera y última franja y ajusta las abscisas exactas.
+3. Revisa los solapes y el saldo propuesto. Confirma la sustitución de la fila por los tramos libres y guarda el borrador. El servidor vuelve a revisar las reservas al guardar. Si otra persona reservó el mismo tramo, revisa el nuevo saldo antes de confirmar de nuevo.
+
+Los elementos puntuales o sin coordenadas de sección no permiten selección por franjas. Se respetan los flujos de cantidades por pieza y la entrada por abscisas donde corresponda.

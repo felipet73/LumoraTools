@@ -6,6 +6,11 @@ from urllib.parse import quote
 from . import road_geometry, road_materials
 
 
+def ribbon(points):
+    """Left edge, crown and right edge, in the same XYZ metres as the IFC mesh."""
+    return [[round(c, 6) for c in p] for p in (points[0], points[len(points) // 2], points[-1])]
+
+
 def corridor(sections, origin=0.0):
     data = road_geometry.quantities(sections)
     road_materials.breakdown(sections, data, {})
@@ -19,6 +24,9 @@ def corridor(sections, origin=0.0):
         profiles.append(
             dict(
                 center=center,
+                # Top stores (offset, x, y, z). Survey heights above include origin,
+                # while the geometry exported to IFC uses local elevations.
+                ribbon=ribbon([p[1:4] for p in section["top"]]) if section["top"] else None,
                 pk=section["pk"],
                 region=section["region"],
                 **paths,
@@ -197,8 +205,13 @@ def evidence(scene, obj, props, vertices, faces, edges=()):
         elif label.startswith("Cuneta"):
             stations = obj.get("Lumora.estacionesCuneta")
             if stations is not None:
-                for start, end, area in ditch_panels(vertices, faces, list(stations)):
+                panels = ditch_panels(vertices, faces, list(stations))
+                width = len(vertices) // len(stations)
+                rings = [ribbon(vertices[i:i + width]) for i in range(0, len(vertices), width)]
+                for j, (start, end, area) in enumerate(panels):
                     add("Revestimiento de cuneta", "m²", area, "Superficie por panel de cuneta")
+                    if area > 0:
+                        doc["items"][-1]["ribbons"] = rings[j:j + 2]
             else:
                 area = ifc_builder.mesh_metrics(vertices, faces)["area"]
                 add("Revestimiento de cuneta", "m²", area, "Superficie desarrollada")

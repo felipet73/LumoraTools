@@ -135,5 +135,5 @@ En la fase 3 ya se pueden ensayar los encuentros volumétricos y contrastar el b
 
 Guardar versiones de complementos y programas, archivo de origen y revisión, aplicación de destino, rol, unidades, tolerancias acordadas, conteos y diferencias, evidencias y responsable de revisión. Registrar avisos corregibles. Si una capacidad no está disponible, dejar explícita la parte pendiente. Una compilación satisfactoria no acredita un intercambio bidireccional en el programa de escritorio.
 
-### Blender 0.264 · Cotizaciones de nudos
-Comparación de respuestas de proveedores para el faltante neto de cabezas y acopladores, con reparto por precio o plazo y revisión en Compras. Véase [el flujo y sus supuestos](catalogo-nudos.md#cotizaciones-de-proveedores-en-blender-0264).
+### Blender 0.265 · Cotizaciones de nudos
+Comparación de respuestas de proveedores para el faltante neto de cabezas y acopladores, con reparto por costo puesto en obra o plazo, IVA, fletes, escalas de descuento, mínimos y revisión en Compras. Véase [el flujo y sus supuestos](catalogo-nudos.md#costo-puesto-en-obra-en-blender-0265).

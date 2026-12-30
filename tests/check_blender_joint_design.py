@@ -99,12 +99,18 @@ if market:
             version=2,
             days=days,
             capacity=cap,
+            minimum=1,
+            taxBp=0,
+            freight=0,
+            orderMin=0,
+            tiers=[],
             cents=cents,
             until="2027-01-03",
         )
         for days, cap, cents in [(5, 40, 250), (2, 60, 350), (8, 60, 100)]
     ]
     book = dict(
+        pricing=2,
         today="2027-01-01",
         need=demand["need"],
         rows=[
@@ -121,10 +127,20 @@ if market:
         order=book["today"],
         book=book,
     )
-    assert updated["quoteVersion"] == 1
+    assert updated["quoteVersion"] == 2
     assert action(dict(live, priority="cost"))["cents"] == 17000
     assert action(dict(live, priority="speed"))["cents"] == 21000
-    print("PASS · MRP live bids · 60 units · 170 vs 210")
+    bids[0].update(minimum=30, freight=750, taxBp=1500, tiers=[dict(bp=1000, **{"from": 40})])
+    bids[1].update(freight=500, taxBp=1500, tiers=[dict(bp=500, **{"from": 20})])
+    placed = action(dict(live, priority="cost"))
+    assert (placed["base"], placed["discount"], placed["vat"], placed["shipping"], placed["cents"]) == (
+        17000,
+        1350,
+        2348,
+        1250,
+        19248,
+    )
+    print("PASS · delivered bids · 60 units · USD 192.48")
     again = dict(payload, revision=updated["revision"], terms=dict(payload["terms"], priority="speed"))
     another = action(dict(again, operation="design"))
     while "turn" in another:

@@ -175,6 +175,11 @@ class ActualQuotes(unittest.TestCase):
                 version=2,
                 days=days,
                 capacity=cap,
+                minimum=1,
+                taxBp=0,
+                freight=0,
+                orderMin=0,
+                tiers=[],
                 cents=cents,
                 until=until,
             )
@@ -186,7 +191,10 @@ class ActualQuotes(unittest.TestCase):
             ]
         ]
         self.book = dict(
-            today=TODAY, need=TERMS["need"], rows=[dict(part=part.copy(), gap=60, bids=self.bids)]
+            pricing=2,
+            today=TODAY,
+            need=TERMS["need"],
+            rows=[dict(part=part.copy(), gap=60, bids=self.bids)],
         )
 
     def plan(self, p="cost", d=TERMS["order"]):
@@ -207,8 +215,8 @@ class ActualQuotes(unittest.TestCase):
     def test_insufficient(self):
         self.bids[1]["capacity"] = 15
         p = self.plan()
-        self.assertEqual((p["missing"], p["units"], p["cents"], p["picks"]), (5, 0, 0, []))
-        self.assertEqual(p["rows"][0]["cents"], 15250)
+        self.assertEqual((p["missing"], p["units"], p["cents"], p["picks"]), (60, 0, 0, []))
+        self.assertEqual(p["rows"][0]["cents"], 0)
 
     def test_mismatch_and_double_count(self):
         with self.assertRaises(ValueError):
@@ -220,3 +228,89 @@ class ActualQuotes(unittest.TestCase):
         self.book["rows"][0]["part"]["lot"] = "OTHER"
         with self.assertRaises(ValueError):
             self.plan()
+
+    def test_landed_cost_and_volume_breaks(self):
+        a, b = self.bids[:2]
+        a.update(minimum=30, freight=750, taxBp=1500, tiers=[{"from": 40, "bp": 1000}])
+        b.update(freight=500, taxBp=1500, tiers=[{"from": 20, "bp": 500}])
+        p = self.plan()
+        self.assertEqual(
+            [p[k] for k in ("base", "discount", "vat", "shipping", "cents")],
+            [17000, 1350, 2348, 1250, 19248],
+        )
+        self.assertEqual([o["units"] for o in p["picks"]], [40, 20])
+        a["freight"] = 6000
+        self.assertEqual(self.plan()["picks"], [dict(quoteId=b["quoteId"], version=2, units=60)])
+        a["freight"] = 0
+        b["tiers"].append({"from": 50, "bp": 3500})
+        self.assertEqual(self.plan()["picks"][0]["units"], 60)
+        b["tiers"][1]["bp"] = 100
+        with self.assertRaises(ValueError):
+            self.plan()
+
+    def test_minimums_and_repricing(self):
+        a, b = self.bids[:2]
+        a.update(minimum=38)
+        b.update(minimum=25, capacity=50)
+        self.assertEqual(self.plan()["picks"], [])
+        a.update(minimum=35)
+        self.assertEqual([x["units"] for x in self.plan()["picks"]], [35, 25])
+        a.pop("taxBp")
+        self.assertEqual(self.plan()["picks"], [])
+        self.assertIn("unknown", [x["reason"] for x in self.plan()["rows"][0]["offers"]])
+
+    def test_joint_delivery_changes_best_supplier(self):
+        a, b = self.bids[:2]
+        a.update(cents=100, capacity=60, freight=1800, orderMin=10000)
+        b.update(cents=120)
+        second = dict(self.demand["lines"][0], item="coupler")
+        self.demand["lines"].append(second)
+        self.book["rows"].append(
+            dict(
+                part=second,
+                gap=60,
+                bids=[dict(a, quoteId=str(uuid.uuid4()), freight=1600), dict(b, quoteId=str(uuid.uuid4()))],
+            )
+        )
+        p = self.plan()
+        self.assertEqual((p["shipping"], p["cents"], p["units"]), (1800, 13800, 120))
+        self.assertEqual(sum(x["cents"] for x in p["rows"]), p["cents"])
+        self.book["rows"][1]["bids"][0]["days"] = 4
+        self.assertEqual(self.plan()["cents"], 14400)
+
+    def test_compare_to_exhaustive_splits(self):
+        import random
+
+        rng = random.Random(265)
+        self.book["rows"][0]["gap"] = 10
+        self.bids.pop()
+        for _ in range(40):
+            for x in self.bids:
+                x.update(
+                    cents=rng.randint(1, 990),
+                    capacity=rng.randint(5, 10),
+                    days=rng.randint(0, 6),
+                    taxBp=rng.choice([0, 500, 1500]),
+                    tiers=[{"from": 5, "bp": rng.randint(1, 3000)}],
+                    minimum=rng.randint(1, 4),
+                    freight=rng.randint(0, 550),
+                    orderMin=rng.randint(0, 650),
+                )
+            costs = []
+            for a in range(11):
+                for b in range(11 - a):
+                    parts = []
+                    for n, x in zip((a, b, 10 - a - b), self.bids):
+                        if not n:
+                            continue
+                        if n < x["minimum"] or n > x["capacity"]:
+                            break
+                        total = n * x["cents"]
+                        if n >= 5:
+                            total -= (total * x["tiers"][0]["bp"] + 5000) // 10000
+                        if total < x["orderMin"]:
+                            break
+                        parts.append(total + (total * x["taxBp"] + 5000) // 10000 + x["freight"])
+                    else:
+                        costs.append(sum(parts))
+            self.assertEqual(self.plan()["cents"], min(costs, default=0))

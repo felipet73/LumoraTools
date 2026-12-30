@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+**0.263 · Abastecimiento de nudos.** [Vínculo con Bodega, MRP y Compras](catalogo-nudos.md#de-blender-a-bodega-mrp-y-compras) desde la selección comercial aplicada, con conciliación por modelo, revisión y lote. Pendiente la adjudicación automática de las respuestas y la conciliación con rubros ya importados.
+
 [Bibliotecas de nudos y suministro · 0.262](catalogo-nudos.md) · Reutilizar fichas y comparar ofertas de cabezas y acopladores por precio, existencias y entrega. Separar los ensayos y requisitos de cada obra. Pendientes la disponibilidad en vivo, reservas y enlace a MRP, fletes fijos y tarifas por volumen.
 
 [Rediseño comercial de nudos · 0.261](catalogo-nudos.md) · Lectura asistida por IA de fichas y ensayos de LumoraCloud por página, revisión de unidades y lote, alternativas físicas en Blender con vista previa y recálculo. Pendientes la validación con documentos de proveedores reales, la lectura de tablas entre páginas y la revisión sísmica especializada.

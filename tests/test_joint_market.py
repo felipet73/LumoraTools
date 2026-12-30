@@ -136,3 +136,26 @@ class Library(unittest.TestCase):
         for changes in (dict(priority="other"), dict(order="2025-01-01"), dict(need="2027-01-01")):
             with self.assertRaises(ValueError):
                 market.terms(dict(TERMS, **changes), date.fromisoformat(TODAY))
+
+    def test_only_fresh_reconciled_devices_leave_the_scene(self):
+        data = book()
+        plan = rank(data)
+        groups = []
+        for line in plan["lines"]:
+            p = next(p for p in data["catalog"] if p["referencia"] == line["item"])
+            groups.append(
+                dict(
+                    state="OK",
+                    selected=line["id"],
+                    count=line["quantity"],
+                    options=[dict(product=p, id=line["id"])],
+                )
+            )
+        review = dict(supply=plan, groups=groups)
+        self.assertEqual(sum(l["quantity"] for l in market.requirements(review)["lines"]), 216)
+        self.assertIsNone(market.requirements(dict(review, stale=True)))
+        groups[0]["count"] += 1
+        self.assertIsNone(market.requirements(review))
+        groups[0]["count"] -= 1
+        groups[0]["state"] = "REVISAR"
+        self.assertIsNone(market.requirements(review))

@@ -1,4 +1,4 @@
-# Catálogos y ensayos por proyecto · 0.262
+# Catálogos y ensayos por proyecto · 0.263
 
 ## Flujo de trabajo
 
@@ -36,6 +36,14 @@ El motor filtra primero los productos por la evidencia del proyecto y aplica el 
 Con prioridad de costo se minimiza el total en centavos y después la espera media por unidad. Con prioridad de rapidez se invierte ese orden. La espera se calcula sumando las unidades de cada entrega multiplicadas por sus días y dividiendo por todas las unidades solicitadas. También se informa la última llegada. En empate se prefiere mayor disponibilidad en plazo y después menor cambio dimensional. Se comparan hasta 12 combinaciones geométricas distintas en el orden elegido. Si una falla, se prueba la siguiente. Si se agota la búsqueda no se aprueba un reparto incompleto.
 
 El cálculo supone precio lineal por unidad, sin mínimos, descuentos de volumen ni fletes fijos. Los archivos aportan una instantánea de la oferta. El usuario debe confirmar vigencia y stock con el proveedor antes de contratar. No se reserva inventario entre proyectos ni se generan órdenes de pedido. El .blend guarda las cotizaciones, incluso ofertas descartadas, junto con la selección y sus fuentes. Revisa la confidencialidad al compartirlo. La exportación IFC mantiene las propiedades técnicas y omite los precios.
+
+## De Blender a Bodega, MRP y Compras
+
+1. Confirma la optimización comercial con el complemento 0.263 o posterior y guarda el archivo. Para una selección anterior, vuelve a optimizar y confirmar. Pulsa **Leer dispositivos de Blender** y abre **Aprovisionamiento de nudos**. Solo se exporta la selección aplicada con revisión vigente y cantidades conciliadas. Las alternativas, precios privados y PDF quedan fuera de la solicitud.
+2. Elige una bodega del proyecto y vincula cada referencia a un material de inventario en unidades. Usa un código exclusivo por producto y lote certificado. Comprueba el fabricante, el grado y las dimensiones. Las existencias sin ese lote o reservadas no cubren la demanda. Los planes de compra pendientes se identifican por código de material. Revisa las demás necesidades del mismo código para evitar volver a importar una cantidad ya prevista en el presupuesto.
+3. Consulta los saldos y confirma la planificación. MRP recibe la cantidad bruta de cada línea y descuenta lo entregado, las reservas y el suministro pendiente en su cálculo habitual. La fecha requerida procede de la optimización. Las revisiones del mismo modelo actualizan su demanda. Guardar como o copiar la escena conserva la identidad del modelo dentro del proyecto. Usa otra escena independiente para otra estructura.
+4. Para un faltante, Compras puede elegir proveedores habilitados en la ficha del material y una fecha de cierre. Revisa los destinatarios y confirma el envío. Se crea una solicitud de cotización en Proveedores, con invitaciones en Lumora, actividades y correos. Actualiza la consulta para comparar las respuestas. La solicitud no autoriza compras, movimientos ni reservas. El pedido requiere el flujo de aprobación de MRP y Compras.
+5. Para cambiar la especificación, la bodega o las cantidades revisa antes las solicitudes vigentes y los despachos. Los pedidos emitidos permanecen en Compras. Revisa sus saldos si disminuye la demanda. Desvincular en Blender no elimina documentos de Lumora.
 
 ## Lectura de fichas y ensayos
 

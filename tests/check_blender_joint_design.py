@@ -81,6 +81,11 @@ assert updated["linked"] and updated["count"] == before["count"] == 216
 assert len(updated["sources"]) == len(files) and updated["sources"][0]["extraction"]["reviewed"]
 assert updated["review"] == trial["review"]
 if market:
+    demand = updated["procurement"]
+    assert sum(line["quantity"] for line in demand["lines"]) == 216
+    assert "offers" not in str(demand) and "cents" not in str(demand)
+    if folder:
+        (Path(folder) / "MRP.json").write_text(json.dumps(demand), encoding="utf-8")
     assert updated["terms"] == payload["terms"]
     assert updated["sources"][-1]["source"]["shelf"] == files[-1]["source"]["shelf"]
     # New delivery priorities can change the allocation without replacing any geometry.
@@ -91,6 +96,7 @@ if market:
         another = action(dict(source, revision=updated["revision"], operation="step", turn=another["turn"]))
     assert not another["design"]["changed"] and another["review"]["supply"]["cents"] == 75600
     assert action(dict(again, operation="confirmDesign", proof=another["proof"])) == another
+    assert action(dict(source, operation="read"))["procurement"] == demand
     assert originalObjects == {x.as_pointer() for x in ctx.scene.objects}
     print("PASS · price USD 652.50 · speed USD 756.00 · no duplicate objects")
 assert [g["length"] for g in updated["review"]["groups"]] == [90, 13, 16]

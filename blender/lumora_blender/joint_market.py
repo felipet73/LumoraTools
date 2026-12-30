@@ -152,3 +152,37 @@ def summary(terms, lines):
         quantity=sum(line["quantity"] for line in lines),
         lines=lines,
     )
+
+
+def requirements(review):
+    """Reconcile the saved bill with the current design, without exporting bids or reports."""
+    if not review or review.get("stale") or not review.get("supply"):
+        return None
+    supply = review["supply"]
+    lines = {}
+    for group in review["groups"]:
+        option = catalog.selected(group)
+        if not option or group["state"] != "OK":
+            return None
+        p = option["product"]
+        code = option["id"]
+        if code not in lines:
+            lines[code] = dict(
+                role=p["tipo"],
+                bar=p["barraMM"],
+                manufacturer=p["fabricante"],
+                item=p["referencia"],
+                lot=p["lote"],
+                grade=p["grado"],
+                outer=p["exteriorMM"],
+                length=p["largoMM"],
+                quantity=0,
+            )
+        lines[code]["quantity"] += group["count"]
+    if not lines or len(lines) != len(supply["lines"]):
+        return None
+    if {row["id"]: row["quantity"] for row in supply["lines"]} != {
+        k: v["quantity"] for k, v in lines.items()
+    }:
+        return None
+    return dict(need=supply["terms"]["need"], lines=[lines[k] for k in sorted(lines)])

@@ -109,6 +109,9 @@ def commercial(ctx, operation, token, model, cages, library, proof):
             raise LinkError("JOINT_STALE")
         frame_panel.save(ctx, updated)
         resize_panel.clear()
+    # Identity belongs to the approved scene, not its filename, offer or current mesh.
+    if result["review"].get("supply") and not ctx.scene.get("lumora_joint_model_id"):
+        ctx.scene["lumora_joint_model_id"] = str(uuid4())
     return result
 
 
@@ -147,7 +150,14 @@ def handle(ctx, message):
                         docs[len(docs)] = entry
                     else:
                         docs[source["id"]] = entry
+        demand = joint_market.requirements(report.get("jointReview"))
+        model_id = ctx.scene.get("lumora_joint_model_id")
         return dict(
+            procurement=(
+                dict(demand, modelId=model_id, revision=digest([revision, demand]))
+                if demand and model_id
+                else None
+            ),
             revision=token,
             marketVersion=1,
             terms=saved.get("terms") if saved else None,

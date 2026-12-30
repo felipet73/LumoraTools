@@ -61,10 +61,24 @@ def select(spec, mu, vectors, target, residuals, method):
     )
 
 
-def sparse_modes(spec, size, apply, target, *, max_basis=256):
-    """Block Rayleigh–Ritz with two-pass reorthogonalisation and explicit Ritz residuals."""
+def xy_operator(spec, size, apply):
     indices = np.array([6 * i + axis for i, axis in spec["dofs"]])
-    n = len(indices)
+
+    def flexibility(loads):
+        rhs = np.zeros((size, loads.shape[1]))
+        rhs[indices] = loads
+        return apply(rhs)[indices]
+
+    return flexibility
+
+
+def sparse_modes(spec, size, apply, target, *, max_basis=256):
+    return projected_modes(spec, xy_operator(spec, size, apply), target, max_basis=max_basis)
+
+
+def projected_modes(spec, flexibility, target, *, max_basis=256):
+    """Block Rayleigh–Ritz with two-pass reorthogonalisation and explicit Ritz residuals."""
+    n = len(spec["dofs"])
     root = np.sqrt(spec["masses"])[:, None]
     # Bound the working set for large shell meshes. The mass target remains unchanged.
     budget = min(n, max_basis, max(16, 96 * 1024**2 // (8 * n * 5)))
@@ -87,9 +101,7 @@ def sparse_modes(spec, size, apply, target, *, max_basis=256):
             break
         piece = slice(used, used + rank)
         q[:, piece] = v[:, :rank]
-        rhs = np.zeros((size, rank))
-        rhs[indices] = root * q[:, piece]
-        aq[:, piece] = root * apply(rhs)[indices]
+        aq[:, piece] = root * flexibility(root * q[:, piece])
         block = aq[:, piece].copy()
         used += rank
         Q, A = q[:, :used], aq[:, :used]

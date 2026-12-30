@@ -117,10 +117,21 @@ El cálculo de tracción contempla la torsión concurrente. Revisa cortante, com
 <section id="spectral" hidden><h2>Participación y espectro horizontal · NEC-SE-DS</h2>
 <p id="spectralNote"></p>
 <details><summary>Períodos y masa efectiva por modo</summary><div class="scroll" id="spectralModes"></div></details>
+<h3>Masas centradas · primer orden</h3>
 <div id="spectralBase" class="scroll"></div><div class="scroll" id="spectralStoreys"></div>
 <small>Amortiguamiento del 5 %. CQC incluye interacción modal. SRSS sirve para contraste.
-Picos independientes de primer orden. Revisa modos significativos, torsión accidental, P-Δ y combinaciones direccionales.
+Revisa la cobertura de los modos significativos y las condiciones de aplicación de R.
 Los resultados espectrales se presentan por separado del dimensionamiento estático.</small></section>
+<section id="eccentric" hidden><h2>Torsión accidental, P-Δ y direcciones</h2>
+<div id="necNotes"></div>
+<div id="necControls"><nav>
+<label>Modos <select id="necMode"><option>CQC</option><option>SRSS</option></select></label>
+<label>Excitación <select id="necSign"></select></label>
+<label>Direcciones <select id="necRule"><option value="independent">Ejes no concurrentes</option><option value="srss">±√(Ex² + Ey²)</option></select></label></nav>
+<p id="necSummary"></p><div class="scroll" id="necRows"></div>
+<small>El signo indica el desplazamiento de las masas en la coordenada perpendicular. La razón de derivas se calcula con el 5 % inicial. Ax usa los desplazamientos de los extremos. El índice Qi usa la deriva elástica del centro de masas y la carga vertical sin mayorar.</small>
+<h3>Envolvente de los cuatro casos</h3><div class="scroll" id="necEnvelope"></div>
+<small>Máximos independientes por componente. Las derivas de borde incluyen 0,75 R y P-Δ. Mz se mide respecto al centro original del piso. Una celda sin resultado requiere revisar la estabilidad.</small></div></section>
 <section id="parts179" hidden><h2>Superficies y conexiones</h2>
 <p id="surfaceNote"></p><div class="scroll" id="surfaceTable"></div>
 <div class="scroll" id="arms"></div></section>
@@ -131,7 +142,7 @@ Los resultados espectrales se presentan por separado del dimensionamiento estát
 <div id="femReview"></div>
 <section id="lateral" hidden><h2>Derivas, cortante basal y participación modal</h2>
 <small>Derivas medias de primer orden · 1000 ppm = 0,1 %. Cortante basal = −Σ reacciones horizontales.
-Masa común XY · modos por objetivo de participación. Diferencia y margen de masa en puntos porcentuales. El ZIP incluye respuesta.csv.</small>
+En los grupos NEC se usa la flexibilidad de cada motor y el mismo posproceso espectral con P-Δ. Masa común XY · modos por objetivo de participación. Diferencia y margen de masa en puntos porcentuales. El ZIP incluye respuesta.csv.</small>
 <nav><label>Motores <select id="lateralPair"></select></label>
 <label>Modos o carga <select id="lateralCase"></select></label></nav>
 <div id="lateralNotes"></div><div class="scroll" id="lateralRows"></div></section>
@@ -229,6 +240,25 @@ if(r.modal?.percentages || r.spectrumPending){
    table('spectralBase',['Eje · método','Estático kN','Mínimo kN','Elástico kN','Reducido kN','Ajuste ×','Basal kN'],base);
    table('spectralStoreys',['Eje · método','Cota m','Fuerza kN','Cortante kN','Vuelco kN·m','Despl. mm','Deriva elástica %','Amplificada %'],stories);
  }
+}
+if(r.nec){
+ $('eccentric').hidden=false;
+ r.nec.warnings.forEach(text=>el('aside',$('necNotes'),text));
+ const sign=$('necSign'), rule=$('necRule'), method=$('necMode');
+ Object.keys(r.nec.cases).forEach(k=>opt('necSign',k,k));
+ $('necControls').hidden=!sign.options.length;
+ function drawNec(){
+   const key=method.value, c=r.nec.cases[sign.value], pct=v=>v==null?'—':fmt(v*100,4);
+   $('necSummary').textContent=c.modes+' modos · X '+fmt(c.coverage[0])+' % · Y '+fmt(c.coverage[1])+' % · mínimo basal '+fmt(100*r.nec.minimum,0)+' %';
+   table('necRows',['Cota m','e m','Razón','Ax','P kN','V inicial kN','Qi','fP-Δ','Cortante kN','Vuelco kN·m','Mz kN·m','Borde − %','Borde + %'],c.rows.map(f=>{
+     const s=f[key];
+     return [fmt(f.z),fmt(f.e,4),fmt(f.ratio,3),fmt(f.Ax,3),fmt(f.P),fmt(s.firstShear),fmt(s.q,4),fmt(s.factor,4),fmt(s.shear),fmt(s.moment),fmt(s.torque),pct(s.low),pct(s.high)]
+   }));
+   table('necEnvelope',['Cota m','Vx kN','Vy kN','Vuelco por X kN·m','Vuelco por Y kN·m','Mz kN·m','Deriva X %','Deriva Y %'],r.nec.combined[key][rule.value].map(f=>
+     [fmt(f.z),fmt(f.x.shear),fmt(f.y.shear),fmt(f.x.moment),fmt(f.y.moment),fmt(f.torque),pct(f.x.drift),pct(f.y.drift)]));
+ }
+ sign.onchange=rule.onchange=method.onchange=drawNec;
+ if(sign.options.length)drawNec();
 }
 $('modes').textContent=r.modal?'Primeros períodos XY en s · '+r.modal.periods.slice(0,6).map(t=>fmt(t,5)).join(' / ')+'. Masas sísmicas nodales, flexibilidad lineal. Orden por período decreciente. Revisar formas modales próximas.':'Sin períodos XY de referencia.';
 if(m.fem?.summary){

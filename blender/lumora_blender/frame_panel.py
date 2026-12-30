@@ -108,7 +108,7 @@ class FrameOptions(bpy.types.PropertyGroup):
     diff_ms: FloatProperty(name="Período · ms", min=0, precision=3, default=1)
     diff_pp: FloatProperty(name="Masa modal · puntos porcentuales", default=0.5, min=0, max=100, precision=3,
         description="Diferencia absoluta admisible de masa participante X o Y, sin sumar margen relativo")
-    lateral_open: BoolProperty(name="Derivas, cortante y modos XY")
+    lateral_open: BoolProperty(name="Derivas, modos y espectro NEC")
     lateral_pair: IntProperty(name="Par de motores", default=1, min=1, options={"SKIP_SAVE"})
     lateral_case: IntProperty(name="Grupo de resultados", default=1, min=1, options={"SKIP_SAVE"})
     lateral_page: IntProperty(name="Página", default=1, min=1, options={"SKIP_SAVE"})
@@ -120,6 +120,9 @@ class FrameOptions(bpy.types.PropertyGroup):
     earthquake: BoolProperty(update=changed, name="Sismo estático y espectral X/Y")
     modal_target: FloatProperty(name="Objetivo de masa por eje (%)", min=90, max=100, default=90, precision=2,
         update=changed, description="Extrae modos hasta cubrir este porcentaje en ambos ejes. Revisa también los modos significativos")
+    spectral_method: EnumProperty(name="Combinación de modos", items=[
+        ("CQC", "CQC", "Incluye la correlación entre modos"),
+        ("SRSS", "SRSS", "Contraste sin correlación modal")], default="CQC")
     spectral_axis: EnumProperty(name="Dirección", items=[("x", "X", ""), ("y", "Y", "")], default="x")
     spectral_floor: IntProperty(name="Piso desde la base", min=1, default=1)
     rigid: BoolProperty(
@@ -743,7 +746,7 @@ def draw_spectrum(ui, opts, result):
     spectrum = result.get("spectrum")
     if not spectrum:
         return
-    _line(box, "NEC-SE-DS · 5 % de amortiguamiento · CQC de referencia y SRSS para contraste")
+    _line(box, "NEC-SE-DS · 5 % de amortiguamiento · referencia centrada de primer orden")
     box.prop(opts, "spectral_axis", expand=True)
     direction = spectrum["directions"][opts.spectral_axis]
     _line(box, f"Estático {direction['static']:.2f} kN · mínimo {direction['minimumBase']:.2f} kN")
@@ -758,7 +761,41 @@ def draw_spectrum(ui, opts, result):
         case = direction[key]
         _line(box, f"{key} · basal {case['base']:.2f} kN · ajuste ×{case['adjustment']:.3f}")
         _line(box, f"Cortante {case['shears'][i]:.2f} kN · {case['displacements'][i]*1000:.2f} mm · deriva {case['drifts'][i]*100:.3f} %")
-    _line(box, "Primer orden. Revisa modos significativos, torsión accidental y P-Δ. Detalle en la memoria y el ZIP.")
+    nec = result.get("nec")
+    if not nec:
+        _line(box, "Recalcula para revisar la torsión accidental y el efecto P-Δ.")
+        return
+    box.separator()
+    box.label(text="Torsión accidental y P-Δ")
+    for text in nec["warnings"]:
+        _line(box, text, "INFO")
+    if not nec["combined"]:
+        return
+    box.prop(opts, "spectral_method", expand=True)
+    method = opts.spectral_method
+    axis = opts.spectral_axis
+    _line(box, f"Mínimo {100 * nec['minimum']:.0f} % · e perpendicular a {axis.upper()}")
+    for sign in ("+", "-"):
+        key = axis.upper() + sign
+        data = nec["cases"][key]
+        row = data["rows"][i]
+        c = row[method]
+        _line(box, f"{key} · e {row['e']:+.3f} m · Ax {row['Ax']:.3f} · {data['modes']} modos")
+        _line(box, f"P {row['P']:.1f} kN · V inicial {c['firstShear']:.1f} kN")
+        if c["factor"] is None:
+            _line(box, "Estabilidad pendiente · Qi " + ("indefinido" if c["q"] is None else f"{c['q']:.4f}"), "ERROR")
+            continue
+        _line(box, f"Qi {c['q']:.4f} · fP-Δ ×{c['factor']:.3f} · Mz {c['torque']:.2f} kN·m")
+        _line(box, f"Derivas de borde − / + · {100*c['low']:.3f} / {100*c['high']:.3f} %")
+    for rule, label in (("independent","Ejes no concurrentes"), ("srss","±√(Ex² + Ey²)")):
+        values = nec["combined"][method][rule][i]
+        part = values[axis]
+        if values["torque"] is None:
+            _line(box, label + " · pendiente de estabilidad")
+        else:
+            _line(box, f"{label} · V{axis} {part['shear']:.2f} kN · Mz {values['torque']:.2f} kN·m")
+            _line(box, f"Vuelco {part['moment']:.1f} kN·m · deriva máx. {100*part['drift']:.3f} %")
+    _line(box, "Envolventes por piso. Revisa el detalle en la memoria y en el ZIP.")
 
 
 def draw(ui, ctx):

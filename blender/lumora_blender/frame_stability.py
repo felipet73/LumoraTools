@@ -18,11 +18,8 @@ def magnifiers(q, qu):
     return max(1 / (1 - q) if q >= 0.10 else 1.0, 1 / (1 - qu) if qu > 0.05 else 1.0)
 
 
-def stories(model):
-    result = model.get("result", {})
-    floors = result.get("floors", [])
-    if not floors:
-        return []
+def gravity_above(model, floors):
+    """Cumulative unfactored actions for both static and spectral stability."""
     nodes = model["nodes"]
     # The solver already assigns dead weight (including nodal extras and
     # half-column weights) to each level. Reintegrate live and roof actions
@@ -38,9 +35,18 @@ def stories(model):
             continue
         for a, z, q in b["intervals"]:
             gravity[b["end"][2]][1:] += (z - a) * np.asarray(q)[:, 1:].mean(axis=0)
+    return np.cumsum([gravity[f["z"]] for f in floors][::-1], axis=0)[::-1]
+
+
+def stories(model):
+    result = model.get("result", {})
+    floors = result.get("floors", [])
+    if not floors:
+        return []
+    nodes = model["nodes"]
     rows = []
     base = min(n["xyz"][2] for n in nodes)
-    cumulative = np.cumsum([gravity[f["z"]] for f in floors][::-1], axis=0)[::-1]
+    cumulative = gravity_above(model, floors)
     for k, key in enumerate(("EX", "EY", "WX", "WY")):
         if k < 2 and not result["seismic"]:
             continue

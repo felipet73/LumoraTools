@@ -197,8 +197,11 @@ def lateral_panel(ui, opts, study):
         for note in data["notes"]:
             _line(box,note)
     modal = data["case"] == "Modal XY"
-    _line(box, "Masa común XY · modos por objetivo. Δ de masa en puntos porcentuales." if modal else
-          "Deriva media de primer orden · 1000 ppm = 0,1 %. Cortante = −Σ reacciones.")
+    if data["case"].startswith("NEC "):
+        _line(box, "Flexibilidad de cada motor · posproceso NEC común. Derivas de borde con P-Δ · 1000 ppm = 0,1 %.")
+    else:
+        _line(box, "Masa común XY · modos por objetivo. Δ de masa en puntos porcentuales." if modal else
+              "Deriva media de primer orden · 1000 ppm = 0,1 %. Cortante = −Σ reacciones.")
     rows = data["rows"]
     pages = (len(rows)+5)//6
     if pages>1 or opts.lateral_page>1:

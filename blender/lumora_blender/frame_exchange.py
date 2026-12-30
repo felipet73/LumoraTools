@@ -154,6 +154,38 @@ def spectral_csv(model):
     yield "espectro.csv", rows
 
 
+def nec_csv(model):
+    nec = model["result"].get("nec")
+    if not nec or not nec["combined"]:
+        return
+    rev = revision(model)
+    rows = [["revision", "caso", "modos", "masa_X_pct", "masa_Y_pct", "metodo", "cota_m",
+             "e_m", "relacion_derivas_5pct", "Ax", "P_kN", "V_inicial_kN", "deriva_CM_inicial",
+             "Qi", "fP_delta", "V_kN", "vuelco_kNm", "torsion_kNm", "deriva_borde_menos_pct",
+             "deriva_borde_mas_pct", "estado"]]
+    for key, case in nec["cases"].items():
+        for row in case["rows"]:
+            for method in ("CQC", "SRSS"):
+                c = row[method]
+                ends = [None if c[k] is None else 100*c[k] for k in ("low", "high")]
+                rows.append([rev, key, case["modes"], *case["coverage"], method, row["z"], row["e"],
+                             row["ratio"], row["Ax"], row["P"], c["firstShear"], c["firstDrift"],
+                             c["q"], c["factor"], c["shear"], c["moment"], c["torque"], *ends,
+                             "Estabilidad pendiente" if c["factor"] is None else "Calculado"])
+    yield "torsion-pdelta.csv", rows
+    rows = [["revision", "metodo_modal", "regla_horizontal", "cota_m", "componente", "V_kN",
+             "vuelco_kNm", "torsion_kNm", "deriva_max_borde_pct", "estado"]]
+    for method, rules in nec["combined"].items():
+        for rule, floors in rules.items():
+            for f in floors:
+                for axis in "xy":
+                    c = f[axis]
+                    rows.append([rev, method, rule, f["z"], axis, c["shear"], c["moment"], f["torque"],
+                                 100*c["drift"] if c["drift"] is not None else None,
+                                 "Estabilidad pendiente" if c["shear"] is None else "Calculado"])
+    yield "direcciones.csv", rows
+
+
 def steel_csv(model):
     yield ("revision","anfitrion","plano_UV","estado","cara","direccion","celda","id","combinacion",
            "fy_MPa","recubrimiento_mm","brazo_mm","As_demanda_mm2_m","As_min_mm2_m",
@@ -361,6 +393,8 @@ def export(model, mode, cages=None):
         if "fem" in model:
             z.writestr("muros-mef.json", encode(model["fem"]))
         z.writestr("frame.json", encode(exchange_data(model)))
+        for filename, rows in nec_csv(model):
+            z.writestr(filename, _csv(rows))
         for filename, rows in spectral_csv(model):
             z.writestr(filename, _csv(rows))
         z.writestr("conexiones.csv", _csv(
@@ -503,7 +537,10 @@ Importa después el JSON del otro motor para comparar por pares en la memoria HT
 Se contrastan desplazamientos, reacciones, derivas medias sin amplificar y esfuerzos
 locales en x/L = 0, 0.5 y 1 por caso simple y servicio D+L por superposición.
 Blender extrae modos por objetivo de masa XY. Consulta modal.csv y, con espectro
-disponible, espectro.csv. CQC es la referencia 3D y SRSS sirve para contraste.
+disponible, espectro.csv (masa centrada). CQC es la referencia 3D y SRSS sirve para contraste.
+Consulta torsion-pdelta.csv y direcciones.csv para las masas desplazadas, índices de
+estabilidad y envolventes horizontales. La comparación NEC de respuesta.csv aplica
+un posproceso común a las flexibilidades de cada motor. No incluye la componente vertical.
 La comparación externa por flexibilidad admite hasta 192 cargas unitarias XY e
 interfaz en total. Revisa modalNotice en frame.json. En CSI los casos LM_FLEX
 son auxiliares y deben excluirse de combinaciones de diseño. Las masas son las del

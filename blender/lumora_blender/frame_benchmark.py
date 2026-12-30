@@ -104,6 +104,13 @@ def read(model, packet, revision):
         if not modal or len(modal["spec"]["dofs"]) > 192 or packet.get("modal") != modal["spec"]:
             raise ValueError("Revisa las masas, los nudos y los ejes de las cargas unitarias")
         report.update(modes(modal["spec"], packet["flexibility"], modal.get("target", 90)))
+        if "spectralSite" in model["result"]:
+            from . import frame_nec
+
+            # Use the checked engine flexibility, never accept precomputed
+            # design values or replace missing external data with local modes.
+            c = np.asarray(packet["flexibility"], dtype=float).T
+            report["nec"] = frame_nec.evaluate(model, ((c + c.T) * 0.5).__matmul__)
     return report
 
 

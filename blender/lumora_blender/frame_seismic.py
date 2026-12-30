@@ -237,6 +237,46 @@ def modal_group(model, engines, i, j, limits, base_matches):
     return group(label, rows, notes)
 
 
+def spectrum_groups(a, b, limits):
+    from .frame_nec import SIGNS, METHODS
+
+    notes = []
+    for data in (a, b):
+        if not data or not data.get("combined"):
+            notes.append("Falta la respuesta excéntrica de un motor. Revisa cobertura, flexibilidad XY e interfaces.")
+        if data:
+            notes.extend(data["warnings"])
+    for method in METHODS:
+        for key in SIGNS:
+            cases = [d.get("cases", {}).get(key, {}).get("rows", []) for d in (a, b)]
+            rows = []
+            for i in range(max(map(len, cases))):
+                ends = [c[i] if i < len(c) else {} for c in cases]
+                for label, field, unit in (("Excentricidad", "e", "m"), ("Ax", "Ax", "ratio"),
+                                           ("Qi", "q", "ratio"), ("fP-Δ", "factor", "ratio"),
+                                           ("Cortante", "shear", "kN"), ("Vuelco", "moment", "kN·m"),
+                                           ("Torsión", "torque", "kN·m"), ("Deriva borde −", "low", "ppm"),
+                                           ("Deriva borde +", "high", "ppm")):
+                    values = [r.get(field, r.get(method, {}).get(field)) for r in ends]
+                    if unit == "ppm":
+                        values = [v * 1e6 if v is not None else None for v in values]
+                    rows.append(metric(f"Piso {i+1} · {label}", unit, *values, limits))
+            yield group(f"NEC {method} · {key}", rows or [metric(key, "kN", None, None, limits)], notes)
+        for rule, title in (("independent", "Ejes independientes"), ("srss", "Raíz X² + Y²")):
+            cases = [d.get("combined", {}).get(method, {}).get(rule, []) for d in (a,b)]
+            rows = []
+            for i in range(max(map(len, cases))):
+                ends = [c[i] if i < len(c) else {} for c in cases]
+                rows.append(metric(f"Piso {i+1} · Torsión", "kN·m", *[r.get("torque") for r in ends], limits))
+                for axis in ("x","y"):
+                    for field,label,unit in (("shear","Cortante","kN"), ("moment","Vuelco","kN·m"), ("drift","Deriva de borde","ppm")):
+                        values = [r.get(axis,{}).get(field) for r in ends]
+                        if unit == "ppm":
+                            values = [v * 1e6 if v is not None else None for v in values]
+                        rows.append(metric(f"Piso {i+1} · {label} {axis.upper()}", unit, *values, limits))
+            yield group(f"NEC {method} · {title}", rows or [metric(title, "kN", None, None, limits)], notes)
+
+
 def assess(model, study, static, factors):
     engines = [model["result"].get("modal"), *study["reports"]]
     limits = study["limits"]
@@ -253,6 +293,11 @@ def assess(model, study, static, factors):
         for pair in pairs:
             i, j = pair["pair"]
             pair["groups"].append(static_group(case, labels, values[i], values[j], limits, common))
+    if "nec" in model["result"]:
+        spectra = [model["result"]["nec"], *[report.get("nec", {}) for report in study["reports"]]]
+        for pair in pairs:
+            i, j = pair["pair"]
+            pair["groups"].extend(spectrum_groups(spectra[i], spectra[j], limits))
     if len(engines) == 3:
         # Localise discrepancies only with complete coverage for all three comparisons.
         for groups in zip(*(p["groups"] for p in pairs)):

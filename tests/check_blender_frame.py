@@ -110,7 +110,9 @@ if os.environ.get("FRAME_DEMO"):
         assert target.is_file()
         if mode == "zip":
             with ZipFile(target) as z:
-                assert {"espectro.csv", "modal.csv"} <= set(z.namelist())
+                assert {"espectro.csv", "modal.csv", "torsion-pdelta.csv", "direcciones.csv"} <= set(z.namelist())
+                assert len(z.read("torsion-pdelta.csv").splitlines()) == 1 + 4 * 2 * 2
+                assert len(z.read("direcciones.csv").splitlines()) == 1 + 2 * 2 * 2 * 2
                 assert len(z.read("espectro.csv").splitlines()) == 1 + 2 * 2 * 2
     comparison = folder / "comparacion-prueba.json"
     from lumora_blender.frame_exchange import exchange_data
@@ -134,6 +136,8 @@ for product in ("ETABS", "SAP2000"):
     assert info["api"] in ("REGISTERED", "NOT_FOUND", "NOT_WINDOWS")
     assert info["frame"]["bars"] == 26
     spectral = info["frame"]["spectral"]
+    assert set(spectral["nec"]["cases"]) == {"X+", "X-", "Y+", "Y-"}
+    assert len(spectral["nec"]["combined"]["CQC"]["srss"]) == 2
     assert spectral["externalModal"] and min(spectral["coverage"]) >= 90
     assert len(spectral["spectrum"]["directions"]["x"]["CQC"]["shears"]) == 2
     msg = dict(product=product, revision=info["frame"]["revision"])

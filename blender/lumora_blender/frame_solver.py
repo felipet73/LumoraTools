@@ -480,8 +480,7 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
             modal = dict(spec=spec, **frame_spectrum.sparse_modes(spec, len(K), apply, target))
         except (ValueError, np.linalg.LinAlgError, MemoryError) as exc:
             model["warnings"].append("Modos pendientes · " + str(exc))
-        finally:
-            del apply
+        flexibility = frame_spectrum.xy_operator(spec, len(K), apply)
     elif spec:
         indices = [6 * j + axis for j, axis in spec["dofs"]]
         probes = np.zeros((len(K), len(indices)))
@@ -489,7 +488,9 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         response = _solve(K, np.column_stack((F, probes)), nodes, floors, rigid)
         U = response[:, :len(CASES)]
         try:
-            modal = dict(spec=spec, **modes(spec, response[indices, len(CASES):].T.tolist(), target))
+            matrix = response[indices, len(CASES):]
+            flexibility = matrix.__matmul__
+            modal = dict(spec=spec, **modes(spec, matrix.T.tolist(), target))
         except ValueError as exc:
             model["warnings"].append("Períodos pendientes · " + str(exc))
     else:
@@ -555,6 +556,13 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         except ValueError as exc:
             result["spectrumPending"] = str(exc)
             model["warnings"].append("Espectro pendiente · " + str(exc))
+        else:
+            from . import frame_nec
+
+            result["spectralSite"] = dict(site)
+            result["nec"] = frame_nec.evaluate(model, flexibility)
+            model["warnings"].extend(result["nec"]["warnings"])
+            del flexibility
     if design and model.get("shells") and model.get("input",{}).get("refinement"):
         model["warnings"].append("Armado de láminas pendiente. Este cálculo alternativo requiere su propia verificación de convergencia.")
     elif design and model.get("shells"):

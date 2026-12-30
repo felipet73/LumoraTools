@@ -85,6 +85,12 @@ for fixture in (portal, building, tower):
             assert stats["compared"] == (2180 if fixture is portal else 4312) + modes
         check_modes(review)
 
+        assert len([g for g in lateral if g["case"].startswith("NEC ")]) == 12
+        if rigid and fixture is tower:
+            from reference_frame_nec import check
+            for key in ("X+", "X-", "Y+", "Y-"):
+                check(ops, exchange.exchange_data(model), model, key)
+
         # Independent native eigen check without chained diaphragm constraints.
         if not rigid:
             data = exchange.exchange_data(model)

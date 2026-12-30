@@ -99,6 +99,7 @@ def inspect(message):
                 **{k: modal[k] for k in ("target", "method", "percentages", "periods", "coverage", "reached", "residual")},
                 levels=[f["z"] for f in result["floors"]],
                 spectrum=result.get("spectrum"),
+                nec=result.get("nec"),
                 pending=result.get("spectrumPending"),
                 externalModal=frame_exchange.external_modal(frame_exchange.reference(model)),
             )

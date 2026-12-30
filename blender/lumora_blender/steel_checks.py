@@ -266,7 +266,7 @@ def anchors(r, p, c, columns, cages):
             )
             continue
         col = supports[0]
-        if not o["anchor_end" if end else "anchor_start"]:
+        if "joint" not in o and not o["anchor_end" if end else "anchor_start"]:
             r.check(
                 "Anclaje " + side,
                 "NEC 4.2.7",
@@ -285,6 +285,11 @@ def anchors(r, p, c, columns, cages):
         for group in ("Superior", "Inferior"):
             group_bars = [bar for bar in c["bars"] if bar[0] == group]
             d = group_bars[0][1]
+            if "joint" in o:
+                from .steel_joints import check_end
+
+                check_end(r, c, group_bars, end, col, support)
+                continue
             bend = hooked_end(c, group_bars[0], end)
             z = bend[-1][2]
             r.bound(
@@ -667,6 +672,9 @@ def audit(model, cages):
     rows.extend(wall_rows)
     from . import steel_continuity
 
+    if any("joint" in c.get("options", {}) for c in cages.values()):
+        from .steel_joints import review
+        review(model["parts"], cages, rows)
     continuity = steel_continuity.audit(model["parts"], cages, rows, forces)
     summary = dict(
         spectralMembers=spec.get("segments",0) if enabled else 0,

@@ -117,6 +117,9 @@ def hooked_end(cage, bar, end):
     """Projection measured to outside of bend relative to the physical beam end."""
     name, d, x, y = bar
     opt = cage["options"]
+    if "joint" in opt and cage["axis"] != 2:
+        from .steel_joints import beam_end
+        return beam_end(cage, bar, end)
     reach = opt["anchor_end" if end else "anchor_start"] if cage["axis"] != 2 else 0
     z = cage["length"] if end else 0
     sign = 1 if end else -1

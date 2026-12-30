@@ -113,10 +113,11 @@ def scheme(group, cages, beams, stock):
         start = leg[-1][2] - centrelength(leg)
     if top - start <= stock:
         return dict(names=names, stock=stock, cuts=[], top=top)
+    sleeve = first["options"].get("joint", {}).get("coupler")
     if d > 36:
         raise ValueError("Ø fuera del alcance de empalmes")
     # A conservative clearance throughout the offset, even for different directions.
-    clear = first["clearance"] - 2 * d
+    clear = first["clearance"] - (sleeve["outer"] - d if sleeve else 2 * d)
     if clear < max(40, 1.5 * d, 4 * max(cages[n]["options"]["aggregate"] for n in names) / 3):
         raise ValueError("Falta separación libre para desviar las barras. Revisa un acoplador.")
     cuts = []
@@ -127,10 +128,12 @@ def scheme(group, cages, beams, stock):
         c = cages[n]
         z = round((p["lo"][2] - bottom) * 1000, 3)
         lap = 10 * ceil(checks.required_lap(dict(c, splices=1, clearance=clear), p.get("fc", 28)) / 10)
+        if sleeve:
+            lap = sleeve["length"]
         for a, b in checks.spans(c["length"], checks.intervals(p, 2, beams)):
             margin = max((b - a) / 4, (b - a) / 6, 450, c["width"], c["depth"])
             lo = ceil(z + a + margin)
-            hi = int(z + b - margin - lap - 8 * d)
+            hi = int(z + b - margin - lap - (0 if sleeve else 8 * d))
             if lo <= hi:
                 windows.append((lo, hi, n, lap))
     origins = [start, start]
@@ -159,7 +162,7 @@ def scheme(group, cages, beams, stock):
             )
         at, n, lap = max(available)
         cuts.append([n, k, at, lap])
-        origins[k] = at - extra
+        origins[k] = at + lap / 2 if sleeve else at - extra
         low = at + lap + 30 * d + 1
     return dict(names=names, stock=stock, cuts=cuts, top=top)
 
@@ -183,13 +186,22 @@ def install(c, run):
     z = round((c["origin"][2] - run["base"]) * 1000, 3)
     o = c["options"]
     pieces = []
+    joint = o.get("joint", {})
+    sleeve = joint.get("coupler")
+    if joint:
+        c["devices"] = []
     for i, (_, d, x, y) in enumerate(c["bars"]):
         k = side(c, i)
         cuts = [cut for cut in run["cuts"] if cut[1] == k]
         for j, cut in enumerate([None, *cuts]):
             if (cut[0] if cut else names[0]) != c["name"]:
                 continue
-            if cut:
+            if cut and sleeve:
+                a = cut[2] - z
+                line = [(x, y, a + cut[3] / 2)]
+                label = "Continuación mecánica " + ("B" if k else "A")
+                c["devices"].append(("Acoplador", sleeve["outer"], [(x, y, a), (x, y, a + cut[3])], d))
+            elif cut:
                 a = cut[2] - z
                 line = continuation(x, y, a, a + cut[3], d, *offset(c, i))
                 label = "Empalme vertical " + ("B" if k else "A")
@@ -199,7 +211,14 @@ def install(c, run):
             else:
                 line = [(x, y, c["cover"])]
                 label = "Vertical continua"
-            end = cuts[j][2] + cuts[j][3] if j < len(cuts) else run["top"]
+            if j < len(cuts):
+                end = cuts[j][2] + cuts[j][3] / (2 if sleeve else 1)
+            elif head := joint.get("top"):
+                end = run["top"] - head["drop"] - head["thickness"]
+                c["devices"].append(("Cabeza de columna", head["outer"],
+                                     [(x, y, end-z), (x, y, end-z+head["thickness"])], d))
+            else:
+                end = run["top"]
             if end - z <= line[-1][2]:
                 raise ValueError("Extremo de barra fuera de su tramo")
             line.append((x, y, end - z))
@@ -222,6 +241,9 @@ def install(c, run):
         c["middle"] = length / count
         if c["crosses"]:
             list(detail.cross_levels(c))
+    if joint.get("adjust"):
+        from .steel_joints import adjust
+        adjust(c, joint["adjust"])
 
 
 def closure(c):
@@ -231,6 +253,10 @@ def closure(c):
     d = c["options"]["tie"]
     r = 2.5 * d
     a = c["cover"] + d / 2 + r
+    if "joint" in c["options"] and c["kind"] != "Columna":
+        # Shifted hoop coordinates are checked relative to their own corners.
+        from .steel_joints import beam_closure
+        return beam_closure(c)
     for reverse in (False, True):
         x, y = (c["width"] - a, c["depth"] - a) if reverse else (a, a)
         if not any(dist((u, v), (x, y)) < 1e-5 and (D + d) / 2 <= r * 0.99 for _, D, u, v in c["bars"]):
@@ -265,6 +291,9 @@ def validate(parts, cages):
         plans = [cages.get(p["name"], {}).get("options", {}).get("stack") for p in group]
         if not any(plans):
             continue
+        joints = [cages.get(p["name"], {}).get("options", {}).get("joint", {}) for p in group]
+        if not all(all(j.get(k) == joints[0].get(k) for k in ("coupler", "top")) for j in joints):
+            raise ValueError("Faltan dispositivos en la línea. Revisa la continuidad.")
         if not all(run == plans[0] for run in plans) or plans[0] != construct(
             group, cages, beams, plans[0]["stock"]
         ):
@@ -382,7 +411,12 @@ def anchor_checks(r, c, p, parts, beams):
         available = max(0, depth - c["cover"])
         need = max(300, checks.required_lap(c, p.get("fc", 28)) / 1.3)
         ref = "ACI 25.4 y 18.8"
-        if available < need:
+        head = c["options"].get("joint", {}).get("top")
+        if head:
+            from .steel_joints import review_head
+            review_head(r, "Anclaje superior", c["options"]["vertical_d"], head,
+                        available-head["thickness"]-head["drop"], p.get("fc",28))
+        elif available < need:
             r.pending(
                 "Anclaje superior",
                 ref,
@@ -436,7 +470,12 @@ def audit(parts, cages, rows, demands=None):
                 seam(r, c, cages[names[i + 1]], max(p.get("fc", 28), group[i + 1].get("fc", 28)))
             cuts = [cut for cut in run["cuts"] if cut[0] == name]
             for cut in cuts:
-                splice_checks(r, c, p, cut, beams)
+                sleeve = c["options"].get("joint", {}).get("coupler")
+                if sleeve:
+                    from .steel_joints import review_sleeve
+                    review_sleeve(r, c, p, cut, beams, sleeve)
+                else:
+                    splice_checks(r, c, p, cut, beams)
             if not cuts:
                 r.check(
                     "Continuidad vertical",
@@ -458,6 +497,7 @@ def audit(parts, cages, rows, demands=None):
             )
             local.extend(r.rows)
         rows.extend(local)
+        from .steel_joints import summary
         studies.append(
             dict(
                 hosts=names,
@@ -467,6 +507,7 @@ def audit(parts, cages, rows, demands=None):
                 diameter=first["options"]["vertical_d"],
                 splices=sum(cages[n]["splices"] for n in names),
                 cuts=run["cuts"],
+                **summary(names, cages, rows),
                 longest=max(centrelength(line) for n in names for _, _, line in cages[n]["pieces"]),
             )
         )
@@ -540,7 +581,7 @@ def footing(p, base, parts, cages):
     return base
 
 
-def candidate(parts, group, cages, stock, auto_foot):
+def candidate(parts, group, cages, stock, auto_foot, joint=None):
     connected(group, cages)
     beams = [p for p in parts if p["kind"] == "IfcBeam"]
     common = min(
@@ -551,7 +592,11 @@ def candidate(parts, group, cages, stock, auto_foot):
         name = p["name"]
         c = cages[name]
         opt = dict(c["options"])
+        if joint is None and "joint" in opt:
+            raise ValueError("Utiliza Rediseñar nudos para conservar la coordinación con las vigas.")
         opt.pop("stack", None)
+        if joint is not None:
+            opt.pop("joint", None)
         pitch = int(min(100, 6 * opt["vertical_d"], min(c["depth"], c["width"]) / 4, common))
         if len(group) > 1:
             opt.update(
@@ -564,6 +609,9 @@ def candidate(parts, group, cages, stock, auto_foot):
     base = group[0]["name"]
     if auto_foot:
         choices[base] = footing(group[0], choices[base], parts, cages)
+    if joint:
+        for c in choices.values():
+            c["options"]["joint"] = joint.copy()
     run = construct(group, choices, beams, stock)
     for n, c in choices.items():
         install(c, run)
@@ -578,7 +626,6 @@ def search(model, cages, stock, auto_foot, selection, locked):
     new = dict(cages)
     skipped = {}
     attempts = 0
-    history = []
     for group in stacks(parts):
         names = [p["name"] for p in group]
         if selection is not None and selection.isdisjoint(names):
@@ -610,6 +657,12 @@ def search(model, cages, stock, auto_foot, selection, locked):
             skipped[names[0]] = str(exc)
     if not attempts:
         raise ValueError("Elige una línea de columnas con su armado.")
+    return finish_plan(model, cages, new, stock, auto_foot, before, attempts, skipped)
+
+
+def finish_plan(model, cages, new, stock, auto_foot, before, attempts, skipped, action="Continuidad de columnas"):
+    from . import steel_resize
+    history = []
     if sum(detail.count(c) for c in new.values()) > 30000:
         raise ValueError("Más de 30 000 barras.")
     after = checks.audit(model, new)
@@ -625,7 +678,7 @@ def search(model, cages, stock, auto_foot, selection, locked):
 
         history.append(
             dict(
-                action="Continuidad de columnas",
+                action=action,
                 hosts=changed,
                 outside=current["outside"],
                 pending=current["pending"],
@@ -708,7 +761,11 @@ def hook_evidence(beam, support, cages, group, end, reach, far):
         if key not in cages:
             return False, note + " Cadena incompleta."
         points = []
-        for label, d, line in steel.paths(cages[key], (1, 0)):
+        from itertools import chain
+        from .steel_joints import device_paths
+
+        hardware = ((role, d, pts) for role, d, pts, _ in device_paths(cages[key], (1, 0)))
+        for label, d, line in chain(steel.paths(cages[key], (1, 0)), hardware):
             pts = 1000 * np.array(line)
             if np.any(pts.max(axis=0) < low - d) or np.any(pts.min(axis=0) > high + d):
                 continue

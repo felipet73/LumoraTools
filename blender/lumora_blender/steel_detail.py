@@ -153,6 +153,7 @@ def count(c):
         return len(c["bars"]) + 2 * len(c["levels"]) + len(c["horizontal"])
     return (
         (len(c["pieces"]) if "pieces" in c else len(c["bars"]) + c.get("splices", 0))
+        + len(c.get("devices", ()))
         + len(c["stations"])
         + len(c.get("crosses", [])) * len(c["stations"])
     )

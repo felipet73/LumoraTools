@@ -166,6 +166,21 @@ class SteelOptions(bpy.types.PropertyGroup):
     wall_max: IntProperty(name="Espesor límite (mm)", min=300, max=600, default=450, step=50)
     soil_kpa: bpy.props.FloatProperty(name="q adm. bruta (kPa)", min=0, max=10000, default=0, precision=1)
     expand_resize: bpy.props.BoolProperty()
+    joint_heads: bpy.props.BoolProperty(name="Permitir cabezas de anclaje", default=True,
+        description="Probar remates de columna y cabezas en filas de vigas donde no caben los retornos")
+    joint_mechanical: bpy.props.BoolProperty(name="Acopladores en columnas", default=False,
+        description="Proponer uniones tipo 2 en lugar de traslapes. Confirma resistencia, roscas y ensayos")
+    joint_clear: IntProperty(name="Holgura de cruce (mm)", default=1, min=0, max=50,
+        description="Margen adicional entre envolventes. Confirma tolerancias de montaje con el fabricante")
+    joint_head_d: IntProperty(name="Ø cabeza de viga (mm)", min=0, max=250)
+    joint_head_t: IntProperty(name="Espesor en viga (mm)", min=0, max=150)
+    joint_top_d: IntProperty(name="Ø remate superior (mm)", min=0, max=250)
+    joint_top_t: IntProperty(name="Espesor del remate (mm)", min=0, max=150)
+    joint_sleeve_d: IntProperty(name="Ø exterior del manguito (mm)", min=0, max=250)
+    joint_sleeve_l: IntProperty(name="Longitud del manguito (mm)", min=0, max=600)
+    joint_fu: IntProperty(name="fu de la barra (MPa)", default=630, min=420, max=1500)
+    joint_capacity: bpy.props.FloatProperty(name="Resistencia declarada (kN)", min=0, max=10000)
+    joint_ref: bpy.props.StringProperty(name="Ficha o ensayo", maxlen=150)
     stack_index: IntProperty(name="Línea", min=1, default=1, options={"SKIP_SAVE"})
     stack_check: IntProperty(name="Aviso", min=1, default=1, options={"SKIP_SAVE"})
     stock_mm: IntProperty(name="Largo comercial (mm)", default=6000, min=3000, max=24000,
@@ -251,7 +266,7 @@ def recognize(obj, ctx, *, guided=False):
 
 def set_options(opts, values):
     for k, v in values.items():
-        if k != "stack":
+        if k not in ("stack", "joint"):
             setattr(opts, k, bool(v) if k in SWITCHES else v)
 
 
@@ -293,6 +308,10 @@ def bundles(data, basis):
     grouped = {}
     for role, d, points in steel.paths(data, basis):
         grouped.setdefault((role, d), []).append(points)
+    if data.get("devices"):
+        from .steel_joints import device_paths
+        for role, d, points, _ in device_paths(data, basis):
+            grouped.setdefault((role, d), []).append(points)
     return grouped
 
 
@@ -326,6 +345,8 @@ def place(obj, data, basis, scale):
                 ("Borde vertical", (0.1, 0.83, 0.44, 1)),
                 ("Arranque", (0.1, 0.83, 0.44, 1)),
                 ("Empalme", (0.81, 0.2, 0.69, 1)),
+                ("Cabeza de", (0.92, 0.1, 0.48, 1)),
+                ("Acoplador", (0.45, 0.96, 0.07, 1)),
                 ("Amarre", (1, 0.78, 0.07, 1)),
             ]:
                 if role.startswith(prefix):

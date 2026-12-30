@@ -362,7 +362,24 @@ def write_bars(step, ctx, m, products):
                     "$",
                 )
             )
-        add("IfcRelAggregates", guid(), "$", "$", "$", host, aggregate(bars))
+        hardware = []
+        if cage.get("devices"):
+            from .steel_joints import device_paths
+
+            for i, (role, diameter, pts, db) in enumerate(device_paths(cage, m["basis"]), 1):
+                start = tuple(v - u for v, u in zip(pts[0], offset))
+                length = dist(*pts)
+                hardware.append(add(
+                    "IfcMechanicalFastener", guid(identity("hardware", item["frameId"], i)), "$",
+                    label(f"{role} Ø{diameter} · {item['name']} · {i}"),
+                    label("Envolvente preliminar. Confirmar producto y montaje."), label(role),
+                    step.placement(place, start), shape_for(False, diameter, pts), label(str(i)),
+                    real(db / 1000), real(length), ".USERDEFINED.",
+                ))
+                step.pset(hardware[-1], "Lumora_Dispositivo", dict(
+                    DiametroExteriorMM=diameter, BarraMM=db, LargoMM=length * 1000, Estado="Por verificar",
+                ))
+        add("IfcRelAggregates", guid(), "$", "$", "$", host, aggregate(bars + hardware))
         if cage.get("fem"):
             ties = sum(r.startswith("Estribo") for r, _, _ in cage["paths"])
             step.pset(
@@ -403,9 +420,10 @@ def write_bars(step, ctx, m, products):
                 "BarrasEnSeccion": len(cage["bars"]),
                 "PiezasConInicioAqui": len(cage["pieces"]),
                 "LargoComercialMM": run["stock"],
-                "TraslapesDesdeBaseMM": " / ".join(
+                ("AcopladoresDesdeBaseMM" if "coupler" in cage["options"].get("joint", {})
+                 else "TraslapesDesdeBaseMM"): " / ".join(
                     f"{'AB'[k]} · {at}–{at+lap}" for n, k, at, lap in run["cuts"] if n == cage["name"]
-                ) or "Sin traslape en este tramo",
+                ) or "Sin unión en este tramo",
             })
         all_bars.extend(bars)
     if all_bars:

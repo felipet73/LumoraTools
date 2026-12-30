@@ -50,7 +50,14 @@ def describe(c):
         lines.append(f"Continuidad · {len(c['pieces'])} inicios · {c['splices']} traslapes")
     if o["lap"]:
         lines.append(f"Traslape {o['lap']} en {o['lap_at']} / {o['lap_next']}")
-    if o["anchor_start"] or o["anchor_end"]:
+    joint = o.get("joint", {})
+    if "ends" in joint:
+        lines.append(f"Capas · subir {joint['up']} / bajar {joint['down']} mm")
+        for label, end in zip(("Inicio", "Fin"), joint["ends"]):
+            for face, spec in end.items():
+                kind = "cabeza" if "head" in spec else f"gancho girado {spec['angle']}°"
+                lines.append(f"{label} · {face} · {spec['reach']:g} mm · {kind}")
+    elif o["anchor_start"] or o["anchor_end"]:
         lines.append(f"Anclajes {o['anchor_start']} / {o['anchor_end']}")
     return lines
 
@@ -70,17 +77,22 @@ def proposed_details(model, cages, names):
     return result
 
 
-def prepare(ctx, model, cages, drift=False, columns=False, continuity=False):
+def prepare(ctx, model, cages, drift=False, columns=False, continuity=False, joints=False):
     from . import frame_drift
     from .rebar_panel import host
 
     opts = ctx.scene.lumora_steel
     selection = {h.name for obj in ctx.selected_objects if (h := host(obj))} if opts.selected_only else None
     locked, fixed = restrictions(ctx.scene, [p["name"] for p in model["parts"]] if drift else cages)
-    if continuity:
-        from . import steel_continuity
-        updated, new, stats = yield from steel_continuity.search(
-            model, cages, opts.stock_mm, opts.auto_foot, selection, locked
+    if continuity or joints:
+        from . import steel_continuity, steel_joints
+        search = steel_joints.search if joints else steel_continuity.search
+        settings = {k: getattr(opts, "joint_" + k) for k in (
+            "heads", "head_d", "head_t", "top_d", "top_t", "mechanical", "clear", "sleeve_d", "sleeve_l", "fu", "capacity", "ref"
+        )} if joints else {}
+        updated, new, stats = yield from search(
+            model, cages, opts.stock_mm, opts.auto_foot, selection, locked,
+            **({"settings": settings} if joints else {})
         )
         stats["stackPlan"] = True
         stats["signature"] = compare.signature(steel_checks.audit(updated, new), updated, new)
@@ -425,14 +437,20 @@ def draw_overlay(ctx):
         if changed and record.get("stackPlan"):
             from . import reinforcement as steel
 
-            lines = [[], [], []]
+            from .steel_joints import outlines
+            lines = [[], [], [], [], []]
             for name in changed:
                 cage = steel.layout(parts[name], record["recipes"][name])
                 for label, _, points in steel.paths(cage, record["data"]["basis"]):
                     i = 1 if label.startswith("Empalme") else 2 if label.startswith(("Amarre", "Estribo")) else 0
                     pts = [Vector(pt) / ctx.scene.unit_settings.scale_length for pt in points]
                     lines[i].extend(v for a, b in zip(pts, pts[1:]) for v in (a, b))
-            for coords, color in zip(lines, ((0, 1, .9, 1), (1, .35, .04, 1), (.55, .7, 1, .35))):
+                for label, a, b in outlines(cage, record["data"]["basis"]):
+                    lines[3 if label == "Acoplador" else 4].extend(
+                        Vector(pt) / ctx.scene.unit_settings.scale_length for pt in (a, b)
+                    )
+            colors = ((0, 1, .9, 1), (1, .35, .04, 1), (.55, .7, 1, .35), (.45, .96, .07, 1), (.92, .1, .48, 1))
+            for coords, color in zip(lines, colors):
                 if coords:
                     batches.append((batch_for_shader(shader, "LINES", {"pos": coords}), color))
         BATCHES.update(key=key, shader=shader, batches=batches)
@@ -497,6 +515,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
                 "DRIFT",
                 "COLUMNS",
                 "CONTINUITY",
+                "JOINTS",
                 "APPLY",
                 "CANCEL",
                 "REVIEW",
@@ -522,10 +541,10 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
         clear()
         model = frame_panel.solved(ctx)
         return prepare(ctx, model, collect(ctx.scene, model), self.action == "DRIFT",
-                       self.action == "COLUMNS", self.action == "CONTINUITY")
+                       self.action == "COLUMNS", self.action == "CONTINUITY", self.action == "JOINTS")
 
     def invoke(self, ctx, event):
-        if self.action not in ("PREVIEW", "DRIFT", "COLUMNS", "CONTINUITY", "COMPUTE") or bpy.app.background:
+        if self.action not in ("PREVIEW", "DRIFT", "COLUMNS", "CONTINUITY", "JOINTS", "COMPUTE") or bpy.app.background:
             return self.execute(ctx)
         try:
             self.search = self.start(ctx)
@@ -608,7 +627,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             redraw(ctx)
             return {"FINISHED"}
         try:
-            if self.action in ("PREVIEW", "DRIFT", "COLUMNS", "CONTINUITY"):
+            if self.action in ("PREVIEW", "DRIFT", "COLUMNS", "CONTINUITY", "JOINTS"):
                 review(ctx, steel_resize.finish(self.start(ctx)), True)
                 return {"FINISHED"}
             model = frame_panel.solved(ctx)
@@ -717,7 +736,20 @@ def draw(ui, ctx):
             panel.prop(opts, "stock_mm")
             panel.prop(opts, "auto_foot")
             panel.operator("lumora.steel_resize", text="Continuar columnas entre pisos", icon="LINKED").action = "CONTINUITY"
-            _line(panel, "Selecciona la línea completa o desactiva el límite de selección. Comprueba empalmes, anclajes y nudos.")
+            _line(panel, "Para rediseñar nudos selecciona las vigas y las líneas completas o desactiva el límite de selección.")
+            panel.prop(opts, "joint_heads")
+            if opts.joint_heads:
+                for key in ("head_d", "head_t", "top_d", "top_t"):
+                    panel.prop(opts, "joint_" + key)
+                _line(panel, "0 estima la dimensión según la barra. Confirma el producto.")
+            panel.prop(opts, "joint_clear")
+            panel.prop(opts, "joint_mechanical")
+            if opts.joint_mechanical:
+                for key in ("sleeve_d", "sleeve_l", "fu", "capacity", "ref"):
+                    panel.prop(opts, "joint_" + key)
+                _line(panel, "0 usa dimensiones estimadas o deja la resistencia pendiente.")
+            panel.operator("lumora.steel_resize", text="Rediseñar nudos", icon="MOD_BUILD").action = "JOINTS"
+            _line(panel, "Propuesta preliminar. Confirma cabezas, manguitos y ensayos sísmicos antes de fabricar.")
             if model["input"].get("spectralDesign"):
                 box.operator("lumora.steel_resize", text="Optimizar columnas P–Mx–My", icon="MOD_BUILD").action = "COLUMNS"
                 _line(box, "Prueba secciones en X e Y, barras por cara y estribos. Requiere el armado del pórtico.")
@@ -749,12 +781,16 @@ def draw(ui, ctx):
     for iteration in state["history"]:
         if runs := iteration.get("continuity"):
             _line(box, f"{len(runs)} líneas · {sum(s['connections'] for s in runs)} uniones de piso")
-            _line(box, f"{last['splices']} empalmes · {last['starters']} arranques del modelo")
-            _line(box, f"Acero total · {iteration['steelBefore']:.2f} → {iteration['steelAfter']:.2f} kg")
+            _line(box, f"{last['splices']} traslapes · {last['starters']} arranques del modelo")
+            _line(box, f"Barras sin dispositivos · {iteration['steelBefore']:.2f} → {iteration['steelAfter']:.2f} kg")
             box.prop(opts, "stack_index", text=f"Línea de {len(runs)}")
             run = runs[min(opts.stack_index, len(runs))-1]
             _line(box, " → ".join(run["hosts"]))
             _line(box, f"{run['bars']} Ø{run['diameter']} · corte máx. {run['longest']:.1f} / {run['stock']} mm")
+            if joint := run.get("joint"):
+                _line(box, f"{joint['rows']} filas · {joint['clashes']} con cruces · {joint['hooks']} ganchos")
+                _line(box, f"Cabezas en rosa · {joint['beamHeads']} en vigas · {joint['topHeads']} superiores")
+                _line(box, f"{joint['couplers']} acopladores en verde · confirmar productos y montaje")
             for host, group, start, lap in run["cuts"]:
                 _line(box, f"{host} · {'AB'[group]} · {start:g} a {start+lap:g} mm desde la base")
             if run["issues"]:

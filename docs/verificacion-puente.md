@@ -32,7 +32,11 @@ Tres vanos continuos, seis vigas, radio de 75 m, esviaje de 12°, losa de 0,20 m
 | 5 | 2.581 | 0,086698 | 0,057284 | 0,545 % | 0,255 % |
 | 6 | 2.813 | 0,087006 | 0,057313 | 0,426 % | 0,144 % |
 
-Los últimos dos incrementos cumplen el criterio longitudinal del 5 % en cada motor. El daño máximo de losa difiere un 34,1 % entre motores. La mediana de las diferencias de D en los 90 cortes se reduce del 47,92 % al 8,91 %, aunque 41 cortes superan el umbral de contraste del 10 %. Esta comparación cambia la formulación de la viga, la malla y la restricción en planta del ensayo. No permite atribuir la mejora a un único factor. El máximo de daño de la malla adaptativa anterior (0,13355) sigue en la revisión. Revisar las caras del alma y el refinamiento transversal antes de aceptar la equivalencia. Los criterios numéricos y la curva S-N son hipótesis del piloto, sujetos a las verificaciones de la sección de alcance normativo.
+Los últimos dos incrementos cumplen el criterio longitudinal del 5 % en cada motor. El daño máximo de losa difiere un 34,1 % entre motores. La mediana de las diferencias de D en los 90 cortes se reduce del 47,92 % al 8,91 %, aunque 41 cortes superan el umbral de contraste del 10 %. Esta comparación cambia la formulación de la viga, la malla y la restricción en planta del ensayo. No permite atribuir la mejora a un único factor. El máximo de daño de la malla adaptativa anterior (0,13355) sigue en la revisión. Revisar las caras del alma y el refinamiento transversal antes de aceptar la equivalencia.
+
+La prueba transversal con `--web-faces` añade las caras del alma y da 3.321, 3.649 y 3.977 nudos. Los dos incrementos longitudinales cambian como máximo el 0,953 % y el 0,620 %. D de losa llega a 0,101569 y la diferencia con Q9 baja al 14,34 %. En cambio, la mediana de las discrepancias de D por corte aumenta al 15,27 % y 56 cortes superan el 10 %. Mantener las dos referencias y contrastar el refinamiento transversal de ambos motores, la distribución de las presiones y la respuesta en el borde libre.
+
+Los criterios numéricos y la curva S-N son hipótesis del piloto, sujetos a las verificaciones de la sección de alcance normativo.
 
 ## Compatibilidad con 0.243
 

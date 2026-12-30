@@ -1023,6 +1023,24 @@ class FoundationTests(unittest.TestCase):
                 [-half, *tight["offsets"], half],
             )
         )
+        # Supply a continuous end study and exhaust the generator. The girder bar
+        # axes are drawn after the shell metadata has been read for each span.
+        detail = dict(stress=20, damage=0.08, years=100)
+        peaks = [[1, 2, 20, d] for d in (0.08, 0.07, 0.06)]
+        tight["shell"]["review"] = dict(
+            strength=[dict(ratio=0.7, flexure=0.7, shear=0.2)] * 4,
+            supports=[dict(stem=0.5)] * 4,
+            peak=0.7,
+            stable=True,
+            within=True,
+            steps=[dict(cases=20, details=[detail] * 4)],
+            ends=dict(
+                section=dict(ea=3000000, ei=100000, gj=50000, offset=0.4),
+                steps=[dict(change=0.01, nodes=800, peaks=peaks)],
+                stable=False,
+                limited=True,
+            ),
+        )
         drawing = list(bodies.geometry({}, works, None, shell=spec))
         panels = [
             (shape, edges, props) for tag, shape, edges, props in drawing if tag.startswith("MEF · Lámina")
@@ -1030,6 +1048,10 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(len(panels), 3)
         for (vertices, _), edges, props in panels:
             self.assertEqual(props["shellOrder"], 2)
+            self.assertEqual(props["beamEI_kNm2"], 100000)
+            self.assertEqual(props["centroidOffset_m"], 0.4)
+            self.assertEqual((props["leftEndDamage"], props["rightEndDamage"]), (0.07, 0.06))
+            self.assertTrue(props["endLimit"])
             self.assertGreater(props["peakTwistKNmPerM"], 0)
             self.assertEqual(len(vertices), len({v for edge in edges for v in edge}))
         self.assertEqual(

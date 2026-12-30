@@ -65,7 +65,7 @@ namespace Lumora.Structures
                 Sync.CheckAxis(a, b);
                 return;
             }
-            if (a.id != b.id || a.name != b.name || a.section == null || b.section == null || AxisChanged(a, b) ||
+            if (a.id != b.id || a.sourceGroup != b.sourceGroup || a.name != b.name || a.section == null || b.section == null || AxisChanged(a, b) ||
                 Member.Length(Member.Sub(a.normal, b.normal)) > 1e-5)
                 throw new InvalidDataException("Actualiza los ejes y el perfil en operaciones separadas.");
             if (!sameSection && !batch.Any(x => x.profile == b.profile && EqualSection(x.section, b.section)))

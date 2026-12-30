@@ -9,6 +9,8 @@ namespace Lumora.Structures
     public sealed class Member
     {
         public string id, name, profile, material, overrideName;
+        // Read-only native context: ETABS story or Tekla phase number.
+        public string sourceGroup;
         public LineLoad[] loads;
         public double[] start, end;
         // Optional idealized symmetric I. Height, width, web, flange in mm.
@@ -19,7 +21,8 @@ namespace Lumora.Structures
             LineLoad.Validate(loads);
             if (string.IsNullOrWhiteSpace(id) || id.Length > 128 || string.IsNullOrWhiteSpace(name)
                 || name.Length > 256 || string.IsNullOrWhiteSpace(profile) || profile.Length > 256
-                || (material ?? "").Length > 256) throw new InvalidDataException("Identificación incompleta.");
+                || (material ?? "").Length > 256 || (sourceGroup != null && (string.IsNullOrWhiteSpace(sourceGroup)
+                    || sourceGroup.Length > 256 || sourceGroup.Contains("\0")))) throw new InvalidDataException("Identificación incompleta.");
             foreach (var point in new[] { start, end })
                 if (point == null || point.Length != 3 || point.Any(x => !(Math.Abs(x) <= 1e10)))
                     throw new InvalidDataException("Coordenada inválida.");
@@ -90,7 +93,7 @@ namespace Lumora.Structures
         }
         public static void Match(Member expected, Member actual)
         {
-            if (actual == null || expected.id != actual.id || expected.profile != actual.profile ||
+            if (actual == null || expected.id != actual.id || expected.sourceGroup != actual.sourceGroup || expected.profile != actual.profile ||
                 Member.Length(Member.Sub(actual.start, expected.start)) > 0.1 ||
                 Member.Length(Member.Sub(actual.end, expected.end)) > 0.1)
                 throw new InvalidDataException("Barra ausente o modificada. Vuelve a exportar " + expected.name);

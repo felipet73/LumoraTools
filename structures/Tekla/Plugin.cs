@@ -58,6 +58,8 @@ namespace LumoraTekla
                 loads = (loads ?? Loads(m))[beam.Identifier.ID].ToArray(),
                 material = beam.Material.MaterialString
             };
+            if (beam.GetPhase(out Phase phase) && phase != null)
+                row.sourceGroup = phase.PhaseNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
             string kind = "";
             double h = 0, w = 0, tf = 0, tw = 0;
             if (beam.GetReportProperty("PROFILE_TYPE", ref kind) && kind.Trim() == "I" &&

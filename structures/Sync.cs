@@ -118,7 +118,7 @@ namespace Lumora.Structures
             original.Validate();
             desired.Validate();
             if (original.id != desired.id || original.name != desired.name || original.profile != desired.profile ||
-                original.material != desired.material || !Near(original.section, desired.section, 0.001) ||
+                original.sourceGroup != desired.sourceGroup || original.material != desired.material || !Near(original.section, desired.section, 0.001) ||
                 !Near(original.normal, desired.normal, 1e-5) ||
                 !Near(Member.Unit(Member.Sub(original.end, original.start)), Member.Unit(Member.Sub(desired.end, desired.start)), 1e-5))
                 throw new InvalidDataException("Solo se admiten desplazamientos y cambios de longitud sin giro. Revisa " + original.name);

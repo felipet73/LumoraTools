@@ -66,6 +66,10 @@ def packet(data):
                 for k in ("id", "name", "profile", "material", "start", "end", "section", "normal")
             }
         )
+        if row.get("sourceGroup") is not None:
+            if not text(row["sourceGroup"], 256):
+                raise ValueError("Fase o planta no válida")
+            result[-1]["sourceGroup"] = row["sourceGroup"]
         if row.get("loads") is not None:
             result[-1]["loads"] = actions.loads(row["loads"], data["source"])
         if row.get("overrideName"):

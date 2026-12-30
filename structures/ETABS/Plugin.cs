@@ -69,6 +69,9 @@ namespace LumoraETABS
             Check(m.FrameObj.GetPoints(name, ref i, ref j));
             Check(m.FrameObj.GetSection(name, ref section, ref auto));
             var row = new Member { id = id, name = name, loads = Loads(name, scale), profile = section, start = Point(i, scale), end = Point(j, scale) };
+            string label = "", story = "";
+            if (m.FrameObj.GetLabelFromName(name, ref label, ref story) == 0 && !string.IsNullOrWhiteSpace(story))
+                row.sourceGroup = story;
             eFramePropType type = 0;
             double angle = 0;
             bool advanced = false;

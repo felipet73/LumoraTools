@@ -328,6 +328,10 @@ def review(message):
                                   **({"control": s["control"]} if "control" in s else {}))
                            for k,s in _sites(scene)]}
     try:
+        if action in ("auditSources", "audit", "auditSelect"):
+            from .coordination_audit import review as audit
+
+            return audit(bpy.context, message)
         require(action in ("preview", "apply"))
         result, data = _inspect(scene, message)
         return result if action == "preview" else _apply(scene, message, result, data)

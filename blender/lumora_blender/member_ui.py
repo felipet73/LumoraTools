@@ -58,6 +58,8 @@ def insert(ctx, data, local, *, offset=None, scope=None, frame=None):
             obj["Origen"] = data["source"]
             obj["Modelo"] = data["model"]
             obj["Perfil"] = row["profile"]
+            if row.get("sourceGroup"):
+                obj["Lumora.FaseTekla" if data["source"] == "Tekla" else "Lumora.PlantaETABS"] = row["sourceGroup"]
             obj["Material de origen"] = row["material"] or ""
             obj["Identificador"] = row["id"]
             obj["Cargas de intercambio"] = json.dumps(row.get("loads", []), ensure_ascii=False)

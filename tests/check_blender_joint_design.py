@@ -127,7 +127,7 @@ if market:
         order=book["today"],
         book=book,
     )
-    assert updated["quoteVersion"] == 3
+    assert updated["quoteVersion"] == 4
     assert action(dict(live, priority="cost"))["cents"] == 17000
     assert action(dict(live, priority="speed"))["cents"] == 21000
     bids[0].update(minimum=30, freight=750, taxBp=1500, tiers=[dict(bp=1000, **{"from": 40})])
@@ -157,6 +157,19 @@ if market:
         and joined["shipping"] == 500
     )
     print("PASS · weekly shipments · two deliveries vs one · 60 units")
+    book.update(pricing=4, storage=dict(daily=100, limits=[dict(date=book["today"], free=40)]))
+    stored = action(dict(live, priority="cost"))
+    assert (
+        stored["unitDays"] == 160
+        and stored["storageCents"] == 160
+        and stored["cents"] == joined["cents"] + 160
+    )
+    book["storage"]["limits"][0]["free"] = 39
+    restricted = action(dict(live, priority="cost"))
+    assert (
+        restricted["spaceLimited"] and restricted["cents"] == split["cents"] and restricted["unitDays"] == 0
+    )
+    print("PASS · warehouse · 40 slots vs 39 · 160 unit-days")
     again = dict(payload, revision=updated["revision"], terms=dict(payload["terms"], priority="speed"))
     another = action(dict(again, operation="design"))
     while "turn" in another:

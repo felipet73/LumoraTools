@@ -161,7 +161,7 @@ def handle(ctx, message):
             ),
             revision=token,
             marketVersion=1,
-            quoteVersion=3,
+            quoteVersion=4,
             terms=saved.get("terms") if saved else None,
             linked=bool(saved),
             sources=list(docs.values()),

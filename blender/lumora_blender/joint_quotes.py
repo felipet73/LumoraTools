@@ -58,13 +58,69 @@ def quantities(bid, left, tail, future, net, limit):
     return candidates, True
 
 
-def solve(lines, priority):
+def storage_calendar(lines, book):
+    """Only arrival, issue and capacity-change dates can change occupancy."""
+    depot = book.get("storage")
+    if not depot:
+        return [{} for _ in lines], 0
+    daily = integer(depot["daily"] if depot["daily"] is not None else 0)
+    limits = depot["limits"]
+    require(limits and limits[0]["date"] == book["today"])
+    dates = {p["date"] for p in limits}
+    require(len(dates) == len(limits))
+    capacity = {p["date"]: None if p["free"] is None else integer(p["free"]) for p in limits}
+    for (gap, bids), row in zip(lines, book["rows"]):
+        require(not gap or row.get("windows"))
+        dates.update(w["date"] for w in row.get("windows", []))
+        dates.update(b["arrival"] for b in bids)
+    days = sorted(dates)
+    result = []
+    for (_, bids), row in zip(lines, book["rows"]):
+        needed = row.get("windows", [])
+        cursor = through = 0
+        intervals = []
+        free = None
+        for day, next_day in zip(days, days[1:]):
+            free = capacity.get(day, free)
+            while cursor < len(needed) and needed[cursor]["date"] <= day:
+                through += needed[cursor]["units"]
+                cursor += 1
+            intervals.append(
+                (day, through, free, (date.fromisoformat(next_day) - date.fromisoformat(day)).days)
+            )
+        spans = {}
+        for b in bids:
+            arrival = b["arrival"]
+            if arrival not in spans:
+                spans[arrival] = [x for x in intervals if x[0] >= arrival and x[1] < b["ceiling"]]
+        result.append(spans)
+    return result, daily
+
+
+def store_units(spans, covered, units, occupied, daily):
+    # FIFO. Units used on arrival go straight to the site. Charge one line
+    # once, rounding ten-thousandths of currency to cents after summation.
+    days = 0
+    updated = dict(occupied)
+    for day, through, free, length in spans:
+        held = units - max(0, through - covered)
+        if held <= 0:
+            break
+        days += held * length
+        if free is not None:
+            updated[day] = updated.get(day, 0) + held
+    return tuple(sorted(updated.items())), days, (days * daily + 50) // 100
+
+
+def solve(lines, priority, book):
     """DP over whole units and outstanding supplier deliveries.
 
     A state only remembers the largest freight, binding minimum and net value
     up to the largest possible threshold for deliveries still shared by rows.
     A skipped SKU never contributes to another SKU's freight or minimum.
     """
+    spans, daily = storage_calendar(lines, book)
+    constrained_space = False
     last, threshold = {}, {}
     edges = sum(len(bids) for _, bids in lines)
     for i, (_, bids) in enumerate(lines):
@@ -87,22 +143,22 @@ def solve(lines, priority):
         return dict(sorted(table.items(), key=lambda x: x[1][:3])[:width])
 
     # Order by uncovered quantity, then total cost and unit-days (or vice versa).
-    plans = {(): (0, 0, 0, ())}
+    plans = {((), ()): (0, 0, 0, ())}
     for i, (gap, bids) in enumerate(lines):
-        active = {(gap, groups, ()): v for groups, v in plans.items()}
+        active = {(gap, groups, (), stock): v for (groups, stock), v in plans.items()}
         tail = sum(b["capacity"] for b in bids)
         for j, b in enumerate(bids):
             tail -= b["capacity"]
             k = key(b)
             nxt = {}
             limit = min(width, max(6, 500000 // (edges * max(1, len(active)))))
-            for (left, groups, usage), v in active.items():
+            for (left, groups, usage, stock), v in active.items():
                 covered = gap - left
                 if covered < b.get("before", 0):
                     continue
                 required_now = b.get("through", 0) - covered
                 if left <= tail and required_now <= 0:
-                    keep(nxt, (left, groups, usage), v)
+                    keep(nxt, (left, groups, usage, stock), v)
                 if not left:
                     continue
                 deliveries = dict(groups)
@@ -110,6 +166,14 @@ def solve(lines, priority):
                 used = dict(usage)
                 q = b["quoteId"]
                 cap = min(b["capacity"] - used.get(q, 0), b.get("ceiling", gap) - covered)
+                periods = spans[i].get(b["arrival"], ())
+                occupied = dict(stock)
+                for day, through, free, _ in periods:
+                    if free is not None:
+                        room = free - occupied.get(day, 0) + max(0, through - covered)
+                        if room < cap:
+                            constrained_space = True
+                            cap = room
                 constrained = dict(b, capacity=cap, minimum=max(required_now, b["minimum"]))
                 choices, limited = quantities(constrained, left, tail, bids[j + 1 : j + 31], net, limit)
                 bounded |= limited
@@ -120,8 +184,13 @@ def solve(lines, priority):
                     charge = max(fee, b["freight"])
                     if last[k] == i and after < required:
                         continue
-                    cost = gross - discount + tax + charge - fee
-                    days = units * b.get("elapsed", b["days"])
+                    stored, unit_days, holding = store_units(periods, covered, units, stock, daily)
+                    cost = gross - discount + tax + charge - fee + holding
+                    days = (
+                        unit_days
+                        if book.get("storage") and priority == "cost"
+                        else units * b.get("elapsed", b["days"])
+                    )
                     a, z = (cost, days) if priority == "cost" else (days, cost)
                     state = groups
                     if last[k] > i and (threshold[k] or charge):
@@ -135,20 +204,21 @@ def solve(lines, priority):
                         ledger = tuple(sorted({**used, q: used.get(q, 0) + units}.items()))
                     keep(
                         nxt,
-                        (left - units, state, ledger),
-                        (v[0], v[1] + a, v[2] + z, v[3] + ((b.get("slot", q), units),)),
+                        (left - units, state, ledger, stored),
+                        (v[0], v[1] + a, v[2] + z, v[3] + ((b.get("slot", q), units, unit_days, holding),)),
                     )
             active = trim(nxt)
         # Settle any prior shared deliveries even if this SKU is not ordered.
         finished = {}
-        for groups, v in plans.items():
-            keep(active, (0, groups, ()), (v[0] + gap, *v[1:]))
-        for (left, groups, _), v in active.items():
+        for (groups, stock), v in plans.items():
+            keep(active, (0, groups, (), stock), (v[0] + gap, *v[1:]))
+        for (left, groups, _, stock), v in active.items():
             if left or any(last[k] == i and net < minimum for k, (_, minimum, net) in groups):
                 continue
-            keep(finished, tuple(x for x in groups if last[x[0]] > i), v)
+            keep(finished, (tuple(x for x in groups if last[x[0]] > i), stock), v)
         plans = trim(finished)
-    return dict(plans.get((), (0, 0, 0, ()))[3]), bounded
+    chosen = min(plans.values(), key=lambda v: v[:3], default=(0, 0, 0, ()))[3]
+    return {q: n for q, n, _, _ in chosen}, bounded, {q: (d, c) for q, _, d, c in chosen}, constrained_space
 
 
 def scheduled(lines, book, start, advance):
@@ -204,7 +274,7 @@ def scheduled(lines, book, start, advance):
 
 
 def optimize(demand, book, priority, order):
-    require(priority in ("cost", "speed") and book.get("pricing") in (2, 3))
+    require(priority in ("cost", "speed") and book.get("pricing") in (2, 3, 4))
     start = date.fromisoformat(order)
     need = date.fromisoformat(demand["need"])
     require(date.fromisoformat(book["today"]) <= start and book["need"] == demand["need"])
@@ -267,10 +337,10 @@ def optimize(demand, book, priority, order):
     advance = integer(book.get("advance", 0))
     require(advance <= 90)
     timed = scheduled(lines, book, start, advance)
-    allocation, bounded = solve(timed, priority)
+    allocation, bounded, costs, space_limited = solve(timed, priority, book)
     freight = {}
     picks = []
-    totals = dict(base=0, discount=0, vat=0, shipping=0)
+    totals = dict(base=0, discount=0, vat=0, shipping=0, unitDays=0, storageCents=0)
     for i, row in enumerate(rows):
         if book["rows"][i].get("windows"):
             selected = [x for x in timed[i][1] if x["slot"] in allocation]
@@ -293,6 +363,7 @@ def optimize(demand, book, priority, order):
             if "slot" in x:
                 picks[-1]["arrival"] = x["arrival"]
             base, off, vat, bp = amounts(x, n)
+            x["unitDays"], x["storageCents"] = costs[x.get("slot", x["quoteId"])]
             x.update(units=n, base=base, discount=off, vat=vat, discountBp=bp, shipping=0)
             k = key(x)
             if k not in freight or freight[k]["freight"] < x["freight"]:
@@ -305,7 +376,7 @@ def optimize(demand, book, priority, order):
             if x["units"]:
                 for name in totals:
                     totals[name] = integer(totals[name] + x[name])
-                x["total"] = x["base"] - x["discount"] + x["vat"] + x["shipping"]
+                x["total"] = x["base"] - x["discount"] + x["vat"] + x["shipping"] + x["storageCents"]
                 row["cents"] += x["total"]
     baseline = None
     # Savings are meaningful only for identical, fully covered demand.
@@ -316,10 +387,10 @@ def optimize(demand, book, priority, order):
         and any(r.get("windows") for r in book["rows"])
     ):
         exact = scheduled(lines, book, start, 0)
-        fixed, limited = solve(exact, priority)
+        fixed, limited, fixed_costs, _ = solve(exact, priority, book)
         if sum(fixed.values()) == sum(p["units"] for p in picks):
             charges = {}
-            goods = 0
+            goods = sum(c for _, c in fixed_costs.values())
             for _, offers in exact:
                 for b in offers:
                     units = fixed.get(b.get("slot", b["quoteId"]), 0)
@@ -334,6 +405,8 @@ def optimize(demand, book, priority, order):
                 )
     return dict(
         baseline=baseline,
+        spaceLimited=space_limited,
+        purchaseCents=integer(sum(r["cents"] for r in rows) - totals["storageCents"]),
         rows=rows,
         picks=picks,
         cents=integer(sum(r["cents"] for r in rows)),

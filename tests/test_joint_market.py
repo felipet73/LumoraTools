@@ -367,3 +367,46 @@ class ActualQuotes(unittest.TestCase):
         self.assertEqual((joined["shipping"], joined["units"]), (1600, 120))
         self.assertIsNone(joined["baseline"])
         self.assertEqual({p["arrival"] for p in joined["picks"]}, {"2027-01-05"})
+
+    def test_warehouse_pricing_and_reductions_mid_week(self):
+        row = self.book["rows"][0]
+        a = dict(self.bids[0], staged=True, days=1, capacity=60, freight=500)
+        row.update(bids=[a], windows=[dict(date="2027-01-04", units=20), dict(date="2027-01-10", units=40)])
+        limits = [dict(date=TODAY, free=40)]
+        self.book.update(pricing=4, advance=6, storage=dict(daily=125, limits=limits))
+        p = self.plan()
+        self.assertEqual(
+            (p["purchaseCents"], p["unitDays"], p["storageCents"], p["cents"]), (15500, 240, 300, 15800)
+        )
+        self.assertEqual(p["baseline"]["cents"], 16000)
+        self.book["storage"]["daily"] = 300
+        self.assertEqual(self.plan()["storageCents"], 0)
+        self.book["storage"]["daily"] = 0
+        limits.extend([dict(date="2027-01-07", free=39), dict(date="2027-01-09", free=40)])
+        p = self.plan()
+        self.assertEqual([x["units"] for x in p["picks"]], [20, 40])
+        self.assertTrue(p["spaceLimited"])
+        a.update(staged=False, days=2)
+        self.assertEqual(self.plan()["missing"], 60)
+        limits[1]["free"] = 40
+        self.assertEqual(self.plan()["missing"], 0)
+
+    def test_warehouse_shared_across_lots_and_released_on_use(self):
+        self.book.update(pricing=4, advance=7, storage=dict(daily=25, limits=[dict(date=TODAY, free=60)]))
+        row = self.book["rows"][0]
+        a = dict(self.bids[0], days=1, capacity=60, freight=0)
+        row.update(bids=[a], windows=[dict(date="2027-01-06", units=60)])
+        other = dict(row["part"], item="other")
+        self.demand["lines"].append(other)
+        later = dict(a, quoteId=str(uuid.uuid4()), days=3)
+        self.book["rows"].append(
+            dict(part=other, gap=60, bids=[later], windows=[dict(date="2027-01-08", units=60)])
+        )
+        self.assertEqual(self.plan()["missing"], 60)
+        later["days"] = 4
+        p = self.plan()
+        self.assertEqual((p["missing"], p["unitDays"], p["storageCents"]), (0, 300, 75))
+        self.book["storage"]["limits"][0]["free"] = 0
+        self.assertEqual(self.plan()["missing"], 120)
+        a["staged"] = later["staged"] = True
+        self.assertEqual((self.plan()["missing"], self.plan()["unitDays"]), (0, 0))

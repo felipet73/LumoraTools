@@ -140,3 +140,6 @@ Comparación de respuestas de proveedores para el faltante neto de cabezas y aco
 
 ### Blender 0.266 · Entregas parciales de nudos
 Asignación de dispositivos a actividades y comparación de entregas por semana con consolidación de órdenes y fletes. Véase [el flujo por actividad](catalogo-nudos.md#entregas-por-actividad-en-blender-0266).
+
+### Blender 0.267 · Bodega y entregas de nudos
+El costo de anticipar entregas y el espacio ocupado se contrastan con el cronograma antes de preparar pedidos en Compras. Véase [capacidad y costo de almacenamiento](catalogo-nudos.md#capacidad-y-costo-de-almacenamiento-en-blender-0267).

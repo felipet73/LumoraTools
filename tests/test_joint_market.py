@@ -314,3 +314,47 @@ class ActualQuotes(unittest.TestCase):
                     else:
                         costs.append(sum(parts))
             self.assertEqual(self.plan()["cents"], min(costs, default=0))
+
+    def test_timed_delivery_capacity_and_consolidation(self):
+        self.book.update(pricing=3, advance=0)
+        row = self.book["rows"][0]
+        row["windows"] = [dict(date="2027-01-04", units=20), dict(date="2027-01-10", units=40)]
+        a, b = self.bids[:2]
+        a.update(staged=True, freight=500, days=1, capacity=60, tiers=[{"from": 50, "bp": 1000}])
+        b.update(staged=True, freight=900)
+        first = self.plan()
+        self.assertEqual(
+            [(p["arrival"], p["units"]) for p in first["picks"]], [("2027-01-04", 20), ("2027-01-10", 40)]
+        )
+        self.assertEqual(first["cents"], 16000)
+        self.book["advance"] = 6
+        joined = self.plan()
+        self.assertEqual((joined["cents"], joined["shipping"], joined["discount"]), (14000, 500, 1500))
+        self.assertEqual(joined["picks"][0]["arrival"], "2027-01-04")
+        a.update(capacity=40, tiers=[])
+        self.book["advance"] = 0
+        self.assertEqual(self.plan()["units"], 60)
+        self.assertEqual(sum(x["units"] for x in self.plan()["picks"] if x["quoteId"] == a["quoteId"]), 40)
+        b.update(days=4)
+        a.update(days=3)
+        self.assertEqual(self.plan()["picks"], [])
+
+    def test_calendar_joins_different_leads_and_respects_consent(self):
+        a, b = self.bids[:2]
+        a.update(staged=True, days=1, capacity=60, freight=1600)
+        row = self.book["rows"][0]
+        row["bids"] = [a]
+        row["windows"] = [dict(date="2027-01-06", units=60)]
+        other = dict(row["part"], item="coupler")
+        self.demand["lines"].append(other)
+        later = dict(a, quoteId=str(uuid.uuid4()), days=4, freight=1200)
+        self.book["rows"].append(
+            dict(part=other, gap=60, bids=[later], windows=[dict(date="2027-01-10", units=60)])
+        )
+        self.book.update(pricing=3, advance=4)
+        p = self.plan()
+        self.assertEqual((p["shipping"], p["units"]), (1600, 120))
+        self.assertEqual({x["arrival"] for x in p["picks"]}, {"2027-01-06"})
+        later["staged"] = False
+        later["days"] = 5
+        self.assertEqual(self.plan()["shipping"], 2800)

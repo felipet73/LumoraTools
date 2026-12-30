@@ -137,3 +137,6 @@ Guardar versiones de complementos y programas, archivo de origen y revisión, ap
 
 ### Blender 0.265 · Cotizaciones de nudos
 Comparación de respuestas de proveedores para el faltante neto de cabezas y acopladores, con reparto por costo puesto en obra o plazo, IVA, fletes, escalas de descuento, mínimos y revisión en Compras. Véase [el flujo y sus supuestos](catalogo-nudos.md#costo-puesto-en-obra-en-blender-0265).
+
+### Blender 0.266 · Entregas parciales de nudos
+Asignación de dispositivos a actividades y comparación de entregas por semana con consolidación de órdenes y fletes. Véase [el flujo por actividad](catalogo-nudos.md#entregas-por-actividad-en-blender-0266).

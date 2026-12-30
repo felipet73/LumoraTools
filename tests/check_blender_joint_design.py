@@ -127,7 +127,7 @@ if market:
         order=book["today"],
         book=book,
     )
-    assert updated["quoteVersion"] == 2
+    assert updated["quoteVersion"] == 3
     assert action(dict(live, priority="cost"))["cents"] == 17000
     assert action(dict(live, priority="speed"))["cents"] == 21000
     bids[0].update(minimum=30, freight=750, taxBp=1500, tiers=[dict(bp=1000, **{"from": 40})])
@@ -141,6 +141,22 @@ if market:
         19248,
     )
     print("PASS · delivered bids · 60 units · USD 192.48")
+    book.update(pricing=3, advance=0)
+    scheduled = next(r for r in book["rows"] if r["gap"])
+    scheduled.update(
+        windows=[dict(date="2027-01-03", units=20), dict(date="2027-01-07", units=40)],
+        bids=[dict(bids[1], staged=True, minimum=1, taxBp=0, tiers=[], freight=500)],
+    )
+    split = action(dict(live, priority="cost"))
+    assert [x["units"] for x in split["picks"]] == [20, 40] and split["shipping"] == 1000
+    book["advance"] = 4
+    joined = action(dict(live, priority="cost"))
+    assert (
+        joined["picks"][0]["arrival"] == "2027-01-03"
+        and joined["units"] == 60
+        and joined["shipping"] == 500
+    )
+    print("PASS · weekly shipments · two deliveries vs one · 60 units")
     again = dict(payload, revision=updated["revision"], terms=dict(payload["terms"], priority="speed"))
     another = action(dict(again, operation="design"))
     while "turn" in another:

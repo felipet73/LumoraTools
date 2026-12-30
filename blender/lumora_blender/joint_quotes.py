@@ -28,7 +28,7 @@ def amounts(bid, units):
 
 
 def key(bid):
-    return bid["supplierId"], bid["days"]
+    return bid["supplierId"], bid["arrival"]
 
 
 def quantities(bid, left, tail, future, net, limit):
@@ -49,7 +49,7 @@ def quantities(bid, left, tail, future, net, limit):
             if needed > 0:
                 threshold = (needed + divisor - 1) // divisor
                 points.update((threshold - 1, threshold, threshold + 1))
-    for other in future:
+    for other in future[:30]:
         points.update((left - other["minimum"], left - other["capacity"]))
         points.update(left - t["from"] for t in other["tiers"])
     candidates = sorted((n for n in points if low <= n <= high), reverse=True)
@@ -89,21 +89,29 @@ def solve(lines, priority):
     # Order by uncovered quantity, then total cost and unit-days (or vice versa).
     plans = {(): (0, 0, 0, ())}
     for i, (gap, bids) in enumerate(lines):
-        active = {(gap, groups): v for groups, v in plans.items()}
+        active = {(gap, groups, ()): v for groups, v in plans.items()}
         tail = sum(b["capacity"] for b in bids)
         for j, b in enumerate(bids):
             tail -= b["capacity"]
             k = key(b)
             nxt = {}
             limit = min(width, max(6, 500000 // (edges * max(1, len(active)))))
-            for (left, groups), v in active.items():
-                if left <= tail:
-                    keep(nxt, (left, groups), v)
+            for (left, groups, usage), v in active.items():
+                covered = gap - left
+                if covered < b.get("before", 0):
+                    continue
+                required_now = b.get("through", 0) - covered
+                if left <= tail and required_now <= 0:
+                    keep(nxt, (left, groups, usage), v)
                 if not left:
                     continue
                 deliveries = dict(groups)
                 fee, minimum, net = deliveries.get(k, (0, 0, 0))
-                choices, limited = quantities(b, left, tail, bids[j + 1 :], net, limit)
+                used = dict(usage)
+                q = b["quoteId"]
+                cap = min(b["capacity"] - used.get(q, 0), b.get("ceiling", gap) - covered)
+                constrained = dict(b, capacity=cap, minimum=max(required_now, b["minimum"]))
+                choices, limited = quantities(constrained, left, tail, bids[j + 1 : j + 31], net, limit)
                 bounded |= limited
                 for units in choices:
                     gross, discount, tax, _ = amounts(b, units)
@@ -113,7 +121,7 @@ def solve(lines, priority):
                     if last[k] == i and after < required:
                         continue
                     cost = gross - discount + tax + charge - fee
-                    days = units * b["days"]
+                    days = units * b.get("elapsed", b["days"])
                     a, z = (cost, days) if priority == "cost" else (days, cost)
                     state = groups
                     if last[k] > i and (threshold[k] or charge):
@@ -122,17 +130,20 @@ def solve(lines, priority):
                     elif k in deliveries:
                         # This supplier has only one offer per SKU.
                         state = tuple(x for x in groups if x[0] != k)
+                    ledger = usage
+                    if b.get("slot") and b["capacity"] < gap:
+                        ledger = tuple(sorted({**used, q: used.get(q, 0) + units}.items()))
                     keep(
                         nxt,
-                        (left - units, state),
-                        (v[0], v[1] + a, v[2] + z, v[3] + ((b["quoteId"], units),)),
+                        (left - units, state, ledger),
+                        (v[0], v[1] + a, v[2] + z, v[3] + ((b.get("slot", q), units),)),
                     )
             active = trim(nxt)
         # Settle any prior shared deliveries even if this SKU is not ordered.
         finished = {}
         for groups, v in plans.items():
-            keep(active, (0, groups), (v[0] + gap, *v[1:]))
-        for (left, groups), v in active.items():
+            keep(active, (0, groups, ()), (v[0] + gap, *v[1:]))
+        for (left, groups, _), v in active.items():
             if left or any(last[k] == i and net < minimum for k, (_, minimum, net) in groups):
                 continue
             keep(finished, tuple(x for x in groups if last[x[0]] > i), v)
@@ -140,8 +151,48 @@ def solve(lines, priority):
     return dict(plans.get((), (0, 0, 0, ()))[3]), bounded
 
 
+def scheduled(lines, book, start, advance):
+    """FIFO feasibility bounds at every possible delivery date, shared across SKUs."""
+    dates = sorted({w["date"] for row in book["rows"] for w in row.get("windows", [])})
+    result = []
+    for (gap, bids), row in zip(lines, book["rows"]):
+        windows = row.get("windows")
+        if not windows:
+            result.append((gap, bids))
+            continue
+        require(sum(integer(w["units"], 1) for w in windows) == gap)
+        require(all(book["today"] <= w["date"] <= book["need"] for w in windows))
+        slots = []
+        fixed = {b["arrival"] for b in bids if not b.get("staged")}
+        for day in sorted(set(dates) | fixed):
+            arrival = date.fromisoformat(day)
+            bound = (arrival + timedelta(days=advance)).isoformat()
+            before = sum(w["units"] for w in windows if w["date"] < day)
+            ceiling = sum(w["units"] for w in windows if w["date"] <= bound)
+            if before == ceiling:
+                continue
+            for b in bids:
+                if b["arrival"] > day or (not b.get("staged") and b["arrival"] != day):
+                    continue
+                slots.append(
+                    dict(
+                        b,
+                        arrival=day,
+                        elapsed=(arrival - start).days,
+                        slot=b["quoteId"] + "@" + day,
+                        before=before,
+                        ceiling=ceiling,
+                        solo=None,
+                    )
+                )
+        for j, b in enumerate(slots):
+            b["through"] = slots[j + 1]["before"] if j + 1 < len(slots) else gap
+        result.append((gap, slots))
+    return result
+
+
 def optimize(demand, book, priority, order):
-    require(priority in ("cost", "speed") and book.get("pricing") == 2)
+    require(priority in ("cost", "speed") and book.get("pricing") in (2, 3))
     start = date.fromisoformat(order)
     need = date.fromisoformat(demand["need"])
     require(date.fromisoformat(book["today"]) <= start and book["need"] == demand["need"])
@@ -201,16 +252,34 @@ def optimize(demand, book, priority, order):
         eligible = [x for x in offers if not x["reason"]]
         lines.append((gap, eligible))
         rows.append(dict(offers=offers, missing=gap, cents=0))
-    allocation, bounded = solve(lines, priority)
+    advance = integer(book.get("advance", 0))
+    require(advance <= 90)
+    timed = scheduled(lines, book, start, advance)
+    allocation, bounded = solve(timed, priority)
     freight = {}
     picks = []
     totals = dict(base=0, discount=0, vat=0, shipping=0)
     for i, row in enumerate(rows):
+        if book["rows"][i].get("windows"):
+            selected = [x for x in timed[i][1] if x["slot"] in allocation]
+            ids = {x["quoteId"] for x in selected}
+            candidates = {x["quoteId"] for x in timed[i][1]}
+            row["offers"] = selected + [
+                dict(
+                    x,
+                    solo=None,
+                    reason=x["reason"] or ("window" if x["quoteId"] not in candidates else None),
+                )
+                for x in row["offers"]
+                if x["quoteId"] not in ids
+            ]
         for x in row["offers"]:
-            n = allocation.get(x["quoteId"], 0)
+            n = allocation.get(x.get("slot", x["quoteId"]), 0)
             if not n:
                 continue
             picks.append(dict(quoteId=x["quoteId"], version=x["version"], units=n))
+            if "slot" in x:
+                picks[-1]["arrival"] = x["arrival"]
             base, off, vat, bp = amounts(x, n)
             x.update(units=n, base=base, discount=off, vat=vat, discountBp=bp, shipping=0)
             k = key(x)

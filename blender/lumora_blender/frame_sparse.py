@@ -34,7 +34,7 @@ class Assembly:
             result[ids] += block @ values[ids]
         return result
 
-    def solve(self, F, nodes, free, groups, *, brick_sizes=None, block_centers=None):
+    def solve(self, F, nodes, free, groups, *, brick_sizes=None, block_centers=None, reuse=False):
         # x,y rotate in the diaphragm. A horizontal rigid arm adds two
         # rotations to z. Eliminate the dependent DOFs before factorisation.
         ties = [(i, n["master"]) for i, n in enumerate(nodes) if "master" in n]
@@ -88,14 +88,14 @@ class Assembly:
         extra = np.flatnonzero(rotations >= 0)
 
         def reduce_loads(values):
-            out = np.zeros((size, F.shape[1]))
+            out = np.zeros((size, values.shape[1]))
             np.add.at(out, index[primary], values[primary])
             np.add.at(out, rotations[extra], arms[extra, None] * values[extra])
             np.add.at(out, lateral[second], lever[second, None] * values[second])
             return out
 
         if not size:
-            return np.zeros_like(F)
+            return (np.zeros_like(F), np.zeros_like) if reuse else np.zeros_like(F)
         forces = reduce_loads(F)
         diagonal = np.zeros(size)
         count = np.zeros(size, dtype=int)
@@ -136,6 +136,9 @@ class Assembly:
         centers = np.array(centers)
         widths = np.asarray(widths)
         recovery = []
+        # Only modal solves keep the scaled triangular factors. Static meshes and
+        # solid submodels still release each front as soon as it has been reduced.
+        factors = []
 
         def eliminate(order):
             if len(order) > 12:
@@ -183,9 +186,17 @@ class Assembly:
             s = scale[inside]
             a /= s[:, None] * s[None, :]
             try:
-                if np.linalg.cholesky(a).diagonal().min() < 1e-5:
+                lower = np.linalg.cholesky(a)
+                if lower.diagonal().min() < 1e-5:
                     raise ValueError(ERROR)
-                r = np.linalg.solve(a, np.column_stack((forces[inside], b)) / s[:, None]) / s[:, None]
+                if reuse:
+                    # W = L^-1 D^-1 so that W.T W applies the inverse of this
+                    # *local* pivot. The global inverse is never assembled.
+                    w = np.linalg.solve(lower, np.diag(1.0 / s))
+                    factors.append((inside, edge, w))
+                    r = w.T @ (w @ np.column_stack((forces[inside], b)))
+                else:
+                    r = np.linalg.solve(a, np.column_stack((forces[inside], b)) / s[:, None]) / s[:, None]
             except np.linalg.LinAlgError as exc:
                 raise ValueError(ERROR) from exc
             v, t = r[:, : F.shape[1]], r[:, F.shape[1] :]
@@ -205,10 +216,14 @@ class Assembly:
         solution = np.zeros_like(forces)
         for inside, edge, v, t in reversed(recovery):
             solution[inside] = v - t @ solution[edge]
-        U = np.zeros_like(F)
-        U[primary] = solution[index[primary]]
-        U[extra] += arms[extra, None] * solution[rotations[extra]]
-        U[second] += lever[second, None] * solution[lateral[second]]
+        def expand(solved):
+            out = np.zeros((self.size, solved.shape[1]))
+            out[primary] = solved[index[primary]]
+            out[extra] += arms[extra, None] * solved[rotations[extra]]
+            out[second] += lever[second, None] * solved[lateral[second]]
+            return out
+
+        U = expand(solution)
         if not np.isfinite(U).all():
             raise ValueError(ERROR)
         residual = np.max(abs(reduce_loads(self @ U - F)), axis=0)
@@ -216,4 +231,18 @@ class Assembly:
         self.stats["residual"] = float(np.max(residual / norm))
         if not self.stats["residual"] <= 1e-6:
             raise ValueError("Residuo excesivo en el sistema disperso")
-        return U
+        if not reuse:
+            return U
+
+        pivots = [(ids, edge, w, entry[3]) for (ids, edge, w), entry in zip(factors, recovery)]
+
+        def apply(loads):
+            """Forward elimination and back substitution for a narrow RHS block."""
+            rhs = reduce_loads(loads)
+            for ids, edge, _, transfer in pivots:
+                rhs[edge] -= transfer.T @ rhs[ids]
+            for ids, edge, w, transfer in reversed(pivots):
+                rhs[ids] = w.T @ (w @ rhs[ids]) - transfer @ rhs[edge]
+            return expand(rhs)
+
+        return U, apply

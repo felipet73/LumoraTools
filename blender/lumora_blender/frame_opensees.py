@@ -240,7 +240,7 @@ def analyze(ops, data, case):
 
 def flexibility(ops, data):
     dofs = data["modal"]["dofs"]
-    if not 0 < len(dofs) <= 48:
+    if not 0 < len(dofs) <= 192:
         raise ValueError("Cantidad de cargas unitarias fuera del alcance")
     columns = []
     for node, axis in dofs:

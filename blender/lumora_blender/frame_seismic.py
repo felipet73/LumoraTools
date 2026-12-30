@@ -140,14 +140,14 @@ def modal_group(model, engines, i, j, limits, base_matches):
             label,
             [metric("Modal XY", "s", None, None, limits)],
             [
-                "Sin base modal común. Comprueba las masas, la estabilidad y el límite de 24 nudos con masa en XY."
+                "Sin base modal común. Comprueba las masas, la estabilidad y la convergencia de los modos XY."
             ],
         )
     spec = modal["spec"]
     ma, mb = (participation(spec, m) if m.get("shapes") else [] for m in (a, b))
     if not ma or not mb:
         notes.append(
-            "Falta la flexibilidad modal de al menos un motor. Revisa los casos de carga unitaria y la revisión del paquete."
+            "Falta la flexibilidad de un motor. Revisa la revisión del paquete y el máximo de 192 cargas unitarias externas."
         )
     if ma and mb:
         matches = (

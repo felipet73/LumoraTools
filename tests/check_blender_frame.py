@@ -79,6 +79,18 @@ assert len(model["slabs"]) == 2 and not model["warnings"]
 assert bpy.ops.lumora.frame_generate(solve=True) == {"FINISHED"}
 model = ui.solved(ctx)
 assert len(model["result"]["floors"]) == 2
+assert model["result"]["modal"]["target"] == 90
+assert model["result"]["modal"]["reached"]
+assert model["result"]["spectrum"]["damping"] == 0.05
+opts.modal_target = 95
+try:
+    ui.solved(ctx)
+except ValueError:
+    pass
+else:
+    raise AssertionError("A change to the mass target must invalidate the solved model")
+opts.modal_target = 90
+assert ui.solved(ctx)["result"]["modal"]["target"] == 90
 assert abs(model["result"]["totals"][1] - 192) < 0.001
 assert max(model["result"]["balance"]) < 1e-6
 assert sum(n["support"] == "FIXED" for n in model["nodes"]) == 6
@@ -96,6 +108,10 @@ if os.environ.get("FRAME_DEMO"):
         target = folder / ("Portico." + mode)
         assert bpy.ops.lumora.frame_export(mode=mode, filepath=str(target)) == {"FINISHED"}
         assert target.is_file()
+        if mode == "zip":
+            with ZipFile(target) as z:
+                assert {"espectro.csv", "modal.csv"} <= set(z.namelist())
+                assert len(z.read("espectro.csv").splitlines()) == 1 + 2 * 2 * 2
     comparison = folder / "comparacion-prueba.json"
     from lumora_blender.frame_exchange import exchange_data
 
@@ -117,6 +133,9 @@ for product in ("ETABS", "SAP2000"):
     info = frame_link.inspect({"product": product})
     assert info["api"] in ("REGISTERED", "NOT_FOUND", "NOT_WINDOWS")
     assert info["frame"]["bars"] == 26
+    spectral = info["frame"]["spectral"]
+    assert spectral["externalModal"] and min(spectral["coverage"]) >= 90
+    assert len(spectral["spectrum"]["directions"]["x"]["CQC"]["shears"]) == 2
     msg = dict(product=product, revision=info["frame"]["revision"])
     for ext, marker in (("ifc", b"IFCSTRUCTURALANALYSISMODEL"), ("html", b"<html")):
         document = frame_link.package(dict(msg, format=ext))

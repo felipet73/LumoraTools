@@ -101,9 +101,9 @@ def read(model, packet, revision):
         from .frame_solver import modes
 
         modal = model["result"].get("modal")
-        if not modal or packet.get("modal") != modal["spec"]:
+        if not modal or len(modal["spec"]["dofs"]) > 192 or packet.get("modal") != modal["spec"]:
             raise ValueError("Revisa las masas, los nudos y los ejes de las cargas unitarias")
-        report.update(modes(modal["spec"], packet["flexibility"]))
+        report.update(modes(modal["spec"], packet["flexibility"], modal.get("target", 90)))
     return report
 
 

@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Espectro espacial y masa participante · 0.254](espectro-espacial.md) · Extraer modos por objetivo en los dos ejes con matrices dispersas en Blender, revisar CQC y SRSS por piso y contrastar la respuesta con OpenSees. Quedan la excentricidad accidental por distribución de masas, los espectros personalizados completos y la combinación direccional para diseño.
+
 [Derivas, cortante y respuesta modal · 0.253](respuesta-lateral.md) · Comparar cada par de motores, identificar los pisos y modos fuera de margen y priorizar las comprobaciones del modelo.
 
 [Comparación por combinación de carga · 0.252](comparacion-3d.md) · Revisar en Blender y Lumora las diferencias entre Blender, ETABS y OpenSees. Enfocar el apoyo, nudo, corte o lámina con el mayor exceso sobre las tolerancias del proyecto.

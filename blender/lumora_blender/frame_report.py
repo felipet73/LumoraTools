@@ -114,6 +114,13 @@ El cálculo de tracción contempla la torsión concurrente. Revisa cortante, com
 <svg id="motion" viewBox="0 0 820 320" width="100%" role="img" aria-label="Formas XY comparadas en planta"></svg>
 <small>Gris · configuración inicial. Verde · Blender. Violeta · motor elegido con signo alineado. Desplazamientos amplificados con una escala común. Los grupos próximos requieren revisión de su subespacio.</small>
 </div></section>
+<section id="spectral" hidden><h2>Participación y espectro horizontal · NEC-SE-DS</h2>
+<p id="spectralNote"></p>
+<details><summary>Períodos y masa efectiva por modo</summary><div class="scroll" id="spectralModes"></div></details>
+<div id="spectralBase" class="scroll"></div><div class="scroll" id="spectralStoreys"></div>
+<small>Amortiguamiento del 5 %. CQC incluye interacción modal. SRSS sirve para contraste.
+Picos independientes de primer orden. Revisa modos significativos, torsión accidental, P-Δ y combinaciones direccionales.
+Los resultados espectrales se presentan por separado del dimensionamiento estático.</small></section>
 <section id="parts179" hidden><h2>Superficies y conexiones</h2>
 <p id="surfaceNote"></p><div class="scroll" id="surfaceTable"></div>
 <div class="scroll" id="arms"></div></section>
@@ -124,7 +131,7 @@ El cálculo de tracción contempla la torsión concurrente. Revisa cortante, com
 <div id="femReview"></div>
 <section id="lateral" hidden><h2>Derivas, cortante basal y participación modal</h2>
 <small>Derivas medias de primer orden · 1000 ppm = 0,1 %. Cortante basal = −Σ reacciones horizontales.
-Masa común XY · hasta seis modos. Diferencia y margen de masa en puntos porcentuales. El ZIP incluye respuesta.csv.</small>
+Masa común XY · modos por objetivo de participación. Diferencia y margen de masa en puntos porcentuales. El ZIP incluye respuesta.csv.</small>
 <nav><label>Motores <select id="lateralPair"></select></label>
 <label>Modos o carga <select id="lateralCase"></select></label></nav>
 <div id="lateralNotes"></div><div class="scroll" id="lateralRows"></div></section>
@@ -203,7 +210,27 @@ $('method').textContent='Inercias relativas · vigas '+fmt(r.beamFactor)+' · co
 m.warnings.forEach(w=>el('aside',$('warnings'),w));
 table('factors',['Caso',...r.basis],Object.entries(r.cases).map(([k,v])=>[k,...v]));
 $('balance').textContent='Residuo máximo de equilibrio · '+Math.max(...r.balance.slice(0,3)).toExponential(2)+' kN · '+Math.max(...r.balance.slice(3)).toExponential(2)+' kN·m';
-$('modes').textContent=r.modal?'Períodos XY en s · '+r.modal.periods.map(t=>fmt(t,5)).join(' / ')+'. Masas sísmicas nodales, flexibilidad lineal. Orden por período decreciente. Revisar formas modales próximas.':'Sin períodos XY de referencia.';
+if(r.modal?.percentages || r.spectrumPending){
+ $('spectral').hidden=false;
+ const d=r.modal, sp=r.spectrum;
+ const note=d?.percentages?d.method+' · '+d.periods.length+' modos · masa X '+fmt(d.coverage[0])+' % · Y '+fmt(d.coverage[1])+' % · objetivo '+fmt(d.target)+' % · '+(d.reached?'alcanzado':'pendiente'):'';
+ $('spectralNote').textContent=note+' '+(r.spectrumPending||'');
+ let x=0,y=0;
+ table('spectralModes',['Modo','T (s)','Sa (g)','X (%)','Y (%)','Σ X (%)','Σ Y (%)'],(d?.percentages||[]).map(([a,b],i)=>{
+   x+=a;y+=b;return [i+1,fmt(d.periods[i],5),fmt(sp?.Sa[i],4),fmt(a,3),fmt(b,3),fmt(x,3),fmt(y,3)]
+ }));
+ if(sp){
+   const base=[],stories=[];
+   for(const [axis,v] of Object.entries(sp.directions))for(const method of ['CQC','SRSS']){
+     const c=v[method],label=axis.toUpperCase()+' · '+method;
+     base.push([label,fmt(v.static),fmt(v.minimumBase),fmt(c.elasticBase),fmt(c.reducedBase),fmt(c.adjustment,4),fmt(c.base)]);
+     r.floors.forEach((f,i)=>stories.push([label,fmt(f.z,3),fmt(c.forces[i]),fmt(c.shears[i]),fmt(c.moments[i]),fmt(1000*c.displacements[i]),fmt(100*c.elasticDrifts[i],4),fmt(100*c.drifts[i],4)]));
+   }
+   table('spectralBase',['Eje · método','Estático kN','Mínimo kN','Elástico kN','Reducido kN','Ajuste ×','Basal kN'],base);
+   table('spectralStoreys',['Eje · método','Cota m','Fuerza kN','Cortante kN','Vuelco kN·m','Despl. mm','Deriva elástica %','Amplificada %'],stories);
+ }
+}
+$('modes').textContent=r.modal?'Primeros períodos XY en s · '+r.modal.periods.slice(0,6).map(t=>fmt(t,5)).join(' / ')+'. Masas sísmicas nodales, flexibilidad lineal. Orden por período decreciente. Revisar formas modales próximas.':'Sin períodos XY de referencia.';
 if(m.fem?.summary){
  const s=m.fem.summary;
  el('aside',$('femReview'),'Verificación del muro · '+s.outside+' fuera de límite · '+s.pending+' por revisar. La coincidencia entre motores no certifica el diseño.');

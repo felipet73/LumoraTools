@@ -117,7 +117,11 @@ class FrameOptions(bpy.types.PropertyGroup):
     infer: BoolProperty(
         update=changed, name="Empotrar bases sin zapata", description="Solo en la cota mínima"
     )
-    earthquake: BoolProperty(update=changed, name="Sismo estático X/Y")
+    earthquake: BoolProperty(update=changed, name="Sismo estático y espectral X/Y")
+    modal_target: FloatProperty(name="Objetivo de masa por eje (%)", min=90, max=100, default=90, precision=2,
+        update=changed, description="Extrae modos hasta cubrir este porcentaje en ambos ejes. Revisa también los modos significativos")
+    spectral_axis: EnumProperty(name="Dirección", items=[("x", "X", ""), ("y", "Y", "")], default="x")
+    spectral_floor: IntProperty(name="Piso desde la base", min=1, default=1)
     rigid: BoolProperty(
         update=changed,
         name="Diafragma rígido por cota",
@@ -315,6 +319,8 @@ def inputs(ctx):
     if len(ids) != len(set(ids)):
         raise ValueError("GlobalId de origen repetido. Revisa las copias IFC.")
     settings = {}
+    if opts.modal_target != 90:
+        settings["modalTarget"] = float(opts.modal_target)
     if opts.refine and any(p.get("shell") for p in parts):
         settings["refinement"] = {k: getattr(opts, "refine_" + k)
                                   for k in ("percent", "steps", "limit", "force", "moment", "mm")}
@@ -716,6 +722,45 @@ def draw_overlay():
         gpu.state.depth_mask_set(mask)
 
 
+def draw_spectrum(ui, opts, result):
+    from .structural_panel import _line
+
+    modal = result.get("modal") or {}
+    box = ui.box()
+    box.label(text="Respuesta modal · Pórtico 3D")
+    if "coverage" not in modal:
+        _line(box, result.get("spectrumPending", "Recalcula el pórtico para revisar la participación XY."))
+        return
+    periods = modal["periods"]
+    _line(box, f"{len(periods)} modos · {modal['method']} · residuo {modal['residual']:.2g}")
+    x, y = modal["coverage"]
+    _line(box, f"Masa X {x:.2f} % · Y {y:.2f} % · objetivo {modal['target']:g} % por eje")
+    _line(box, "Períodos iniciales (s) · " + " / ".join(f"{t:.4g}" for t in periods[:6]))
+    if not modal["reached"]:
+        _line(box, "Objetivo o convergencia pendiente. Revisa las masas y la malla.", "ERROR")
+    if result.get("spectrumPending"):
+        _line(box, result["spectrumPending"], "INFO")
+    spectrum = result.get("spectrum")
+    if not spectrum:
+        return
+    _line(box, "NEC-SE-DS · 5 % de amortiguamiento · CQC de referencia y SRSS para contraste")
+    box.prop(opts, "spectral_axis", expand=True)
+    direction = spectrum["directions"][opts.spectral_axis]
+    _line(box, f"Estático {direction['static']:.2f} kN · mínimo {direction['minimumBase']:.2f} kN")
+    floors = result["floors"]
+    box.prop(opts, "spectral_floor", text=f"Piso (1–{len(floors)})")
+    i = opts.spectral_floor - 1
+    if i >= len(floors):
+        _line(box, "Selecciona un piso del pórtico actual.")
+        return
+    _line(box, f"Cota {floors[i]['z']:.3f} m · deriva media amplificada")
+    for key in ("CQC", "SRSS"):
+        case = direction[key]
+        _line(box, f"{key} · basal {case['base']:.2f} kN · ajuste ×{case['adjustment']:.3f}")
+        _line(box, f"Cortante {case['shears'][i]:.2f} kN · {case['displacements'][i]*1000:.2f} mm · deriva {case['drifts'][i]*100:.3f} %")
+    _line(box, "Primer orden. Revisa modos significativos, torsión accidental y P-Δ. Detalle en la memoria y el ZIP.")
+
+
 def draw(ui, ctx):
     from .structural_panel import _line, site_fields
 
@@ -727,6 +772,7 @@ def draw(ui, ctx):
     )
     for prop in ("tolerance", "infer", "rigid", "beam", "column", "earthquake"):
         ui.prop(opts, prop)
+    ui.prop(opts, "modal_target")
     if opts.earthquake:
         site_fields(ui.box(), ctx.scene.lumora_site)
     obj = ctx.active_object
@@ -1094,10 +1140,7 @@ def draw(ui, ctx):
                                 _line(box, " ↔ ".join(names) + f" · {pair['compared']} comparados · {pair['outside']} fuera · {pair['missing']} pendientes")
                 else:
                     _line(box, "Selecciona una combinación del listado vigente.")
-        if result.get("modal"):
-            _line(ui, "Períodos XY · s · " + " / ".join(f"{t:.4g}" for t in result["modal"]["periods"]))
-        else:
-            _line(ui, "Sin períodos XY. Requiere recalcular un pórtico de hasta 24 nudos libres con masa.")
+        draw_spectrum(ui, opts, result)
         ui.prop(opts, "show_limits")
         if opts.show_limits:
             box = ui.box()

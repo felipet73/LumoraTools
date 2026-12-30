@@ -93,6 +93,15 @@ def inspect(message):
     if "fem" not in model or "analysis" in model["fem"]:
         result = frame_exchange.reference(model)["result"]
         blocks = result.get("interfaces", [])
+        modal = result.get("modal") or {}
+        if "percentages" in modal:
+            info["frame"]["spectral"] = dict(
+                **{k: modal[k] for k in ("target", "method", "percentages", "periods", "coverage", "reached", "residual")},
+                levels=[f["z"] for f in result["floors"]],
+                spectrum=result.get("spectrum"),
+                pending=result.get("spectrumPending"),
+                externalModal=frame_exchange.external_modal(frame_exchange.reference(model)),
+            )
         info["frame"].update(
             stationReview=True, periodCount=len((result.get("modal") or {}).get("periods", [])),
             shellSteel=[dict(name=host["name"],plane=host["plane"],pending=host["pending"],

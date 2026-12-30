@@ -264,10 +264,10 @@ def solve(m, progress=None, *, solid=None):
     ):
         raise ValueError("Revisa tolerancia, pasos y láminas para refinar")
 
-    def run(model):
+    def run(model, dynamic=False):
         if progress:
             progress(len(model["nodes"]))
-        frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"], design=False)
+        frame_solver.solve(model, data["site"], data["beam"], data["column"], data["rigid"], design=False, dynamic=dynamic)
 
     def counts(model):
         return dict(
@@ -370,6 +370,12 @@ def solve(m, progress=None, *, solid=None):
         m, prev = candidate, current
         if all(z["passes"] >= 2 for z in zones):
             break
+    if "refinement" not in m["result"]:
+        # Factor and extract modes only on the accepted mesh, never on trial meshes.
+        order = list(m["result"]["cases"])
+        run(m, dynamic=True)
+        m["result"]["cases"] = {k: m["result"]["cases"][k] for k in order}
+        m["warnings"] = list(dict.fromkeys(m["warnings"]))
     stable = {
         name
         for name in _hosts(m)

@@ -27,6 +27,20 @@ def revision(model):
     return identity(*keys)
 
 
+def external_modal(model):
+    from .frame_interfaces import probes
+
+    result = model["result"]
+    modal = result.get("modal")
+    if not modal:
+        return False
+    try:
+        probes(dict(modal=modal["spec"], nodes=model["nodes"], interfaces=result.get("interfaces", [])))
+    except ValueError:
+        return False
+    return True
+
+
 def exchange_data(model):
     model = reference(model)
     result = model["result"]
@@ -59,8 +73,10 @@ def exchange_data(model):
         if "fem" in model:
             data["wallMesh"] = [{k: p[k] for k in ("host", "axis", "origin", "points", "holes", "cells", "thickness")}
                                 for p in model["fem"]["panels"]]
-    if result.get("modal"):
+    if external_modal(model):
         data["modal"] = result["modal"]["spec"]
+    elif result.get("modal"):
+        data["modalNotice"] = "Comparación modal externa pendiente. Más de 192 cargas unitarias XY e interfaz."
     return data
 
 
@@ -103,6 +119,39 @@ def _csv(rows):
     w = csv.writer(output)
     w.writerows(rows)
     return output.getvalue().encode("utf-8-sig")
+
+
+def spectral_csv(model):
+    result = model["result"]
+    modal = result.get("modal") or {}
+    if "percentages" not in modal:
+        return
+    rev = revision(model)
+    spectrum = result.get("spectrum")
+    rows = [["revision", "modo", "T_s", "masa_X_pct", "masa_Y_pct", "acum_X_pct", "acum_Y_pct",
+             "objetivo_pct", "objetivo_alcanzado", "Sa_g", "aviso"]]
+    x = y = 0.0
+    for i, (mx, my) in enumerate(modal["percentages"]):
+        x += mx
+        y += my
+        rows.append([rev, i + 1, modal["periods"][i], mx, my, x, y, modal["target"], modal["reached"],
+                     spectrum["Sa"][i] if spectrum else "", result.get("spectrumPending", "")])
+    yield "modal.csv", rows
+    if not spectrum:
+        return
+    rows = [["revision", "eje", "metodo", "cota_m", "estatico_kN", "minimo_kN", "elastico_kN",
+             "reducido_kN", "ajuste", "basal_kN", "fuerza_kN", "cortante_kN", "vuelco_kNm",
+             "desplazamiento_mm", "deriva_elastica_pct", "deriva_amplificada_pct"]]
+    for axis, data in spectrum["directions"].items():
+        for method in ("CQC", "SRSS"):
+            case = data[method]
+            for i, floor in enumerate(result["floors"]):
+                rows.append([rev, axis.upper(), method, floor["z"], data["static"], data["minimumBase"],
+                             case["elasticBase"], case["reducedBase"], case["adjustment"], case["base"],
+                             case["forces"][i], case["shears"][i], case["moments"][i],
+                             1000 * case["displacements"][i], 100 * case["elasticDrifts"][i],
+                             100 * case["drifts"][i]])
+    yield "espectro.csv", rows
 
 
 def steel_csv(model):
@@ -312,6 +361,8 @@ def export(model, mode, cages=None):
         if "fem" in model:
             z.writestr("muros-mef.json", encode(model["fem"]))
         z.writestr("frame.json", encode(exchange_data(model)))
+        for filename, rows in spectral_csv(model):
+            z.writestr(filename, _csv(rows))
         z.writestr("conexiones.csv", _csv(
             [["id", "X_m", "Y_m", "Z_m", "My_I_libre", "Mz_I_libre", "My_J_libre", "Mz_J_libre"]] +
             [[b["id"], *b.get("offset", [0]*3), *[int(i in b.get("released", [])) for i in (4,5,10,11)]]
@@ -451,8 +502,10 @@ zonas rígidas, cortante, torsión, convenciones de cargas y diafragmas antes de
 Importa después el JSON del otro motor para comparar por pares en la memoria HTML.
 Se contrastan desplazamientos, reacciones, derivas medias sin amplificar y esfuerzos
 locales en x/L = 0, 0.5 y 1 por caso simple y servicio D+L por superposición.
-Hasta 24 nudos libres con masa, ambos scripts incluyen casos unitarios XY para
-calcular hasta seis períodos en Blender por flexibilidad. En CSI los casos LM_FLEX
+Blender extrae modos por objetivo de masa XY. Consulta modal.csv y, con espectro
+disponible, espectro.csv. CQC es la referencia 3D y SRSS sirve para contraste.
+La comparación externa por flexibilidad admite hasta 192 cargas unitarias XY e
+interfaz en total. Revisa modalNotice en frame.json. En CSI los casos LM_FLEX
 son auxiliares y deben excluirse de combinaciones de diseño. Las masas son las del
 modelo de Blender. Comprueba la correspondencia de las formas modales en formas.csv
 y en la memoria HTML. Los grupos próximos requieren revisar el subespacio.

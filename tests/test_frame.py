@@ -336,7 +336,9 @@ class Exchange(unittest.TestCase):
             exchange.review(m, dict(source="ETABS", units=data["units"], revision=data["revision"],
                                     rows=[dict(id=m["nodes"][0]["id"], case="D", reaction=[0]*6)],
                                     modal=dict(data["modal"], masses=[]), flexibility=[]))
-        self.assertIsNone(fe.modal_spec([dict(ids=range(25), dead=25, storageWeight=0, shares=[0.04]*25)]))
+        spec = fe.modal_spec([dict(ids=range(25), dead=25, storageWeight=0, shares=[0.04]*25)])
+        self.assertEqual(len(spec["dofs"]), 50)
+        self.assertAlmostEqual(sum(spec["masses"]), 50 / 9.80665)
 
     def test_csi_face_axes_and_ambiguous_stations(self):
         class Api:
@@ -404,7 +406,7 @@ class Exchange(unittest.TestCase):
         stats = exchange.review(example(), external)["stats"][0]
         # The identity flexibility from this fake has repeated modes.
         self.assertEqual(stats["compared"], (8 * 6 + 4 * 6 + 8 * 6 + 2) * 5)
-        self.assertEqual(stats["missing"], 2 * 8 * 6 * 5 + 6)
+        self.assertEqual(stats["missing"], 2 * 8 * 6 * 5 + 8)  # Keep the entire repeated eigenspace.
         self.assertIn("flexibility", external)
         with self.assertRaises(RuntimeError):
             csi.call(lambda: 1)

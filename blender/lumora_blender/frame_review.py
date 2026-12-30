@@ -197,7 +197,7 @@ def lateral_panel(ui, opts, study):
         for note in data["notes"]:
             _line(box,note)
     modal = data["case"] == "Modal XY"
-    _line(box, "Masa común XY · hasta 6 modos. Δ de masa en puntos porcentuales." if modal else
+    _line(box, "Masa común XY · modos por objetivo. Δ de masa en puntos porcentuales." if modal else
           "Deriva media de primer orden · 1000 ppm = 0,1 %. Cortante = −Σ reacciones.")
     rows = data["rows"]
     pages = (len(rows)+5)//6

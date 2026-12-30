@@ -138,3 +138,15 @@ El costo real usa la tarifa interna al ingresar y las existencias al cierre diar
 En **Configuración de inventario**, asigna el libro, la cuenta de costo de almacenamiento y una contrapartida distinta. Con tarifa vacía, completa la tarifa en **Ubicaciones**. Con cuentas pendientes, usa **Preparar asientos pendientes** en Bodega. El responsable puede desplegar los cargos por lote y revisar los borradores en **Contabilidad** antes de contabilizarlos. Define la contrapartida con el contador para evitar duplicar gastos internos ya reconocidos.
 
 Aplica a pedidos de nudos con destino configurado. No se reconstruyen ingresos históricos sin ubicación ni se imputan costos por traslados entre ubicaciones. Verifica que la capacidad se exprese en unidades comparables.
+
+### Reprogramación por avance real
+
+En Blender asigna las unidades a actividades de Planificación y elige la ubicación de Bodega antes de preparar el pedido. Para permitir cambios automáticos de fecha, usa cotizaciones que admitan entregas programadas.
+
+MRP revisa cada cinco minutos los pedidos aprobados con reservas de espacio. Desde MRP o Bodega, **Recalcular entregas** permite actualizar la misma bodega de inmediato. Se usa el último avance registrado hasta hoy, el calendario laboral vigente y los egresos. El material ya entregado que corresponde al avance se descuenta una sola vez. Las existencias libres del lote certificado se asignan a las necesidades más próximas.
+
+- **Aprobado y pendiente de emisión.** Si la oferta permite ajustar la entrega y el plazo lo permite, MRP mueve la fecha del pedido consolidado hasta la primera necesidad sin cubrir. Conserva el proveedor, los artículos, las cantidades y el flete. Si una línea necesita material antes, condiciona la entrega completa.
+- **Emitido o recibido parcialmente.** MRP revisa el saldo y conserva la fecha comprometida mientras se negocia. Una persona con permisos de planificación y aprobación de Compras puede registrar la referencia del acuerdo y confirmar la nueva fecha. La referencia aplica a todo el saldo del pedido. Si cambió la propuesta, vuelve a consultar el calendario antes de confirmar. El sistema no envía mensajes al proveedor.
+- **Incidencias.** Revisa las unidades sin cupo, las que se necesitan antes de la entrega y los excedentes. Los excedentes conservan espacio preventivo hasta el horizonte de la obra y quedan para decisión de Compras. MRP no anula cantidades automáticamente. Ante una recepción pendiente de ingreso o una actividad que ya no se encuentra, conserva la reserva previa y avisa.
+
+La comparación del costo de almacenamiento pendiente usa la tarifa actual de la ubicación y el mismo calendario para ambas fechas. Es una estimación de permanencia. Los costos reales se siguen calculando con los movimientos físicos. En la ficha del pedido se conserva la fecha cotizada y en MRP se pueden consultar los últimos diez cambios por línea. El historial completo queda registrado en Lumora.

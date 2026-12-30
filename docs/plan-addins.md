@@ -147,3 +147,7 @@ El costo de anticipar entregas y el espacio ocupado se contrastan con el cronogr
 ### MRP, Bodega y Contabilidad · Seguimiento de nudos
 
 Tras la aprobación en Compras, consulta las [reservas y el costo real en Lumora](catalogo-nudos.md#reservas-y-costo-real-en-lumora). Blender conserva el cálculo previo al pedido. La disponibilidad de las siguientes propuestas refleja las entradas pendientes y las existencias físicas por lote de fabricante.
+
+### MRP · Entregas según el avance real
+
+Desde las actividades y los lotes vinculados en Blender, MRP [reprograma las entregas y las reservas de espacio](catalogo-nudos.md#reprogramación-por-avance-real). Compras registra el acuerdo del proveedor cuando el pedido ya fue emitido. La recepción y el egreso siguen siendo la fuente de ocupación real y de los asientos de almacenamiento.

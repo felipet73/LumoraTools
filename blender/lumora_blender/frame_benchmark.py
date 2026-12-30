@@ -6,11 +6,11 @@ from uuid import uuid4
 import numpy as np
 
 from .frame_components import reference
-from . import frame_modes
+from . import frame_modes, frame_seismic
 from math import isfinite
 
 # Engineering review thresholds, not code acceptance criteria.
-DEFAULTS = {"percent": 1.0, "m": 1e-5, "rad": 1e-5, "kN": 0.01, "kN·m": 0.01, "ratio": 1e-5, "s": 0.001, "mac": 0.90,
+DEFAULTS = {"percent": 1.0, "m": 1e-5, "rad": 1e-5, "kN": 0.01, "kN·m": 0.01, "ratio": 1e-5, "s": 0.001, "mac": 0.90, "pp": 0.5,
             "kN/m": 0.01, "kN·m/m": 0.01}
 STATIONS = (0.0, 0.5, 1.0)
 FIELDS = {
@@ -261,11 +261,13 @@ def _components(labels_by_id, case, key, values):
         yield case, kind, name, identifier, station, field, unit, row
 
 
-def matrix(model, study):
+def matrix(model, study, static=None):
     """Stream component rows for the report. Keep only compact observations in Blender."""
     model = reference(model)
     labels = _labels(model)
     for case, sets in vectors(model, study["reports"]):
+        if static is not None and case != SERVICE:
+            static[case] = [frame_seismic.static_vector(model, group) for group in sets]
         for key in sets[0]:
             yield from _components(labels, case, key, [s.get(key) for s in sets])
 
@@ -389,18 +391,23 @@ def _stats(study, rows, on_outside=None):
 def assess(model, reports, revision, limits=None):
     latest = reports[0]
     limits = dict(DEFAULTS if limits is None else limits)
+    limits.setdefault("pp", DEFAULTS["pp"])  # Saved project tolerances before 0.253
     if limits.keys() != DEFAULTS.keys() or not all(
         type(v) in (float, int) and isfinite(v) and 0 <= v <= 1e6 for v in limits.values()
     ):
         raise ValueError("Tolerancias no válidas")
+    if limits["pp"] > 100:
+        raise ValueError("El margen de participación debe estar entre 0 y 100 puntos porcentuales")
     if limits["mac"] > 1:
         raise ValueError("MAC debe estar entre 0 y 1")
     matches = frame_modes.review(model["result"].get("modal"), reports, limits["mac"])
     study = dict(revision=revision, reports=reports, count=latest["count"], limits=limits, matches=matches,
                  sources=["Blender"] + [r["source"] for r in reports])
-    stats = _stats(study, matrix(model, study))
+    static = {}
+    stats = _stats(study, matrix(model, study, static))
     study["evaluation"] = uuid4().hex
     factors = combination_factors(model)
+    study["seismic"] = frame_seismic.assess(model, study, static, factors)
     study["design"] = []
     for label, group in groupby(combination_matrix(model, study, factors), key=lambda row: row[0]):
         combo = dict(case=label, factors=factors[label], stats=list(_stats(study, group).values()))
@@ -425,5 +432,8 @@ def assess(model, reports, revision, limits=None):
     if design:
         summary.append(f"Diseño · {len(study['design'])} combinaciones · "
                        f"{sum(p['outside'] for p in design)} fuera · {sum(p['missing'] for p in design)} sin dato")
+    groups = [g for pair in study["seismic"] for g in pair["groups"]]
+    summary.append(f"Respuesta lateral y modal · {sum(g['outside'] for g in groups)} fuera · "
+                   f"{sum(g['missing'] for g in groups)} pendientes")
     study.update(stats=list(stats.values()), summary=summary)
     return study

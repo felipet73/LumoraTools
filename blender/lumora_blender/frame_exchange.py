@@ -345,6 +345,9 @@ def export(model, mode, cages=None):
             study = model["comparison"]
             _write_csv(z, "comparacion.csv", comparison_csv(model, study))
             _write_csv(z, "diseno.csv", comparison_csv(model, study, design=True))
+            if study.get("seismic"):
+                from .frame_seismic import csv_rows
+                _write_csv(z, "respuesta.csv", csv_rows(study))
             if study.get("matches"):
                 z.writestr("formas.csv", _csv(
                     [["motor", "modo_Blender", "modo_externo", "MAC", "subespacio", "signo", "estado"]] +

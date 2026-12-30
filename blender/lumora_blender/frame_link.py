@@ -232,7 +232,7 @@ def package(message):
 
 
 def review_summary(study):
-    report = {key: study[key] for key in ("summary", "sources", "stats", "matches", "design", "service", "limits") if key in study}
+    report = {key: study[key] for key in ("summary", "sources", "stats", "matches", "design", "service", "limits", "seismic") if key in study}
     report["evaluation"] = study.get("evaluation", "legacy")
     report["needsRefresh"] = not study.get("evaluation") or study["limits"] != frame_panel.review_limits(bpy.context)
     active = frame_review.visible(bpy.context)

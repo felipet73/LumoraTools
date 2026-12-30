@@ -40,9 +40,9 @@ def changed(self, ctx):
 
 def review_limits(ctx):
     o = ctx.scene.lumora_frame
-    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s", "mac", "kN/m", "kN·m/m"), (
+    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s", "mac", "kN/m", "kN·m/m", "pp"), (
         o.diff_percent, o.diff_mm / 1000, o.diff_mrad / 1000, o.diff_force, o.diff_moment, o.diff_ppm / 1e6,
-        o.diff_ms / 1000, o.diff_mac, o.diff_line, o.diff_bending,
+        o.diff_ms / 1000, o.diff_mac, o.diff_line, o.diff_bending, o.diff_pp,
     )))
 
 
@@ -106,6 +106,12 @@ class FrameOptions(bpy.types.PropertyGroup):
     diff_mac: FloatProperty(name="MAC mínimo", default=0.90, min=0, max=1, precision=3,
         description="Coincidencia mínima entre formas XY ponderadas por masa. Los modos casi repetidos se revisan aparte")
     diff_ms: FloatProperty(name="Período · ms", min=0, precision=3, default=1)
+    diff_pp: FloatProperty(name="Masa modal · puntos porcentuales", default=0.5, min=0, max=100, precision=3,
+        description="Diferencia absoluta admisible de masa participante X o Y, sin sumar margen relativo")
+    lateral_open: BoolProperty(name="Derivas, cortante y modos XY")
+    lateral_pair: IntProperty(name="Par de motores", default=1, min=1, options={"SKIP_SAVE"})
+    lateral_case: IntProperty(name="Grupo de resultados", default=1, min=1, options={"SKIP_SAVE"})
+    lateral_page: IntProperty(name="Página", default=1, min=1, options={"SKIP_SAVE"})
     diff_ppm: FloatProperty(name="Deriva · ppm", min=0, default=10)
     tolerance: FloatProperty(update=changed, name="Tolerancia · mm", min=1, max=100, default=10)
     infer: BoolProperty(
@@ -1095,9 +1101,9 @@ def draw(ui, ctx):
         ui.prop(opts, "show_limits")
         if opts.show_limits:
             box = ui.box()
-            for field in ("percent", "mm", "mrad", "force", "moment", "line", "bending", "ppm", "ms", "mac"):
+            for field in ("percent", "mm", "mrad", "force", "moment", "line", "bending", "ppm", "ms", "mac", "pp"):
                 box.prop(opts, "diff_" + field)
-            _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Reevalúa para actualizar los márgenes sin importar de nuevo.")
+            _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Para la masa solo se usan puntos porcentuales. Reevalúa sin importar de nuevo.")
         _line(ui, "Importa un JSON por motor de la misma revisión. Guarda el .blend para conservarlos.")
         ui.operator("lumora.frame_compare", icon="IMPORT")
         if "comparison" in m:

@@ -45,6 +45,20 @@ for fixture in (portal, building):
         assert max(abs(row["difference"]) for row in comparison["rows"]) < 1e-6
         review = exchange.review(model, results)
         stats = review["stats"][0]
+        lateral = review["seismic"][0]["groups"]
+        assert all(g["outside"] == g["missing"] == 0 for g in lateral), lateral[0]["notes"]
+        for axis in ("x", "y"):
+            case = next(g for g in lateral if g["case"] == "E" + axis.upper())
+            component = "xy".index(axis)
+            shear = model["result"]["seismic"]["directions"][axis]["base"]
+            assert math.isclose(case["rows"][component]["b"], shear, rel_tol=1e-6)
+            last, z = 0, 0
+            for floor in model["result"]["floors"]:
+                drift = next(r for r in case["rows"] if f"z {floor['z']:g} m" in r["label"]
+                             and r["label"].endswith(axis.upper()))
+                mean = floor[axis]["displacement"]
+                assert math.isclose(drift["b"], 1e6*(mean-last)/(floor["z"]-z), abs_tol=1e-6)
+                last, z = mean, floor["z"]
         assert review["design"]
         for combo in [*review["design"], review["service"]]:
             pair = combo["stats"][0]
@@ -66,6 +80,16 @@ for fixture in (portal, building):
             eigenvalues = ops.eigen("-fullGenLapack", modes)
             for value, period in zip(eigenvalues, model["result"]["modal"]["periods"]):
                 assert math.isclose(2 * math.pi / math.sqrt(value), period, rel_tol=1e-6)
+            # Independent OpenSees eigenvectors and modal masses (percent, per horizontal axis).
+            from analytical_addon.frame_seismic import participation
+            props = ops.modalProperties("-return")
+            expected = participation(spec, model["result"]["modal"])
+            for k, axis in enumerate("XY"):
+                ratios = props["partiMassRatiosM"+axis]
+                assert len(ratios) == len(expected)
+                assert all(math.isclose(value, row[k], abs_tol=1e-6) for value, row in zip(ratios, expected))
+                total = next(r for r in lateral[0]["rows"] if r["label"] == "Acumulada · masa " + axis)
+                assert math.isclose(total["b"], props["partiMassRatiosCumuM"+axis][-1], abs_tol=1e-6)
             ops.wipe()
 
 

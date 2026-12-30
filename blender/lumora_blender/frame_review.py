@@ -84,11 +84,16 @@ def save(ctx, model, study):
     model = dict(model, comparison=study)
     frame_panel.save(ctx, model)
     frame_panel.CACHE.update(raw=ctx.scene[frame_panel.KEY], data=model, valid=True)
+    opts = ctx.scene.lumora_frame
+    opts.lateral_pair, opts.lateral_case, opts.lateral_page = 1, 1, 1
+    first = next(((p, c) for p, pair in enumerate(study.get("seismic", []), 1)
+                  for c, g in enumerate(pair["groups"], 1) if g["outside"]), None)
+    if first:
+        opts.lateral_pair, opts.lateral_case = first
     selected = diff.critical(study)
     if selected:
         ci, _, pair = selected
         return show(ctx, model, diff.combinations(study)[ci]["case"], pair["pair"], "all")
-    opts = ctx.scene.lumora_frame
     opts.diff_case, opts.diff_pair, opts.diff_kind = 1, 1, "all"
     return None
 
@@ -160,6 +165,61 @@ class LUMORA_OT_frame_differences(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+def lateral_panel(ui, opts, study):
+    from .structural_panel import _line
+
+    pairs = study.get("seismic")
+    if not pairs:
+        return
+    box = ui.box()
+    box.prop(opts, "lateral_open")
+    if not opts.lateral_open:
+        return
+    if len(pairs) > 1 or opts.lateral_pair > 1:
+        box.prop(opts, "lateral_pair", text=f"Par de motores · 1 a {len(pairs)}")
+    if opts.lateral_pair > len(pairs):
+        _line(box,"Revisa el número del par de motores.", "INFO")
+        return
+    pair = pairs[opts.lateral_pair - 1]
+    groups = pair["groups"]
+    _line(box," → ".join(study["sources"][i] for i in pair["pair"]))
+    flagged = [str(i) for i, g in enumerate(groups, 1) if g["outside"]]
+    if flagged:
+        _line(box, "Grupos fuera de margen · " + ", ".join(flagged), "ERROR")
+    box.prop(opts,"lateral_case",text=f"Grupo · 1 a {len(groups)}")
+    if opts.lateral_case > len(groups):
+        _line(box,"Elige el grupo 1 para los modos o uno posterior para las cargas.", "INFO")
+        return
+    data = groups[opts.lateral_case - 1]
+    _line(box, f"{data['case']} · {data['outside']} fuera · {data['missing']} pendientes")
+    if data["notes"]:
+        _line(box, "Posibles causas y comprobaciones", "INFO")
+        for note in data["notes"]:
+            _line(box,note)
+    modal = data["case"] == "Modal XY"
+    _line(box, "Masa común XY · hasta 6 modos. Δ de masa en puntos porcentuales." if modal else
+          "Deriva media de primer orden · 1000 ppm = 0,1 %. Cortante = −Σ reacciones.")
+    rows = data["rows"]
+    pages = (len(rows)+5)//6
+    if pages>1 or opts.lateral_page>1:
+        box.prop(opts,"lateral_page",text=f"Página · 1 a {pages}")
+    if opts.lateral_page>pages:
+        _line(box,"Vuelve a la primera página.", "INFO")
+        return
+    def fmt(value):
+        return "—" if value is None else f"{value:.5g}"
+    start = (opts.lateral_page-1)*6
+    for row in rows[start:start+6]:
+        cell = box.box()
+        cell.alert = row["state"]=="Revisar"
+        _line(cell,row["label"]+" · "+row["state"])
+        _line(cell, f"{fmt(row['a'])} → {fmt(row['b'])} {row['unit']}")
+        if row["delta"] is not None:
+            _line(cell, f"Δ {fmt(row['delta'])} · margen {fmt(row['limit'])}")
+        if "mac" in row:
+            _line(cell,"MAC o subespacio · "+fmt(row["mac"]))
+
+
 def panel(ui, ctx, study):
     from .frame_panel import review_limits
     from .structural_panel import _line
@@ -173,6 +233,7 @@ def panel(ui, ctx, study):
     if not study.get("evaluation") or study["limits"] != review_limits(ctx):
         _line(box, "Reevalúa los resultados guardados antes de usar los nuevos márgenes.", "INFO")
         return
+    lateral_panel(ui, opts, study)
     combos = diff.combinations(study)
     if not combos:
         return

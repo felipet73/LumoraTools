@@ -135,6 +135,8 @@ for product in ("ETABS", "SAP2000"):
     study = frame_link.compare(dict(msg, reference="OpenSees", json=json.dumps(ref)))
     assert product in study["sources"] and "OpenSees simulación" in study["sources"]
     assert study["stats"][0]["compared"] == 6 and study["stats"][0]["missing"]
+    assert study["seismic"][0]["groups"][0]["missing"]
+    assert study["seismic"][0]["groups"][1]["rows"][0]["state"] == "Pendiente"
     if product == "ETABS":
         request = dict(msg, operation="show", evaluation=study["evaluation"],
                        case="1", pair=[0, 1], kind="reaction")
@@ -153,6 +155,8 @@ for product in ("ETABS", "SAP2000"):
             except LinkError as error:
                 assert error.code == code
         force, moment = opts.diff_force, opts.diff_moment
+        opts.diff_pp = 0.25
+        assert frame_link.inspect(msg)["frame"]["comparison"]["needsRefresh"]
         opts.diff_force = opts.diff_moment = 1e5
         stale = frame_link.inspect(msg)["frame"]["comparison"]
         assert stale["needsRefresh"] and "highlight" not in stale
@@ -160,6 +164,8 @@ for product in ("ETABS", "SAP2000"):
         fresh = frame_link.differences(dict(request, operation="refresh"))
         assert fresh["evaluation"] != study["evaluation"] and not fresh["needsRefresh"]
         assert "highlight" not in fresh and fresh["stats"][0]["missing"]
+        assert fresh["limits"]["pp"] == 0.25 and fresh["seismic"] == study["seismic"]
+        opts.diff_pp = 0.5
         opts.diff_force, opts.diff_moment = force, moment
         assert bpy.ops.lumora.frame_differences(action="refresh") == {"FINISHED"}
         assert ui.CACHE["difference"]["result"]["locations"] == 1

@@ -13,6 +13,7 @@ def render(model):
 
         detail = {key: study[key] for key in ("revision", "sources", "limits", "summary", "stats")}
         detail["matches"] = study.get("matches", [])
+        detail["seismic"] = study.get("seismic", [])
         detail["shapes"] = [r.get("shapes", []) for r in study["reports"]]
         detail["periods"] = [r.get("periods", []) for r in study["reports"]]
         detail["matrix"] = list(matrix(model, study))
@@ -38,8 +39,8 @@ strong{font-size:20px;display:block}.layout{display:grid;grid-template-columns:1
 article{color:white;background:#102c40;border:none}article small{color:#bbd6df}
 .row{justify-content:space-between}select,button{padding:8px 12px;color:inherit;background:transparent;font:inherit;font-weight:600;border:1px solid #92acb9;border-radius:8px;max-width:100%;cursor:pointer}
 option{color:#163248;background:white}#diagram{width:100%;display:block;margin:8px 0}line{cursor:pointer}line:hover,line:focus{stroke:#fbb76d}
-#diff tr[data-status="Revisar"]{background:#ffebdc;color:#803400}
-#diff tr[data-status="Pendiente"]{background:#f2f3f6;color:#475569}
+#lateralRows tr[data-status="Revisar"],#diff tr[data-status="Revisar"]{background:#ffebdc;color:#803400}
+#lateralRows tr[data-status="Pendiente"],#diff tr[data-status="Pendiente"]{background:#f2f3f6;color:#475569}
 #diff button{padding:2px 6px;border:none;color:#0b655f;text-decoration:underline}
 #reviewFilters nav{margin:10px 0}#reviewFilters button:disabled{opacity:.5;cursor:default}
 #legend{font-size:12px;color:#b2d5dd}aside{padding:10px 14px;border-left:3px solid #d77b26;background:#fff4df;margin:8px 0;overflow-wrap:anywhere}
@@ -121,6 +122,12 @@ El cálculo de tracción contempla la torsión concurrente. Revisa cortante, com
 <details><summary>Acciones de losa</summary><div id="slabs" class="scroll"></div></details>
 </section>
 <div id="femReview"></div>
+<section id="lateral" hidden><h2>Derivas, cortante basal y participación modal</h2>
+<small>Derivas medias de primer orden · 1000 ppm = 0,1 %. Cortante basal = −Σ reacciones horizontales.
+Masa común XY · hasta seis modos. Diferencia y margen de masa en puntos porcentuales. El ZIP incluye respuesta.csv.</small>
+<nav><label>Motores <select id="lateralPair"></select></label>
+<label>Modos o carga <select id="lateralCase"></select></label></nav>
+<div id="lateralNotes"></div><div class="scroll" id="lateralRows"></div></section>
 <section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p>
 <div id="reviewFilters" hidden>
 <p id="margin"></p>
@@ -483,8 +490,34 @@ if(m.comparison?.matrix){
  $('compare').hidden=$('reviewFilters').hidden=false;
  $('summary').textContent=study.summary.join(' · ');
  const number=v=>v==null?'—':v!==0&&Math.abs(v)<1e-6?v.toExponential(3):v.toLocaleString('es-EC',{maximumSignificantDigits:7});
+ if(study.seismic?.length){
+  $('lateral').hidden=false;
+  const pairs=study.seismic;
+  const select=$('lateralPair'), load=$('lateralCase');
+  pairs.forEach(({pair:[i,j]},k)=>opt('lateralPair',k,sources[i]+' → '+sources[j]));
+  select.value=String(Math.max(0,pairs.findIndex(p=>p.groups.some(g=>g.outside))));
+  function response(){
+   const {pair:[i,j],groups}=pairs[+select.value];
+   const {notes,rows}=groups[+load.value], box=$('lateralNotes');
+   box.replaceChildren();
+   if(notes.length)el('strong',box,'Posibles causas y comprobaciones');
+   notes.forEach(note=>el('p',box,note));
+   const body=table('lateralRows',['Estado','Magnitud','Unidad',sources[i],sources[j],'Δ B−A','Margen','MAC o subespacio'],
+     rows.map(r=>[r.state,r.label,r.unit,...[r.a,r.b,r.delta,r.limit,r.mac].map(number)]));
+   Array.from(body.rows).forEach((tr,k)=>tr.dataset.status=rows[k].state);
+  }
+  select.onchange=()=>{
+   const groups=pairs[+select.value].groups;
+   load.replaceChildren();
+   groups.forEach((g,k)=>opt('lateralCase',k,g.case+' · '+g.outside+' fuera · '+g.missing+' pendientes'));
+   load.value=String(Math.max(0,groups.findIndex(g=>g.outside)));
+   response();
+  };
+  load.onchange=response;
+  select.onchange();
+ }
  $('margin').textContent='Tolerancia de revisión = '+number(limits.percent)+' % del mayor valor absoluto + margen según unidad ('+
-  Object.keys(limits).filter(u=>!['mac','percent'].includes(u)).map(u=>number(limits[u])+' '+u).join(', ')+').';
+  Object.keys(limits).filter(u=>!['mac','percent','pp'].includes(u)).map(u=>number(limits[u])+' '+u).join(', ')+').'+(limits.pp!=null?' Masa · '+number(limits.pp)+' puntos porcentuales sin porcentaje adicional.':'');
  stats.forEach(({pair:[i,j]},k)=>opt('pair',k,sources[i]+' → '+sources[j]));
  for(const c of new Set(matrix.map(row=>row[0])))opt('load',c,c);
  for(const c of Object.keys(m.designFactors))opt('load',c,'Diseño · '+c);

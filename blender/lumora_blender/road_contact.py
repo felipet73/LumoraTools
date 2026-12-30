@@ -455,6 +455,9 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
     if sections:
         sections.start(U.shape[1])
 
+    # Peak ranges in each physical end zone, before any cut averaging.
+    ends = np.zeros((2, 2)) if "_endZone" in s else None
+
     def panel_groups():
         if mesh and mesh.order == 2:
             # Keep the point extrema and integrate the signed resultants on each cut separately.
@@ -465,6 +468,13 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
                 point = sections.gauss[bisect_right(loc, mesh.boxes[i][0][0]) - 1]
                 point[2] = max(point[2], float(bounds[0][:, 2].max()), float(bounds[1][:, 2].max()))
                 point[4] = max(point[4], float(bounds[2][:, 2].max()))
+                if ends is not None:
+                    left, right = mesh.boxes[i][0]
+                    mid = (left + right) / 2
+                    for edge, distance in enumerate((mid - loc[0], loc[-1] - mid)):
+                        if distance < s["_endZone"][edge]:
+                            ends[edge, 0] = max(ends[edge, 0], float(bounds[2][:, :2].max()))
+                            ends[edge, 1] = max(ends[edge, 1], float(bounds[2][:, 2].max()))
                 yield tuple(v.max(axis=0, keepdims=True) for v in bounds[:3])
             return
         for i in range(0, len(panels), 32):
@@ -504,6 +514,8 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
             for i, r in enumerate(reactions)
         ],
     )
+    if ends is not None:
+        report["_ranges"] = [[float(swing[:, :2].max()), float(swing[:, 2].max())], *ends.tolist()]
     if advanced:
         report.update(loss=loss, iterations=iterations, residual=nonlinear_residual)
     if mesh:

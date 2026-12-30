@@ -67,7 +67,20 @@ public class RoadEnduranceTests
             s["continuous"]=continuous;
             shell=RoadProject.ShellSolve(s,a,p,3,.8,100,[-4,0,4]);
             shell.traffic=1825000;shell.punching=[.4,.4,.4];
-            var tx=Run(a).transfer!;
+            s["ends"]=3;
+            var audit=Run(a);
+            var tx=audit.transfer!;
+            var ends=audit.ends!;
+            Assert.Equal(3,ends.steps.Length);
+            Assert.Equal(.4,ends.section.offset,12);
+            Assert.Equal(ends.section.ea*.03,ends.section.ei,5);
+            Assert.Equal(continuous==1?3:6,ends.steps[^1].peaks.Length);
+            Assert.True(ends.steps[^1].nodes>ends.steps[0].nodes);
+            Assert.All(ends.steps,z=>{
+                Assert.Equal(audit.steps[^1].cases,z.cases);
+                Assert.InRange(z.balance,0,1e-5);
+                Assert.All(z.peaks,q=>Assert.Equal(RoadProject.ServiceLife(s,1825000,q[0]+q[1],0,.2,1000).damage,q[3],10));
+            });
             Assert.Equal(20,tx.cuts.Length);
             Assert.Equal(20,tx.prior.Length);
             Assert.Equal(20,tx.vehicle.Length);

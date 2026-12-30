@@ -1,8 +1,44 @@
-# Resistencia y vida a fatiga del tablero · 0.243
+# Resistencia y vida a fatiga del tablero · 0.244
+
+## Homologación y fatiga puntual · 0.244
+
+Activa **Homologar vigas y refinar extremos** debajo de **Transferencia losa–viga–apoyo y cortes equivalentes**. Elige de tres a seis mallas. Al exportar se guarda `shell.review.ends`. Recalcula la alternativa en Blender o Civil 3D y vuelve a cargarla en Lumora. El complemento de Blender añade las rigideces, la excentricidad y el daño de cada extremo al objeto **MEF · Lámina**. Civil 3D los muestra al ejecutar **LUMORARASANTE**. Los archivos sin la opción conservan el procedimiento anterior.
+
+Para el contraste instala en tu entorno de cálculo NumPy, SciPy con SuperLU y OpenSeesPy. Ejecuta desde LumoraTools con el caso descargado en **Contraste independiente**.
+
+```sh
+python scripts/bridge_opensees.py Puente.json Nudos.json
+python scripts/bridge_opensees.py Puente.json Caras.json --web-faces
+```
+
+Carga cada JSON en la misma alternativa. El formato `lumora-bridge-opensees-3` conserva el historial de las tres últimas mallas y los resultados completos de las dos últimas. El panel comprueba la geometría, las estaciones, las rigideces, la excentricidad, los picos por dominio, el cálculo de daño y los dos incrementos. El estudio previo usa el formato 2 y un refinamiento transversal diferente. No se pueden intercambiar los dos formatos.
+
+### Qué cambia
+
+- Cada viga tiene un alma rectangular de ancho b y altura h igual al peralte total menos el espesor de la losa. El centroide está por debajo del plano medio de la lámina a la mitad del peralte total. La lámina aporta la losa una sola vez. Se usa E = 4 700 000 √f’c por el factor de rigidez fisurada, con f’c en MPa y E en kN/m². EA = E b h, EI = E b h³/12, G = E/2,4 y GJ usa la constante de torsión rectangular de Saint-Venant. Se conserva la flexión en el plano vertical. La lámina toma la respuesta en planta sin añadir la flexión débil del alma.
+- La nueva referencia usa un solo `elasticBeamColumn` con desplazamientos rígidos de extremo y láminas `ShellMITC4`. Se obtienen de OpenSees las matrices elásticas y las recuperaciones de fuerzas y tensiones mediante desplazamientos unitarios. La integración del ancho del alma proyecta la cinemática sobre la viga y devuelve las fuerzas por transposición. SciPy ensambla y resuelve el sistema disperso con esas matrices. Se comprueban simetría, residuo por carga unitaria y equilibrio vertical. La reacción de la placa usa la media y el primer momento del desplazamiento vertical sobre el ancho del alma. OpenSees conserva la aproximación elástica y advierte si hay tracción. En ese caso se requiere comprobar el contacto unilateral por separado.
+- En el ensayo adicional se restringen en planta X e Y en una esquina inicial y X en la otra. Así se eliminan tres modos rígidos sin coaccionar toda la sección. La verificación adaptativa previa conserva sus condiciones de borde. Hay que contrastar con los grados de libertad de los aparatos de apoyo del proyecto.
+- Cada extremo de un dominio ocupa dos longitudes de placa o un cuarto del vano extremo, lo que sea menor. En cada incremento se añade un intervalo en cada extremo, con cuatro subdivisiones nodales por intervalo. En el interior se mantienen las estaciones de malla. Los vanos continuos se analizan juntos. En tableros discontinuos se refinan los dos extremos de cada vano por separado. Se mantiene el mismo tráfico, armado y posiciones del último barrido del camión. Q9 resuelve el camión de fatiga en todas las mallas. OpenSees repite además las cargas de resistencia en las tres últimas.
+- Las filas de `peaks` se agrupan de tres en tres por dominio. Representan losa completa, inicio y fin, con ΔM de flexión, ΔMxy (kN·m/m), Δσ (MPa) y D al horizonte. Se conservan los máximos de Gauss de cada componente, que pueden ocurrir en celdas o posiciones distintas. Cada cambio es el máximo relativo de esas cuatro magnitudes en todas las zonas. Se requieren dos incrementos sucesivos dentro de la tolerancia con equilibrio y compresión. El límite de 3.200 nudos comunes por dominio deja el estudio pendiente si impide terminar. El contraste con caras admite hasta 4.700 nudos por dominio.
+- El ensayo de sensibilidad `--web-faces` conserva los nudos comunes e incorpora las dos caras físicas de cada alma como líneas adicionales en Y. Evalúa la sensibilidad transversal del modelo independiente. El criterio de estabilidad en X no permite certificar convergencia transversal ni sustituir el máximo de la malla adaptativa. La tabla de cortes compara las superficies fijas del modelo adaptativo con las del modelo externo. La tabla de extremos compara las dos mallas longitudinales equivalentes.
+
+### Piloto R1 con la misma sección y posiciones de los ejes
+
+Tres vanos continuos, seis vigas, radio de 75 m, esviaje de 12°, losa de 0,20 m y peralte de 0,80 m. El alma de 0,45 × 0,60 m tiene EA de 3.378.377,36 kN, EI de 101.351,32 kN·m², GJ de 51.305,16 kN·m² y excentricidad de 0,40 m. Se repiten 5.634 casos de fatiga. Los dos tramos terminales miden 0,60 m. En la malla final la separación longitudinal de nudos en esas zonas es 25 mm.
+
+| Malla | Nudos comunes | D de losa Q9 | D de losa MITC4 | Cambio máximo Q9 | Cambio máximo MITC4 |
+|---|---:|---:|---:|---:|---:|
+| 4 | 2.349 | 0,086778 | 0,057271 | 1,200 % | Referencia |
+| 5 | 2.581 | 0,086698 | 0,057284 | 0,545 % | 0,255 % |
+| 6 | 2.813 | 0,087006 | 0,057313 | 0,426 % | 0,144 % |
+
+Los últimos dos incrementos cumplen el criterio longitudinal del 5 % en cada motor. El daño máximo de losa difiere un 34,1 % entre motores. La mediana de las diferencias de D en los 90 cortes se reduce del 47,92 % al 8,91 %, aunque 41 cortes superan el umbral de contraste del 10 %. Esta comparación cambia la formulación de la viga, la malla y la restricción en planta del ensayo. No permite atribuir la mejora a un único factor. El máximo de daño de la malla adaptativa anterior (0,13355) sigue en la revisión. Revisar las caras del alma y el refinamiento transversal antes de aceptar la equivalencia. Los criterios numéricos y la curva S-N son hipótesis del piloto, sujetos a las verificaciones de la sección de alcance normativo.
+
+## Compatibilidad con 0.243
 
 **Actualización del contraste externo.** Recalcular los resultados externos 0.242. Con la tangente reutilizada, ShellMITC4 podía conservar en sus secciones el estado de la carga anterior. La primera columna podía quedar a cero. La versión 0.243 ensambla las reacciones antes de cada consulta y contrasta las respuestas inicial y final con la recuperación elemento por elemento. El visor requiere `lumora-bridge-opensees-2`. El caso de entrada anterior se conserva. Se debe recalcular el caso en ambos complementos si se activa la transferencia.
 
-## Uso
+## Uso del contraste anterior sin refinamiento longitudinal
 
 1. En el estudio de rasante, activa la lámina del puente, contacto, barrido vehicular y **Resistencia y vida a fatiga**. Para la verificación adicional selecciona los cortes físicos, la lámina Q9 y **Transferencia losa–viga–apoyo y cortes equivalentes**. Activa el refinamiento dirigido y el submodelo para concentrar el cálculo en las uniones críticas. El bloque opcional `shell.review` mantiene la lectura de intercambios anteriores.
 2. Revisa las cargas, los factores, la rigidez fisurada y los apoyos. Indica el tránsito pesado diario del carril de diseño, el crecimiento anual como fracción, el horizonte y la curva S-N del detalle. El ejemplo usa 100 pasos diarios, crecimiento del 1 %, 50 años y 150 MPa a 2 millones de ciclos con exponente 3. La separación entre los ejes traseros del camión de fatiga es 9,144 m, el incremento dinámico es 0,15, el factor de fatiga es 1, se aplica un ciclo equivalente por paso y el límite ilustrativo de rango es 120 MPa. Sustituye estos valores por los contractuales y documenta la fuente. El factor 1 representa una prueba de servicio.
@@ -40,7 +76,7 @@ El indicador opcional `shell.review.transfer = 1` cambia la matriz de apoyo dura
 - Se reconstruye la malla Q9 inmediatamente anterior a partir de sus subdivisiones. Se calculan de nuevo ambos trenes de carga con las mismas estaciones finales. El camión de fatiga también se contrasta entre las dos últimas discretizaciones vehiculares. El indicador de barrido de cortes compara los cuatro últimos campos de cada fila. Si se agota el barrido dirigido original sin dos pasos consecutivos estables se pueden añadir cuatro rondas, hasta 24 intervalos nuevos en total por ronda.
 - En Lumora el filtro permite comparar cada magnitud por vano. Δ Q9 y Δ OS son cambios entre mallas de cada motor. Δ es la diferencia entre ambos motores. El denominador es el mayor valor absoluto del par, con piso de 10⁻¹². Una diferencia relativa grande cerca de cero se interpreta junto con el valor absoluto. En Blender cada objeto **MEF · Corte** conserva el rango de fatiga, daño y sensibilidad. Civil 3D incluye el daño en la guía y un resumen al ejecutar **LUMORARASANTE**.
 
-## Piloto R1, alternativa 4
+## Piloto R1, alternativa 4 · referencia anterior 0.243
 
 Se estudia el puente continuo de 16 m de longitud total y 9 m de ancho con tres vanos, seis vigas, radio de 75 m y esviaje de 12°. Se conservan cortes de 0,60 × 0,45 m y placas de 0,30 × 0,32 m. El control Q9 de 2.653 nudos alcanzó 104 intervalos por vano. En los dos últimos incrementos del barrido de resistencia la variación máxima fue de 2,38 % y 2,85 %. El control espacial con las mismas posiciones finales dio 0,0045 % y 0,3745 %. Se evaluaron 9.390 casos de resistencia y 5.634 del camión de fatiga por malla final. La mayor variación relativa en los 90 cortes Q9 fue del 0,00154 % entre las dos últimas mallas y del 3,01 % al cambiar la discretización de las posiciones del camión.
 

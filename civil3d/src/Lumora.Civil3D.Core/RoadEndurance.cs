@@ -14,6 +14,8 @@ public sealed partial class RoadProject
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public CutComparison? transfer {get;init;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public EndStudy? ends {get;init;}
     }
     internal sealed record CutComparison(double[][] cuts,double[][] prior,double[][] vehicle,double spatial,double sweep,bool balanced);
 
@@ -31,6 +33,7 @@ public sealed partial class RoadProject
         Read("factor",.1,3);
         Read("events",.1,20);
         Read("limit",1,500);
+        if(review.TryGetProperty("ends",out _)){Read("ends",3,6);Check(s["ends"]%1==0 && review.TryGetProperty("transfer",out _));}
         if(review.TryGetProperty("transfer",out _)){Read("transfer",1,1);Check(s.GetValueOrDefault("order")==2);}
     }
 
@@ -122,6 +125,7 @@ public sealed partial class RoadProject
             transfer=new(truck[^1],prior,earlier,Error(prior,3),Error(earlier,5),closed);
             within=within && closed && Max(transfer.spatial,transfer.sweep)<=s["tol"];
         }
-        return new(checks,foundations,peak,steps.ToArray(),stable,within){transfer=transfer};
+        var ends=s.ContainsKey("ends")?ReviewEnds(spec,a,p,width,depth,model,report):null;
+        return new(checks,foundations,peak,steps.ToArray(),stable,within && (ends==null || (ends.stable && ends.steps[^1].peaks.All(q=>q[2]<=s["limit"]&&q[3]<=1)))){transfer=transfer,ends=ends};
     }
 }

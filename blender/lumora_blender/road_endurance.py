@@ -15,6 +15,9 @@ def validate(s, fields):
             and s.get("contact", {}).get("order") == 2,
             "La transferencia por el alma requiere cortes físicos Q9.",
         )
+    if "ends" in s["review"]:
+        n=s["review"]["ends"]
+        check(type(n) is int and 3<=n<=6 and s["review"].get("transfer")==1, "Usa de 3 a 6 mallas de extremos con transferencia Q9.")
     check("sweeps" in s.get("contact", {}), "Activa el barrido vehicular para revisar la vida a fatiga.")
 
 
@@ -216,4 +219,11 @@ def verify(s, initial, spatial, width, depth, model, report, supports):
             cuts=truck[-1], prior=prior, vehicle=earlier, spatial=delta, sweep=vehicle, balanced=closed
         )
         result["within"] = within and closed and max(delta, vehicle) <= c["tol"]
+    if v.get("ends"):
+        from .road_ends import study
+        ends=study(spec,a,spatial,width,depth,model,report)
+        result["ends"]=ends
+        result["within"]=result["within"] and ends["stable"] and all(
+            p[2]<=v["limit"] and p[3]<=1 for p in ends["steps"][-1]["peaks"]
+        )
     return result

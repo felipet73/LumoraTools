@@ -72,6 +72,18 @@ public sealed partial class RoadProject
             {
                 var step=life.steps[^1];
                 HydraulicResults.Add($"Resistencia D/C {life.peak:0.000} · camión de fatiga {step.cases} casos · variación D {step.change:P2} · {(life.within?"dentro de hipótesis":"revisar")} · requiere contraste externo.");
+                if(life.ends is {} audit)
+                {
+                    var beam=audit.section;
+                    HydraulicResults.Add($"Alma · EA {beam.ea:0.##} kN · EI {beam.ei:0.##} kN m² · GJ {beam.gj:0.##} kN m² · excentricidad {beam.offset:0.###} m");
+                    foreach(var trial in audit.steps)
+                        HydraulicResults.Add($"Extremos Q9 · {trial.divisions} · {trial.nodes} nudos · D máx. {trial.peaks.Max(v=>v[3]):0.#####} · cambio {trial.change:P2}");
+                    if(audit.steps.LastOrDefault() is {} last)
+                        for(int i=0;i<last.peaks.Length;i+=3)
+                            HydraulicResults.Add($"Dominio {1+i/3} · Daño de losa al inicio {last.peaks[i+1][3]:0.#####} · al final {last.peaks[i+2][3]:0.#####}");
+                    HydraulicResults.Add(audit.limited?"Extremos pendientes por límite de malla":
+                        audit.stable?"Extremos estables en X · contrastar con OpenSees":"Revisar contacto y fatiga puntual en extremos");
+                }
                 if(life.transfer is {} tx)
                     HydraulicResults.Add($"Transferencia por el alma · {tx.cuts.Length} cortes · malla {tx.spatial:P2} · camión {tx.sweep:P2} · D de losa en cortes {tx.cuts.Max(q=>q[8]):0.#####} · "+
                         (tx.balanced && Max(tx.spatial,tx.sweep)<=spec["tol"]?"comparar con OpenSees":"revisar equilibrio o refinamiento"));

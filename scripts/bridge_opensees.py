@@ -500,7 +500,340 @@ def solve(d, boundaries, stations, divisions, edge_steps):
     return result
 
 
-def independent(d, divisions, edge_steps=1):
+def beam_terms(d):
+    a = d["structure"]
+    E = 4700 * sqrt(a["fc"]) * 1000 * a["cracked"]
+    b, h = d["web"], d["depth"] - d["slab"]
+    l, t = max(b, h), min(b, h)
+    J = l * t**3 * (1 / 3 - 0.21 * t / l * (1 - (t / l) ** 4 / 12))
+    return dict(ea=E * b * h, ei=E * b * h**3 / 12, gj=E / 2.4 * J, offset=d["depth"] / 2)
+
+
+def end_grid(d, boundaries, count, faces=False):
+    s = d["shell"]
+    length = 2 * s["contact"]["padL"]
+    start = min(length, (boundaries[1] - boundaries[0]) / 4)
+    end = min(length, (boundaries[-1] - boundaries[-2]) / 4)
+    inner = (s["panels"] + 1) // 2
+    # One MITC4 node at every Q9 station (including mid-side nodes).
+    axis = [boundaries[0]]
+
+    def extend(x, n):
+        axis.extend(np.linspace(axis[-1], x, 4 * n + 1)[1:])
+
+    extend(boundaries[0] + start, count)
+    for i, right in enumerate(boundaries[1:]):
+        extend(right if i < len(boundaries) - 2 else right - end, inner)
+    extend(boundaries[-1], count)
+    w = d["width"]
+    centers = [w * ((i + 0.5) / d["structure"]["girders"] - 0.5) for i in range(d["structure"]["girders"])]
+    knots = [-w / 2, *centers, w / 2]
+    ys = [v for x, y in zip(knots, knots[1:]) for v in np.linspace(x, y, 4, endpoint=False)] + [w / 2]
+    if faces:
+        # Add the physical web edges without moving any of the common nodes.
+        for y in centers:
+            for sign in (-1, 1):
+                face = y + sign * d["web"] / 2
+                if min(abs(q - face) for q in ys) > 1e-7:
+                    ys.append(face)
+        ys.sort()
+    if len(axis) * (4 * (len(centers) + 1) + 1) > 3200 or len(axis) * len(ys) > 4700:
+        raise GridLimit(
+            "Se alcanzó el límite del estudio de extremos (3200 nudos comunes o 4700 con caras)."
+        )
+    return np.array(axis), np.array(ys), np.array(centers)
+
+
+def foot_rows(ys, center, width):
+    # Mean translation and slope of a linear strip by exact quadrature.
+    mean = np.zeros(len(ys))
+    roll = np.zeros(len(ys))
+    for j, (a, b) in enumerate(zip(ys, ys[1:])):
+        x, z = max(a, center - width / 2), min(b, center + width / 2)
+        if z <= x:
+            continue
+        for u in (-1, 1):
+            q = (x + z + u * (z - x) / sqrt(3)) / 2
+            v = (z - x) / (2 * width) * np.array([b - q, q - a]) / (b - a)
+            mean[j : j + 2] += v
+            roll[j : j + 2] += 12 * (q - center) * v / width**2
+    if abs(mean.sum() - 1) > 1e-9 or abs(roll @ ys - 1) > 1e-9:
+        raise ValueError("El alma queda fuera de la losa.")
+    return mean, roll
+
+
+def end_elements(d, xs, ys, centers, mean):
+    """Use OpenSees' actual elastic element operators, including joint offsets.
+
+    Four node colours span the 24 unit displacements of every MITC4 element
+    simultaneously. This is a linear tangent extraction, not a nonlinear
+    material history. The virtual beam stations use 2 colours independently.
+    """
+    import openseespy.opensees as ops
+    import scipy.sparse as sp
+
+    nx, ny = len(xs), len(ys)
+    a, s = d["structure"], d["shell"]
+    E = 4700000 * sqrt(a["fc"]) * a["cracked"]
+    b, h = d["web"], d["depth"] - d["slab"]
+    terms = beam_terms(d)
+    e = terms["offset"]
+    xy = np.array([[coordinate(s, x, y) for y in ys] for x in xs])
+    ops.wipe()
+    ops.model("basic", "-ndm", 3, "-ndf", 6)
+    ops.section("ElasticMembranePlateSection", 1, E, 0.2, d["slab"], 0.0)
+    ops.geomTransf("Linear", 1, 0.0, 0.0, 1.0, "-jntOffset", 0.0, 0.0, -e, 0.0, 0.0, -e)
+
+    def populate(coords, plate, start):
+        m = coords.shape[1]
+        nodes = np.arange(nx * m).reshape(nx, m)
+        colors = [[] for _ in range(4 if plate else 2)]
+        for (i, j), k in np.ndenumerate(nodes):
+            tag = int(k) + start
+            ops.node(tag, *coords[i, j], 0.0)
+            colors[2 * (i % 2) + j % 2 if plate else i % 2].append(tag)
+        ids = []
+        transforms = []
+        for i in range(nx - 1):
+            for j in range(m - int(plate)):
+                tag = start + len(ids)
+                u = int(nodes[i, j])
+                if plate:
+                    ids.append([u, u + m, u + m + 1, u + 1])
+                    ops.element("ShellMITC4", tag, *[v + start for v in ids[-1]], 1)
+                    t = (coords[i + 1, j : j + 2] - coords[i, j : j + 2]).sum(axis=0)
+                    x, y = t / np.linalg.norm(t)
+                    transforms.append(
+                        [
+                            [x * x, y * y, -2 * x * y],
+                            [y * y, x * x, 2 * x * y],
+                            [x * y, -x * y, x * x - y * y],
+                        ]
+                    )
+                else:
+                    ids.append([u, u + m])
+                    # One web. The deck carries in-plane transverse action.
+                    ops.element(
+                        "elasticBeamColumn",
+                        tag,
+                        start + u,
+                        start + u + m,
+                        b * h,
+                        E,
+                        E / 2.4,
+                        terms["gj"] * 2.4 / E,
+                        b * h**3 / 12,
+                        0.0,
+                        1,
+                    )
+        ids = np.array(ids)
+        ne = len(ids)
+        size = len(colors) * 6
+        K = np.zeros((ne, size, size))
+        D = np.zeros((ne, 12 if plate else 5, size))
+        elements = range(start, start + ne)
+        rows = np.arange(ne)
+        for tags in colors:
+            local = np.isin(ids, np.asarray(tags) - start).argmax(axis=1) * 6
+            for dof in range(6):
+                for tag in tags:
+                    ops.setNodeDisp(tag, dof + 1, 1.0, "-commit")
+                K[rows, :, local + dof] = [ops.eleForce(k) for k in elements]
+                if plate:
+                    r = np.asarray([ops.eleResponse(k, "stresses") for k in elements]).reshape(ne, 4, 8)
+                    D[rows, :, local + dof] = (
+                        r[:, :, 3:6] @ np.asarray(transforms).transpose(0, 2, 1)
+                    ).reshape(ne, 12)
+                else:
+                    f = np.asarray([ops.eleResponse(k, "localForce") for k in elements])
+                    D[rows, :, local + dof] = f[:, [4, 10, 2, 3, 0]] * [1, -1, 1, 1, 1]
+                for tag in tags:
+                    ops.setNodeDisp(tag, dof + 1, 0.0, "-commit")
+        if not np.allclose(K, K.transpose(0, 2, 1), rtol=1e-8, atol=1e-6):
+            raise ArithmeticError("Tangente de OpenSees no simétrica.")
+        dofs = (ids[:, :, None] * 6 + np.arange(6)).reshape(ne, size)
+
+        def assemble(mat, index):
+            ii = np.broadcast_to(index[:, :, None], mat.shape).ravel()
+            jj = np.broadcast_to(dofs[:, None, :], mat.shape).ravel()
+            out = sp.coo_matrix((mat.ravel(), (ii, jj)), shape=(int(index.max() + 1), nx * m * 6)).tocsr()
+            out.eliminate_zeros()
+            return out
+
+        return assemble(K, dofs), assemble(D, np.arange(D.shape[1] * ne).reshape(ne, -1))
+
+    try:
+        K, slab = populate(xy, True, 1)
+        B, web = populate(mean @ xy, False, nx * ny + 1)
+    finally:
+        ops.wipe()
+    projection = sp.kron(sp.kron(sp.eye(nx), sp.csr_matrix(mean)), sp.eye(6), format="csr")
+    return K + projection.T @ B @ projection, slab, web @ projection
+
+
+def end_seats(d, xs, ys, marks, mean, roll):
+    import scipy.sparse as sp
+
+    c = d["shell"]["contact"]
+    L, W = c["padL"], c["padW"]
+    rows = []
+    cols = []
+    values = []
+    weights = []
+    groups = []
+    for group, station in enumerate(marks):
+        x = np.clip(station, xs[0] + L / 2, xs[-1] - L / 2)
+        for i, (a, b) in enumerate(zip(xs, xs[1:])):
+            l, r = max(a, x - L / 2), min(b, x + L / 2)
+            if r - l < 1e-12:
+                continue
+            for u in (-1, 1):
+                t = ((l + r + u * (r - l) / sqrt(3)) / 2 - a) / (b - a)
+                for v in (-1, 1):
+                    for line in mean + v * W / sqrt(12) * roll:
+                        j = np.flatnonzero(line)
+                        for index, k in ((i, 1 - t), (i + 1, t)):
+                            rows.extend([len(weights)] * len(j))
+                            cols.extend((index * len(ys) + j) * 6 + 2)
+                            values.extend(line[j] * k)
+                        weights.append((r - l) * W * c["bedK"] / 4)
+                        groups.append(group)
+    N = sp.csr_matrix((values, (rows, cols)), shape=(len(weights), 6 * len(xs) * len(ys)))
+    return N, np.array(weights), np.array(groups)
+
+
+def end_solve(d, marks, stations, count, faces):
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import splu
+
+    xs, ys, centers = end_grid(d, marks, count, faces)
+    nx, ny, n = len(xs), len(ys), len(centers)
+    mean, roll = np.array([foot_rows(ys, y, d["web"]) for y in centers]).transpose(1, 0, 2)
+    K, plate, beam = end_elements(d, xs, ys, centers, mean)
+    N, weights, groups = end_seats(d, xs, ys, marks, mean, roll)
+    R = sp.diags(weights) @ N
+    K = K + N.T @ R
+    # Two in-plane translations and one rotation only. A fixed end line would restrain web warping.
+    active = np.ones(K.shape[0], bool)
+    active[[0, (ny - 1) * 6]] = False
+    active[1] = False
+    free = np.flatnonzero(active)
+    mat = K[free][:, free].tocsc()
+    # The elastic tangent is symmetric after applying supports. Avoid
+    # unsymmetric pivot fill, and check the full unit-load residual below.
+    lu = splu(mat, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0, options={"SymmetricMode": True})
+    boxes, W, B = cut_weights(d, marks, xs, ys)
+    cuts = sp.kron(sp.csr_matrix(W), sp.eye(3)) @ plate
+    torques = sp.csr_matrix(B) @ beam[3::5]
+    del W, B
+    reactions = (
+        sp.csr_matrix(
+            (np.ones(len(groups)), (groups, np.arange(len(groups)))), shape=(len(marks), len(groups))
+        )
+        @ R
+    )
+    pieces = [plate, beam, cuts, torques, R, reactions]
+    split = np.cumsum([m.shape[0] for m in pieces])[:-1]
+    operator = sp.vstack(pieces, format="csr")[:, free]
+    anchors = [x for line in stations for x in line[:-1]] + [stations[-1][-1]]
+    a = d["structure"]
+    output = dict(nodes=nx * ny, panels=(nx - 1) * (ny - 1), cases=[], balance=0.0, loss=False)
+    # Solve a basis of loaded vertical DOFs only. Recover the complete
+    # signed load histories in blocks before taking max/min in each lane.
+    patterns = []
+    for fatigue in (False, True):
+        f = loads(d, xs, ys, np.searchsorted(ys, centers), anchors, fatigue)
+        f[:, 0].reshape(nx, ny)[:] = f[:, 0].reshape(nx, ny)[:, np.searchsorted(ys, centers)] @ mean
+        output["cases"].append(f.shape[1] - 4)
+        patterns.append(sp.csr_matrix(f))
+        del f
+    source = np.flatnonzero(sum(p.getnnz(axis=1) for p in patterns))
+    loads_at = np.searchsorted(free, source * 6 + 2)
+    basis = np.empty((len(free), len(source)))
+    for i in range(0, len(source), 48):
+        indices = loads_at[i : i + 48]
+        rhs = np.zeros((len(free), len(indices)), order="F")
+        rhs[indices, np.arange(len(indices))] = 1.0
+        z = lu.solve(rhs)
+        if not np.isfinite(z).all() or abs(mat @ z - rhs).max() > 1e-6:
+            raise ArithmeticError("Residuo excesivo en la base de cargas del tablero.")
+        basis[:, i : i + 48] = z
+    for fatigue, load in enumerate(patterns):
+        train = load[source].T.tocsr()
+        size = (train.shape[0] - 4) // 3
+        base = np.empty((operator.shape[0], 4))
+        high = np.zeros(len(base))
+        low = high.copy()
+        for i in range(0, len(base), 128):
+            chunk = slice(i, i + 128)
+            values = train @ np.ascontiguousarray((operator[chunk] @ basis).T)
+            base[chunk] = values[:4].T
+            mobile = values[4:].reshape(3, size, -1)
+            high[chunk] = np.maximum(0, (values[1:4] + mobile.max(axis=1)).max(axis=0))
+            low[chunk] = np.minimum(0, (values[1:4] + mobile.min(axis=1)).min(axis=0))
+        residual = train @ ((reactions[:, free] @ basis).sum(axis=0) - 1)
+        output["balance"] = max(output["balance"], float(abs(residual).max()))
+        ans = (
+            high - low
+            if fatigue
+            else np.maximum(
+                abs(base[:, 0] * a["deadFactor"] + high * a["liveFactor"]),
+                abs(base[:, 0] * a["deadFactor"] + low * a["liveFactor"]),
+            )
+        )
+        raw, web, deck_cuts, t, _, _ = np.split(ans, split)
+        raw = raw.reshape(-1, 4, 3)
+        bounds = raw.max(axis=(0, 1))
+        controls = []
+        for m in (int(np.argmax(bounds[:2])), 2):
+            where, gp = np.unravel_index(raw[:, :, m].argmax(), raw[:, :, m].shape)
+            i, j = divmod(where, ny - 1)
+            controls.append(
+                dict(
+                    x=xs[i : i + 2].tolist(),
+                    y=ys[j : j + 2].tolist(),
+                    gauss=int(gp) + 1,
+                    component=m,
+                    value=float(bounds[m]),
+                )
+            )
+        output["fatigueCells" if fatigue else "strengthCells"] = controls
+        peak = float(max(bounds[:2]) + bounds[2])
+        byspan = np.searchsorted(marks, (xs[:-1] + xs[1:]) / 2) - 1
+        parts = [
+            v.max(axis=(0, 1))
+            for v in (web.reshape(nx - 1, n, 5)[byspan == i] for i in range(len(marks) - 1))
+        ]
+        output["range" if fatigue else "moment"] = [peak, *[float(max(v[:2])) for v in parts]]
+        seat = slice(split[3], split[4])
+        if (base[seat, 0] + low[seat]).min() < -1e-5 or (
+            not fatigue and (base[seat, 0] * a["deadFactor"] + low[seat] * a["liveFactor"]).min() < -1e-5
+        ):
+            output["loss"] = True
+        if fatigue:
+            output["axial"] = [0.0, *[float(v[4]) for v in parts]]
+            for row, z, (x, y, m) in zip(output["cuts"], t, deck_cuts.reshape(-1, 3), strict=True):
+                row.extend([float(z), float(m), float(max(x, y) + m)])
+            width = count * 4 * (ny - 1)
+            output["endPeaks"] = [
+                [float(a0[:, :, :2].max()), float(a0[:, :, 2].max())]
+                for a0 in [raw, raw[:width], raw[-width:]]
+            ]
+        else:
+            output.update(
+                dead=base[split[4] :, 0].tolist(),
+                live=high[split[4] :].tolist(),
+                shear=[float(v[2]) for v in parts],
+                torque=[float(v[3]) for v in parts],
+            )
+            output["cuts"] = [
+                [*box, float(z), float(m)]
+                for box, z, m in zip(boxes, t, deck_cuts.reshape(-1, 3)[:, 2], strict=True)
+            ]
+    return output
+
+
+def independent(d, divisions, edge_steps=1, *, faces=False):
     s = d["shell"]
     marks = [-d["span"] / 2, *d["offsets"], d["span"] / 2]
     if not (
@@ -527,13 +860,17 @@ def independent(d, divisions, edge_steps=1):
         for i, line in enumerate(stations)
     ):
         raise ValueError("Las posiciones no corresponden a las luces.")
+    matched = s["review"].get("ends")
+
+    def domain(bounds, positions):
+        if matched:
+            return end_solve(d, bounds, positions, edge_steps, faces)
+        return solve(d, bounds, positions, divisions, edge_steps)
+
     if s["continuous"] or len(stations) == 1:
-        out = solve(d, marks, stations, divisions, edge_steps)
+        out = domain(marks, stations)
     else:
-        parts = [
-            solve(d, [x, y], [line], divisions, edge_steps)
-            for x, y, line in zip(marks, marks[1:], stations)
-        ]
+        parts = [domain([x, y], [line]) for x, y, line in zip(marks, marks[1:], stations)]
         out = dict(
             nodes=sum(p["nodes"] for p in parts),
             panels=sum(p["panels"] for p in parts),
@@ -541,6 +878,8 @@ def independent(d, divisions, edge_steps=1):
             balance=max(p["balance"] for p in parts),
             cases=[sum(p["cases"][j] for p in parts) for j in (0, 1)],
         )
+        if matched:
+            out["endPeaks"] = [q for part in parts for q in part["endPeaks"]]
         if s["review"].get("transfer"):
             out["cuts"] = [row for p in parts for row in p["cuts"]]
         for k in ("dead", "live"):
@@ -633,6 +972,68 @@ def refine_cuts(d, divisions, edges, refine):
         edges += 2
 
 
+def end_comparison(d, faces, engine):
+    s = d["shell"]
+    n = s["review"]["ends"]
+    if (
+        type(n) is not int
+        or not 3 <= n <= 6
+        or s["contact"].get("order") != 2
+        or not s["review"].get("transfer")
+    ):
+        raise ValueError("Elige 3 a 6 mallas con transferencia y Q9.")
+    limits = [-d["span"] / 2, *d["offsets"], d["span"] / 2]
+    for bounds in [limits] if s["continuous"] else [limits[i : i + 2] for i in range(len(limits) - 1)]:
+        end_grid(d, bounds, n, faces)
+    middle = (s["panels"] + 1) // 2
+    history = []
+    prior = result = None
+    traffic = sum(365 * s["trucks"] * (1 + s["growth"]) ** i for i in range(s["years"]))
+    last = None
+    for count in range(n - 2, n + 1):
+        prior, result = result, independent(d, middle, count, faces=faces)
+        peaks = []
+        for x, t in result["endPeaks"]:
+            stress = s["review"]["factor"] * 1250 * (x + t) / d["slab"] / d["areas"][0]
+            damage = traffic * s["review"]["events"] * (stress / s["stress"]) ** s["slope"] / s["cycles"]
+            peaks.append([x, t, stress, damage])
+        current = np.array(peaks)
+        delta = (
+            float((abs(last - current) / np.maximum(1e-12, np.maximum(last, current))).max())
+            if last is not None
+            else 0.0
+        )
+        last = current
+        history.append(
+            dict(
+                divisions=count,
+                nodes=result["nodes"],
+                balance=result["balance"],
+                loss=result["loss"],
+                peaks=peaks,
+                change=delta,
+            )
+        )
+        print(
+            f"Extremos {count} · {result['nodes']} nudos · D {current[:,3].max():.6f} · cambio {delta:.3%}",
+            flush=True,
+        )
+    stable = all(not t["loss"] and t["change"] <= s["contact"]["tol"] for t in history)
+    print("Estabilidad longitudinal, contrastar motores." if stable else "Revisar extremos o contacto.")
+    return dict(
+        format="lumora-bridge-opensees-3",
+        engine=engine,
+        input=d,
+        divisions=middle,
+        faces=faces,
+        section=beam_terms(d),
+        history=history,
+        stable=stable,
+        prior=prior,
+        result=result,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -644,6 +1045,11 @@ def main():
         "--refine-cuts",
         action="store_true",
         help="Refinar el voladizo hasta dos incrementos estables o 12 subdivisiones",
+    )
+    parser.add_argument(
+        "--web-faces",
+        action="store_true",
+        help="Añadir nudos en ambas caras del alma en el estudio de extremos",
     )
     args = parser.parse_args()
     data = json.loads(args.source.read_text(encoding="utf-8-sig"))
@@ -664,20 +1070,33 @@ def main():
         parser.error("Activa el control de resistencia y vida a fatiga y vuelve a calcular.")
     import openseespy.opensees as ops
 
-    if args.edges not in (2, 4, 6, 8, 10, 12):
-        parser.error("Usa 2, 4, 6, 8, 10 o 12 divisiones del voladizo")
-    if args.refine_cuts and not d["shell"]["review"].get("transfer"):
-        parser.error("Activa transferencia y cortes equivalentes en el caso de entrada.")
-    prior, result, edges = refine_cuts(d, args.divisions, args.edges, args.refine_cuts)
-    out = dict(
-        format="lumora-bridge-opensees-2",
-        engine=ops.version(),
-        input=d,
-        divisions=args.divisions,
-        edges=edges,
-        prior=prior,
-        result=result,
-    )
+    if d["shell"]["review"].get("ends"):
+        if args.refine_cuts or args.edges != 6 or args.divisions != 10:
+            parser.error(
+                "El estudio de extremos usa las estaciones del caso. Omite las opciones de la malla anterior."
+            )
+        try:
+            out = end_comparison(d, args.web_faces, ops.version())
+        except ImportError:
+            parser.error("El estudio de extremos requiere SciPy con soporte para matrices dispersas.")
+        prior, result = out["prior"], out["result"]
+    else:
+        if args.web_faces:
+            parser.error("Activa primero el estudio de extremos.")
+        if args.edges not in (2, 4, 6, 8, 10, 12):
+            parser.error("Usa 2, 4, 6, 8, 10 o 12 divisiones del voladizo")
+        if args.refine_cuts and not d["shell"]["review"].get("transfer"):
+            parser.error("Activa transferencia y cortes equivalentes en el caso de entrada.")
+        prior, result, edges = refine_cuts(d, args.divisions, args.edges, args.refine_cuts)
+        out = dict(
+            format="lumora-bridge-opensees-2",
+            engine=ops.version(),
+            input=d,
+            divisions=args.divisions,
+            edges=edges,
+            prior=prior,
+            result=result,
+        )
     for name, current, previous in zip(
         ["Losa", *["Vano " + str(i + 1) for i in range(len(d["offsets"]) + 1)]],
         result["details"],

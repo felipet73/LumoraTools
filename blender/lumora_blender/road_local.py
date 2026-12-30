@@ -193,7 +193,11 @@ class Mesh:
                     if (i + a, j + r) in nodes:
                         slaves[i + a, j + r] = [((i + a, j + k * d), v) for k, v in enumerate(weights)]
         free = sorted(nodes - slaves.keys())
-        self.K = Sparse(5 * len(free), [1] + [5 * k for k, (i, j) in enumerate(free) if i == 0])
+        locks = [5 * k for k, (i, j) in enumerate(free) if i == 0]
+        # The supplementary end study needs only the three rigid in-plane modes.
+        if "_endZone" in s:
+            locks = [locks[0], locks[-1]]
+        self.K = Sparse(5 * len(free), [1, *locks])
         if s.get("contact", {}).get("submodel") and (self.count > LIMIT or min(c[2] for c in cells) <= 4):
             self.K.elements = []
         self.xy = np.array([plan(s, coord(xs, i, order), coord(ys, j, order)) for i, j in free])

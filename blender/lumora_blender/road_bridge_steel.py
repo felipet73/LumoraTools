@@ -390,6 +390,19 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
                         truckStable=review["stable"],
                         internalChecks=review["within"],
                     )
+                    if "ends" in review:
+                        audit=review["ends"]
+                        beam=audit["section"]
+                        info.update(beamEA_kN=beam["ea"], beamEI_kNm2=beam["ei"],beamGJ_kNm2=beam["gj"],
+                                    centroidOffset_m=beam["offset"],endGrids=len(audit["steps"]),
+                                    endStable=audit["stable"],endLimit=audit["limited"])
+                        if audit["steps"]:
+                            step=audit["steps"][-1]
+                            group=0 if len(step["peaks"])==3 else i*3
+                            info.update(endChange=step["change"], endNodes=step["nodes"],
+                                        peakDeckDamage=step["peaks"][group][3],
+                                        leftEndDamage=step["peaks"][group+1][3],
+                                        rightEndDamage=step["peaks"][group+2][3])
                 yield (
                     f"MEF · Lámina {i + 1}",
                     (vs, []),

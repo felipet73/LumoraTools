@@ -110,7 +110,22 @@ class BridgeLifeTests(unittest.TestCase):
         for s["continuous"] in [0, 1]:
             report = contact.adaptive(s, a, p, 3, 0.8, 100, [-4, 0, 4])
             report.update(traffic=1825000, punching=[0.4] * 3)
-            compare = test(a)["transfer"]
+            s["review"]["ends"] = 3
+            audit = test(a)
+            compare = audit["transfer"]
+            end = audit["ends"]
+            self.assertAlmostEqual(end["section"]["offset"], 0.4)
+            self.assertAlmostEqual(end["section"]["ei"] / end["section"]["ea"], 0.03)
+            self.assertEqual(len(end["steps"]), 3)
+            self.assertEqual(len(end["steps"][-1]["peaks"]), 3 if s["continuous"] else 6)
+            self.assertGreater(end["steps"][-1]["nodes"], end["steps"][0]["nodes"])
+            for z in end["steps"]:
+                self.assertLess(z["balance"], 1e-5)
+                self.assertEqual(z["cases"], audit["steps"][-1]["cases"])
+                for flex, twist, stress, damage in z["peaks"]:
+                    self.assertAlmostEqual(
+                        life.endurance(s, 1825000, flex + twist, 0, 0.2, 1000)["damage"], damage
+                    )
             self.assertEqual([len(compare[k]) for k in ("prior", "cuts", "vehicle")], [20] * 3)
             self.assertLess(report["balance"], 1e-5)
             for row, raw in zip(compare["cuts"], report["contact"]["local"]["final"]["cuts"]["rows"]):
@@ -283,6 +298,34 @@ class IndependentBridgeTests(unittest.TestCase):
             self.assertEqual(result["cases"], [270, 162] if continuous else [300, 180])
             self.assertLess(result["balance"], 1e-5)
             np.testing.assert_allclose(cuts, cuts[::-1], atol=1e-8)
+
+        if find_spec("scipy"):
+            d["shell"].update(panels=3)
+            d["shell"]["review"].update(ends=3)
+            for mode in (0, 1):
+                d["shell"]["continuous"] = mode
+                live = independent(d, 2, 2, faces=bool(mode))
+                self.assertLess(live["balance"], 1e-5)
+                self.assertEqual(len(live["endPeaks"]), 3 if mode else 6)
+                self.assertAlmostEqual(live["range"][0], sum(live["endPeaks"][0]), 6)
+                np.testing.assert_allclose(live["endPeaks"][1], live["endPeaks"][-1], rtol=1e-5)
+
+    def test_projected_section_and_footprint(self):
+        import numpy as np
+        from scripts.bridge_opensees import beam_terms, foot_rows
+
+        end = importlib.import_module(project.__package__ + ".road_ends")
+        for depth, slab, width in [(0.8, 0.2, 0.45), (0.6, 0.25, 0.6), (1.8, 0.35, 0.4)]:
+            d = dict(depth=depth, slab=slab, web=width, structure=dict(fc=32, cracked=0.42))
+            actual = beam_terms(d)
+            reference = end.section(32, 0.42, depth, slab, width)
+            for key in reference:
+                self.assertAlmostEqual(actual[key], reference[key], 7)
+            y = np.array([-1.0, -0.2, 0.1, 0.14, 0.5, 1.0])
+            mean, roll = foot_rows(y, 0.1, width)
+            self.assertAlmostEqual(mean @ (4 + 2 * y), 4.2)
+            self.assertAlmostEqual(roll @ (4 + 2 * y), 2.0)
+            self.assertAlmostEqual(roll.sum(), 0.0)
 
     def test_external_refinement_requires_two_stable_increments_and_keeps_limits(self):
         from unittest.mock import patch

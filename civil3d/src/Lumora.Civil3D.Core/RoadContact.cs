@@ -24,6 +24,7 @@ public sealed partial class RoadProject
     private sealed record ContactPass(ShellResult Report,double[][] Pads,double[] Field,double[]? Loss=null,int Iterations=0,double Residual=0,JointBalance? Local=null)
     {
         public int[][]? Peaks {get;init;}
+        public double[][]? EndRanges {get;init;}
     }
     private const int ContactLimit=720;
 
@@ -345,6 +346,8 @@ public sealed partial class RoadProject
         double plate=0,twist=0,membrane=0,swing=0,torsion=0;
         var field=new double[cells?.Length??(nx-1)*(ny-1)];
         int panelId=0;
+        int endCells=(int)s.GetValueOrDefault("_end")*UnitCell;
+        double[][]? ranges=endCells>0?[new double[2],new double[2],new double[2]]:null;
         mesh?.StartCuts(u[0].Length);
         if(springs!=null && forces==null)residual=Combinations(residual,a);
         var response=new double[u[0].Length];
@@ -360,6 +363,13 @@ public sealed partial class RoadProject
                 var z=Bounds(response);
                 if(index<0)
                 {
+                    if(ranges!=null && r%6<3)
+                    {
+                        int component=r%6==2?1:0;
+                        ranges[0][component]=Max(ranges[0][component],z.range);
+                        if(cells![panelId].X<endCells)ranges[1][component]=Max(ranges[1][component],z.range);
+                        if(cells[panelId].X>=(nx-1)*UnitCell-endCells)ranges[2][component]=Max(ranges[2][component],z.range);
+                    }
                     if(r%6<2){plate=Max(plate,z.Peak);swing=Max(swing,z.range);indicator=Max(indicator,z.Peak);}
                     else if(r%6==2)
                     {
@@ -383,6 +393,7 @@ public sealed partial class RoadProject
         return new(new(mesh?.Count??nx*ny,field.Length,cols-4,residual.Max(t=>Abs(t)),plate+twist,membrane,swing+torsion,girders,bearings),
             pads.ToArray(),field,loss,iterations,nonlinearResidual,mesh?.Recover(u,Bounds,a["web"],depth-h))
         {
+            EndRanges=ranges,
             Peaks=s.ContainsKey("focus")?mesh!.CriticalAnchors(depth-h,a["web"],(cols-4)/30,forces!=null,a):null
         };
     }

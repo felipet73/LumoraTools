@@ -152,7 +152,10 @@ public sealed partial class RoadProject
             }
             var free=nodes.Where(p=>!slaves.ContainsKey(p)).Order().ToArray();
             xy=free.Select(p=>ShellPoint(s,AtCell(xs,p.x,order),AtCell(ys,p.y,order))).ToArray();
-            Matrix=new(Size,Enumerable.Range(0,free.Length).Where(i=>free[i].x==0).Select(i=>5*i).Append(1).ToHashSet());
+            var locks=Enumerable.Range(0,free.Length).Where(i=>free[i].x==0).Select(i=>5*i).ToArray();
+            // Remove only in-plane rigid motion during the matched end study.
+            if(s.ContainsKey("_end"))locks=[locks[0],locks[^1]];
+            Matrix=new(Size,locks.Append(1).ToHashSet());
             var weights=Enumerable.Range(0,free.Length).ToDictionary(i=>free[i],i=>new Dictionary<int,double>{{i,1}});
             Dictionary<int,double> Expand((int,int) p)
             {

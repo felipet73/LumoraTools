@@ -27,6 +27,22 @@ class RoadLedgerTests(unittest.TestCase):
         self.assertEqual(result["profiles"][1]["ribbon"][-1], [70, 2, 1])
         self.assertEqual(json.loads(unquote(roads.encode(result))), result)
 
+    def test_pipe_uses_three_dimensional_chainage_and_separate_crossing(self):
+        path = [(0, 0, 0), (3, 0, -4), (3, 12, -4)]
+        length, axis = roads.pipe_axis(path, 0.6, 1555)
+        self.assertEqual(length, 17)
+        self.assertEqual(axis["diameterMm"], 600)
+        self.assertEqual(axis["crossingPk"], 1555)
+        bodies = importlib.import_module(project.__package__ + ".road_bodies")
+        rings = [bodies.sleeve(a, b, 0.3, 0.35)[0] for a, b in zip(path, path[1:])]
+        recovered, diameter = roads.sleeve_axis(rings[0] + rings[1])
+        self.assertAlmostEqual(diameter, 0.7)
+        self.assertAlmostEqual(roads.pipe_axis(recovered, diameter)[0], 17)
+        with self.assertRaises(ValueError):
+            roads.sleeve_axis(rings[0] + rings[0])
+        with self.assertRaises(ValueError):
+            roads.pipe_axis([(0, 0, 0)], 0.4)
+
     def test_assembly_and_hoop(self):
         v = [(0, 0, 0), (0, 0, 2), (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 0, 0)]
         pts, faces, weight = roads.bars(v, [(0, 1), (2, 3), (3, 4), (4, 5)], 20, True)

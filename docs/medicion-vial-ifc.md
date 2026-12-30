@@ -60,3 +60,11 @@ Al exportar el corredor o una cuneta panelizada, el IFC conserva tres puntos de 
 3. Revisa los solapes y el saldo propuesto. Confirma la sustitución de la fila por los tramos libres y guarda el borrador. El servidor vuelve a revisar las reservas al guardar. Si otra persona reservó el mismo tramo, revisa el nuevo saldo antes de confirmar de nuevo.
 
 Los elementos puntuales o sin coordenadas de sección no permiten selección por franjas. Se respetan los flujos de cantidades por pieza y la entrada por abscisas donde corresponda.
+
+### Tuberías por metro lineal (Blender 0.250)
+
+Para redes de gravedad y presión, alcantarillas tubulares, bajantes y subdrenes, la longitud instalada es la suma de las distancias 3D del eje. Cada conducto empieza en 0+000. El PK de cruce de la vía se conserva por separado cuando está disponible. Los cabezales, pozos y accesorios no suman longitud de tubería. Comprueba el diámetro modelado contra el diámetro nominal y la ficha del proveedor.
+
+En Presupuestos indica el largo físico del tubo y el encaje que se consume por unión para cada diámetro. Si se usa longitud útil ya descontada, ingresa encaje cero. Para N tubos de largo L con encaje e, la cobertura es N × L − (N − 1) × e. La estimación reserva tramos comerciales completos independientes por eje. Revisa cortes aprovechables, accesorios y piezas especiales con el proveedor. Solo los metros instalados se trasladan al saldo contractual en Planillas.
+
+Para un conducto de planchas atornilladas tipo ARMCO usa el modo de anillos con los datos de la ficha de montaje. El largo y el traslape determinan la cobertura por anillo. La ficha establece las planchas por anillo, los pernos de las juntas longitudinales por anillo completo y los pernos adicionales de cada junta transversal entre anillos. Cuenta los pernos de las intersecciones una sola vez. El consumo de planchas y pernos no se suma a los metros certificados. Las piezas de extremo especiales o los cambios de sección requieren despiece específico.

@@ -120,6 +120,38 @@ def ditch_panels(vertices, faces, stations):
     return result
 
 
+def pipe_axis(path, diameter, crossing_pk=None):
+    """Station along the installed 3D centreline, independent of the road PK."""
+    if len(path) < 2 or any(len(p) != 3 or not all(map(isfinite, p)) for p in path):
+        raise ValueError("Eje de tubería")
+    length = sum(dist(a, b) for a, b in zip(path, path[1:]))
+    if not isfinite(length) or length < 0.001:
+        raise ValueError("Longitud de tubería")
+    return length, dict(
+        points=[[round(v, 6) for v in p] for p in path],
+        diameterMm=round(1000 * diameter, 3) if diameter and diameter > 0 else None,
+        crossingPk=crossing_pk,
+    )
+
+
+def sleeve_axis(vertices):
+    """Read the two outer and two inner rings emitted by road_bodies.sleeve."""
+    if not vertices or len(vertices) % 128:
+        raise ValueError("Sección de tubería desconocida")
+    path = []
+    for i in range(0, len(vertices), 128):
+        ends = []
+        for j in (i, i + 64):
+            a, b = vertices[j], vertices[j + 16]
+            ends.append([(x + y) / 2 for x, y in zip(a, b)])
+        if path and dist(path[-1], ends[0]) > 0.001:
+            raise ValueError("Subdrén discontinuo")
+        if not path:
+            path.append(ends[0])
+        path.append(ends[1])
+    return path, dist(vertices[0], vertices[16])
+
+
 def encode(document):
     return quote(json.dumps(document, ensure_ascii=False, separators=(",", ":"), allow_nan=False), safe="")
 
@@ -167,6 +199,11 @@ def evidence(scene, obj, props, vertices, faces, edges=()):
         else:
             doc["warning"] = "Cantidad pendiente. Revisa geometría, dimensiones y unidad."
 
+    def pipe(name, path, diameter, method):
+        length, guide = pipe_axis(path, diameter, pk)
+        add(name, "m", length, method)
+        doc["items"][-1].update(start=0, end=length, pipe=guide)
+
     generated = None
     try:
         meta = json.loads(obj.data.get("Lumora.Civil", "{}"))
@@ -184,14 +221,9 @@ def evidence(scene, obj, props, vertices, faces, edges=()):
             elif meta.get("sections"):
                 frame = json.loads(obj.data["Lumora.Marco"])
                 doc.update(corridor(meta["sections"], frame["origin"][2]))
-            else:
+            elif meta.get("kind") in ("pipe", "pressure"):
                 path = meta["route"]
-                add(
-                    "Tubería · " + obj.name,
-                    "m",
-                    sum(dist(a, b) for a, b in zip(path, path[1:])),
-                    "Eje Civil 3D",
-                )
+                pipe("Tubería · " + obj.name, path, meta.get("diameter"), "Eje Civil 3D")
                 if not faces and meta.get("diameter"):
                     generated = bars(
                         path, list(zip(range(len(path) - 1), range(1, len(path)))), 1000 * meta["diameter"]
@@ -201,7 +233,11 @@ def evidence(scene, obj, props, vertices, faces, edges=()):
             generated = pts, tri
             add("Acero de puente", "kg", kg, "Ejes modelados · 7850 kg/m³ · cercos Ø10")
         elif label.startswith(("Alcantarilla", "Bajante", "Subdrén")):
-            add(label.split(" · ")[0] + " · tubería", "m", number("length"), "Longitud de eje")
+            path, outer_diameter = sleeve_axis(vertices)
+            pipe(
+                label.split(" · ")[0] + " · tubería", path,
+                number("diameter") or outer_diameter, "Longitud de eje",
+            )
         elif label.startswith("Cuneta"):
             stations = obj.get("Lumora.estacionesCuneta")
             if stations is not None:

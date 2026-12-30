@@ -63,10 +63,12 @@ public sealed partial class RoadProject
         {
             int n=transverse?count:level;
             int size=middle*spans+2*n;
-            var grid=transverse?FaceGrid(contact.y,a["web"],level):null;
+            bool wheel=transverse&&spec.ContainsKey("wheel");
+            int passes=wheel?level-4:0;
+            var grid=wheel?WheelGrid(contact.y,a["web"],spec,p,passes):transverse?FaceGrid(contact.y,a["web"],level):null;
             int ny=grid==null?4*(contact.y.Length-1)+1:2*grid.Length-1;
-            if((4*size+1)*ny>(transverse?12000:PatchLimit))break;
-            var cells=Enumerable.Range(0,transverse?size*2:size).SelectMany(i=>Enumerable.Range(0,(grid??contact.y).Length-1)
+            if((4*size+1+4*passes)*ny>(transverse?12000:PatchLimit))break;
+            var cells=Enumerable.Range(0,transverse?size*2+2*passes:size).SelectMany(i=>Enumerable.Range(0,(grid??contact.y).Length-1)
                 .Select(j=>new Tile(i*UnitCell,j*UnitCell,UnitCell))).ToArray();
             if(!transverse)cells=SplitCells(cells,cells.ToHashSet());
             var pressure=new List<double[]>();
@@ -88,17 +90,36 @@ public sealed partial class RoadProject
                 }
                 if(transverse)lines=lines.Select(line=>line.Zip(line.Skip(1),(x,y)=>new[]{x,(x+y)/2})
                     .SelectMany(v=>v).Append(line[^1]).ToArray()).ToArray();
-                var state=new Inputs(spec){["_end"]=transverse?2*n:n,["samples"]=final.samples};
-                var pass=ContactAnalysis(state,a,p,width,depth,model.dead,lines,contact.y,cells,
-                    final.stations?.Skip(start).Take(spans).ToArray(),grid);
-                if(transverse)pressure.AddRange(pass.Pads.Select(row=>row[1..]));
-                nodes+=pass.Report.nodes;
-                cases+=pass.Report.cases;
-                balance=Max(balance,pass.Report.balance);
-                residual=Max(residual,pass.Residual);
-                loss=Max(loss,pass.Loss!.Max());
-                equilibrium=Max(equilibrium,pass.Local!.equilibrium);
-                foreach(var pair in pass.EndRanges!)
+                if(wheel)for(int i=0;i<spans;i++)
+                    lines[i]=WheelAxis(lines[i],i==0,i==spans-1,n,spec["wheelL"],passes);
+                var state=new Inputs(spec){["_end"]=transverse?2*n+passes:n,["samples"]=final.samples};
+                var stations=final.stations?.Skip(start).Take(spans).ToArray();
+                double[][] ranges;
+                if(wheel)
+                {
+                    var audit=WheelSweep(state,a,p,width,depth,model.dead,lines,contact.y,cells,stations,grid!);
+                    pressure.AddRange(audit.pressure!);
+                    nodes+=audit.nodes;
+                    cases+=audit.cases;
+                    balance=Max(balance,audit.balance);
+                    residual=Max(residual,audit.residual);
+                    loss=Max(loss,audit.loss);
+                    equilibrium=Max(equilibrium,audit.equilibrium);
+                    ranges=audit.peaks;
+                }
+                else
+                {
+                    var pass=ContactAnalysis(state,a,p,width,depth,model.dead,lines,contact.y,cells,stations,grid);
+                    if(transverse)pressure.AddRange(pass.Pads.Select(row=>row[1..]));
+                    nodes+=pass.Report.nodes;
+                    cases+=pass.Report.cases;
+                    balance=Max(balance,pass.Report.balance);
+                    residual=Max(residual,pass.Residual);
+                    loss=Max(loss,pass.Loss!.Max());
+                    equilibrium=Max(equilibrium,pass.Local!.equilibrium);
+                    ranges=pass.EndRanges!;
+                }
+                foreach(var pair in ranges)
                 {
                     var life=ServiceLife(spec,report.traffic,pair.Sum(),0,a["slab"],model.slab.area);
                     peaks.Add([pair[0],pair[1],life.stress,life.damage]);

@@ -135,7 +135,7 @@ public sealed partial class RoadProject
             order=(int)s.GetValueOrDefault("order",1);
             var nodes=cells.SelectMany(t=>t.Points(order)).ToHashSet();
             Count=nodes.Count;
-            if(s.ContainsKey("submodel")&&(Count>LocalLimit||cells.Any(t=>t.D<=4)))elements=[];
+            if((s.ContainsKey("wheel")&&transverse!=null)||s.ContainsKey("submodel")&&(Count>LocalLimit||cells.Any(t=>t.D<=4)))elements=[];
             var slaves=new Dictionary<(int,int),List<((int,int) node,double w)>>();
             foreach(var cell in cells)
             {

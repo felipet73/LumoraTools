@@ -119,6 +119,21 @@ class BridgeLifeTests(unittest.TestCase):
                 [z["divisions"] for z in face["steps"]], [3, 4, 5] if s["continuous"] else [2, 3, 4]
             )
             self.assertFalse(face["limited"])
+            s["review"].update(wheel=1, faceEnd=6)
+            nested = test(a)["ends"]["transverse"]["steps"]
+            s["review"].pop("wheel")
+            self.assertEqual([x["divisions"] for x in nested], [4, 5, 6])
+            for k in ("peaks", "pressure"):
+                import numpy as np
+
+                np.testing.assert_allclose(
+                    nested[0][k],
+                    next(x for x in face["steps"] if x["divisions"] == 4)[k],
+                    rtol=1e-7,
+                    atol=1e-7,
+                )
+            self.assertTrue(all(x["balance"] < 1e-5 and x["cases"] == nested[0]["cases"] for x in nested))
+            self.assertLess(nested[1]["nodes"], nested[2]["nodes"])
             for item in face["steps"]:
                 self.assertLess(item["balance"], 1e-5)
                 self.assertEqual(item["cases"], end["steps"][-1]["cases"])

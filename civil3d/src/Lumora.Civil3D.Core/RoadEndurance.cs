@@ -33,6 +33,10 @@ public sealed partial class RoadProject
         Read("factor",.1,3);
         Read("events",.1,20);
         Read("limit",1,500);
+        if(review.TryGetProperty("wheel",out _)){
+            Read("wheel",1,1);
+            Check(review.TryGetProperty("faceEnd",out var target)&&target.GetDouble()>=6);
+        }
         if(review.TryGetProperty("faceEnd",out _)){
             Read("faceEnd",4,8);
             Check(s["faceEnd"]%1==0 && review.TryGetProperty("transverse",out _));

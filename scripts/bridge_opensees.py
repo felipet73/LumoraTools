@@ -509,6 +509,49 @@ def beam_terms(d):
     return dict(ea=E * b * h, ei=E * b * h**3 / 12, gj=E / 2.4 * J, offset=d["depth"] / 2)
 
 
+def wheel_grid(panels, centers, web, width, track, edge, contact, passes):
+    """Nested bisections in the clear slab, ranked by tributary tyre overlap."""
+    half = contact["wheelW"] / 2
+    dual = (contact["wheelW"] + contact["dualGap"]) / 2
+    offsets = [0, -dual, dual] if contact["dualGap"] else [0]
+    side = width / 2 - edge - track / 2
+    tyres = [lane + d * track / 2 + t for lane in (-side, 0, side) for d in (-1, 1) for t in offsets]
+    knots = list(panels)
+    for _ in range(passes):
+        scores = []
+        for j, (lo, hi) in enumerate(zip(knots, knots[1:])):
+            mid = (lo + hi) / 2
+            if mid >= -1e-9 or any(abs(mid - y) < web / 2 for y in centers):
+                continue
+            wet = sum(max(0, min(hi, t + half) - max(lo, t - half)) for t in tyres)
+            # Mirror the split by index. Integer keys keep tied rankings portable.
+            score = (hi - lo) + 4 * wet
+            scores.append((-int(score * 1e9 + 0.5), j))
+        add = []
+        for _, j in sorted(scores)[: (len(centers) + 1) // 2]:
+            add.extend(((knots[j] + knots[j + 1]) / 2, (knots[-j - 2] + knots[-j - 1]) / 2))
+        knots = sorted(knots + add)
+    return knots
+
+
+def wheel_axis(line, left, right, count, length, passes):
+    x = list(line)
+    for k in range(passes):
+        add = []
+        for side in ([1] if left else []) + ([-1] if right else []):
+            z = x[::side]
+
+            # Resolve the moving footprint as it enters/leaves each terminal zone.
+            def score(i):
+                h = abs(z[i + 1] - z[i])
+                return int(1e9 * h * length / (length + abs(z[i] - z[0])) + 0.5)
+
+            i = max(range(2 * count + k), key=score)
+            add.append((z[i] + z[i + 1]) / 2)
+        x = sorted(x + add)
+    return x
+
+
 def end_grid(d, boundaries, count, faces=False):
     s = d["shell"]
     length = 2 * s["contact"]["padL"]
@@ -532,7 +575,8 @@ def end_grid(d, boundaries, count, faces=False):
     ys = [v for x, y in zip(knots, knots[1:]) for v in np.linspace(x, y, 4, endpoint=False)] + [w / 2]
     if s["review"].get("transverse"):
         # Two Q9 panels across each web. Grade the clear spans from both faces.
-        divisions = count
+        rolling = s["review"].get("wheel")
+        divisions = 4 if rolling else count
         if not 2 <= divisions <= 8 or d["web"] >= w / len(centers):
             raise ValueError("Revisa las caras de las vigas y sus separaciones.")
         half = d["web"] / 2
@@ -543,6 +587,19 @@ def end_grid(d, boundaries, count, faces=False):
             panels.extend(first + (y - half - first) * j / k for j in range(1, k))
             panels.extend((y - half, y, y + half))
         panels.extend(np.linspace(panels[-1], w / 2, (divisions + 1) // 2 + 1)[1:])
+        if rolling:
+            panels = wheel_grid(
+                panels,
+                centers,
+                d["web"],
+                w,
+                d["spatial"]["track"],
+                d["spatial"]["edge"],
+                s["contact"],
+                count - 4,
+            )
+            x = wheel_axis(axis[::2], True, True, fixed, s["contact"]["wheelL"], count - 4)
+            axis = [v for lo, hi in zip(x, x[1:]) for v in (lo, (lo + hi) / 2)] + [x[-1]]
         ys = [v for lo, hi in zip(panels, panels[1:]) for v in (lo, (lo + hi) / 2)] + [w / 2]
         if len(axis) * len(ys) > 12000:
             raise GridLimit("El estudio transversal supera 12000 nudos por dominio.")
@@ -815,41 +872,41 @@ def end_solve(d, marks, stations, count, faces):
     anchors = [x for line in stations for x in line[:-1]] + [stations[-1][-1]]
     a = d["structure"]
     output = dict(nodes=nx * ny, panels=(nx - 1) * (ny - 1), cases=[], balance=0.0, loss=False)
-    # Solve a basis of loaded vertical DOFs only. Recover the complete
-    # signed load histories in blocks before taking max/min in each lane.
-    patterns = []
+    del K, N, pieces, plate, beam, cuts, torques
+    # Limit memory independently of the number of truck positions. Retain the
+    # signed envelope for EVERY Gauss sample across all batches and lanes.
+    vertical = np.searchsorted(free, np.arange(nx * ny) * 6 + 2)
     for fatigue in (False, True):
-        f = loads(d, xs, ys, np.searchsorted(ys, centers), anchors, fatigue)
-        f[:, 0].reshape(nx, ny)[:] = f[:, 0].reshape(nx, ny)[:, np.searchsorted(ys, centers)] @ mean
-        output["cases"].append(f.shape[1] - 4)
-        patterns.append(sp.csr_matrix(f))
-        del f
-    source = np.flatnonzero(sum(p.getnnz(axis=1) for p in patterns))
-    loads_at = np.searchsorted(free, source * 6 + 2)
-    basis = np.empty((len(free), len(source)))
-    for i in range(0, len(source), 48):
-        indices = loads_at[i : i + 48]
-        rhs = np.zeros((len(free), len(indices)), order="F")
-        rhs[indices, np.arange(len(indices))] = 1.0
-        z = lu.solve(rhs)
-        if not np.isfinite(z).all() or abs(mat @ z - rhs).max() > 1e-6:
-            raise ArithmeticError("Residuo excesivo en la base de cargas del tablero.")
-        basis[:, i : i + 48] = z
-    for fatigue, load in enumerate(patterns):
-        train = load[source].T.tocsr()
-        size = (train.shape[0] - 4) // 3
         base = np.empty((operator.shape[0], 4))
         high = np.zeros(len(base))
         low = high.copy()
-        for i in range(0, len(base), 128):
-            chunk = slice(i, i + 128)
-            values = train @ np.ascontiguousarray((operator[chunk] @ basis).T)
-            base[chunk] = values[:4].T
-            mobile = values[4:].reshape(3, size, -1)
-            high[chunk] = np.maximum(0, (values[1:4] + mobile.max(axis=1)).max(axis=0))
-            low[chunk] = np.minimum(0, (values[1:4] + mobile.min(axis=1)).min(axis=0))
-        residual = train @ ((reactions[:, free] @ basis).sum(axis=0) - 1)
-        output["balance"] = max(output["balance"], float(abs(residual).max()))
+        total = 0
+        for offset in range(0, len(anchors), 12):
+            f = loads(d, xs, ys, np.searchsorted(ys, centers), anchors[offset : offset + 12], fatigue)
+            f[:, 0].reshape(nx, ny)[:] = f[:, 0].reshape(nx, ny)[:, np.searchsorted(ys, centers)] @ mean
+            total += f.shape[1] - 4
+            size = (f.shape[1] - 4) // 3
+            for i in range(0, f.shape[1], 40):
+                j = min(i + 40, f.shape[1])
+                rhs = np.zeros((len(free), j - i), order="F")
+                rhs[vertical] = f[:, i:j]
+                z = lu.solve(rhs)
+                if not np.isfinite(z).all() or abs(mat @ z - rhs).max() > 1e-5:
+                    raise ArithmeticError("Residuo excesivo en las cargas del tablero.")
+                values = operator @ z
+                residual = values[split[4] : split[4] + len(marks)].sum(axis=0) - f[:, i:j].sum(axis=0)
+                output["balance"] = max(output["balance"], float(abs(residual).max()))
+                if i == 0:
+                    base[:] = values[:, :4]
+                for lane in range(3):
+                    start = max(4 + size * lane, i)
+                    stop = min(4 + size * (lane + 1), j)
+                    if stop > start:
+                        moving = values[:, start - i : stop - i]
+                        np.maximum(high, base[:, lane + 1] + moving.max(axis=1), out=high)
+                        np.minimum(low, base[:, lane + 1] + moving.min(axis=1), out=low)
+                del values, z, rhs
+        output["cases"].append(total)
         ans = (
             high - low
             if fatigue
@@ -913,6 +970,8 @@ def end_solve(d, marks, stations, count, faces):
                         ]
                     )
             width = (d["shell"]["review"]["ends"] if transverse else count) * 4 * (ny - 1)
+            if d["shell"]["review"].get("wheel"):
+                width += 2 * (count - 4) * (ny - 1)
             output["endPeaks"] = [
                 [float(a0[:, :, :2].max()), float(a0[:, :, 2].max())]
                 for a0 in [raw, raw[:width], raw[-width:]]
@@ -1086,6 +1145,15 @@ def end_comparison(d, faces, engine):
     target = s["review"].get("faceEnd", 4)
     if (
         type(target) is not int
+        or (
+            "wheel" in s["review"]
+            and (
+                type(s["review"]["wheel"]) is not int
+                or s["review"]["wheel"] != 1
+                or target < 6
+                or not s["review"].get("transverse")
+            )
+        )
         or not 4 <= target <= 8
         or ("faceEnd" in s["review"] and not s["review"].get("transverse"))
     ):
@@ -1140,7 +1208,11 @@ def end_comparison(d, faces, engine):
         else "Revisar extremos o contacto."
     )
     return dict(
-        format="lumora-bridge-opensees-4" if transverse else "lumora-bridge-opensees-3",
+        format=(
+            "lumora-bridge-opensees-5"
+            if s["review"].get("wheel")
+            else "lumora-bridge-opensees-4" if transverse else "lumora-bridge-opensees-3"
+        ),
         engine=engine,
         input=d,
         divisions=middle,

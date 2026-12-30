@@ -123,13 +123,14 @@ public sealed partial class RoadProject
     }
 
     private static double[][] DeckForces(Inputs s,Inputs a,Inputs p,double w,double dead,
-        double[] loc,double[] xs,double[] ys,int[] webs,LocalMesh? mesh,double[][]? stations)
+        double[] loc,double[] xs,double[] ys,int[] webs,LocalMesh? mesh,double[][]? stations,double[]? batch=null)
     {
         int m=(int)s["samples"];
         var anchors=new List<double>();
         for(int i=0;i<loc.Length-1;i++)for(int j=0;j<m;j++)anchors.Add(loc[i]+(loc[i+1]-loc[i])*j/m);
         anchors.Add(loc[^1]);
         if(stations!=null)anchors=[..stations.SelectMany(line=>line.SkipLast(1)),loc[^1]];
+        if(batch!=null)anchors=[..batch];
         bool fatigue=s.ContainsKey("_fatigue");
         int count=(fatigue?6:10)*anchors.Count;
         var f=Enumerable.Range(0,mesh?.Size??xs.Length*ys.Length*5).Select(_=>new double[4+3*count]).ToArray();

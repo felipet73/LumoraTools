@@ -1,4 +1,24 @@
-# Resistencia y vida a fatiga del tablero · 0.245
+# Resistencia y vida a fatiga del tablero · 0.246
+
+## Franjas de rodadura y extremos
+
+En el estudio de caras descrito más abajo activa **Adaptar franjas de rodadura y extremos**. Con **Niveles adaptativos X e Y** elige 4 a 6, 5 a 7 o 6 a 8. Se divide la malla inicial de cuatro intervalos, con preferencia por los paños de mayor longitud y cobertura de huellas. Las bisecciones se reflejan en torno al eje, respetando las caras de vigas. En X se subdivide en función de la longitud de huella y distancia al borde. La adaptación responde a la geometría de las cargas. El barrido vehicular y sus posiciones se mantienen en las tres mallas.
+
+Civil 3D y Blender reutilizan la factorización y acumulan extremos con signo por punto de Gauss y por resorte en lotes de posiciones. OpenSees emplea bloques de cargas sobre el operador de rigidez del modelo independiente. Así se evita mantener todos los desplazamientos simultáneamente. Descarga y contrasta un caso nuevo con el script de esta versión. La serie adaptativa usa el formato de contraste 5.
+
+### R1 con 24 placas y 5.634 casos de fatiga por nivel
+
+| Nivel | Nudos | D Q9 | D MITC4 | Cambio máximo Q9 | Cambio máximo MITC4 |
+|---|---:|---:|---:|---:|---:|
+| 4 | 7.081 | 0,126480 | 0,110218 | Referencia | Referencia |
+| 5 | 8.585 | 0,166716 | 0,151820 | 25,68 % | 27,40 % |
+| 6 | 10.185 | 0,154743 | 0,158903 | 7,84 % | 5,50 % |
+
+En el nivel 6 la diferencia relativa del daño máximo entre motores fue de 2,62 %. La mayor discrepancia de las métricas de presión entre motores fue de 0,392 %. Se observaron picos de memoria del proceso de unos 758 MiB en el motor Python y 579 MiB en el contraste de OpenSees. Son mediciones del caso aislado, sin la interfaz de los programas.
+
+**La fatiga puntual sigue pendiente.** Faltan dos incrementos consecutivos dentro del 5 %. En 54 de los 90 cortes el daño de referencia difiere más de un 10 % del modelo independiente. El límite de 12.000 nudos por dominio sigue activo. Los umbrales de comparación son controles numéricos internos. La similitud entre motores en una sola malla no acredita convergencia, vida útil ni cumplimiento de NEVI-12 o AASHTO.
+
+## Serie anterior · 0.245
 
 ## Caras de las vigas y presión de contacto
 

@@ -134,6 +134,7 @@ def forces(s, a, p, w, dead, loc, xs, ys, webs, mesh=None):
     ]
     if "_stations" in s:
         anchors = [x for line in s["_stations"] for x in line[:-1]] + [loc[-1]]
+    anchors = s.get("_batch", anchors)
     trains = vehicles(a)[:1] if s.get("_fatigue") else vehicles(a)
     count = 2 * sum(map(len, trains)) * len(anchors)
     F = np.zeros((mesh.K.size if mesh else len(xs) * len(ys) * 5, 4 + 3 * count))

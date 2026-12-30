@@ -60,7 +60,7 @@ def network(rows, net, *, shell=None):
         if tube:
             r = tube["diameter"] / 2
             path = [(x, y, z + r) for x, y, z in tube["path"]]
-            yield "Bajante" + label, sleeve(*path, r, r * 1.1), [], dict(diameter=2 * r, flow=out["incoming"])
+            yield "Bajante" + label, sleeve(*path, r, r * 1.1), [], dict(pk=row["pk"], length=dist(*path), diameter=2 * r, flow=out["incoming"])
         a, b = row["path"]
         p = out["apron"]
         if p["pool"]:

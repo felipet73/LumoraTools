@@ -83,6 +83,15 @@ public class RoadEnduranceTests
             });
             var faces=ends.transverse!;
             Assert.False(faces.limited);
+            s["faceEnd"]=6;s["wheel"]=1;
+            var nested=Run(a).ends!.transverse!;
+            s.Remove("wheel");
+            Assert.Equal(new[]{4,5,6},nested.steps.Select(t=>t.divisions));
+            var ref4=faces.steps.Single(t=>t.divisions==4);
+            foreach(var (x,y) in ref4.peaks.Concat(ref4.pressure!).SelectMany(x=>x)
+                .Zip(nested.steps[0].peaks.Concat(nested.steps[0].pressure!).SelectMany(x=>x)))
+                Assert.Equal(x,y,6);
+            Assert.All(nested.steps,t=>{Assert.Equal(ref4.cases,t.cases);Assert.InRange(t.balance,0,1e-5);});
             Assert.Equal(continuous==1?new[]{3,4,5}:new[]{2,3,4},faces.steps.Select(t=>t.divisions));
             Assert.All(faces.steps,t=>{
                 Assert.InRange(t.balance,0,1e-5);

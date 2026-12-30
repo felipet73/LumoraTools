@@ -1,6 +1,8 @@
 # LumoraTools
 
-[Caras de vigas y presiones de contacto · 0.245](docs/verificacion-puente.md) · Recalcular la comparación con OpenSees. La lectura de tensiones 0.242 quedó sustituida.
+[IFC vial · Presupuestos, Planificación y Planillas](docs/medicion-vial-ifc.md)
+
+[Franjas de rodadura y extremos · 0.246](docs/verificacion-puente.md) · Recalcular la comparación con OpenSees. La lectura de tensiones 0.242 quedó sustituida.
 
 [Submodelo jerárquico Q9 · 0.241](docs/submodelo-q9.md) · Detalle de cortes, equilibrio local y contraste de mallas con los ejes finales.
 

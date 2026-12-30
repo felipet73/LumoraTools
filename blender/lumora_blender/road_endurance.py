@@ -19,6 +19,9 @@ def validate(s, fields):
         end = s["review"]["faceEnd"]
         check(type(end) is int and 4 <= end <= 8 and s["review"].get("transverse") == 1,
               "Selecciona de 4 a 8 divisiones finales entre las caras de las vigas.")
+    if "wheel" in s["review"]:
+        check(type(s["review"]["wheel"]) is int and s["review"]["wheel"] == 1 and s["review"].get("faceEnd",0)>=6,
+              "La adaptación de huellas requiere un nivel final de 6 a 8.")
     if "transverse" in s["review"]:
         flag=s["review"]["transverse"]
         check(type(flag) is int and flag==1 and "ends" in s["review"],

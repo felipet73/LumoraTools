@@ -97,7 +97,7 @@ def geometry(w, works, ground, *, shell=None):
                     f"{name} · PK {pk:g} · {j + 1}",
                     shape,
                     [],
-                    dict(pk=pk, diameter=2 * r, flow=row["flow"], control=h["control"], cutoff=h["cutoff"]),
+                    dict(pk=pk, length=math.dist(a, b), diameter=2 * r, flow=row["flow"], control=h["control"], cutoff=h["cutoff"]),
                 )
         basin = h["basin"]
         if basin:

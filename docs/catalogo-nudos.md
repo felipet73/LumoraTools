@@ -153,9 +153,19 @@ La comparación del costo de almacenamiento pendiente usa la tarifa actual de la
 
 ### Acordar la nueva fecha con el proveedor
 
-1. El proveedor recibe una actividad privada y abre **Proveedores** desde su perfil personal. En **Cambios de entrega** ve el comprador, pedido, lotes, cantidades pendientes, fecha vigente y fecha solicitada. Puede confirmar esta última o proponer una fecha diferente con una observación. El aviso se entrega dentro de Lumora.
+1. El proveedor recibe una actividad privada y abre **Proveedores** desde su perfil personal. En **Cambios de entrega** ve el comprador, pedido, lotes, cantidades pendientes, fecha vigente y fecha solicitada. Puede confirmar esta última o proponer una fecha diferente con una observación. El contacto verificado recibe también un correo con un enlace a la solicitud.
 2. Si confirma la solicitud, Lumora actualiza el pedido y las plazas de Bodega en una misma operación. Las unidades para consumo el día de llegada no requieren almacenamiento. Si faltan plazas se muestra el déficit.
 3. Si propone otra fecha, la reserva sigue con la fecha vigente. En **MRP → Espacio para cabezas y acopladores → Entregas según el avance de obra**, una persona con permisos de planificación y aprobación de Compras revisa la necesidad de obra antes de aceptar o rechazar. El proveedor puede consultar la decisión en la misma solicitud.
 4. Si el contacto ya no es válido, Compras puede registrar un acuerdo externo con su referencia. Cambiar el correo del proveedor no transfiere una invitación a otra cuenta.
 
 Cada respuesta se valida de nuevo con el saldo, la orden y el avance de obra. Una propuesta sustituida queda en el historial. Repetir el cálculo sin cambios no genera otra solicitud. Ni el acuerdo ni el rechazo generan ingresos, facturas o asientos de almacenamiento.
+
+### Correos y plazos de respuesta
+
+MRP solicita una respuesta en un máximo de **48 horas**. El plazo se acorta cuando se aproxima la entrega vigente o cuando el proveedor ya debe preparar el despacho para la fecha propuesta. MRP toma el día más próximo y usa como referencia las 17:00 de Ecuador continental. Si queda poco tiempo, concede hasta dos horas para responder dentro de ese día. Ambas partes ven la fecha y hora límite en Lumora.
+
+El proveedor recibe un correo inicial y hasta dos recordatorios, **24 y 4 horas antes** del vencimiento. MRP omite las ventanas que empiezan a menos de dos horas de la solicitud. Al confirmar, proponer otra fecha, sustituir la solicitud o cerrar el pedido, se detienen los avisos pendientes. Si el servicio de correo se interrumpe, al volver procesa solo el aviso vigente.
+
+Cuando vence una solicitud pendiente, Compras recibe una actividad privada con acceso al pedido en MRP. La sección **Espacio para cabezas y acopladores** identifica los pedidos sin respuesta y permite consultar el estado del correo. La aceptación del mensaje por el servidor de correo no acredita que el proveedor lo haya leído. Mientras la propuesta siga vigente, el proveedor puede responder fuera de plazo. La reserva de Bodega sigue con la fecha comprometida hasta que exista un acuerdo.
+
+Para desplegar, aplicar la migración `1790024400273` y actualizar la API, el servicio de correo y la interfaz. El servicio usa la configuración SMTP y la URL pública del portal de cotizaciones con `EMAIL_DELIVERY_ENABLED=true`. Las solicitudes que sigan pendientes al actualizar recibirán su primer correo al recalcularse en MRP. Los avisos internos funcionan incluso si el envío de correo está desactivado.

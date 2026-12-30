@@ -653,8 +653,25 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
             ui.label(
                 text=f"Biaxial · {summary['biaxialOutside']} de {summary['biaxialEnds']} extremos fuera de límite"
             )
+        if review := self.review.get("jointReview"):
+            if review["stale"]:
+                ui.label(text="Cambió el armado o el modelo. Vuelve a verificar el catálogo en Lumora.", icon="ERROR")
+            else:
+                groups = review["groups"]
+                total = sum(g["count"] for g in groups)
+                verified = sum(g["count"] for g in groups if g["state"] == "OK")
+                ui.label(text=f"Control documental · {verified} de {total} dispositivos · versión consultada el {review['asOf']}")
+                ui.label(text="Revalida las fuentes en LumoraCloud antes de usar el resultado. Revisa también montaje y geometría.")
         name = self.names[min(self.index, len(self.names)) - 1]
         ui.label(text=name, icon="MOD_ARRAY")
+        if review and not review["stale"]:
+            from .joint_catalog import selected
+            for group in review["groups"]:
+                if name in group["hosts"] and (item := selected(group)):
+                    p = item["product"]
+                    msg = f"{group['group']} · {group['state']} · {p['fabricante']} {p['referencia']} · lote {p['lote']}"
+                    for line in textwrap.wrap(msg, 80):
+                        ui.label(text=line)
         shown = [
             r
             for r in self.review["rows"]

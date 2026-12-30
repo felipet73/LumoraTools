@@ -402,6 +402,12 @@ def calculate(ctx, solve):
     from . import frame_refine
 
     model = frame_refine.generate(data)
+    # Retain the dated file references on regeneration. Only an identical frame and cages can use them.
+    raw = ctx.scene.get(KEY)
+    if raw:
+        library = json.loads(raw).get("jointLibrary")
+        if library:
+            model["jointLibrary"] = library
     if solve:
         if "refinement" in data:
             wm=ctx.window_manager

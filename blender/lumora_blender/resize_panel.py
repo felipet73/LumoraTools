@@ -239,6 +239,8 @@ def apply(ctx, model, cages, plan):
         if actual != plan["data"]:
             raise ValueError("Las dimensiones obtenidas no coinciden con la propuesta")
         solved = steel_resize.solve(actual, model["format"])
+        if "jointLibrary" in model:
+            solved["jointLibrary"] = model["jointLibrary"]
         if "netSettings" in plan:
             from . import wall_fem
 
@@ -737,6 +739,9 @@ def draw(ui, ctx):
             panel.prop(opts, "auto_foot")
             panel.operator("lumora.steel_resize", text="Continuar columnas entre pisos", icon="LINKED").action = "CONTINUITY"
             _line(panel, "Para rediseñar nudos selecciona las vigas y las líneas completas o desactiva el límite de selección.")
+            if catalog := model.get("jointLibrary"):
+                _line(panel, f"Fichas guardadas · {catalog['asOf']}. Comprueba su vigencia en LumoraCloud.")
+            _line(panel, "Lumora → Ensayos de anclajes → Catálogo de nudos. Revisa las conexiones en Verificar armado.")
             panel.prop(opts, "joint_heads")
             if opts.joint_heads:
                 for key in ("head_d", "head_t", "top_d", "top_t"):

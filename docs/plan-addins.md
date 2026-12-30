@@ -1,6 +1,8 @@
 # Plan de los complementos de Lumora
 
-[Rediseño de nudos · 0.259](nudos-columnas.md) · En Blender, coordinar filas de vigas, ganchos, cabezas de anclaje y acopladores de columnas con vista previa y recálculo. Consultar conflictos por línea en Lumora y dispositivos por separado en IFC4. Pendientes la validación documental y sísmica de cada producto, las transiciones de sección y los encuentros no ortogonales.
+[Catálogos y ensayos de nudos · 0.260](catalogo-nudos.md) · Verificar fichas y ensayos por proyecto desde LumoraCloud, revisar lotes por grupo y conservar evidencia en Blender e IFC. Quedan por cubrir lotes distintos dentro de un mismo grupo, autenticidad de certificados, protocolos cíclicos completos e inspección en obra.
+
+[Rediseño de nudos · 0.259](nudos-columnas.md) · En Blender, coordinar filas de vigas, ganchos, cabezas de anclaje y acopladores de columnas con vista previa y recálculo. Consultar conflictos por línea en Lumora y dispositivos por separado en IFC4. Pendientes la calificación sísmica de cada producto, las transiciones de sección y los encuentros no ortogonales.
 
 [Continuidad de columnas entre pisos · 0.258](continuidad-columnas.md) · En Blender, proponer barras continuas o traslapes alternados por línea, revisar arranques y confinamiento en cada junta y consultar los pendientes en Lumora. En IFC, distinguir barras de la sección y piezas físicas.
 

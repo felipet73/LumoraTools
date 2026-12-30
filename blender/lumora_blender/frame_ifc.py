@@ -300,6 +300,11 @@ def write_bars(step, ctx, m, products):
     cages = m.get("reinforcement")
     if not cages:
         return
+    from . import joint_catalog, steel_checks
+    verified = {}
+    if m.get("jointLibrary"):
+        verification = steel_checks.audit(m, cages)["jointReview"]
+        verified = {g["group"]: g for g in verification["groups"]}
     add = step.add
     material = add("IfcMaterial", label("Acero de refuerzo"), "$", "$")
     all_bars = []
@@ -378,6 +383,7 @@ def write_bars(step, ctx, m, products):
                 ))
                 step.pset(hardware[-1], "Lumora_Dispositivo", dict(
                     DiametroExteriorMM=diameter, BarraMM=db, LargoMM=length * 1000, Estado="Por verificar",
+                    **joint_catalog.ifc_properties(verified, role, db, diameter, length * 1000),
                 ))
         add("IfcRelAggregates", guid(), "$", "$", "$", host, aggregate(bars + hardware))
         if cage.get("fem"):

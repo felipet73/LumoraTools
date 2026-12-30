@@ -676,6 +676,8 @@ def audit(model, cages):
         from .steel_joints import review
         review(model["parts"], cages, rows)
     continuity = steel_continuity.audit(model["parts"], cages, rows, forces)
+    from . import joint_catalog
+    documentary = joint_catalog.report(model, cages, rows, continuity)
     summary = dict(
         spectralMembers=spec.get("segments",0) if enabled else 0,
         spectralPending=pending,
@@ -712,6 +714,8 @@ def audit(model, cages):
         biaxial=biaxial,
         stability=stability,
     )
+    if documentary:
+        report["jointReview"] = documentary
     if continuity:
         report["continuity"] = continuity
     if enabled:

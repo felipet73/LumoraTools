@@ -8,6 +8,7 @@ import bpy
 
 from . import (
     cycle_link,
+    joint_link,
     member_sync,
     steel_compare,
     frame_benchmark,
@@ -138,7 +139,15 @@ def inspect(message):
         report = steel_checks.audit(model, cages)
         info["frame"]["steelReview"] = report["summary"]
         if "continuity" in report:
-            info["frame"]["columnContinuity"] = report["continuity"]
+            # The generic CSI inspection has no active Lumora project. Keep commercial
+            # details in the project-bound jointCatalog action.
+            info["frame"]["columnContinuity"] = [
+                dict(run, issues=[
+                    dict(row, detail="Consulta la evidencia del proyecto en Catálogo de nudos.")
+                    if row.get("device") and "evidencia" in row["item"] else row
+                    for row in run["issues"]
+                ]) for run in report["continuity"]
+            ]
         if "resize" in report:
             trace = report["resize"]
             if "spectral" in info["frame"]:
@@ -302,6 +311,7 @@ HANDLERS = {
     **member_sync.HANDLERS,
     **steel_compare.HANDLERS,
     "cycleReview": cycle_link.review,
+    "jointCatalog": joint_link.review,
     "csiInspect": inspect,
     "csiPackage": package,
     "csiCompare": compare,

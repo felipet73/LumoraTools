@@ -415,7 +415,7 @@ def anchor_checks(r, c, p, parts, beams):
         if head:
             from .steel_joints import review_head
             review_head(r, "Anclaje superior", c["options"]["vertical_d"], head,
-                        available-head["thickness"]-head["drop"], p.get("fc",28))
+                        available-head["thickness"]-head["drop"], p.get("fc",28), len(c["bars"]))
         elif available < need:
             r.pending(
                 "Anclaje superior",

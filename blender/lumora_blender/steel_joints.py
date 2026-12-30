@@ -80,7 +80,7 @@ def head_need(d, fc):
     return max(150, 8 * d, 0.19 * checks.FY * d / sqrt(min(fc, 40)))
 
 
-def review_head(r, label, d, size, embed, fc):
+def review_head(r, label, d, size, embed, fc, count):
     ref = "ACI 25.4.4 · 18.8"
     r.bound(label + " · área neta", ref, (size["outer"] / d) ** 2 - 1, 4, " Ab", True)
     r.bound(label + " · desarrollo base", ref, embed, head_need(d, fc), minimum=True)
@@ -89,6 +89,9 @@ def review_head(r, label, d, size, embed, fc):
         ref,
         f"Ø{size['outer']} × {size['thickness']} mm. Verifica producto, apoyo, confinamiento y calificación sísmica.",
     )
+    from .joint_catalog import device
+
+    r.rows[-1]["device"] = device("cabeza", d, size["outer"], size["thickness"], count)
 
 
 def review_sleeve(r, c, p, cut, beams, sleeve):
@@ -120,6 +123,10 @@ def review_sleeve(r, c, p, cut, beams, sleeve):
         + ("Ficha " + sleeve["ref"] + ". " if sleeve["ref"] else "Falta ficha. ")
         + "Confirmar fu, ensayos cíclicos, roscas y montaje.",
     )
+    from .joint_catalog import device
+
+    count = sum(stack.side(c, i) == k for i in range(len(c["bars"])))
+    r.rows[-1]["device"] = device("acoplador", d, sleeve["outer"], length, count, sleeve["fu"])
 
 
 def device_paths(c, basis):
@@ -579,7 +586,7 @@ def check_end(r, c, bars, end, col, support):
     else:
         head = spec.get("head")
         if head:
-            review_head(r, title, d, head, spec["reach"], fc)
+            review_head(r, title, d, head, spec["reach"], fc, len(bars))
         else:
             paths = [beam_end(c, b, end) for b in bars]
             r.bound(

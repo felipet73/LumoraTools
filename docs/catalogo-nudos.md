@@ -127,4 +127,14 @@ El optimizador comparte el espacio entre todos los lotes de la propuesta. Las en
 
 Por ejemplo, 40 dispositivos recibidos con cuatro días de anticipación ocupan 160 unidades-día. Con USD 0,01 por unidad y día, almacenar cuesta USD 1,60. Ahorrar un flete de USD 5 deja un ahorro de USD 3,40 si hay 40 plazas libres. Con 39 plazas y dos entregas posibles se conserva el reparto semanal. Si el proveedor solo ofrece una fecha incompatible, la referencia queda pendiente.
 
-Los cupos representan una previsión. No reservan espacio físicamente ni crean asientos contables. Verifica que las unidades de la ubicación sean comparables y revisa por separado las entradas sin destino registrado. Los traslados entre ubicaciones y el costo de inventario ya existente quedan fuera del cálculo incremental.
+### Reservas y costo real en Lumora
+
+La propuesta de Blender sigue siendo una previsión. Al aprobar la orden en Compras, MRP confirma las plazas disponibles en la ubicación elegida y sus contenedores superiores. La reserva se identifica por la línea del plan y el pedido. Las entradas del mismo día de uso no requieren plaza nocturna. Si faltan plazas se indica cuántas quedan por cubrir. Revisa con Compras el destino y la fecha antes de recibir. Si falta una ubicación activa, revisa el aviso de aprobación.
+
+En **MRP** y **Bodega**, selecciona la bodega del proyecto y abre **Espacio para cabezas y acopladores**. Consulta cada pedido y despliega las plazas para ver la fecha de uso. El ingreso físico, incluido el que se completa después de la recepción del proveedor, sustituye la reserva de las piezas recibidas por ocupación real. Se atienden primero las fechas de uso más próximas. Un egreso libera espacio sin reabrir el pedido. Cerrar o cancelar libera las plazas pendientes. MRP conserva el lote comercial del fabricante y Bodega mantiene el identificador FIFO de cada ingreso.
+
+El costo real usa la tarifa interna al ingresar y las existencias al cierre diario en Ecuador. Una salida el día de ingreso cuesta cero. Una devolución interrumpe el costo de esas piezas hasta su reposición. El sistema calcula al mover el lote y revisa los cierres cada 15 minutos. Acumula las unidades-día por lote, redondea el total a centavos y registra solo la diferencia, incluso si hay un egreso retroactivo. El precio del proveedor y el valor de la factura se mantienen separados de este costo.
+
+En **Configuración de inventario**, asigna el libro, la cuenta de costo de almacenamiento y una contrapartida distinta. Con tarifa vacía, completa la tarifa en **Ubicaciones**. Con cuentas pendientes, usa **Preparar asientos pendientes** en Bodega. El responsable puede desplegar los cargos por lote y revisar los borradores en **Contabilidad** antes de contabilizarlos. Define la contrapartida con el contador para evitar duplicar gastos internos ya reconocidos.
+
+Aplica a pedidos de nudos con destino configurado. No se reconstruyen ingresos históricos sin ubicación ni se imputan costos por traslados entre ubicaciones. Verifica que la capacidad se exprese en unidades comparables.

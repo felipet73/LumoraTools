@@ -143,3 +143,7 @@ Asignación de dispositivos a actividades y comparación de entregas por semana 
 
 ### Blender 0.267 · Bodega y entregas de nudos
 El costo de anticipar entregas y el espacio ocupado se contrastan con el cronograma antes de preparar pedidos en Compras. Véase [capacidad y costo de almacenamiento](catalogo-nudos.md#capacidad-y-costo-de-almacenamiento-en-blender-0267).
+
+### MRP, Bodega y Contabilidad · Seguimiento de nudos
+
+Tras la aprobación en Compras, consulta las [reservas y el costo real en Lumora](catalogo-nudos.md#reservas-y-costo-real-en-lumora). Blender conserva el cálculo previo al pedido. La disponibilidad de las siguientes propuestas refleja las entradas pendientes y las existencias físicas por lote de fabricante.

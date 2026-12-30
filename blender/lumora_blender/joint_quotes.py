@@ -153,7 +153,13 @@ def solve(lines, priority):
 
 def scheduled(lines, book, start, advance):
     """FIFO feasibility bounds at every possible delivery date, shared across SKUs."""
-    dates = sorted({w["date"] for row in book["rows"] for w in row.get("windows", [])})
+    dates = {w["date"] for row in book["rows"] for w in row.get("windows", [])}
+    # Include a truck already arriving for another line, even on a non-demand date.
+    fixed = {}
+    for (_, bids), row in zip(lines, book["rows"]):
+        for b in bids:
+            if not b.get("staged") or not row.get("windows"):
+                fixed.setdefault(b["supplierId"], set()).add(b["arrival"])
     result = []
     for (gap, bids), row in zip(lines, book["rows"]):
         windows = row.get("windows")
@@ -162,13 +168,19 @@ def scheduled(lines, book, start, advance):
             continue
         require(sum(integer(w["units"], 1) for w in windows) == gap)
         require(all(book["today"] <= w["date"] <= book["need"] for w in windows))
+        require(all(a["date"] < b["date"] for a, b in zip(windows, windows[1:])))
         slots = []
-        fixed = {b["arrival"] for b in bids if not b.get("staged")}
-        for day in sorted(set(dates) | fixed):
+        potential = dates.union(*(fixed.get(b["supplierId"], ()) for b in bids))
+        lo = hi = before = ceiling = 0
+        for day in sorted(potential):
             arrival = date.fromisoformat(day)
             bound = (arrival + timedelta(days=advance)).isoformat()
-            before = sum(w["units"] for w in windows if w["date"] < day)
-            ceiling = sum(w["units"] for w in windows if w["date"] <= bound)
+            while lo < len(windows) and windows[lo]["date"] < day:
+                before += windows[lo]["units"]
+                lo += 1
+            while hi < len(windows) and windows[hi]["date"] <= bound:
+                ceiling += windows[hi]["units"]
+                hi += 1
             if before == ceiling:
                 continue
             for b in bids:
@@ -295,7 +307,33 @@ def optimize(demand, book, priority, order):
                     totals[name] = integer(totals[name] + x[name])
                 x["total"] = x["base"] - x["discount"] + x["vat"] + x["shipping"]
                 row["cents"] += x["total"]
+    baseline = None
+    # Savings are meaningful only for identical, fully covered demand.
+    if (
+        advance
+        and picks
+        and not any(r["missing"] for r in rows)
+        and any(r.get("windows") for r in book["rows"])
+    ):
+        exact = scheduled(lines, book, start, 0)
+        fixed, limited = solve(exact, priority)
+        if sum(fixed.values()) == sum(p["units"] for p in picks):
+            charges = {}
+            goods = 0
+            for _, offers in exact:
+                for b in offers:
+                    units = fixed.get(b.get("slot", b["quoteId"]), 0)
+                    if units:
+                        base, off, vat, _ = amounts(b, units)
+                        goods += base - off + vat
+                        charges[key(b)] = max(charges.get(key(b), 0), b["freight"])
+            shipping = sum(charges.values())
+            if goods + shipping <= 2**53 - 1:
+                baseline = dict(
+                    cents=goods + shipping, shipping=shipping, deliveries=len(charges), bounded=limited
+                )
     return dict(
+        baseline=baseline,
         rows=rows,
         picks=picks,
         cents=integer(sum(r["cents"] for r in rows)),

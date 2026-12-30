@@ -330,6 +330,7 @@ class ActualQuotes(unittest.TestCase):
         self.book["advance"] = 6
         joined = self.plan()
         self.assertEqual((joined["cents"], joined["shipping"], joined["discount"]), (14000, 500, 1500))
+        self.assertEqual(joined["baseline"], dict(cents=16000, shipping=1000, deliveries=2, bounded=False))
         self.assertEqual(joined["picks"][0]["arrival"], "2027-01-04")
         a.update(capacity=40, tiers=[])
         self.book["advance"] = 0
@@ -358,3 +359,11 @@ class ActualQuotes(unittest.TestCase):
         later["staged"] = False
         later["days"] = 5
         self.assertEqual(self.plan()["shipping"], 2800)
+
+        # A fixed load on the fifth can carry the other reference early.
+        later["days"] = 3
+        self.book["advance"] = 5
+        joined = self.plan()
+        self.assertEqual((joined["shipping"], joined["units"]), (1600, 120))
+        self.assertIsNone(joined["baseline"])
+        self.assertEqual({p["arrival"] for p in joined["picks"]}, {"2027-01-05"})

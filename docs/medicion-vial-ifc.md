@@ -1,4 +1,4 @@
-# Del corredor a la planilla · 0.246
+# Del corredor a la planilla · 0.247
 
 ## IFC de Blender
 
@@ -34,3 +34,19 @@ Abre el rubro en Planillas y consulta sus mediciones de Presupuestos. En **Tramo
 ## Prueba de referencia
 
 En `tests/coordination/Capas-R1.xml` los dos tramos del corredor entre 1+000 y 1+020 aportan 18 m³ de Base, 24 m³ de Subbase y 6 m³ de Pave1. Un paso de 5 m permite revisar cada sección intermedia. Repetir la medición de Base debe conservar los dos identificadores y los 18 m³. Con un 40 % previo de un tramo de 9 m³ queda un máximo del 60 %, equivalente a 5,40 m³.
+
+## Mediciones parciales por abscisa · Blender 0.247 y Planillas
+
+En **Presupuestos** guarda las mediciones de todo el rubro con los tramos del IFC. En **Planificación** conserva las fechas por rubro o actividad. La abscisa ejecutada se declara en **Planillas → Sustentar → Memoria de cálculo → Tramos viales**. La simulación del cronograma no consume saldo.
+
+1. Elige la medición de origen. Indica el inicio y fin en metros o en formato kilométrico, por ejemplo 1+002,500. Puedes atravesar varias secciones consecutivas del mismo concepto, corredor y región. Las discontinuidades deben revisarse en tramos separados.
+2. Ajusta el paso de dibujo. Se incluyen las dos abscisas de corte, los cambios de sección y los perfiles intermedios. El paso no altera las cantidades. Revisa las áreas, el acumulado anterior, la cantidad del período y el saldo respecto de la cantidad contractual vigente y su precio unitario.
+3. Agrega el resultado a la memoria. Cada parte conserva la referencia a su medición original, los límites, la versión y los datos del cálculo. Descarga el CSV o adjúntalo como evidencia si tienes acceso a Archivos. Conserva este respaldo para consultar los perfiles aunque cambie el IFC.
+4. Para corregir un parcial, retira la fila de la memoria editable y vuelve a medir. Revisa también los adjuntos existentes. Al repetir un intervalo solo se proponen los huecos sin planillar. Las planillas anuladas se excluyen. Si los cobros anteriores solo indican porcentajes, concilia su ubicación antes de usar abscisas en esa medición. Los controles de solape se aplican en el editor a partir de las planillas cargadas. Actualiza los datos antes de trabajar sobre el mismo rubro desde varias sesiones.
+
+### Criterios
+
+- Para cada capa se interpola el área entre las secciones originales A y B. La cantidad parcial entre x e y es (y − x) × (A(x) + A(y)) / 2. Las diferencias de cantidades acumuladas redondeadas en los límites evitan sumar centésimas en cada corte.
+- Para longitud, pintura por factor y otros conceptos uniformes se usa la fracción longitudinal del intervalo. Las cunetas regeneradas con 0.247 aportan la superficie desarrollada de cada panel entre estaciones. Dentro del panel se prorratea por longitud y se conserva el factor de espesor cuando corresponde.
+- Los puntos aislados y las piezas sin intervalo válido conservan el flujo por pieza o porcentaje. No se infiere la posición de un trabajo a partir de su fecha o porcentaje.
+- Caso de control de Base en Capas-R1. Entre 1+002 y 1+015 corresponden 7,20 y 4,50 m³. Si el contrato contempla 18 m³ y no hay otros cobros, quedan 6,30 m³. Un pedido posterior de 1+012 a 1+020 solo incorpora los 4,50 m³ entre 1+015 y 1+020.

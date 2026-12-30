@@ -87,6 +87,31 @@ def bars(vertices, edges, diameter, links=False):
     return points, faces, kg
 
 
+def ditch_panels(vertices, faces, stations):
+    """Sum the actual triangles between each pair of consecutive station rings."""
+    from .ifc_builder import mesh_metrics
+
+    n = len(stations)
+    if n < 2 or not all(map(isfinite, stations)) or any(a >= b for a, b in zip(stations, stations[1:])):
+        raise ValueError("Progresivas de cuneta")
+    size, remainder = divmod(len(vertices), n)
+    if remainder or size not in (3, 4):
+        raise ValueError("Sección de cuneta")
+    strips = [[] for _ in range(n - 1)]
+    for face in faces:
+        ring = min(face) // size
+        if ring < 0 or ring >= n - 1 or max(face) // size != ring + 1:
+            raise ValueError("Panel de cuneta")
+        strips[ring].append(tuple(i - ring * size for i in face))
+    result = []
+    for j, strip in enumerate(strips):
+        points = vertices[j * size : (j + 2) * size]
+        if sum(len(face) - 2 for face in strip) != 2 * (size - 1):
+            raise ValueError("Cuneta incompleta")
+        result.append((stations[j], stations[j + 1], mesh_metrics(points, strip)["area"]))
+    return result
+
+
 def encode(document):
     return quote(json.dumps(document, ensure_ascii=False, separators=(",", ":"), allow_nan=False), safe="")
 
@@ -170,8 +195,13 @@ def evidence(scene, obj, props, vertices, faces, edges=()):
         elif label.startswith(("Alcantarilla", "Bajante", "Subdrén")):
             add(label.split(" · ")[0] + " · tubería", "m", number("length"), "Longitud de eje")
         elif label.startswith("Cuneta"):
-            area = ifc_builder.mesh_metrics(vertices, faces)["area"]
-            add("Revestimiento de cuneta", "m²", area, "Superficie desarrollada")
+            stations = obj.get("Lumora.estacionesCuneta")
+            if stations is not None:
+                for start, end, area in ditch_panels(vertices, faces, list(stations)):
+                    add("Revestimiento de cuneta", "m²", area, "Superficie por panel de cuneta")
+            else:
+                area = ifc_builder.mesh_metrics(vertices, faces)["area"]
+                add("Revestimiento de cuneta", "m²", area, "Superficie desarrollada")
         elif label.startswith(
             (
                 "Sección de puente",

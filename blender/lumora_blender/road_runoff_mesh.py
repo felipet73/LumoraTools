@@ -51,7 +51,7 @@ def network(rows, net, *, shell=None):
             "Cuneta " + ("izquierda" if not side else "derecha"),
             (verts, faces),
             [],
-            dict(height=h, bottom=2 * b),
+            dict(height=h, bottom=2 * b, estacionesCuneta=sorted(points)),
         )
     for row in rows:
         label = " · PK " + format(row["pk"], "g")
@@ -68,7 +68,7 @@ def network(rows, net, *, shell=None):
                 "Disipador" + label,
                 apron(a, b, 0, p["pool"], p["span"], p["span"], p["drop"], p["lining"]),
                 [],
-                dict(volume=p["slab"], froude=p["froude"]),
+                dict(pk=row["pk"], volume=p["slab"], froude=p["froude"]),
             )
         yield (
             "Enrocado" + label,

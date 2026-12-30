@@ -31,3 +31,27 @@ class RoadLedgerTests(unittest.TestCase):
         self.assertEqual(len(pts), 64)
         self.assertEqual(len(faces), 112)
         self.assertAlmostEqual(weight, 7850 * pi * (0.01**2 * 2 + 0.005**2 * (2 + 2**0.5)))
+
+    def test_ditch_uses_station_order_and_actual_panel_surface(self):
+        network = importlib.import_module(project.__package__ + ".road_runoff_mesh").network
+        # The flow is reversed upstream. Segment lengths in the model differ from the PK spacing.
+        channels = [
+            dict(side=0, start=1010, end=1000, path=[(12, 0, 0), (0, 0, 0)]),
+            dict(side=0, start=1010, end=1020, path=[(12, 0, 0), (20, 0, 0)]),
+        ]
+        for bottom in (0, 1):
+            _, (v, faces), _, info = next(
+                network([], dict(channels=channels, height=0.5, bottom=bottom, bank=1))
+            )
+            stations = info["estacionesCuneta"]
+            self.assertEqual(stations, [1000, 1010, 1020])
+            triangles = [t for a, b, c, d in faces for t in ((a, b, c), (c, d, a))]
+            intervals = roads.ditch_panels(v, triangles, stations)
+            for i, (a, b, area) in enumerate(intervals):
+                self.assertEqual((a, b), (stations[i], stations[i + 1]))
+                self.assertAlmostEqual(area, (12 if i == 0 else 8) * (bottom + 2**0.5), places=4)
+            for invalid in (stations[::-1], [1, 1, 2], [1, 2]):
+                with self.assertRaises(ValueError):
+                    roads.ditch_panels(v, triangles, invalid)
+            with self.assertRaises(ValueError):
+                roads.ditch_panels(v, triangles[:-1], stations)

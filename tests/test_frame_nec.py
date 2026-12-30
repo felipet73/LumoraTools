@@ -101,6 +101,14 @@ class Eccentric(unittest.TestCase):
                     for metric, value in r[method].items():
                         np.testing.assert_allclose(value, ref[method][metric], rtol=1e-6, atol=1e-8)
 
+    def test_drift_limit_is_distinct_from_solver_agreement(self):
+        model = solve(site=dict(SITE, rx=6, ry=6, systemy="RC"))
+        warnings = model["result"]["nec"]["warnings"]
+        self.assertTrue(any("piso 3, eje Y" in w and "tabla 7" in w for w in warnings))
+        rows = dict(exchange.nec_csv(model))["direcciones.csv"]
+        self.assertTrue(any(r[-1] == "Deriva superior al 2 %" for r in rows))
+        self.assertTrue(all(r[-2] > 2 for r in rows[1:] if r[-1] == "Deriva superior al 2 %"))
+
     def test_instability_keeps_first_order_and_invalidates_envelope(self):
         with patch.object(frame_stability, "gravity_above", return_value=np.full((1, 5), 1e9)):
             result = one_storey()["result"]

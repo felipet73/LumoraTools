@@ -10,6 +10,8 @@ import numpy as np
 
 from . import frame_spectrum as sp, frame_stability
 
+# NEC-SE-DS table 7. The available frame systems are reinforced concrete and steel.
+DRIFT_LIMIT = 0.02
 METHODS = ("CQC", "SRSS")
 SIGNS = ("X+", "X-", "Y+", "Y-")
 
@@ -333,6 +335,21 @@ def evaluate(model, flex):
             out["combined"][method] = dict(
                 independent=combine(layout, peaks, method, False), srss=combine(layout, peaks, method, True)
             )
+        for rule, label in (("independent", "ejes independientes"), ("srss", "raíz X² + Y²")):
+            # Keep the two permissible horizontal rules separate. SRSS over
+            # the modes is only a diagnostic for these spatial models.
+            exceedances = [
+                (row[axis]["drift"], i, axis.upper())
+                for i, row in enumerate(out["combined"]["CQC"][rule], 1)
+                for axis in "xy"
+                if row[axis]["drift"] is not None and row[axis]["drift"] > DRIFT_LIMIT
+            ]
+            if exceedances:
+                drift, floor, axis = max(exceedances)
+                warnings.append(
+                    f"CQC · {label} · deriva máxima {100*drift:.3f} % > 2 % en piso {floor}, eje {axis}. "
+                    f"Revisa {len(exceedances)} resultados según NEC-SE-DS, tabla 7."
+                )
     except (ValueError, np.linalg.LinAlgError, MemoryError) as exc:
         warnings.append(
             "Análisis espectral con excentricidad pendiente · " + (str(exc) or "Memoria insuficiente")

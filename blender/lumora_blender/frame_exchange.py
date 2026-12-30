@@ -155,6 +155,8 @@ def spectral_csv(model):
 
 
 def nec_csv(model):
+    from .frame_nec import DRIFT_LIMIT
+
     nec = model["result"].get("nec")
     if not nec or not nec["combined"]:
         return
@@ -182,7 +184,8 @@ def nec_csv(model):
                     c = f[axis]
                     rows.append([rev, method, rule, f["z"], axis, c["shear"], c["moment"], f["torque"],
                                  100*c["drift"] if c["drift"] is not None else None,
-                                 "Estabilidad pendiente" if c["shear"] is None else "Calculado"])
+                                 "Estabilidad pendiente" if c["shear"] is None else
+                                 "Deriva superior al 2 %" if c["drift"] > DRIFT_LIMIT else "Calculado"])
     yield "direcciones.csv", rows
 
 

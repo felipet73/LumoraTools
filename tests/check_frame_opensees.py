@@ -43,7 +43,13 @@ for fixture in (portal, building):
         assert comparison["count"] == len(model["nodes"]) * (9 if fixture is portal else 6)
         assert {row["station"] for row in comparison["rows"] if row["kind"] == "section"} == {0, 0.5, 1}
         assert max(abs(row["difference"]) for row in comparison["rows"]) < 1e-6
-        stats = exchange.review(model, results)["stats"][0]
+        review = exchange.review(model, results)
+        stats = review["stats"][0]
+        assert review["design"]
+        for combo in [*review["design"], review["service"]]:
+            pair = combo["stats"][0]
+            assert {"reaction", "displacement", "section"}.issubset(pair["byKind"])
+            assert pair["compared"] > 0 and pair["outside"] == pair["missing"] == 0
         modes = 3 if rigid and fixture is portal else 6
         assert len(model["result"]["modal"]["periods"]) == modes
         assert stats["compared"] == (2180 if fixture is portal else 4312) + modes

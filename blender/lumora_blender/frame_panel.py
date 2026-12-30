@@ -18,7 +18,7 @@ from bpy.props import (
 )
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import bim, frame_benchmark, frame_solver, frame_stability
+from . import bim, frame_benchmark, frame_solver, frame_stability, frame_review
 from . import frame_geometry as geo
 
 KEY = "_lumora_frame"
@@ -90,6 +90,9 @@ class FrameOptions(bpy.types.PropertyGroup):
         description="Ubica la franja de control en el muro o losa seleccionados")
     preview_steel: BoolProperty(name="Vista previa del armado de lámina", default=False, options={"SKIP_SAVE"},
         description="Malla preliminar del anfitrión activo. No crea barras en el modelo")
+    diff_case: IntProperty(name="N.º de combinación", default=1, min=1, options={"SKIP_SAVE"})
+    diff_pair: IntProperty(name="Par de motores", default=1, min=1, options={"SKIP_SAVE"})
+    diff_kind: EnumProperty(name="Resultado", items=frame_review.KINDS, default="all", options={"SKIP_SAVE"})
     show_limits: BoolProperty(name="Tolerancias de comparación")
     diff_percent: FloatProperty(name="Relativa · %", min=0, max=100, default=1)
     diff_mm: FloatProperty(name="Traslación · mm", min=0, precision=4, default=0.01)
@@ -404,7 +407,10 @@ def calculate(ctx, solve):
             )
     for i in range(0, len(data["ignored"]), 6):
         model["warnings"].append("Fuera del análisis · " + ", ".join(data["ignored"][i : i + 6]))
-    save(ctx, model)
+    if "comparison" in model:
+        frame_review.save(ctx, model, model["comparison"])
+    else:
+        save(ctx, model)
 
 
 class LUMORA_OT_frame_generate(bpy.types.Operator):
@@ -524,7 +530,7 @@ class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
             comparison = frame_exchange.review(
                 m, json.loads(f.read_text(encoding="utf-8-sig")), review_limits(ctx)
             )
-            save(ctx, dict(m, comparison=comparison))
+            frame_review.save(ctx, m, comparison)
             return {"FINISHED"}
         except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as exc:
             self.report({"WARNING"}, "Comparación inválida · " + str(exc))
@@ -650,22 +656,37 @@ def draw_overlay():
     rebar_preview.draw_overlay(ctx)
     resize_panel.draw_overlay(ctx)
     fem_panel.draw_overlay(ctx)
-    if not opts.overlay or ctx.mode != "OBJECT":
+    if ctx.mode != "OBJECT" or (not opts.overlay and "difference" not in CACHE):
         return
-    if not CACHE.get("valid") or CACHE.get("raw") != ctx.scene.get(KEY):
+    if CACHE.get("raw") != ctx.scene.get(KEY):
+        return
+    if "difference" in CACHE and "valid" not in CACHE:
+        try:
+            state(ctx)
+        except ValueError:
+            return
+    if not CACHE.get("valid"):
+        return
+    review = frame_review.visible(ctx)
+    if not opts.overlay and not review:
         return
     import gpu
     from gpu_extras.batch import batch_for_shader
 
     host = ctx.active_object.name if opts.preview_steel and ctx.active_object else None
-    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host, opts.refine_zone, opts.solid_view)
+    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host, opts.refine_zone, opts.solid_view, opts.overlay, bool(review))
     if CACHE.get("settings") != settings:
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        layers = overlay_geometry(CACHE["data"], settings[2], *settings[:2], host, opts.refine_zone, opts.solid_view) if opts.overlay else []
         batches = [
-            (shader, batch_for_shader(shader, kind, {"pos": coords}), color)
-            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2], host, opts.refine_zone, opts.solid_view)
-            if coords
+            (shader, batch_for_shader(shader, kind, {"pos": coords}), color, False)
+            for kind, coords, color in layers if coords
         ]
+        if review:
+            stroke = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+            for kind, coords, color in review["groups"]:
+                program = stroke if kind == "LINES" else shader
+                batches.append((program, batch_for_shader(program, kind, {"pos": coords}), color, kind == "LINES"))
         CACHE.update(batches=batches, settings=settings)
     depth = gpu.state.depth_test_get()
     mask = gpu.state.depth_mask_get()
@@ -675,8 +696,11 @@ def draw_overlay():
         gpu.state.depth_mask_set(False)
         gpu.state.blend_set("ALPHA")
         gpu.state.point_size_set(8)
-        for shader, batch, color in CACHE["batches"]:
+        for shader, batch, color, thick in CACHE["batches"]:
             shader.bind()
+            if thick:
+                shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+                shader.uniform_float("lineWidth", 3.0)
             shader.uniform_float("color", color)
             batch.draw(shader)
     finally:
@@ -1073,10 +1097,12 @@ def draw(ui, ctx):
             box = ui.box()
             for field in ("percent", "mm", "mrad", "force", "moment", "line", "bending", "ppm", "ms", "mac"):
                 box.prop(opts, "diff_" + field)
-            _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Se actualiza al importar o recalcular.")
+            _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Reevalúa para actualizar los márgenes sin importar de nuevo.")
         _line(ui, "Importa un JSON por motor de la misma revisión. Guarda el .blend para conservarlos.")
         ui.operator("lumora.frame_compare", icon="IMPORT")
         if "comparison" in m:
+            if m["comparison"].get("reports"):
+                frame_review.panel(ui, ctx, m["comparison"])
             for line in m["comparison"]["summary"]:
                 _line(ui, line)
             if m["comparison"].get("reports"):
@@ -1090,6 +1116,7 @@ CLASSES = (
     LUMORA_OT_frame_solids,
     LUMORA_OT_frame_export,
     LUMORA_OT_frame_compare,
+    frame_review.LUMORA_OT_frame_differences,
 )
 
 

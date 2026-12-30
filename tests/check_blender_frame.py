@@ -135,6 +135,35 @@ for product in ("ETABS", "SAP2000"):
     study = frame_link.compare(dict(msg, reference="OpenSees", json=json.dumps(ref)))
     assert product in study["sources"] and "OpenSees simulación" in study["sources"]
     assert study["stats"][0]["compared"] == 6 and study["stats"][0]["missing"]
+    if product == "ETABS":
+        request = dict(msg, operation="show", evaluation=study["evaluation"],
+                       case="1", pair=[0, 1], kind="reaction")
+        shown = frame_link.differences(request)
+        assert shown["highlight"]["locations"] == 1
+        assert shown["highlight"]["missing"] > 0
+        assert opts.diff_kind == "reaction" and opts.diff_pair == 1
+        assert bpy.ops.lumora.frame_differences(action="hide") == {"FINISHED"}
+        assert "highlight" not in frame_link.inspect(msg)["frame"]["comparison"]
+        assert bpy.ops.lumora.frame_differences(action="show") == {"FINISHED"}
+        assert frame_link.inspect(msg)["frame"]["comparison"]["highlight"] == shown["highlight"]
+        for patch, code in [({"evaluation": "old"}, "CSI_STALE"), ({"pair": [0, 42]}, "CSI_REVIEW")]:
+            try:
+                frame_link.differences(dict(request, **patch))
+                raise AssertionError("Invalid review accepted")
+            except LinkError as error:
+                assert error.code == code
+        force, moment = opts.diff_force, opts.diff_moment
+        opts.diff_force = opts.diff_moment = 1e5
+        stale = frame_link.inspect(msg)["frame"]["comparison"]
+        assert stale["needsRefresh"] and "highlight" not in stale
+        assert bpy.ops.lumora.frame_differences(action="show") == {"CANCELLED"}
+        fresh = frame_link.differences(dict(request, operation="refresh"))
+        assert fresh["evaluation"] != study["evaluation"] and not fresh["needsRefresh"]
+        assert "highlight" not in fresh and fresh["stats"][0]["missing"]
+        opts.diff_force, opts.diff_moment = force, moment
+        assert bpy.ops.lumora.frame_differences(action="refresh") == {"FINISHED"}
+        assert ui.CACHE["difference"]["result"]["locations"] == 1
+
     assert bpy.ops.lumora.frame_generate(solve=True) == {"FINISHED"}
     assert ui.solved(ctx)["comparison"]["sources"] == study["sources"]
     for patch, code in [

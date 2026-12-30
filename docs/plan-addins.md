@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Comparación por combinación de carga · 0.252](comparacion-3d.md) · Revisar en Blender y Lumora las diferencias entre Blender, ETABS y OpenSees. Enfocar el apoyo, nudo, corte o lámina con el mayor exceso sobre las tolerancias del proyecto.
+
 [Coordinación de barras y terreno en Lumora · 0.251](control-estructura-terreno.md) · Contrastar ETABS y Tekla por planta, fase y posición sobre la superficie y el eje de Civil 3D en Blender. Revisar diferencias en 3D y exportar el control por abscisa.
 
 [Contacto y cortes comunes · 0.243](verificacion-puente.md) · Recalcular la comparación con OpenSees. La lectura de tensiones 0.242 quedó sustituida.
@@ -76,7 +78,7 @@ En la fase 3 ya se pueden ensayar los encuentros volumétricos y contrastar el b
 | CAD3D-01 a 03 · AutoCAD 3D | DXF 3D y sólidos teselados .lmcad con identidad de inserción, Xref, comparación y control de bases en Blender. | Validar cambios de vaciados y Xref en un DWG real, materiales y retorno de geometría nativa ACIS. |
 | CIV-01 y 02 · Civil 3D | LandXML, superficies TIN, balance con triangulación común, hitos y control de barras por cota y abscisa. | Contrastar el datum y las revisiones en obra. Validar PK y conectividad en Civil 3D. Completar secciones transversales, subensamblajes, curvas de tuberías y coberturas. |
 | MEP-01 · Instalaciones | Alternativas de recorrido, hidráulica y calibración compartida | Verificar derivaciones, pendientes, accesorios comerciales, costos y resultados con un proyecto real. Separar calibración y validación independiente con curvas y ensayos de LumoraCloud. |
-| ETA-01 y 02 · Blender, ETABS, SAP2000 y OpenSees | Barras con planta de origen, resultados con ejes coordinados en Blender, contraste global por combinación y recortes HEX8. | Comparar apoyos, reacciones y esfuerzos de un edificio real con ETABS y OpenSees. Verificar por separado los tres apoyos y dos esquinas de muro. |
+| ETA-01 y 02 · Blender, ETABS, SAP2000 y OpenSees | Barras con planta de origen, resultados con ejes coordinados en Blender, reacciones, desplazamientos y esfuerzos por combinación con alertas 3D, y recortes HEX8. | Comparar apoyos, reacciones y esfuerzos de un edificio real con ETABS y OpenSees. Verificar por separado los tres apoyos y dos esquinas de muro. |
 | TEK-01 · Tekla Structures | Barras con GUID y fase de origen, comparación con ETABS y ubicación por cota y abscisa. | Actualizar en taller por GUID y fase. Revisar placas, cartelas, pernos, soldaduras, anclajes y armaduras, planos y cantidades. |
 | BIM-01 · Blender, Bonsai, Revit y visores | Intercambio IFC, GLB y datos de familia | Comprobar Categoría, Familia, Tipo, propiedades con unidad, fabricante, autor y licencia. Validar familias privadas y publicadas en Biblioteca, materiales y recorridos en Interiorismo y LumoraScene. Revisar originales BLEND y JSON. |
 | MED-01 · Mediciones y planificación | Cuantificación y vinculación de partidas | Trazar hasta el elemento o medición independiente y el rubro. Probar la capa gráfica sin alterar el BIM, avance 4D, acero en kg, traslapes, corte y retales hacia MRP. Las compras se gestionan fuera de Presupuestos. |

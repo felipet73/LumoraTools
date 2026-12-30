@@ -252,7 +252,7 @@ if(m.comparison?.matches?.length){
 const series=new Map(), basic=m.comparison?.matrix||[];
 for(const row of basic){
  const [load,kind,name,id,x,field]=row;
- if(!['shell','section','wall','slab'].includes(kind)||!r.basis.includes(load))continue;
+ if(!['reaction','displacement','shell','section','wall','slab'].includes(kind)||!r.basis.includes(load))continue;
  const key=JSON.stringify([kind,id,x,field]);
  if(!series.has(key))series.set(key,{info:row.slice(1,7),cases:new Map()});
  series.get(key).cases.set(load,row[7]);

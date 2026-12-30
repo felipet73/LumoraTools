@@ -1,6 +1,7 @@
 """Static solver comparisons. Missing observations never stand for zero loads."""
 
 from itertools import combinations, groupby
+from uuid import uuid4
 
 import numpy as np
 
@@ -205,22 +206,26 @@ def surface_actions(model, case, group):
             group[block["kind"], block["id"] + "-" + str(i + 1), None] = load.tolist()
 
 
-def vectors(model, reports):
+def vectors(model, reports, needed=None):
     by_source = []
     active = active_cases(model)
     for report in reports:
         by_case = {}
         for case, kind, key, x, values in report["observations"]:
-            by_case.setdefault(case, {})[kind, key, x] = values
+            if needed is None or case in needed:
+                by_case.setdefault(case, {})[kind, key, x] = values
         by_source.append(by_case)
     # Include any additional reported basic cases, without assuming coverage.
     cases = [c for c in model["result"]["basis"] if c in active or any(c in s for s in by_source)]
-    service = "D" in active and "L" in active
+    service = needed is None and "D" in active and "L" in active
     dead = None
     for case in cases:
+        if needed is not None and case not in needed:
+            continue
         sets = [_reference(model, case)] + [s.get(case, {}) for s in by_source]
         for group in sets:
-            _drifts(model, group)
+            if needed is None:
+                _drifts(model, group)
             surface_actions(model, case, group)
         yield case, sets
         if case == "D" and service:
@@ -230,9 +235,7 @@ def vectors(model, reports):
             dead = None
 
 
-def matrix(model, study):
-    """Stream component rows for the report. Keep only compact observations in Blender."""
-    model = reference(model)
+def _labels(model):
     names = {n["id"]: "N" + str(i) for i, n in enumerate(model["nodes"], 1)}
     names.update({b["id"]: "B" + str(i) + " · " + b["name"] for i, b in enumerate(model["bars"], 1)})
     vertical = {c["id"] for c in model.get("shells",[]) if c.get("plane","XY") != "XY"}
@@ -241,19 +244,30 @@ def matrix(model, study):
     for j, part in enumerate(model["result"].get("interfaces", []), 1):
         for i in part["nodes"]:
             names[part["id"] + "-" + str(i+1)] = f"S{j} · {part['name']} · N{i+1}"
+    return names, vertical
+
+
+def _components(labels_by_id, case, key, values):
+    names, vertical = labels_by_id
+    kind, identifier, station = key
+    name = "Piso " + str(identifier) if kind == "drift" else names[identifier]
+    labels, units = FIELDS[kind]
+    for i, field in enumerate(labels):
+        row = [v[i] if v is not None else None for v in values]
+        moment = 3 <= i < 6 if kind == "shell" else i >= (2 if kind == "wall" else 3)
+        unit = units[int(moment)]
+        if kind == "shell" and identifier in vertical:
+            field = field.replace("x", "u").replace("y", "v")
+        yield case, kind, name, identifier, station, field, unit, row
+
+
+def matrix(model, study):
+    """Stream component rows for the report. Keep only compact observations in Blender."""
+    model = reference(model)
+    labels = _labels(model)
     for case, sets in vectors(model, study["reports"]):
-        for key, local in sets[0].items():
-            kind, identifier, station = key
-            name = "Piso " + str(identifier) if kind == "drift" else names[identifier]
-            labels, units = FIELDS[kind]
-            values = [s.get(key) for s in sets]
-            for i, field in enumerate(labels):
-                row = [v[i] if v is not None else None for v in values]
-                moment = 3 <= i < 6 if kind == "shell" else i >= (2 if kind == "wall" else 3)
-                unit = units[int(moment)]
-                if kind == "shell" and identifier in vertical:
-                    field = field.replace("x","u").replace("y","v")
-                yield case, kind, name, identifier, station, field, unit, row
+        for key in sets[0]:
+            yield from _components(labels, case, key, [s.get(key) for s in sets])
 
     modal = model["result"].get("modal")
     if modal:
@@ -297,39 +311,78 @@ def design_factors(model):
             if name not in r["basis"] and name != "Servicio D+L"}
 
 
-def design_matrix(model, study):
-    """Signed, concurrent first-order forces. Never superpose envelopes or absolute errors."""
+SERVICE = "Servicio D+L"
+KINDS = ("reaction", "displacement", "section", "shell", "wall", "slab")
+
+
+def combination_factors(model):
+    factors = {k: v for k, v in design_factors(model).items() if v}
+    if {"D", "L"}.issubset(active_cases(model)):
+        factors[SERVICE] = {"D": 1.0, "L": 1.0}
+    return factors
+
+
+def combination_matrix(model, study, factors):
+    """Combine signed vectors by ID, station and engine before testing any component.
+
+    Each case stores its vectors once, independently of the number of combinations.
+    An absent active summand makes that vector unknown only for the affected engine.
+    """
     model = reference(model)
-    series = {}
-    for case, kind, name, key, x, field, unit, row in matrix(model, study):
-        if kind in ("section", "shell", "wall", "slab") and case in model["result"]["basis"]:
-            series.setdefault((kind,name,key,x,field,unit), {})[case] = row
-    for label, factors in design_factors(model).items():
-        if not factors:
+    labels = _labels(model)
+    needed = {case for terms in factors.values() for case in terms}
+    cases = dict(vectors(model, study["reports"], needed))
+    for label, terms in factors.items():
+        if not terms:
             continue
-        for point, values in series.items():
-            terms = [(k, values[c]) for c,k in factors.items()]
-            yield label, *point, [sum(k*r[j] for k,r in terms) if all(r[j] is not None for _,r in terms)
-                                  else None for j in range(len(study["sources"]))]
+        grouped = [(factor, cases[case]) for case, factor in terms.items()]
+        for key in grouped[0][1][0]:
+            if key[0] not in KINDS:
+                continue
+            values = []
+            for index in range(len(study["sources"])):
+                parts = [(k, sets[index].get(key)) for k, sets in grouped]
+                if any(v is None for _, v in parts):
+                    values.append(None)
+                else:
+                    values.append([sum(k * v[i] for k, v in parts) for i in range(len(parts[0][1]))])
+            yield from _components(labels, label, key, values)
 
 
-def _stats(study, rows):
+def design_matrix(model, study):
+    yield from combination_matrix(model, study, design_factors(reference(model)))
+
+
+def discrepancy(case, kind, name, key, x, field, unit, a, b, diff, allowed):
+    return dict(case=case, kind=kind, name=name, id=key, station=x, field=field,
+                unit=unit, a=a, b=b, delta=diff, limit=allowed)
+
+
+def _stats(study, rows, on_outside=None):
     limits = study["limits"]
-    stats = {(i,j):dict(pair=[i,j], compared=0, missing=0, outside=0)
+    stats = {(i,j):dict(pair=[i,j], compared=0, missing=0, outside=0, byKind={})
              for i,j in combinations(range(len(study["sources"])), 2)}
     for case, kind, name, key, x, field, unit, row in rows:
         for i,j,diff,allowed in evaluate(row, unit, limits):
             item = stats[i,j]
+            if kind not in item["byKind"]:
+                item["byKind"][kind] = {"compared": 0, "outside": 0, "missing": 0}
+            part = item["byKind"][kind]
             if diff is None:
                 item["missing"] += 1
+                part["missing"] += 1
                 continue
             item["compared"] += 1
+            part["compared"] += 1
             if abs(diff) > allowed:
                 item["outside"] += 1
+                part["outside"] += 1
+                if on_outside is not None:
+                    on_outside(kind, key, x)
             score = abs(diff) / allowed if allowed else (1e99 if diff else 0)
             if score > item.get("score", -1):
-                item.update(score=score, worst=dict(case=case, kind=kind, name=name, id=key, station=x,
-                                                   field=field, unit=unit, delta=diff, limit=allowed))
+                item.update(score=score, worst=discrepancy(
+                    case, kind, name, key, x, field, unit, row[i], row[j], diff, allowed))
     return stats
 
 
@@ -346,9 +399,15 @@ def assess(model, reports, revision, limits=None):
     study = dict(revision=revision, reports=reports, count=latest["count"], limits=limits, matches=matches,
                  sources=["Blender"] + [r["source"] for r in reports])
     stats = _stats(study, matrix(model, study))
-    factors = design_factors(model)
-    study["design"] = [{"case": label, "factors": factors[label], "stats": list(_stats(study, group).values())}
-                       for label, group in groupby(design_matrix(model, study), key=lambda row: row[0])]
+    study["evaluation"] = uuid4().hex
+    factors = combination_factors(model)
+    study["design"] = []
+    for label, group in groupby(combination_matrix(model, study, factors), key=lambda row: row[0]):
+        combo = dict(case=label, factors=factors[label], stats=list(_stats(study, group).values()))
+        if label == SERVICE:
+            study["service"] = combo
+        else:
+            study["design"].append(combo)
     summary = [latest["source"] + " · " + str(latest["count"]) + " resultados de nudo y caso"]
     for (i,j), item in stats.items():
         summary.append(f"{study['sources'][i]} ↔ {study['sources'][j]} · {item['compared']} comparados · "

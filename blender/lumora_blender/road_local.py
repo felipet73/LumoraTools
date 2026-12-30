@@ -134,8 +134,9 @@ class Sparse:
         """
         if self.elements is None:
             return self.solve(F, overwrite=True)
-        for j in range(0, F.shape[1], 512):
-            residual = F[:, j : j + 512]
+        block = min(512, max(64, 6_000_000 // self.size))
+        for j in range(0, F.shape[1], block):
+            residual = F[:, j : j + block]
             u = self.solve(residual)
             for ids, k in self.elements:
                 v = u[ids]
@@ -168,9 +169,11 @@ class Sparse:
 
 
 class Mesh:
-    def __init__(self, cells, xs, ys, s):
+    def __init__(self, cells, xs, ys, s, transverse=None):
         self.spec = s
-        self.ys = ys
+        self.ys = ys  # Only physical girders have web segments, loads, cuts and pads.
+        if transverse is not None:
+            ys = transverse
         self.sections = None
         self.trace = {}
         self.cells = cells
@@ -218,8 +221,9 @@ class Mesh:
             T = np.array([[row.get(k, 0) for k in ids] for row in coeff])
             self.boxes.append(([coord(xs, i), coord(xs, i + d)], [coord(ys, j), coord(ys, j + d)], ids, T))
         self.segments = []
-        for g in range(1, len(ys) - 1):
-            row = [(coord(xs, i, order), k) for k, (i, j) in enumerate(free) if j == UNIT * g * order]
+        for g, center in enumerate(self.ys[1:-1], 1):
+            at = UNIT * ys.index(center) * order
+            row = [(coord(xs, i, order), k) for k, (i, j) in enumerate(free) if j == at]
             for (x, i), (z, j) in zip(row, row[1:]):
                 self.segments.append((g, x, z, i, j))
 
@@ -333,11 +337,19 @@ class Mesh:
         """
         err = 0.0
         joints = {}
-        gaps = {}
+        # Accumulate the projection as each nodal residual is recovered.
+        # Avoid storing a second full history at every face node.
+        projected = {}
+        targets = {i: [] for i in self.moments}
+        for node, weights in self.trace.items():
+            values = projected[node] = np.zeros((2,U.shape[1]))
+            for i,w in weights.items():
+                targets[i].append((values,w))
         for i, row in self.moments.items():
-            gaps[i] = np.array(list(row.values())).T @ U[list(row)]
-            err = max(err, float(abs(gaps[i]).max()))
-        projected = {node: sum(w * gaps[k] for k, w in row.items()) for node, row in self.trace.items()}
+            gap = np.array(list(row.values())).T @ U[list(row)]
+            err = max(err, float(abs(gap).max()))
+            for values,w in targets[i]:
+                values += w*gap
         for span, g, idx, r, xy, i, j, x, z in self.unions:
             L = float(np.linalg.norm(xy[1] - xy[0]))
             left, right, V, T, N = r @ U[idx]

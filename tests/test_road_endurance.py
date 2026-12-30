@@ -110,10 +110,25 @@ class BridgeLifeTests(unittest.TestCase):
         for s["continuous"] in [0, 1]:
             report = contact.adaptive(s, a, p, 3, 0.8, 100, [-4, 0, 4])
             report.update(traffic=1825000, punching=[0.4] * 3)
-            s["review"]["ends"] = 3
+            s["review"].update(ends=3, transverse=1, faceEnd=5 if s["continuous"] else 4)
             audit = test(a)
             compare = audit["transfer"]
             end = audit["ends"]
+            face = end["transverse"]
+            self.assertEqual(
+                [z["divisions"] for z in face["steps"]], [3, 4, 5] if s["continuous"] else [2, 3, 4]
+            )
+            self.assertFalse(face["limited"])
+            for item in face["steps"]:
+                self.assertLess(item["balance"], 1e-5)
+                self.assertEqual(item["cases"], end["steps"][-1]["cases"])
+                self.assertEqual(len(item["pressure"]), 6 if s["continuous"] else 8)
+                for x, y, l, h, lo, hi, delta in item["pressure"]:
+                    self.assertAlmostEqual(abs(y), 0.75)
+                    self.assertLessEqual(lo, l + 1e-6)
+                    self.assertLessEqual(h, hi + 1e-6)
+                    self.assertGreaterEqual(delta + 1e-6, h - l)
+                    self.assertLessEqual(delta, hi - lo + 1e-6)
             self.assertAlmostEqual(end["section"]["offset"], 0.4)
             self.assertAlmostEqual(end["section"]["ei"] / end["section"]["ea"], 0.03)
             self.assertEqual(len(end["steps"]), 3)
@@ -309,6 +324,37 @@ class IndependentBridgeTests(unittest.TestCase):
                 self.assertEqual(len(live["endPeaks"]), 3 if mode else 6)
                 self.assertAlmostEqual(live["range"][0], sum(live["endPeaks"][0]), 6)
                 np.testing.assert_allclose(live["endPeaks"][1], live["endPeaks"][-1], rtol=1e-5)
+
+            d["shell"]["review"]["transverse"] = 1
+            for mode in (0, 1):
+                d["shell"]["continuous"] = mode
+                live = independent(d, 2, 2)
+                self.assertEqual(len(live["pressure"]), 6 if mode else 8)
+                np.testing.assert_allclose(
+                    np.array(live["pressure"])[:, 2:], np.array(live["pressure"])[::-1, 2:], rtol=1e-6
+                )
+
+    def test_common_face_quadrature(self):
+        import numpy as np
+        from scripts.bridge_opensees import interface_rows, end_grid
+
+        mod = importlib.import_module(project.__package__ + ".road_ends")
+        d = dict(
+            width=4,
+            web=0.4,
+            structure=dict(girders=2),
+            shell=dict(panels=3, review=dict(ends=3, transverse=1), contact=dict(padL=0.3)),
+        )
+        for k in range(2, 9):
+            x, y, centers = end_grid(d, [-2, 2], k)
+            y9 = mod.face_grid([-2, -1, 1, 2], 0.4, k)
+            np.testing.assert_allclose(y[::2], y9)
+            np.testing.assert_allclose(y[1::2], np.convolve(y9, [0.5, 0.5], mode="valid"))
+            for center in centers:
+                avg, slope = interface_rows(y, center, 0.4)
+                w = 1 + 3 * (y - center) + 7 * (y - center) ** 2
+                self.assertAlmostEqual(avg @ w, 1 + 7 * 0.4**2 / 12)
+                self.assertAlmostEqual(slope @ w, 3)
 
     def test_projected_section_and_footprint(self):
         import numpy as np

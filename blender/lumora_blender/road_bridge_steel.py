@@ -214,7 +214,18 @@ def contact_guides(row, deck, depth, point, spec):
                     [(0, 1)],
                     dict(station=x, sweep=iteration, span=i + 1, ok=data["nonlinear"]["sweepOK"]),
                 )
+    audit = row["shell"].get("review", {}).get("ends", {}).get("transverse", {})
+    face_steps = audit.get("steps", [])
     for i, (line, x, y, low, high) in enumerate(data["pads"]):
+        contact = {}
+        if face_steps:
+            u, v, pmin, pmax, lo, hi, delta = face_steps[-1]["pressure"][i]
+            if abs(u-x) < 1e-7 and abs(v-y) < 1e-7:
+                contact.update(
+                    truckMeanMinKPa=pmin, truckMeanMaxKPa=pmax,
+                    truckPointMinKPa=lo, truckPointMaxKPa=hi,
+                    truckPointRangeKPa=delta, transverseStable=audit["stable"],
+                )
         loss = data["nonlinear"]["loss"][i] if "nonlinear" in data else 0.0
         yield rectangle(
             f"MEF · Apoyo {line + 1} · placa {i + 1}",
@@ -226,6 +237,7 @@ def contact_guides(row, deck, depth, point, spec):
             0,
             dict(
                 ok=low >= -1e-5 and loss == 0,
+                **contact,
                 minimumKPa=low,
                 peakKPa=high,
                 bedK=c["bedK"],
@@ -413,6 +425,27 @@ def reinforcement(row, deck, depth, point, seat=None, steps=1, spec=None):
                                 leftEndDamage=peaks[group + 1][3],
                                 rightEndDamage=peaks[group + 2][3],
                             )
+                        if "transverse" in audit:
+                            faces = audit["transverse"]
+                            info.update(
+                                transverseGrids=len(faces["steps"]),
+                                transverseStable=faces["stable"],
+                                transverseLimit=faces["limited"],
+                            )
+                            if faces["steps"]:
+                                trial = faces["steps"][-1]
+                                start = 0 if len(trial["peaks"]) == 3 else i * 3
+                                n = a["girders"]
+                                first = i * n if len(trial["peaks"]) == 3 else 2 * i * n
+                                pads = trial["pressure"][first:first + 2 * n]
+                                info.update(
+                                    transverseChange=trial["change"],
+                                    transverseNodes=trial["nodes"],
+                                    transverseDamage=trial["peaks"][start][3],
+                                    minServiceKPa=min(p[4] for p in pads),
+                                    peakServiceKPa=max(p[5] for p in pads),
+                                    maxRangeKPa=max(p[6] for p in pads),
+                                )
                 yield (
                     f"MEF · Lámina {i + 1}",
                     (vs, []),

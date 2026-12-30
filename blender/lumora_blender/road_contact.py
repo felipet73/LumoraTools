@@ -369,7 +369,7 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
     webs = [ys.index(w * ((j + 0.5) / n - 0.5)) for j in range(n)]
     ny = len(ys)
     nx = len(xs)
-    mesh = local.Mesh(cells, xs, ys, s) if cells else None
+    mesh = local.Mesh(cells, xs, ys, s, s.get("_faceGrid")) if cells else None
     E = 4700 * sqrt(a["fc"]) * 1000 * a["cracked"]
     panels = []
     beams = [[] for line in lines]
@@ -396,6 +396,7 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
     patches = [] if "sweeps" in c else None
     pads = supports(c, xs, ys, loc, webs, K, patches, mesh)
     F = forces(s, a, p, w, dead, loc, xs, ys, webs, mesh)
+    samples = patches if "_faceGrid" in s else None
     applied = F[2::5].sum(axis=0)
     # The nested grids can have thousands of RHS. Reuse the sparse load buffer.
     U = K.solve_loads(F) if mesh else block_solve(K, F, ny)
@@ -497,6 +498,19 @@ def analyze(s, a, p, w, depth, dead, lines, ys, cells=None):
         _, _, _, hi, lo = extrema(v)
         area = c["padL"] * c["padW"]
         pressures.append([line, x, y, float((v[0] + lo) / area), float((v[0] + hi) / area)])
+        if samples:
+            # Same signed service cases and Gaussian stations as the independent solver.
+            # Clamp only after the unilateral iteration, never the interpolation weights.
+            low, high, span = float("inf"), -float("inf"), 0.
+            for ids, shape, _ in samples[index]:
+                point = c["bedK"] * sum(t * U[m] for m,t in zip(ids,shape))
+                if patches:
+                    np.maximum(point,0.,out=point)
+                _, _, _, top, bottom = extrema(point)
+                low=min(low,float(point[0]+bottom))
+                high=max(high,float(point[0]+top))
+                span=max(span,float(top-bottom))
+            pressures[-1].extend((low,high,span))
     difference = applied - reactions.sum(axis=0)
     residual = float(abs(combinations(difference, a) if advanced and not patches else difference).max())
     _, _, _, hi, lo = extrema(reactions)

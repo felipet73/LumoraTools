@@ -127,9 +127,11 @@ public sealed partial class RoadProject
         public int Count {get;}
         public int Size=>5*xy.Length;
         public ProfileMatrix Matrix {get;}
-        public LocalMesh(Tile[] cells,double[] xs,double[] ys,Inputs s)
+        public LocalMesh(Tile[] cells,double[] xs,double[] ys,Inputs s,double[]? transverse=null)
         {
             spec=s;offsets=ys;
+            // Only the physical centrelines have webs, loads and bearing pads.
+            if(transverse!=null)ys=transverse;
             order=(int)s.GetValueOrDefault("order",1);
             var nodes=cells.SelectMany(t=>t.Points(order)).ToHashSet();
             Count=nodes.Count;
@@ -174,10 +176,12 @@ public sealed partial class RoadProject
                 for(int r=0;r<coeff.Length;r++)for(int z=0;z<ids.Length;z++)t[r,z]=coeff[r].GetValueOrDefault(ids[z]);
                 boxes.Add(new([AtCell(xs,i),AtCell(xs,i+d)],[AtCell(ys,j),AtCell(ys,j+d)],ids,t));
             }
-            for(int g=1;g<ys.Length-1;g++)
+            for(int g=1;g<offsets.Length-1;g++)
             {
+                int at=Array.IndexOf(ys,offsets[g]);
+                Check(at>0);
                 int prior=-1;
-                for(int j=0;j<free.Length;j++)if(free[j].y==g*UnitCell*order)
+                for(int j=0;j<free.Length;j++)if(free[j].y==at*UnitCell*order)
                 {
                     if(prior>=0)
                     {
@@ -199,9 +203,10 @@ public sealed partial class RoadProject
         {
             if(elements==null){Matrix.Solve(loads);return;}
             int cols=loads[0].Length;
-            for(int offset=0;offset<cols;offset+=512)
+            int batch=Min(512, Max(64,6000000/Size));
+            for(int offset=0;offset<cols;offset+=batch)
             {
-                int n=Min(512,cols-offset);
+                int n=Min(batch,cols-offset);
                 var u=loads.Select(v=>v[offset..(offset+n)]).ToArray();
                 var residual=loads.Select(v=>v[offset..(offset+n)]).ToArray();
                 Matrix.Solve(u);
@@ -430,24 +435,28 @@ public sealed partial class RoadProject
         public JointBalance Recover(double[][] u,Func<double[],ShellBounds> bounds,double width,double h)
         {
             double error=0;
-            var gaps=new Dictionary<int,double[]>();
+            // Project each nodal residual immediately. A full copy at every
+            // face node would consume hundreds of MB for a truck sweep.
             int n=u[0].Length;
-            foreach(var (id,row) in moments)
-            {
-                var values=gaps[id]=new double[n];
-                foreach(var (j,v) in row)AddScaled(values,u[j],v);
-                foreach(double v in values)error=Max(error,Abs(v));
-            }
-            var result=new SortedDictionary<(int,int),double[]>();
-            var stress=new double[n];
-            double[][] r=Enumerable.Range(0,5).Select(_=>new double[n]).ToArray();
             var projected=new Dictionary<int,double[]>();
+            var targets=moments.Keys.ToDictionary(k=>k,_=>new List<(double[] row,double weight)>());
             foreach(var (node,weights) in trace)
             for(int d=3;d<=4;d++)
             {
                 var row=projected[5*node+d]=new double[n];
-                foreach(var (id,w) in weights)AddScaled(row,gaps[5*id+d],w);
+                foreach(var (id,w) in weights)targets[5*id+d].Add((row,w));
             }
+            var values=new double[n];
+            foreach(var (id,row) in moments)
+            {
+                Array.Clear(values);
+                foreach(var (j,v) in row)AddScaled(values,u[j],v);
+                foreach(double v in values)error=Max(error,Abs(v));
+                foreach(var (output,w) in targets[id])AddScaled(output,values,w);
+            }
+            var result=new SortedDictionary<(int,int),double[]>();
+            var stress=new double[n];
+            double[][] r=Enumerable.Range(0,5).Select(_=>new double[n]).ToArray();
             foreach(var (span,g,beam,l,i,j,start,end,dx,dy) in joints)
             {
                 double x=dx/l,y=dy/l;

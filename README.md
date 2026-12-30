@@ -1,6 +1,6 @@
 # LumoraTools
 
-[Rigidez y fatiga puntual de los extremos · 0.244](docs/verificacion-puente.md) · Recalcular la comparación con OpenSees. La lectura de tensiones 0.242 quedó sustituida.
+[Caras de vigas y presiones de contacto · 0.245](docs/verificacion-puente.md) · Recalcular la comparación con OpenSees. La lectura de tensiones 0.242 quedó sustituida.
 
 [Submodelo jerárquico Q9 · 0.241](docs/submodelo-q9.md) · Detalle de cortes, equilibrio local y contraste de mallas con los ejes finales.
 

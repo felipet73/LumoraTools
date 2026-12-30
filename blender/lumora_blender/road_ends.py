@@ -31,7 +31,27 @@ def grid(loc, pad, count, middle):
     return lines, zones
 
 
-def step(spec, a, spatial, width, depth, model, report, count):
+def face_grid(ys, web, divisions):
+    # Two quadratic half-web panels. Refine the clear slab from both faces.
+    from .road_grade import check
+
+    check(
+        2 <= divisions <= 8 and 0 < web < (ys[-1] - ys[0]) / (len(ys) - 2),
+        "Revisa las caras de las vigas y sus separaciones.",
+    )
+    coords = [ys[0]]
+    edge = (divisions + 1) // 2
+    for i, y in enumerate(ys[1:-1]):
+        a = coords[-1]
+        m = divisions if i else edge
+        coords.extend(a + (y - web / 2 - a) * j / m for j in range(1, m))
+        coords.extend((y - web / 2, y, y + web / 2))
+    a = coords[-1]
+    coords.extend(a + (ys[-1] - a) * j / edge for j in range(1, edge))
+    return [*coords, ys[-1]]
+
+
+def step(spec, a, spatial, width, depth, model, report, count, divisions=None):
     from .road_contact import analyze
 
     contact = report["contact"]
@@ -40,17 +60,27 @@ def step(spec, a, spatial, width, depth, model, report, count):
     loc = [line[0] for line in contact["x"]] + [contact["x"][-1][-1]]
     domains = [loc] if spec["continuous"] else [loc[i : i + 2] for i in range(len(loc) - 1)]
     peaks = []
+    pressure = []
     nodes = cases = 0
     balance = residual = loss = equilibrium = 0
     for i, bounds in enumerate(domains):
         lines, zones = grid(bounds, spec["contact"]["padL"], count, (spec["panels"] + 1) // 2)
-        cells = mesh.initial(lines, ys)
         state = dict(spec, _endZone=zones)
+        if divisions:
+            # Keep the final longitudinal grid, including all midside stations.
+            lines = [
+                [v for l, r in zip(line, line[1:]) for v in (l, (l + r) / 2)] + [line[-1]] for line in lines
+            ]
+            state["_faceGrid"] = face_grid(ys, a["web"], divisions)
+            cells = mesh.initial(lines, state["_faceGrid"])
+        else:
+            cells = mesh.initial(lines, ys)
+            cells = mesh.split(cells, set(cells))
         if "stations" in final:
             state["_stations"] = final["stations"][i : i + len(lines)]
-        load, _, _ = analyze(
-            state, a, spatial, width, depth, model["dead"], lines, ys, mesh.split(cells, set(cells))
-        )
+        load, pads, _ = analyze(state, a, spatial, width, depth, model["dead"], lines, ys, cells)
+        if divisions:
+            pressure.extend(row[1:] for row in pads)
         nodes += load["nodes"]
         cases += load["cases"]
         balance = max(balance, load["balance"])
@@ -61,7 +91,8 @@ def step(spec, a, spatial, width, depth, model, report, count):
             life = endurance(spec, report["traffic"], m + t, 0, a["slab"], model["slab"]["area"])
             peaks.append([m, t, life["stress"], life["damage"]])
     return dict(
-        divisions=count,
+        divisions=divisions or count,
+        **(dict(pressure=pressure) if divisions else {}),
         nodes=nodes,
         cases=cases,
         balance=balance,
@@ -72,7 +103,7 @@ def step(spec, a, spatial, width, depth, model, report, count):
     )
 
 
-def study(spec, a, spatial, width, depth, model, report):
+def study(spec, a, spatial, width, depth, model, report, *, transverse=False):
     count = spec["review"]["ends"]
     spans = len(report["contact"]["x"]) if spec["continuous"] else 1
     middle = (spec["panels"] + 1) // 2
@@ -84,17 +115,37 @@ def study(spec, a, spatial, width, depth, model, report):
             t["balance"] <= 1e-5 and t["loss"] == 0 and t["residual"] <= 1e-7 and t["equilibrium"] <= 1e-5
         )
 
-    for n in range(1, count + 1):
-        if (4 * (middle * spans + 2 * n) + 1) * (4 * (len(report["contact"]["y"]) - 1) + 1) > 3200:
+    def measures(row):
+        yield from (v for zone in row["peaks"] for v in zone)
+        yield from (v for pad in row.get("pressure", []) for v in pad[2:])
+
+    last = spec["review"].get("faceEnd", 4)
+    for n in range(last - 2, last + 1) if transverse else range(1, count + 1):
+        nx = 4 * (middle * spans + 2 * (count if transverse else n)) + 1
+        ny = (
+            2 * len(face_grid(report["contact"]["y"], a["web"], n)) - 1
+            if transverse
+            else 4 * (len(report["contact"]["y"]) - 1) + 1
+        )
+        if nx * ny > (12000 if transverse else 3200):
             break
-        current = step(spec, a, spatial, width, depth, model, report, n)
+        current = step(
+            spec,
+            a,
+            spatial,
+            width,
+            depth,
+            model,
+            report,
+            count if transverse else n,
+            n if transverse else None,
+        )
         current["change"] = 0
         if steps:
             previous = steps[-1]
             current["change"] = max(
                 abs(x - y) / max(1e-12, x, y)
-                for left, right in zip(previous["peaks"], current["peaks"], strict=True)
-                for x, y in zip(left, right, strict=True)
+                for x, y in zip(measures(previous), measures(current), strict=True)
             )
             streak = (
                 streak + 1
@@ -102,10 +153,19 @@ def study(spec, a, spatial, width, depth, model, report):
                 else 0
             )
         steps.append(current)
-    limited = len(steps) < count
-    return dict(
-        section=section(a["fc"], a["cracked"], depth, a["slab"], a["web"]),
+    limited = len(steps) < (3 if transverse else count)
+    result = dict(
         steps=steps,
         limited=limited,
         stable=not limited and streak >= 2,
     )
+
+    if not transverse:
+        result["section"] = section(a["fc"], a["cracked"], depth, a["slab"], a["web"])
+        if spec["review"].get("transverse"):
+            result["transverse"] = (
+                dict(steps=[], stable=False, limited=True)
+                if limited
+                else study(spec, a, spatial, width, depth, model, report, transverse=True)
+            )
+    return result

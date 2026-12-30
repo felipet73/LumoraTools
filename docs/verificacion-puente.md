@@ -1,4 +1,36 @@
-# Resistencia y vida a fatiga del tablero · 0.244
+# Resistencia y vida a fatiga del tablero · 0.245
+
+## Caras de las vigas y presión de contacto
+
+En **Resistencia y vida a fatiga**, activa **Transferencia losa–viga–apoyo y cortes equivalentes**, **Homologar vigas y refinar extremos** y **Refinar caras y comparar presiones**. Elige la serie de tres mallas en **Divisiones entre caras**. La primera usa 2, 3 y 4 divisiones. Se puede continuar hasta la serie de 6, 7 y 8. Para comparar series conserva el resto de las condiciones, incluidas las estaciones longitudinales y el armado.
+
+1. Recalcula la alternativa en Blender o con **LUMORARASANTE** en Civil 3D. Revisa la estabilidad en X y en Y por separado. Blender guarda los extremos y el estado en **MEF · Lámina** y las presiones en **MEF · Apoyo**. Civil 3D presenta las presiones por placa en el informe.
+2. En Lumora importa el cálculo y descarga el caso de **Contraste independiente**. Usa NumPy, SciPy y OpenSeesPy con el script de esta versión.
+3. Ejecuta `python scripts/bridge_opensees.py Puente.json Contraste.json`. La configuración del caso activa las caras automáticamente. Carga el resultado en Lumora y abre **Presión de contacto por placa**. Comprueba cada posición antes de interpretar diferencias en el daño.
+4. Si cambia la serie, vuelve a calcular ambos lados. El formato `lumora-bridge-opensees-4` exige las mismas coordenadas de placas, mallas, sección, cargas, tráfico y dimensiones. Los formatos 2 y 3 siguen disponibles para casos anteriores sin este estudio.
+
+### Procedimiento
+
+- `shell.review.transverse=1` habilita el estudio. `faceEnd` opcional fija la división final de 4 a 8. A partir de la última malla longitudinal se fijan ambos bordes, los ejes y las dos caras de cada alma. Se conservan dos paneles Q9 a través de cada alma y se subdivide la losa libre entre las caras. Cada voladizo exterior recibe la mitad de las divisiones redondeada hacia arriba. MITC4 coloca un nudo en cada estación Q9, incluidos los puntos medios. Las nuevas líneas de la malla no añaden vigas, apoyos ni peso propio.
+- Se integran sobre el ancho real del alma el desplazamiento vertical medio y su primer momento para recuperar el giro. En Q9 se integran los polinomios del elemento. La interfaz independiente usa la regla de Simpson en cada semialma sobre los cinco nudos de esa sección. En X interpola cuadráticamente sobre tres estaciones comunes. Ambas integraciones de la placa usan 3 × 3 puntos de Gauss por intervalo longitudinal recortado. Las reacciones vuelven a la estructura por trabajo virtual. Se conserva la flexibilidad de asiento configurada en kN/m³.
+- Cada fila de `pressure` contiene X, Y locales en metros y cinco valores en kPa del camión de fatiga con peso propio. Son mínimo y máximo de la presión media de placa, mínimo y máximo puntuales entre las estaciones de Gauss y máximo rango en un mismo punto entre posiciones de carga. Se promedia la fuerza simultánea antes de formar envolventes. La tabla de presión de diseño original se conserva aparte. En vanos discontinuos cada extremo tiene sus propios apoyos.
+- Los cálculos nativos liberan las zonas a tracción y limitan la presión física al contacto en compresión. El cálculo independiente es elástico y conserva la tracción como diagnóstico. Si aparece apertura se debe revisar el contacto unilateral y la comparación queda pendiente. Las presiones son de un modelo de asiento elástico, no mediciones en obra.
+- El cambio de malla es el mayor cambio relativo de ΔM, ΔMxy, Δσ y D de la losa y sus extremos y de las cinco medidas de todas las placas. Se exigen equilibrio, contacto cerrado y dos cambios sucesivos dentro de tolerancia. La diferencia entre motores se examina aparte. Los promedios de los 90 cortes se siguen comparando con el modelo adaptativo de origen.
+- El límite de cálculo del estudio Y es de 12.000 nudos por dominio. Se conserva la comprobación de límites del estudio previo en X. Si una malla excede el límite se informa el estudio incompleto. El máximo es un límite de cómputo y no garantiza memoria suficiente para todas las combinaciones. La matriz de desplazamientos Q9 por sí sola requiere aproximadamente 40 × nudos × (casos + 4) bytes, además de las matrices de rigidez, recuperación y contacto. La base de cargas de OpenSees y SciPy también puede requerir varios GB. Verifica los recursos del equipo antes de aumentar la resolución.
+
+### Caso R1 · 24 placas y 5.634 casos de fatiga por malla
+
+Se conservan los tres vanos continuos, las seis vigas, el barrido de 104 intervalos por vano y la geometría longitudinal final de la sección siguiente. Para el cálculo independiente también se repitieron 9.390 casos de resistencia por malla.
+
+| Divisiones | Nudos | D a 50 años Q9 | D a 50 años MITC4 | Cambio máx. Q9 | Cambio máx. MITC4 |
+|---|---:|---:|---:|---:|---:|
+| 2 | 4.753 | 0,112163 | 0,073796 | Referencia | Referencia |
+| 3 | 6.111 | 0,121983 | 0,101403 | 10,63 % | 27,63 % |
+| 4 | 7.081 | 0,126480 | 0,110218 | 4,72 % | 8,74 % |
+
+En la última malla la presión local máxima fue de 2.037,04 kPa en Q9 y 2.036,70 kPa en MITC4. La mayor diferencia relativa entre las cinco medidas de las 24 placas fue de 0,474 %. No hubo pérdida de contacto. La diferencia de D máxima de la losa es del 12,86 % entre motores. El cambio de D de toda la losa en MITC4 fue del 8,00 % en el último incremento. El 8,74 % de la tabla incluye también los extremos.
+
+**La fatiga puntual sigue en revisión.** Q9 tiene un incremento dentro del 5 % y se requieren dos. El resultado externo aún excede la tolerancia. El valor de la malla adaptativa original D = 0,13355 se conserva. En 36 de los 90 cortes físicos el daño del modelo adaptativo se reproduce dentro del 10 % en MITC4. Revisar el refinamiento adicional en las franjas de rodadura y la recuperación de momentos junto a las caras. Los umbrales del 5 % y 10 % son criterios de este ensayo numérico. Aplican las limitaciones de la sección de alcance normativo.
 
 ## Homologación y fatiga puntual · 0.244
 

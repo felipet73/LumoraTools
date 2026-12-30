@@ -67,7 +67,7 @@ public class RoadEnduranceTests
             s["continuous"]=continuous;
             shell=RoadProject.ShellSolve(s,a,p,3,.8,100,[-4,0,4]);
             shell.traffic=1825000;shell.punching=[.4,.4,.4];
-            s["ends"]=3;
+            s["ends"]=3;s["transverse"]=1;s["faceEnd"]=continuous==1?5:4;
             var audit=Run(a);
             var tx=audit.transfer!;
             var ends=audit.ends!;
@@ -80,6 +80,20 @@ public class RoadEnduranceTests
                 Assert.Equal(audit.steps[^1].cases,z.cases);
                 Assert.InRange(z.balance,0,1e-5);
                 Assert.All(z.peaks,q=>Assert.Equal(RoadProject.ServiceLife(s,1825000,q[0]+q[1],0,.2,1000).damage,q[3],10));
+            });
+            var faces=ends.transverse!;
+            Assert.False(faces.limited);
+            Assert.Equal(continuous==1?new[]{3,4,5}:new[]{2,3,4},faces.steps.Select(t=>t.divisions));
+            Assert.All(faces.steps,t=>{
+                Assert.InRange(t.balance,0,1e-5);
+                Assert.Equal(ends.steps[^1].cases,t.cases);
+                Assert.Equal(continuous==1?6:8,t.pressure!.Length);
+                foreach(var pad in t.pressure!)
+                {
+                    Assert.Equal(.75,Math.Abs(pad[1]),8);
+                    Assert.True(pad[4]<=pad[2]+1e-6 && pad[5]>=pad[3]-1e-6);
+                    Assert.InRange(pad[6],pad[3]-pad[2]-1e-6,pad[5]-pad[4]+1e-6);
+                }
             });
             Assert.Equal(20,tx.cuts.Length);
             Assert.Equal(20,tx.prior.Length);

@@ -270,14 +270,14 @@ public sealed partial class RoadProject
     }
 
     private static ContactPass ContactAnalysis(Inputs s,Inputs a,Inputs p,double w,double depth,double dead,
-        double[][] lines,double[] ys,Tile[]? cells,double[][]? stations=null)
+        double[][] lines,double[] ys,Tile[]? cells,double[][]? stations=null,double[]? transverse=null)
     {
         double[] loc=[..lines.Select(t=>t[0]),lines[^1][^1]];
         double[] xs=[..lines.SelectMany(t=>t.SkipLast(1)),loc[^1]];
         int ny=ys.Length,nx=xs.Length,n=(int)a["girders"],size=5*ny*nx;
         int[] webs=Enumerable.Range(0,n).Select(i=>Array.IndexOf(ys,w*((i+.5)/n-.5))).ToArray();
         var xy=xs.SelectMany(x=>ys.Select(y=>ShellPoint(s,x,y))).ToArray();
-        var mesh=cells==null?null:new LocalMesh(cells,xs,ys,s);
+        var mesh=cells==null?null:new LocalMesh(cells,xs,ys,s,transverse);
         var k=mesh==null?new double[size,size]:new double[0,0];
         if(mesh!=null)size=mesh.Size;
         double e=4700*Sqrt(a["fc"])*1000*a["cracked"],h=a["slab"];
@@ -335,7 +335,24 @@ public sealed partial class RoadProject
             if(forces==null)foreach(var (id,value) in pad.Weights)AddScaled(v,u[id],value);
             AddScaled(reactions[pad.Line],v,1);
             var z=Bounds(v);
-            pads.Add([pad.Line,pad.X,pad.Y,(v[0]+z.lo)/area,(v[0]+z.hi)/area]);
+            double low=(v[0]+z.lo)/area,high=(v[0]+z.hi)/area;
+            if(transverse==null)pads.Add([pad.Line,pad.X,pad.Y,low,high]);
+            else
+            {
+                double lo=double.PositiveInfinity,hi=double.NegativeInfinity,range=0;
+                double[] point=new double[u[0].Length];
+                foreach(var spring in springs!.Where(o=>o.Pad==pads.Count))
+                {
+                    Array.Clear(point);
+                    for(int j=0;j<spring.Id.Length;j++)AddScaled(point,u[spring.Id[j]],spring.N[j]*s["bedK"]);
+                    if(forces!=null)for(int j=0;j<point.Length;j++)point[j]=Max(0,point[j]);
+                    var b=Bounds(point);
+                    lo=Min(lo,point[0]+b.lo);
+                    hi=Max(hi,point[0]+b.hi);
+                    range=Max(range,b.hi-b.lo);
+                }
+                pads.Add([pad.Line,pad.X,pad.Y,low,high,lo,hi,range]);
+            }
         }
         var bearings=reactions.Select(v=>{
             AddScaled(residual,v,1);

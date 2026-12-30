@@ -40,6 +40,8 @@ public sealed partial class RoadProject
             {
                 Check((Shell.review!=null)==shell.TryGetProperty("review",out _));
                 if(Shell.review!=null)Check((Shell.review.ends!=null)==shell.GetProperty("review").TryGetProperty("ends",out _));
+                if(Shell.review?.ends is {} ends)
+                    Check((ends.transverse!=null)==shell.GetProperty("review").GetProperty("ends").TryGetProperty("transverse",out _));
                 if(Shell.review!=null)Check((Shell.review.transfer!=null)==shell.GetProperty("review").TryGetProperty("transfer",out _));
                 Check((Shell.contact!=null)==shell.TryGetProperty("contact",out _));
                 if(Shell.contact!=null)Check((Shell.contact.local!=null)==shell.GetProperty("contact").TryGetProperty("local",out _));

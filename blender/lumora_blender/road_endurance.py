@@ -15,6 +15,14 @@ def validate(s, fields):
             and s.get("contact", {}).get("order") == 2,
             "La transferencia por el alma requiere cortes físicos Q9.",
         )
+    if "faceEnd" in s["review"]:
+        end = s["review"]["faceEnd"]
+        check(type(end) is int and 4 <= end <= 8 and s["review"].get("transverse") == 1,
+              "Selecciona de 4 a 8 divisiones finales entre las caras de las vigas.")
+    if "transverse" in s["review"]:
+        flag=s["review"]["transverse"]
+        check(type(flag) is int and flag==1 and "ends" in s["review"],
+              "Las caras de las vigas requieren el estudio de extremos.")
     if "ends" in s["review"]:
         n=s["review"]["ends"]
         check(type(n) is int and 3<=n<=6 and s["review"].get("transfer")==1, "Usa de 3 a 6 mallas de extremos con transferencia Q9.")
@@ -223,7 +231,9 @@ def verify(s, initial, spatial, width, depth, model, report, supports):
         from .road_ends import study
         ends=study(spec,a,spatial,width,depth,model,report)
         result["ends"]=ends
-        result["within"]=result["within"] and ends["stable"] and all(
-            p[2]<=v["limit"] and p[3]<=1 for p in ends["steps"][-1]["peaks"]
-        )
+        for audit in (ends,ends.get("transverse")):
+            if audit:
+                result["within"]=result["within"] and audit["stable"] and all(
+                    p[2]<=v["limit"] and p[3]<=1 for p in audit["steps"][-1]["peaks"]
+                )
     return result

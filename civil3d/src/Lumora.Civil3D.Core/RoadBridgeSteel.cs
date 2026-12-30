@@ -83,6 +83,19 @@ public sealed partial class RoadProject
                             HydraulicResults.Add($"Dominio {1+i/3} · Daño de losa al inicio {last.peaks[i+1][3]:0.#####} · al final {last.peaks[i+2][3]:0.#####}");
                     HydraulicResults.Add(audit.limited?"Extremos pendientes por límite de malla":
                         audit.stable?"Extremos estables en X · contrastar con OpenSees":"Revisar contacto y fatiga puntual en extremos");
+                    if(audit.transverse is {} faces)
+                    {
+                        foreach(var y in faces.steps)
+                            HydraulicResults.Add($"Caras · {y.nodes} nudos · D {y.peaks.Max(v=>v[3]):0.#####} · cambio {y.change:P2} · presión local {y.pressure!.Min(v=>v[4]):0.##} a {y.pressure!.Max(v=>v[5]):0.##} kPa");
+                        if(faces.steps.LastOrDefault()?.pressure is {} pads)
+                            for(int i=0;i<pads.Length;i++)
+                            {
+                                var pad=pads[i];
+                                HydraulicResults.Add($"Placa {i+1} · X {pad[0]:0.###} · Y {pad[1]:0.###} m · camión · media {pad[2]:0.##} a {pad[3]:0.##} · local {pad[4]:0.##} a {pad[5]:0.##} · rango {pad[6]:0.##} kPa");
+                            }
+                        HydraulicResults.Add(faces.limited?"Caras pendientes por límite de malla":
+                            faces.stable?"Estable en Y · contrastar cada placa con OpenSees":"Revisar presión y fatiga transversal");
+                    }
                 }
                 if(life.transfer is {} tx)
                     HydraulicResults.Add($"Transferencia por el alma · {tx.cuts.Length} cortes · malla {tx.spatial:P2} · camión {tx.sweep:P2} · D de losa en cortes {tx.cuts.Max(q=>q[8]):0.#####} · "+

@@ -521,14 +521,32 @@ def end_grid(d, boundaries, count, faces=False):
     def extend(x, n):
         axis.extend(np.linspace(axis[-1], x, 4 * n + 1)[1:])
 
-    extend(boundaries[0] + start, count)
+    fixed = s["review"]["ends"] if s["review"].get("transverse") else count
+    extend(boundaries[0] + start, fixed)
     for i, right in enumerate(boundaries[1:]):
         extend(right if i < len(boundaries) - 2 else right - end, inner)
-    extend(boundaries[-1], count)
+    extend(boundaries[-1], fixed)
     w = d["width"]
     centers = [w * ((i + 0.5) / d["structure"]["girders"] - 0.5) for i in range(d["structure"]["girders"])]
     knots = [-w / 2, *centers, w / 2]
     ys = [v for x, y in zip(knots, knots[1:]) for v in np.linspace(x, y, 4, endpoint=False)] + [w / 2]
+    if s["review"].get("transverse"):
+        # Two Q9 panels across each web. Grade the clear spans from both faces.
+        divisions = count
+        if not 2 <= divisions <= 8 or d["web"] >= w / len(centers):
+            raise ValueError("Revisa las caras de las vigas y sus separaciones.")
+        half = d["web"] / 2
+        panels = [-w / 2]
+        for i, y in enumerate(centers):
+            first = panels[-1]
+            k = divisions if i else (divisions + 1) // 2
+            panels.extend(first + (y - half - first) * j / k for j in range(1, k))
+            panels.extend((y - half, y, y + half))
+        panels.extend(np.linspace(panels[-1], w / 2, (divisions + 1) // 2 + 1)[1:])
+        ys = [v for lo, hi in zip(panels, panels[1:]) for v in (lo, (lo + hi) / 2)] + [w / 2]
+        if len(axis) * len(ys) > 12000:
+            raise GridLimit("El estudio transversal supera 12000 nudos por dominio.")
+        return np.asarray(axis), np.asarray(ys), np.asarray(centers)
     if faces:
         # Add the physical web edges without moving any of the common nodes.
         for y in centers:
@@ -671,6 +689,54 @@ def end_elements(d, xs, ys, centers, mean):
     return K + projection.T @ B @ projection, slab, web @ projection
 
 
+def interface_rows(ys, y, width):
+    """Common quadratic interface on two half webs. Cubic-exact Simpson integral."""
+    i = int(np.searchsorted(ys, y))
+    if (
+        i < 2
+        or i + 2 >= len(ys)
+        or not np.allclose(ys[i - 2 : i + 3], y + width * np.arange(-2, 3) / 4, rtol=0, atol=1e-8)
+    ):
+        raise ValueError("La malla no contiene las dos caras del alma.")
+    mean = np.zeros(len(ys))
+    mean[i - 2 : i + 3] = np.array([1, 4, 2, 4, 1]) / 12
+    return mean, 12 * (ys - y) * mean / width**2
+
+
+def bearing_grid(d, xs, ys, marks, mean, roll):
+    """Three-point Gauss quadrature on each clipped Q9 strip of the pad."""
+    import scipy.sparse as sp
+
+    c = d["shell"]["contact"]
+    L, W = c["padL"], c["padW"]
+    rows, cols, values, weights, groups, ids, positions = [], [], [], [], [], [], []
+    gauss = list(zip(*np.polynomial.legendre.leggauss(3)))
+    for line, station in enumerate(marks):
+        x = float(np.clip(station, xs[0] + L / 2, xs[-1] - L / 2))
+        for g, (m, r) in enumerate(zip(mean, roll)):
+            active = np.flatnonzero(m)
+            positions.append([x, float(m @ ys)])
+            for i in range(0, len(xs) - 1, 2):
+                left, right = max(xs[i], x - L / 2), min(xs[i + 2], x + L / 2)
+                if right - left < 1e-12:
+                    continue
+                for u, wu in gauss:
+                    t = ((left + right + u * (right - left)) / 2 - xs[i]) / (xs[i + 2] - xs[i])
+                    for v, wv in gauss:
+                        strip = m + v * W / 2 * r
+                        for j, k in enumerate(((1 - t) * (1 - 2 * t), 4 * t * (1 - t), t * (2 * t - 1))):
+                            rows.extend([len(weights)] * len(active))
+                            cols.extend(((i + j) * len(ys) + active) * 6 + 2)
+                            values.extend(strip[active] * k)
+                        weights.append(wu * wv * (right - left) * W * c["bedK"] / 4)
+                        groups.append(line)
+                        ids.append(len(positions) - 1)
+    N = sp.csr_matrix((values, (rows, cols)), shape=(len(weights), 6 * len(xs) * len(ys)))
+    if not np.allclose(np.bincount(ids, weights=weights), L * W * c["bedK"], rtol=1e-8):
+        raise ValueError("Cobertura incompleta del apoyo.")
+    return N, np.array(weights), np.array(groups), np.array(ids), positions
+
+
 def end_seats(d, xs, ys, marks, mean, roll):
     import scipy.sparse as sp
 
@@ -708,9 +774,14 @@ def end_solve(d, marks, stations, count, faces):
 
     xs, ys, centers = end_grid(d, marks, count, faces)
     nx, ny, n = len(xs), len(ys), len(centers)
-    mean, roll = np.array([foot_rows(ys, y, d["web"]) for y in centers]).transpose(1, 0, 2)
+    transverse = d["shell"]["review"].get("transverse")
+    shape = interface_rows if transverse else foot_rows
+    mean, roll = np.array([shape(ys, y, d["web"]) for y in centers]).transpose(1, 0, 2)
     K, plate, beam = end_elements(d, xs, ys, centers, mean)
-    N, weights, groups = end_seats(d, xs, ys, marks, mean, roll)
+    if transverse:
+        N, weights, groups, pad, centroids = bearing_grid(d, xs, ys, marks, mean, roll)
+    else:
+        N, weights, groups = end_seats(d, xs, ys, marks, mean, roll)
     R = sp.diags(weights) @ N
     K = K + N.T @ R
     # Two in-plane translations and one rotation only. A fixed end line would restrain web warping.
@@ -733,6 +804,12 @@ def end_solve(d, marks, stations, count, faces):
         @ R
     )
     pieces = [plate, beam, cuts, torques, R, reactions]
+    if transverse:
+        pad_force = (
+            sp.csr_matrix((np.ones(len(pad)), (pad, np.arange(len(pad)))), shape=(len(centroids), len(pad)))
+            @ R
+        )
+        pieces.append(pad_force)
     split = np.cumsum([m.shape[0] for m in pieces])[:-1]
     operator = sp.vstack(pieces, format="csr")[:, free]
     anchors = [x for line in stations for x in line[:-1]] + [stations[-1][-1]]
@@ -781,7 +858,7 @@ def end_solve(d, marks, stations, count, faces):
                 abs(base[:, 0] * a["deadFactor"] + low * a["liveFactor"]),
             )
         )
-        raw, web, deck_cuts, t, _, _ = np.split(ans, split)
+        raw, web, deck_cuts, t, *_ = np.split(ans, split)
         raw = raw.reshape(-1, 4, 3)
         bounds = raw.max(axis=(0, 1))
         controls = []
@@ -814,15 +891,36 @@ def end_solve(d, marks, stations, count, faces):
             output["axial"] = [0.0, *[float(v[4]) for v in parts]]
             for row, z, (x, y, m) in zip(output["cuts"], t, deck_cuts.reshape(-1, 3), strict=True):
                 row.extend([float(z), float(m), float(max(x, y) + m)])
-            width = count * 4 * (ny - 1)
+            if transverse:
+                c = d["shell"]["contact"]
+                factor = c["bedK"] / weights
+                lo = (base[seat, 0] + low[seat]) * factor
+                hi = (base[seat, 0] + high[seat]) * factor
+                output["loss"] |= bool(lo.min() < -1e-6)
+                output["pressure"] = []
+                for index, center in enumerate(centroids):
+                    mask = pad == index
+                    j = split[5] + index
+                    area = c["padL"] * c["padW"]
+                    output["pressure"].append(
+                        [
+                            *center,
+                            float((base[j, 0] + low[j]) / area),
+                            float((base[j, 0] + high[j]) / area),
+                            float(lo[mask].min()),
+                            float(hi[mask].max()),
+                            float((hi[mask] - lo[mask]).max()),
+                        ]
+                    )
+            width = (d["shell"]["review"]["ends"] if transverse else count) * 4 * (ny - 1)
             output["endPeaks"] = [
                 [float(a0[:, :, :2].max()), float(a0[:, :, 2].max())]
                 for a0 in [raw, raw[:width], raw[-width:]]
             ]
         else:
             output.update(
-                dead=base[split[4] :, 0].tolist(),
-                live=high[split[4] :].tolist(),
+                dead=base[split[4] : split[4] + len(marks), 0].tolist(),
+                live=high[split[4] : split[4] + len(marks)].tolist(),
                 shear=[float(v[2]) for v in parts],
                 torque=[float(v[3]) for v in parts],
             )
@@ -879,6 +977,8 @@ def independent(d, divisions, edge_steps=1, *, faces=False):
             cases=[sum(p["cases"][j] for p in parts) for j in (0, 1)],
         )
         if matched:
+            if s["review"].get("transverse"):
+                out["pressure"] = [r for part in parts for r in part["pressure"]]
             out["endPeaks"] = [q for part in parts for q in part["endPeaks"]]
         if s["review"].get("transfer"):
             out["cuts"] = [row for p in parts for row in p["cuts"]]
@@ -983,23 +1083,35 @@ def end_comparison(d, faces, engine):
     ):
         raise ValueError("Elige 3 a 6 mallas con transferencia y Q9.")
     limits = [-d["span"] / 2, *d["offsets"], d["span"] / 2]
+    target = s["review"].get("faceEnd", 4)
+    if (
+        type(target) is not int
+        or not 4 <= target <= 8
+        or ("faceEnd" in s["review"] and not s["review"].get("transverse"))
+    ):
+        raise ValueError("Divisiones transversales incompatibles.")
     for bounds in [limits] if s["continuous"] else [limits[i : i + 2] for i in range(len(limits) - 1)]:
-        end_grid(d, bounds, n, faces)
+        end_grid(d, bounds, target if s["review"].get("transverse") else n, faces)
     middle = (s["panels"] + 1) // 2
     history = []
     prior = result = None
     traffic = sum(365 * s["trucks"] * (1 + s["growth"]) ** i for i in range(s["years"]))
     last = None
-    for count in range(n - 2, n + 1):
+    transverse = s["review"].get("transverse")
+    if transverse is not None and (type(transverse) is not int or transverse != 1):
+        raise ValueError("Configuración de caras incompatible.")
+    for count in range(target - 2, target + 1) if transverse else range(n - 2, n + 1):
         prior, result = result, independent(d, middle, count, faces=faces)
         peaks = []
         for x, t in result["endPeaks"]:
             stress = s["review"]["factor"] * 1250 * (x + t) / d["slab"] / d["areas"][0]
             damage = traffic * s["review"]["events"] * (stress / s["stress"]) ** s["slope"] / s["cycles"]
             peaks.append([x, t, stress, damage])
-        current = np.array(peaks)
+        current = np.array(peaks).ravel()
+        if transverse:
+            current = np.concatenate((current, np.asarray(result["pressure"])[:, 2:].ravel()))
         delta = (
-            float((abs(last - current) / np.maximum(1e-12, np.maximum(last, current))).max())
+            float((abs(last - current) / np.maximum(1e-12, np.maximum(abs(last), abs(current)))).max())
             if last is not None
             else 0.0
         )
@@ -1011,21 +1123,28 @@ def end_comparison(d, faces, engine):
                 balance=result["balance"],
                 loss=result["loss"],
                 peaks=peaks,
+                **(dict(pressure=result["pressure"]) if transverse else {}),
                 change=delta,
             )
         )
         print(
-            f"Extremos {count} · {result['nodes']} nudos · D {current[:,3].max():.6f} · cambio {delta:.3%}",
+            f"{'Caras' if transverse else 'Extremos'} {count} · {result['nodes']} nudos · D {max(p[3] for p in peaks):.6f} · cambio {delta:.3%}",
             flush=True,
         )
-    stable = all(not t["loss"] and t["change"] <= s["contact"]["tol"] for t in history)
-    print("Estabilidad longitudinal, contrastar motores." if stable else "Revisar extremos o contacto.")
+    stable = all(
+        not t["loss"] and t["balance"] <= 1e-5 and t["change"] <= s["contact"]["tol"] for t in history
+    )
+    print(
+        ("Estabilidad transversal." if transverse else "Estabilidad longitudinal, contrastar motores.")
+        if stable
+        else "Revisar extremos o contacto."
+    )
     return dict(
-        format="lumora-bridge-opensees-3",
+        format="lumora-bridge-opensees-4" if transverse else "lumora-bridge-opensees-3",
         engine=engine,
         input=d,
         divisions=middle,
-        faces=faces,
+        faces=bool(faces or transverse),
         section=beam_terms(d),
         history=history,
         stable=stable,
@@ -1070,6 +1189,8 @@ def main():
         parser.error("Activa el control de resistencia y vida a fatiga y vuelve a calcular.")
     import openseespy.opensees as ops
 
+    if "transverse" in d["shell"]["review"] and not d["shell"]["review"].get("ends"):
+        parser.error("Las caras de las vigas requieren el estudio de extremos.")
     if d["shell"]["review"].get("ends"):
         if args.refine_cuts or args.edges != 6 or args.divisions != 10:
             parser.error(

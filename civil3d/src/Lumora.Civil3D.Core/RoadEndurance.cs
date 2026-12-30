@@ -33,6 +33,11 @@ public sealed partial class RoadProject
         Read("factor",.1,3);
         Read("events",.1,20);
         Read("limit",1,500);
+        if(review.TryGetProperty("faceEnd",out _)){
+            Read("faceEnd",4,8);
+            Check(s["faceEnd"]%1==0 && review.TryGetProperty("transverse",out _));
+        }
+        if(review.TryGetProperty("transverse",out _)){Read("transverse",1,1);Check(review.TryGetProperty("ends",out _));}
         if(review.TryGetProperty("ends",out _)){Read("ends",3,6);Check(s["ends"]%1==0 && review.TryGetProperty("transfer",out _));}
         if(review.TryGetProperty("transfer",out _)){Read("transfer",1,1);Check(s.GetValueOrDefault("order")==2);}
     }
@@ -126,6 +131,8 @@ public sealed partial class RoadProject
             within=within && closed && Max(transfer.spatial,transfer.sweep)<=s["tol"];
         }
         var ends=s.ContainsKey("ends")?ReviewEnds(spec,a,p,width,depth,model,report):null;
+        if(ends?.transverse is {} y)
+            within=within && y.stable && y.steps[^1].peaks.All(q=>q[2]<=s["limit"]&&q[3]<=1);
         return new(checks,foundations,peak,steps.ToArray(),stable,within && (ends==null || (ends.stable && ends.steps[^1].peaks.All(q=>q[2]<=s["limit"]&&q[3]<=1)))){transfer=transfer,ends=ends};
     }
 }

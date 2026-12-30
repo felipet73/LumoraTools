@@ -19,7 +19,8 @@ LIMITS = [
     "DBF y sección rectangular simétrica. Verificar torsión, losa participante, rigidez efectiva y efectos no lineales.",
     "Cortante de piezas con Vc = 0, dos ramas y factor 0.75. Confirmar cierre y anclaje del acero transversal.",
     "Nudos con factor 0.85. Cota conservadora Tpr + |Vcol| con Vcol del análisis. Revisar equilibrio plástico y confinamiento.",
-    "NEC-SE-DS 6.3.8–9. Deriva media. Para esfuerzos se usa el mayor factor de cada acción lateral en todos los pisos.",
+    "NEC-SE-DS 6.3.8–9. Deriva estática media y espectral de borde. Factor máximo por acción y signo.",
+    "CQC espacial y raíz X² + Y². Extremos conservadores de P, My y Mz con gravedad, sin simultaneidad física.",
     "ACI 6.6.4. K y Cm de curvatura local iguales a 1, EI = 0.2 Ec Ig. Confirmar restricción y longitud libre en cada eje.",
     "P-Mx-My por combinación y extremo. Verificar torsión accidental, simultaneidad sísmica, derivas de borde y máximos interiores.",
     "Sin certificación. Revisar punzonamiento, suelo y validación profesional de la edición y del proyecto.",
@@ -625,6 +626,30 @@ def audit(model, cages):
         for row in r.rows:
             row["storeyZ"] = z
         capacity.extend(r.rows)
+    from .frame_design import drifts, DRIFT_LIMIT
+
+    result = model.get("result", {})
+    enabled = model.get("input", {}).get("spectralDesign")
+    spec = result.get("nec", {}).get("design", {})
+    values = drifts(result) if enabled else []
+    pending = bool(enabled and result and (not spec.get("segments") or not result.get("memberSpectrum")))
+    if pending:
+        r = Review(model["bars"][0]["name"])
+        r.pending("Envolvente espectral", "NEC-SE-DS 6.3",
+                  spec.get("pending") or result.get("spectrumPending") or "Recalcula el pórtico y revisa los modos.")
+        capacity.extend(r.rows)
+    for i, axis, value in values:
+        z = result["floors"][i-1]["z"]
+        col = next((b for b in model["bars"] if b["axis"] == 2 and b["start"][2] < z <= b["end"][2]), model["bars"][0])
+        r = Review(col["name"])
+        label = f"Piso {i} {axis.upper()} · deriva CQC"
+        ref = "NEC-SE-DS tabla 7 · CQC y SRSS direccional"
+        if value is None:
+            r.pending(label, ref, "Revisa la estabilidad de segundo orden.")
+        else:
+            r.check(label, ref, value <= DRIFT_LIMIT, f"{value:.4%} / máx. {DRIFT_LIMIT:.2%}", value/DRIFT_LIMIT)
+        r.rows[-1]["storeyZ"] = z
+        capacity.extend(r.rows)
     for row in capacity:
         row["category"] = "capacity"
     rows.extend(capacity)
@@ -633,6 +658,10 @@ def audit(model, cages):
     wall_rows, walls, wall_summary = wall_design.audit(model, design, cages)
     rows.extend(wall_rows)
     summary = dict(
+        spectralMembers=spec.get("segments",0) if enabled else 0,
+        spectralPending=pending,
+        spectralOutside=sum(v is not None and v>DRIFT_LIMIT for _,_,v in values),
+        maxSpectralDrift=max((v for _,_,v in values if v is not None),default=None),
         splices=sum(c.get("splices", 0) for c in cages.values()),
         starters=sum(
             len(c["bars"]) for c in cages.values() if c["kind"] == "Columna" and c["options"]["starters"]

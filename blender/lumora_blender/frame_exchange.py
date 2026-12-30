@@ -187,6 +187,22 @@ def nec_csv(model):
                                  "Estabilidad pendiente" if c["shear"] is None else
                                  "Deriva superior al 2 %" if c["drift"] > DRIFT_LIMIT else "Calculado"])
     yield "direcciones.csv", rows
+    if model["result"].get("memberSpectrum"):
+        from .frame_design import stations
+
+        samples = stations(model["result"], model["bars"])
+        rows = [["revision", "id", "pieza", "x_m", "metodo", "N_kN", "Vy_kN", "Vz_kN",
+                 "T_kNm", "My_kNm", "Mz_kNm"]]
+        for bar, values in zip(model["bars"], samples):
+            name = bar["name"]
+            if name.lstrip().startswith(("=", "+", "-", "@")):
+                name = "'" + name
+            if values is None:
+                rows.append([rev, bar["id"], name, "", "Pendiente · modelo local"] + [""] * 6)
+                continue
+            for x, sample in zip((0, 0.5, 1), values):
+                rows.append([rev, bar["id"], name, x * bar["length"], "±CQC XY con P-Delta", *sample])
+        yield "envolventes.csv", rows
 
 
 def steel_csv(model):
@@ -542,7 +558,9 @@ locales en x/L = 0, 0.5 y 1 por caso simple y servicio D+L por superposición.
 Blender extrae modos por objetivo de masa XY. Consulta modal.csv y, con espectro
 disponible, espectro.csv (masa centrada). CQC es la referencia 3D y SRSS sirve para contraste.
 Consulta torsion-pdelta.csv y direcciones.csv para las masas desplazadas, índices de
-estabilidad y envolventes horizontales. La comparación NEC de respuesta.csv aplica
+estabilidad y envolventes horizontales. Envolventes.csv contiene las amplitudes sísmicas
+locales ±CQC con SRSS direccional en 0, L/2 y L, sin gravedad. El dimensionamiento
+evalúa las caras físicas por separado con las combinaciones 5 y 7. La comparación NEC de respuesta.csv aplica
 un posproceso común a las flexibilidades de cada motor. No incluye la componente vertical.
 La comparación externa por flexibilidad admite hasta 192 cargas unitarias XY e
 interfaz en total. Revisa modalNotice en frame.json. En CSI los casos LM_FLEX

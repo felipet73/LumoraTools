@@ -120,7 +120,7 @@ def joint_area(col, beams, axis):
 
 
 def section(bar, x):
-    """Internal resultants at an actual support face, for all nine basic loads."""
+    """Internal resultants at an actual support face, for basic loads and optional spectral bounds."""
     f = -np.array(bar["actions"][:6], dtype=float)
     for a, b, q in bar["intervals"]:
         if x <= a:
@@ -133,7 +133,17 @@ def section(bar, x):
         if bar["axis"] != 2:
             f[4, :5] += v * dx**2 / 2 + slope * dx**3 / 6
         f[0 if bar["axis"] == 2 else 2, :5] += v * dx + slope * dx**2 / 2
+    if "spectral" in bar:
+        from .frame_design import amplitude
+
+        bounds = amplitude(bar["spectral"], x) if bar["spectral"] else np.zeros(6)
+        return np.column_stack((f, np.diag(bounds)))
     return f
+
+
+def lateral(f, component, axis):
+    static = abs(f[component, 5 + axis])
+    return max(static, f[component, 9 + component]) if f.shape[1] > 9 else static
 
 
 def shear_limit(c, axis, fc, d):
@@ -190,6 +200,47 @@ def beam_check(r, b, c, capacity, faces, combos, last=None):
         design <= limit,
         f"L={L:.3f} m. Vu {vu:.2f} ({case}), NEC {nec:.2f} (Vug {vug:.2f}), ACI {aci:.2f} (Vg {vg:.2f}). Exige {design:.2f} / resiste {limit:.2f} kN.",
     )
+
+
+def interior_check(report, bar, bounds, capacity, combos):
+    """Bound gravity + spectral bending between physical faces, also on split girders."""
+    from .frame_solver import cuts
+    from .frame_design import amplitude
+
+    lo, hi = bounds.get("i", 0.0), bounds.get("j", bar["length"])
+    if hi <= lo:
+        report.pending("Flexión interior", BEAM, "Revisar ancho de los apoyos.")
+        return
+    # The modal moment norm is convex on a segment. Its maximum in a
+    # subinterval is at an end. Bound the gravity extremum separately.
+    stations = np.linspace(lo, hi, 9)
+    peaks = [amplitude(bar["spectral"], x)[4] for x in stations]
+    static = np.stack([section(bar, x)[4, :9] for x in stations])
+    values, groups = [], set()
+    for label, case in combos.items():
+        if case[9]:
+            group = tuple(case[:9])
+            if group in groups:
+                continue
+            groups.add(group)
+        gravity = static @ case[:9]
+        points = [(x, my) for x, *_, my, mz in cuts(bar, case[:9]) if lo < x < hi]
+        if case[9]:
+            for j, (a, z) in enumerate(zip(stations, stations[1:])):
+                moments = gravity[j:j+2].tolist()
+                moments.extend(m for x, m in points if a < x < z)
+                e = max(peaks[j:j+2])
+                values.append((min(moments)-e, max(moments)+e, label[:5]+" ±"))
+        else:
+            moments = [gravity[0], gravity[-1]]
+            moments.extend(m for _, m in points)
+            values.append((min(moments), max(moments), label))
+    for face in ("Superior", "Inferior"):
+        mu, case = max((high if face == "Superior" else -low, key) for low, high, key in values)
+        limit = capacity[face]["phiMn"]
+        report.check(f"N{bar['i']+1}–N{bar['j']+1} · interior {face}", "ACI 18.6 y 22.2",
+                     mu <= limit, f"Cota Mu {max(0,mu):.2f} ({case}) / {limit:.2f} kN m.",
+                     usage=mu/limit if limit>0 else None)
 
 
 def compatible(p, q, k):
@@ -261,6 +312,8 @@ def check_beams(model, parts, cages, cols, beams, combos, reports):
                 x = supports[0]["hi" if end == "i" else "lo"][k] - b["start"][k]
                 bounds[end] = x
                 faces[b["i"], b["j"], end] = section(b, x)
+        if b.get("spectral"):
+            interior_check(r, b, bounds, strengths[name], combos)
         if "i" in bounds:
             spans[name] = (b, bounds["i"])
         if "j" in bounds and name in spans:
@@ -369,7 +422,7 @@ def check_joints(parts, beams, cols, strengths, faces, axes, combos, reports):
             ratios = []
             for sign in (1, -1):
                 label = title + ("+" if sign == 1 else "-")
-                cases = {key: v for key, v in combos.items() if sign * v[5 + k] > 0}
+                cases = {key: v for key, v in combos.items() if sign * v[5 + k] > 0 or (len(v) > 9 and v[9])}
                 if not cases:
                     r.pending(label, JOINT, "Sin combinaciones sísmicas en este sentido.")
                     continue
@@ -497,13 +550,13 @@ def check_columns(model, cages, axes, factors, combos, site, reports, sections):
                 fo = factors[n, k] if not nodes[n]["support"] else max(factors_at)
                 if nodes[n]["support"]:
                     ampl = 1.0
-                scp = ampl * fo * abs(s["f"][m, 5 + k])
+                scp = ampl * fo * lateral(s["f"], m, k)
                 sections[n, end]["minimum"][k] = float(scp)
                 ratio, case, design = max(
                     (
-                        max(abs(s["f"][m] @ case), scp if case[5 + k] else 0) / s["table"][key][2],
+                        max(abs(s["f"][m] @ case), scp if case[5 + k] or (len(case) > 9 and case[9]) else 0) / s["table"][key][2],
                         key,
-                        max(abs(s["f"][m] @ case), scp if case[5 + k] else 0),
+                        max(abs(s["f"][m] @ case), scp if case[5 + k] or (len(case) > 9 and case[9]) else 0),
                     )
                     for key, case in combos.items()
                 )
@@ -514,12 +567,12 @@ def check_columns(model, cages, axes, factors, combos, site, reports, sections):
                     f"Fo {fo:.3f}, wf {ampl:.3f}, SCP {scp:.2f}. M {design:.2f} / {s['table'][case][2]:.2f} kN m ({case}, Pu {s['loads'][case]:.1f} kN).",
                     usage=ratio,
                 )
-            shear = max(abs(s["f"][v, 5 + k]) for s in ends)
+            shear = max(lateral(s["f"], v, k) for s in ends)
             foot = bases[tuple(b["start"][:2])]
             if len(foot) != 1:
                 r.pending(title + " · V base", COLUMN, "Sin columna de base alineada.")
                 continue
-            base_v = abs(foot[0]["actions"][v][5 + k])
+            base_v = lateral(section(foot[0], 0), v, k)
             vu = max(abs(s["f"][v] @ case) for s in ends for case in combos.values())
             aci = max(sum(s["table"][key][1] for s in ends) for key in combos) / ends[0]["length"]
             nec_limit = max(sum(s["table"][key][3] for s in ends) for key in combos) / ends[0]["length"]
@@ -551,9 +604,9 @@ def biaxial_checks(model, cages, sections, combos, reports):
                 # Local y = grid Y, local z = -X. Sway in X sets the
                 # minimum My. Preserve the other demand and the concurrent Pu.
                 mx, my = float(-s["f"][5] @ case), float(s["f"][4] @ case)
-                if case[5]:
+                if case[5] or (len(case) > 9 and case[9]):
                     my = max(abs(my), s["minimum"][0]) * (-1 if my < 0 else 1)
-                if case[6]:
+                if case[6] or (len(case) > 9 and case[9]):
                     mx = max(abs(mx), s["minimum"][1]) * (-1 if mx < 0 else 1)
                 loads[key] = (s["loads"][key], mx, my)
             critical, failed = steel_biaxial.evaluate(cages[host], b["fc"], s["length"], loads)

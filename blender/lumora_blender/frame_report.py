@@ -18,6 +18,14 @@ def render(model):
         detail["periods"] = [r.get("periods", []) for r in study["reports"]]
         detail["matrix"] = list(matrix(model, study))
         model = dict(model, comparison=detail)
+    from .frame_design import stations, correction
+
+    result = model["result"]
+    if result.get("memberSpectrum"):
+        result = dict(result)
+        result["samples"] = stations(result, model["bars"])
+        del result["memberSpectrum"]
+        model = dict(model, result=result, correction=correction(model))
     # The data island must remain inert for arbitrary object names and imported labels.
     payload = json.dumps(
         dict(model, stability=stories(model), designFactors=design_factors(model)), ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -71,6 +79,8 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <section>
 <b>SECCIÓN Y ENVOLVENTES</b><select id="member" aria-label="Barra"></select>
 <div id="info"></div><div id="values" class="scroll"></div>
+<div id="demand" hidden><h3>Amplitudes sísmicas locales ±CQC · X e Y</h3>
+<div id="sample" class="scroll"></div><small>Sin gravedad. El diseño recupera los esfuerzos en las caras físicas y agrega gravedad en las combinaciones 5 y 7.</small></div>
 <small>Valores firmados en ejes locales. N positivo a tracción. V en kN, momentos y torsión en kN·m. Entre paréntesis figura la combinación.</small>
 </section></div>
 <section id="plates" hidden><h2>Muros y losas · resultantes por lámina</h2>
@@ -121,7 +131,8 @@ El cálculo de tracción contempla la torsión concurrente. Revisa cortante, com
 <div id="spectralBase" class="scroll"></div><div class="scroll" id="spectralStoreys"></div>
 <small>Amortiguamiento del 5 %. CQC incluye interacción modal. SRSS sirve para contraste.
 Revisa la cobertura de los modos significativos y las condiciones de aplicación de R.
-Los resultados espectrales se presentan por separado del dimensionamiento estático.</small></section>
+La tabla de amplitudes por barra incluye P-Δ y combinación direccional.</small>
+<p id="designNote"></p><p id="correction"></p></section>
 <section id="eccentric" hidden><h2>Torsión accidental, P-Δ y direcciones</h2>
 <div id="necNotes"></div>
 <div id="necControls"><nav>
@@ -207,6 +218,10 @@ function choose(i){
  if($('floor').value!=='all'&&(b.axis===2||b.start[2]!==+$('floor').value))$('floor').value='all';
  $('info').textContent='N'+(b.i+1)+' → N'+(b.j+1)+' · '+fmt(b.length)+' m · '+fmt(b.b*1000,0)+' × '+fmt(b.h*1000,0)+' mm · '+fmt(b.area)+' m²';
  table('values',['Acción','Mín.','x m','Máx.','x m'],Object.entries(b.envelope).map(([k,p])=>[k,...[p.min,p.max].flatMap(a=>[fmt(a.value)+' ('+a.case+')',fmt(a.x)])]));
+ const sample=r.samples?.[i];
+ $('demand').hidden=!sample;
+ if(sample)table('sample',['x m','N kN','Vy kN','Vz kN','T kN·m','My kN·m','Mz kN·m'],
+ sample.map((row,j)=>[fmt(j*b.length/2),...row.map(v=>fmt(v))]));
  Array.from(body.rows).forEach((tr,j)=>tr.classList.toggle('on',i===j));actions();draw()
 }
 const body=table('bars',['Barra','Pieza','i','j','L m','b mm','h mm','Área m²','f’c MPa'],bars.map((b,i)=>['B'+(i+1),b.name,b.i+1,b.j+1,fmt(b.length),fmt(b.b*1000,0),fmt(b.h*1000,0),fmt(b.area),fmt(b.fc)]));
@@ -223,6 +238,11 @@ table('factors',['Caso',...r.basis],Object.entries(r.cases).map(([k,v])=>[k,...v
 $('balance').textContent='Residuo máximo de equilibrio · '+Math.max(...r.balance.slice(0,3)).toExponential(2)+' kN · '+Math.max(...r.balance.slice(3)).toExponential(2)+' kN·m';
 if(r.modal?.percentages || r.spectrumPending){
  $('spectral').hidden=false;
+ const design=r.nec?.design, trace=m.correction;
+ if(design)$('designNote').textContent=design.pending||((design.active?'Dimensionamiento CQC':'Solo contraste')+
+ ' · '+design.beams+' vigas · '+design.columns+' columnas · '+design.walls+' muros · '+design.excluded+' excluidos. Deriva crítica '+fmt(100*design.drift,3)+' % en piso '+design.level+' '+design.axis+' · '+design.outside+' excesos.');
+ if(trace)$('correction').textContent='Deriva CQC '+fmt(trace.before*100,3)+' % → '+fmt(trace.after*100,3)+' %. '+trace.steps.join(' / ')+
+ ' · '+trace.missing+' piezas sin armado · '+trace.pending+' controles por revisar.';
  const d=r.modal, sp=r.spectrum;
  const note=d?.percentages?d.method+' · '+d.periods.length+' modos · masa X '+fmt(d.coverage[0])+' % · Y '+fmt(d.coverage[1])+' % · objetivo '+fmt(d.target)+' % · '+(d.reached?'alcanzado':'pendiente'):'';
  $('spectralNote').textContent=note+' '+(r.spectrumPending||'');

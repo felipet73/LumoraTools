@@ -30,7 +30,7 @@ def check(ops, data, model, key):
         ops.mass(moved, mass, mass, 0, 0, 0, inertia)
         centers.append((moved, mass, inertia))
     # Flexibility in independent coordinates at the shifted floor centres.
-    columns = []
+    columns, local = [], []
     for index, (n, mass, inertia) in enumerate(centers):
         for dof in (0, 1, 5):
             ops.wipeAnalysis()
@@ -41,6 +41,7 @@ def check(ops, data, model, key):
             ops.load(n, *unit)
             frame_opensees.analyze(ops, data, "shifted centres")
             columns.append([ops.nodeDisp(j, d) for j, _, _ in centers for d in (1, 2, 6)])
+            local.append([ops.eleResponse(i+1, "localForce") for i in range(len(data["bars"]))])
             ops.remove("loadPattern", 1)
             ops.remove("timeSeries", 1)
             ops.reset()
@@ -84,6 +85,23 @@ def check(ops, data, model, key):
 
         q = drift(central) * np.array([r["P"] for r in case["rows"]]) / peak(shear)
         scale = max(minimum / peak(shear)[0], 1 / d) * np.where(q >= 0.1, 1 / (1 - q), 1)
+        if method == "CQC":
+            # Direct OpenSees i/j end forces from independent load probes. No
+            # section interpolation or local stiffness functions from Blender.
+            actions = forces.reshape(len(periods), -1) @ np.array(local).reshape(len(columns), -1)
+            multiplier = result["nec"]["design"]["factors"][key] * max(minimum / peak(shear)[0], 1 / d)
+            peaks = np.sqrt(np.maximum(0, (actions * (corr @ actions)).sum(axis=0))) * multiplier
+            sign = ("X+", "X-", "Y+", "Y-").index(key)
+            expected = []
+            for bar, member in zip(model["bars"], result["memberSpectrum"]):
+                first = np.array(member["coeff"][sign])
+                last = first.copy()
+                L = bar["length"]
+                last[4] += L * (2 * first[6] + L * first[2])
+                last[5] += L * (-2 * first[7] + L * first[1])
+                expected.extend(np.sqrt(np.maximum(0, np.r_[first[:6], last[:6]])))
+            np.testing.assert_allclose(peaks, expected, rtol=1e-5, atol=1e-6)
+            print("OpenSees member CQC", key, len(expected), "PASS")
         for field, calc in [
             ("q", q),
             ("torque", peak(torque) * scale),

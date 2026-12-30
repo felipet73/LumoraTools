@@ -139,6 +139,10 @@ def inspect(message):
         info["frame"]["steelReview"] = report["summary"]
         if "resize" in report:
             trace = report["resize"]
+            if "spectral" in info["frame"]:
+                from .frame_design import correction
+
+                info["frame"]["spectral"]["correction"] = correction(model)
             info["frame"]["resize"] = dict(
                 iterations=len(trace["history"]),
                 attempts=trace["attempts"],

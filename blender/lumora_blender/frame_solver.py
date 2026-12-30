@@ -481,12 +481,19 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         except (ValueError, np.linalg.LinAlgError, MemoryError) as exc:
             model["warnings"].append("Modos pendientes · " + str(exc))
         flexibility = frame_spectrum.xy_operator(spec, len(K), apply)
+        indices = [6 * j + axis for j, axis in spec["dofs"]]
+
+        def solve_xy(loads):
+            rhs = np.zeros((len(K), loads.shape[1]))
+            rhs[indices] = loads
+            return apply(rhs)
     elif spec:
         indices = [6 * j + axis for j, axis in spec["dofs"]]
         probes = np.zeros((len(K), len(indices)))
         probes[indices, np.arange(len(indices))] = 1.0
         response = _solve(K, np.column_stack((F, probes)), nodes, floors, rigid)
         U = response[:, :len(CASES)]
+        solve_xy = response[:, len(CASES):].__matmul__
         try:
             matrix = response[indices, len(CASES):]
             flexibility = matrix.__matmul__
@@ -560,7 +567,7 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
             from . import frame_nec
 
             result["spectralSite"] = dict(site)
-            result["nec"] = frame_nec.evaluate(model, flexibility)
+            result["nec"] = frame_nec.evaluate(model, flexibility, (solve_xy, elements, set(panels or ())))
             model["warnings"].extend(result["nec"]["warnings"])
             del flexibility
     if design and model.get("shells") and model.get("input",{}).get("refinement"):

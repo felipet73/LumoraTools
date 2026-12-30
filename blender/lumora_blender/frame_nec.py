@@ -192,9 +192,8 @@ def run_case(layout, flex, site, reference, key, ax):
     phi = np.asarray(modal["shapes"]).T
     gamma = layout.mass[axis::2] @ phi[axis::2]
     inertia = phi * (gamma * sp.GRAVITY * np.asarray(base["Sa"]))
-    shear, moment, torque = layout.cuts(
-        layout.transform(layout.mass[:, None] * inertia, axis, e, transpose=True)
-    )
+    forces = layout.transform(layout.mass[:, None] * inertia, axis, e, transpose=True)
+    shear, moment, torque = layout.cuts(forces)
     u = layout.transform(inertia * (periods / (2 * np.pi)) ** 2, axis, e, inverse=True)
     ends_u, cm, drift = layout.kinematics(u)
     rows = [
@@ -206,6 +205,9 @@ def run_case(layout, flex, site, reference, key, ax):
     for method, rho in (("CQC", sp.correlation(periods)), ("SRSS", np.eye(len(periods)))):
         basic = base["directions"][key[0].lower()][method]
         scale = basic["base"] / basic["elasticBase"]
+
+        if method == "CQC":
+            peaks["modal"] = forces, rho, scale
 
         def peak(values):
             return sp.combine(values, rho) * scale
@@ -267,7 +269,7 @@ def combine(layout, peaks, method, orthogonal):
     return rows
 
 
-def evaluate(model, flex):
+def evaluate(model, flex, recovery=None):
     result = model["result"]
     out = dict(warnings=[], cases={}, combined={})
     warnings = out["warnings"]
@@ -356,4 +358,11 @@ def evaluate(model, flex):
         )
         out["cases"] = {}
         out["combined"] = {}
+    if recovery is not None and out["combined"]:
+        from . import frame_design
+        try:
+            out["design"], result["memberSpectrum"] = frame_design.recover(model, out, peaks, *recovery)
+        except (ValueError, np.linalg.LinAlgError, MemoryError) as exc:
+            out["design"] = dict(pending=str(exc) or "Memoria insuficiente")
+            warnings.append("Dimensionamiento espectral pendiente · " + out["design"]["pending"])
     return out

@@ -82,6 +82,22 @@ assert len(model["result"]["floors"]) == 2
 assert model["result"]["modal"]["target"] == 90
 assert model["result"]["modal"]["reached"]
 assert model["result"]["spectrum"]["damping"] == 0.05
+design = model["result"]["nec"]["design"]
+assert design["active"] and design["segments"] == 26 and design["limit"] == 0.02
+assert design["beams"] == 10 and design["columns"] == 6
+assert len(model["result"]["memberSpectrum"]) == 26
+assert bpy.ops.lumora.steel_resize(action="DRIFT") == {"FINISHED"}
+from lumora_blender import resize_panel
+assert not resize_panel.PLAN["changed"] and not resize_panel.PLAN["after"]["spectralOutside"]
+assert bpy.ops.lumora.steel_resize(action="CANCEL") == {"FINISHED"}
+opts.spectral_design = False
+try:
+    ui.solved(ctx)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Static-only sizing must not reuse a spectral design")
+opts.spectral_design = True
 opts.modal_target = 95
 try:
     ui.solved(ctx)

@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Dimensionamiento espectral y corrección de derivas · 0.256](espectro-espacial.md#dimensionamiento-y-derivas) · En Blender, revisar vigas, columnas y muros macizos con las envolventes CQC, recalcular secciones y aprobar la propuesta. En Lumora, consultar el cambio de deriva y los controles pendientes. Quedan el contraste de esfuerzos espectrales de diseño con ETABS nativo, los muros con vanos y la revisión de torsión resistente.
+
 [Torsión accidental, P-Δ y direcciones · 0.255](espectro-espacial.md#torsión-accidental-y-estabilidad) · Recalcular masas desplazadas y comparar los resultados por piso mediante las flexibilidades de Blender, ETABS y OpenSees. Quedan la componente vertical, las curvas de sitio completas, la verificación nativa en ETABS y las envolventes espectrales para dimensionar miembros.
 
 [Espectro espacial y masa participante · 0.254](espectro-espacial.md) · Extraer modos por objetivo en los dos ejes con matrices dispersas en Blender, revisar CQC y SRSS por piso y contrastar la respuesta con OpenSees.

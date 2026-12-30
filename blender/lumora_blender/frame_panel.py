@@ -120,6 +120,8 @@ class FrameOptions(bpy.types.PropertyGroup):
     earthquake: BoolProperty(update=changed, name="Sismo estático y espectral X/Y")
     modal_target: FloatProperty(name="Objetivo de masa por eje (%)", min=90, max=100, default=90, precision=2,
         update=changed, description="Extrae modos hasta cubrir este porcentaje en ambos ejes. Revisa también los modos significativos")
+    spectral_design: BoolProperty(name="Dimensionar con espectro", default=True, update=changed,
+        description="Añade CQC espacial con excentricidad, P-Δ y raíz X² + Y² al diseño estático. Desactiva para reproducir el cálculo anterior")
     spectral_method: EnumProperty(name="Combinación de modos", items=[
         ("CQC", "CQC", "Incluye la correlación entre modos"),
         ("SRSS", "SRSS", "Contraste sin correlación modal")], default="CQC")
@@ -322,6 +324,8 @@ def inputs(ctx):
     if len(ids) != len(set(ids)):
         raise ValueError("GlobalId de origen repetido. Revisa las copias IFC.")
     settings = {}
+    if opts.earthquake and opts.spectral_design:
+        settings["spectralDesign"] = True
     if opts.modal_target != 90:
         settings["modalTarget"] = float(opts.modal_target)
     if opts.refine and any(p.get("shell") for p in parts):
@@ -795,6 +799,20 @@ def draw_spectrum(ui, opts, result):
         else:
             _line(box, f"{label} · V{axis} {part['shear']:.2f} kN · Mz {values['torque']:.2f} kN·m")
             _line(box, f"Vuelco {part['moment']:.1f} kN·m · deriva máx. {100*part['drift']:.3f} %")
+    design = nec.get("design", {})
+    if design.get("pending"):
+        _line(box, "Dimensionamiento pendiente · " + design["pending"], "ERROR")
+    elif design.get("active"):
+        _line(box, f"Diseño CQC · {design['beams']} vigas · {design['columns']} columnas · {design['walls']} muros")
+        _line(box, f"Deriva máx. {design['drift']:.3%} · piso {design['level']} {design['axis']} · límite 2 %",
+              "ERROR" if design["outside"] else "CHECKMARK")
+        if design["excluded"]:
+            _line(box, f"{design['excluded']} muros requieren análisis local.", "INFO")
+        if design["outside"]:
+            box.operator("lumora.steel_resize", text="Corregir derivas NEC").action = "DRIFT"
+            _line(box, "Revisa la propuesta en Redimensionar antes de aplicar.")
+    else:
+        _line(box, "Diseño estático. Para usar CQC activa Dimensionar con espectro, genera y calcula.")
     _line(box, "Envolventes por piso. Revisa el detalle en la memoria y en el ZIP.")
 
 
@@ -810,6 +828,8 @@ def draw(ui, ctx):
     for prop in ("tolerance", "infer", "rigid", "beam", "column", "earthquake"):
         ui.prop(opts, prop)
     ui.prop(opts, "modal_target")
+    if opts.earthquake:
+        ui.prop(opts, "spectral_design")
     if opts.earthquake:
         site_fields(ui.box(), ctx.scene.lumora_site)
     obj = ctx.active_object
@@ -960,6 +980,14 @@ def draw(ui, ctx):
             box.label(text=f"B{i + 1} · N{b['i'] + 1} → N{b['j'] + 1} · {b['length']:.2f} m")
             if b["area"]:
                 box.label(text=f"Tributación · {b['area']:.2f} m²")
+            if res and res.get("memberSpectrum") and res["memberSpectrum"][i]:
+                from .frame_design import amplitude
+                box.label(text="CQC ± · extremos i / j")
+                ends = [amplitude(res["memberSpectrum"][i], x) for x in (0, b["length"])]
+                for j, key in enumerate(("N", "Vy", "Vz", "T", "My", "Mz")):
+                    unit = "kN" if j < 3 else "kN·m"
+                    box.label(text=f"{key} {ends[0][j]:.2f} / {ends[1][j]:.2f} {unit}")
+                box.label(text="Estática · primer orden")
             for key, pair in b.get("envelope", {}).items():
                 val = max(pair.values(), key=lambda x: abs(x["value"]))
                 unit = "kN" if key in ("N", "Vy", "Vz") else "kN·m"
@@ -1178,6 +1206,10 @@ def draw(ui, ctx):
                 else:
                     _line(box, "Selecciona una combinación del listado vigente.")
         draw_spectrum(ui, opts, result)
+        if m["input"].get("spectralDesign"):
+            from . import resize_panel
+
+            resize_panel.draw(ui, ctx)
         ui.prop(opts, "show_limits")
         if opts.show_limits:
             box = ui.box()

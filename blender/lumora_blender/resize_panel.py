@@ -53,13 +53,30 @@ def describe(c):
     return lines
 
 
-def prepare(ctx, model, cages):
+def proposed_details(model, cages, names):
+    parts = {p["name"]: p for p in model["parts"]}
+    result = {}
+    for name in names:
+        dims = " × ".join(f"{v*1000:.0f}" for v in parts[name]["size"])
+        cage = cages.get(name)
+        if not cage:
+            result[name] = [dims, "Sin armado"]
+        elif cage.get("wall"):
+            result[name] = [dims, "Jaula de muro reajustada"]
+        else:
+            result[name] = describe(cage)
+    return result
+
+
+def prepare(ctx, model, cages, drift=False):
+    from . import frame_drift
     from .rebar_panel import host
 
     opts = ctx.scene.lumora_steel
     selection = {h.name for obj in ctx.selected_objects if (h := host(obj))} if opts.selected_only else None
-    locked, fixed = restrictions(ctx.scene, cages)
-    updated, new, stats = yield from steel_resize.search(
+    locked, fixed = restrictions(ctx.scene, [p["name"] for p in model["parts"]] if drift else cages)
+    search = frame_drift.correct if drift else steel_resize.search
+    updated, new, stats = yield from search(
         model,
         cages,
         opts.increment,
@@ -72,12 +89,15 @@ def prepare(ctx, model, cages):
         interactive=True,
     )
     names = stats["changed"]
+    before = proposed_details(model, cages, names)
+    after = proposed_details(updated, new, names)
     return dict(
         scene=ctx.scene.as_pointer(),
         source=fingerprint(model, cages),
         data=updated["input"],
-        recipes={n: new[n]["options"] for n in names},
-        details={n: (describe(cages[n]), describe(new[n])) for n in names},
+        recipes={n: new[n]["options"] for n in names if n in new},
+        bare=[n for n in names if n not in new],
+        details={n: (before[n], after[n]) for n in names},
         **stats,
     )
 
@@ -175,7 +195,8 @@ def apply(ctx, model, cages, plan):
     shapes = {
         p["name"]: p for p in plan["data"]["parts"] if p["name"] in old_parts and p != old_parts[p["name"]]
     }
-    if not shapes.keys() <= plan["recipes"].keys():
+    bare = {n for n in plan.get("bare", []) if n not in cages and n in plan["changed"]}
+    if not shapes.keys() <= plan["recipes"].keys() | bare:
         raise ValueError("Hay cambios geométricos fuera de la propuesta")
     originals = {}
     old = []
@@ -289,6 +310,7 @@ def review(ctx, record, preview=False):
     target = PLAN if preview else LAST
     target.update(record, scene=ctx.scene.as_pointer())
     opts = ctx.scene.lumora_steel
+    opts.expand_resize = True
     opts.change_index = opts.issue_index = opts.check_index = 1
     redraw(ctx)
 
@@ -445,6 +467,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             (v, v, "")
             for v in (
                 "PREVIEW",
+                "DRIFT",
                 "APPLY",
                 "CANCEL",
                 "REVIEW",
@@ -469,10 +492,10 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             return compare.calculate(ctx)
         clear()
         model = frame_panel.solved(ctx)
-        return prepare(ctx, model, collect(ctx.scene, model))
+        return prepare(ctx, model, collect(ctx.scene, model), self.action == "DRIFT")
 
     def invoke(self, ctx, event):
-        if self.action not in ("PREVIEW", "COMPUTE") or bpy.app.background:
+        if self.action not in ("PREVIEW", "DRIFT", "COMPUTE") or bpy.app.background:
             return self.execute(ctx)
         try:
             self.search = self.start(ctx)
@@ -555,7 +578,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             redraw(ctx)
             return {"FINISHED"}
         try:
-            if self.action == "PREVIEW":
+            if self.action in ("PREVIEW", "DRIFT"):
                 review(ctx, steel_resize.finish(self.start(ctx)), True)
                 return {"FINISHED"}
             model = frame_panel.solved(ctx)
@@ -660,6 +683,9 @@ def draw(ui, ctx):
         box.prop(opts, "neighbours")
         box.operator("lumora.steel_resize", text="Calcular propuesta", icon="VIEWZOOM").action = "PREVIEW"
         if model and model.get("result"):
+            if model["input"].get("spectralDesign"):
+                box.operator("lumora.steel_resize", text="Corregir derivas NEC", icon="MOD_BUILD").action = "DRIFT"
+                _line(box, "Prueba secciones de columnas, muros macizos y vigas. Admite piezas sin armado.")
             compare.draw_entry(box, opts)
         if model and model.get("resize"):
             box.operator(
@@ -675,6 +701,11 @@ def draw(ui, ctx):
         ("Por revisar", "pending"),
     ]:
         box.label(text=f"{label}   {first[key]} → {last[key]}")
+    if first.get("maxSpectralDrift") is not None and last.get("maxSpectralDrift") is not None:
+        _line(box, f"Deriva CQC   {first['maxSpectralDrift']:.3%} → {last['maxSpectralDrift']:.3%} · límite 2 %")
+        _line(box, f"Excesos por piso y eje   {first['spectralOutside']} → {last['spectralOutside']}")
+        if last["missing"]:
+            _line(box, f"{last['missing']} piezas sin armado. Falta comprobar la resistencia.", "INFO")
     if first["maxBiaxial"] is not None and last["maxBiaxial"] is not None:
         box.label(text=f"Uso máx.   {first['maxBiaxial']:.1%} → {last['maxBiaxial']:.1%}")
     if state["history"]:

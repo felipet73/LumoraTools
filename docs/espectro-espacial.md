@@ -1,4 +1,4 @@
-# Espectro horizontal del pórtico espacial · 0.255
+# Espectro horizontal del pórtico espacial · 0.256
 
 ## En Blender y Lumora
 
@@ -9,6 +9,29 @@
 5. Para [contrastar con ETABS y OpenSees](respuesta-lateral.md), genera el paquete de la misma revisión. La comparación usa las masas de Blender y las flexibilidades de los motores. Las tablas espectrales muestran el cálculo local de Blender. Los resultados de las combinaciones estáticas y del armado siguen separados.
 
 6. Para las revisiones anteriores a 0.255 vuelve a generar y calcular. Importa de nuevo el JSON de cada motor si la revisión guardada carece de resultados excéntricos. En **Derivas, modos y espectro NEC**, selecciona el par de motores y el grupo NEC. La memoria y Lumora permiten escoger el caso por nombre. El ZIP incluye la comparación en `respuesta.csv`.
+
+## Dimensionamiento y derivas
+
+1. En **Estructuras → Pórtico**, activa **Sismo estático y espectral X/Y**. **Dimensionar con espectro** viene activo por defecto. Genera y calcula de nuevo al abrir un modelo anterior. Si desactivas la opción podrás reproducir la evaluación estática y ver el espectro como contraste. Cada cambio de criterio requiere una nueva revisión.
+2. Selecciona una barra. La tabla muestra las amplitudes sísmicas en ambos extremos. La memoria interactiva y `envolventes.csv` añaden el centro del tramo. Los valores son locales en kN y kN·m, sin gravedad. El diseño calcula sus propios cortes.
+3. En **Redimensionar**, ajusta el incremento y el aumento acumulado por sección en milímetros, la selección y las iteraciones. **Corregir derivas NEC** permite estudiar la rigidez antes de modelar las jaulas. Revisa la propuesta y sus avisos. Confirma para editar las mallas y recalcular o descarta para conservar la escena. El historial aplicado queda en el archivo al guardar. La memoria y el vínculo de Lumora muestran la deriva previa y posterior.
+4. Para revisar resistencia, completa las jaulas. **Calcular propuesta** usa las combinaciones ampliadas en vigas, columnas y nudos. Para un muro continuo macizo usa **Hormigón armado → Muros de corte** y verifica las condiciones de cimentación. Los resultados de comprobaciones pendientes permanecen abiertos.
+5. Después de modificar secciones, vuelve a exportar al motor externo. Compara exclusivamente revisiones coincidentes. La comparación con ETABS y OpenSees por flexibilidad sigue utilizando sus propios datos por piso. La nueva tabla de esfuerzos de dimensionamiento se calcula en Blender.
+
+### Hipótesis de la búsqueda
+
+- Se evalúa el máximo de la deriva estática media y las derivas espectrales de borde por nivel y eje. El límite inelástico del 2 % procede de la tabla 7 de NEC-SE-DS para los sistemas considerados. La verificación de resistencia usa los controles implementados de NEC-SE-HM y ACI 318S-14.
+- Cada ensayo reconstruye el modelo y calcula pesos, rigideces, modos, excentricidad, factores de segundo orden y demandas. Se prueba aumentar columnas centradas, espesor de muros, vigas conservando su cara superior y combinaciones de esos grupos. Se respeta la selección y se conservan fijas las mallas vinculadas, con modificadores o bloqueadas. Si el cambio necesita otra pieza de apoyo, incluye también esa pieza en la selección.
+- Entre los candidatos que mejoran los controles se prioriza alcanzar el límite y después reducir el volumen geométrico de los prismas. Si ninguno alcanza el límite se busca la menor deriva máxima. Se comprueban conectividad, estabilidad, conservación de controles y aparición de fallos. No se garantiza un óptimo global. El control de áreas disponibles, interferencias con instalaciones, apoyos y cimentaciones requiere revisión específica.
+- El flujo de corrección cubre el pórtico de barras y muros rectangulares macizos. Se conservan aparte los modelos locales de membrana, vanos y mallas refinadas. Verifica su respuesta y el armado local con un análisis específico.
+
+### Esfuerzos para diseño
+
+Se aplican las fuerzas de inercia con signo a la estructura original, por modo y para cada excentricidad final X± e Y±. Se reutiliza la factorización o la flexibilidad completa. Se recuperan las acciones locales de las barras y se aplica una sola vez el ajuste del cortante basal. Se usa el mayor amplificador de estabilidad por escenario, con Qi de NEC-SE-DS §6.3.8 y el índice con carga factorizada de ACI §6.6.4. Si fallan la cobertura modal o la estabilidad, el dimensionamiento espectral queda pendiente.
+
+La combinación CQC conserva las covarianzas Vz–My y Vy–Mz. La inercia se concentra en los nudos. Para un corte a distancia x, My = My₀ + x Vz y Mz = Mz₀ − x Vy. Se envuelven los dos signos de desplazamiento de masa y se forma la raíz de la suma de cuadrados de X e Y por componente. En muros se combina el salto modal de cortante en cada planta antes de tomar máximos.
+
+Se mantienen las combinaciones originales y se agregan las familias 5 y 7 con la misma gravedad y demanda sísmica espectral en lugar del sismo estático. Las ocho esquinas de P, My y Mz dan cotas conservadoras para la interacción. Sus signos no representan una historia física simultánea. En vigas se comprueban las caras de apoyo y la flexión interior. Se acotan por separado los extremos gravitatorios y espectrales en ocho subintervalos de cada tramo libre. La norma de un momento modal lineal es convexa, por lo que su máximo en cada subintervalo se alcanza en un extremo. Se requiere revisar torsión resistente, flexión lateral, interacción cortante-torsión, ductilidad y detallado constructivo.
 
 ## Criterios y resultados
 
@@ -41,11 +64,13 @@ El espacio de búsqueda se limita a 256 vectores y se reduce según un presupues
 
 El intercambio externo por flexibilidad admite 192 cargas unitarias XY y de interfaz en total. Si al incluir las masas se supera ese número, `frame.json` indica `modalNotice` y se omite la comparación modal externa. Si solo las interfaces ya exceden el máximo, divide la referencia externa. El análisis local conserva su cobertura.
 
-El alcance es espectral horizontal con amplificación P-Δ por piso. Quedan el análisis geométricamente no lineal, la componente vertical cuando corresponda y las envolventes espectrales de esfuerzos para dimensionar cada miembro. Los sistemas con disipadores requieren análisis específicos. Se requiere revisión profesional antes de diseñar.
+El alcance es espectral horizontal con amplificación P-Δ por piso. Quedan el análisis geométricamente no lineal, la componente vertical cuando corresponda y la verificación espectral local de muros con aberturas. Los sistemas con disipadores requieren análisis específicos. Se requiere revisión profesional antes de diseñar.
 
 La comparación NEC recalcula cada escenario con la flexibilidad del motor identificado por su archivo y una misma masa, gravedad, espectro, corte estático y regla de combinación. Un resultado de ETABS requiere ejecutar el conector CSI en Windows con una licencia válida y devolver el JSON de esa revisión con los casos unitarios. El procedimiento no importa resultados de casos espectrales nativos ni certifica que su configuración coincida. Las referencias incompletas quedan pendientes.
 
 ## Comprobación reproducible
+
+`tests/test_frame_design.py` contrasta las combinaciones en secciones interiores, columnas, vigas, saltos de cortante de muros y propuestas sin armado. En el ensayo rígido de ocho pisos se contrastan con OpenSees las 12 acciones de extremo de 104 tramos para cuatro escenarios, mediante cargas unitarias independientes en los centros desplazados. Esta prueba numérica no valida todos los casos de aplicación del reglamento.
 
 `tests/test_frame_nec.py` comprueba el trabajo virtual, el signo de la excentricidad, los límites de estabilidad, las envolventes y el tratamiento de paquetes CSI sintéticos. `tests/reference_frame_nec.py`, ejecutado desde `check_frame_opensees.py`, carga centros desplazados en el modelo rígido de OpenSees y obtiene independientemente la flexibilidad de 24 coordenadas de piso. Se contrastan períodos, Qi, torsión, cortante y derivas de borde por ambos métodos y los cuatro signos.
 

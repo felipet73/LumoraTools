@@ -309,6 +309,10 @@ def excess(report):
 def rejection(before, report):
     """Require monotone progress without trading a check for a missing result."""
     start, result = before["summary"], report["summary"]
+    if result.get("spectralPending") or result.get("spectralMembers", 0) < start.get("spectralMembers", 0):
+        return "se perdería cobertura espectral"
+    if start.get("maxSpectralDrift") and (result.get("maxSpectralDrift") or 0) > max(0.02, start["maxSpectralDrift"]) + 1e-10:
+        return "aumentaría la deriva espectral excesiva"
     if result["unstable"]:
         return "P-Delta fuera del método simplificado"
     if result["biaxialEnds"] < start["biaxialEnds"] or result["jointCases"] < start["jointCases"]:
@@ -479,6 +483,8 @@ def search(
     stop = ""
     if not model.get("result", {}).get("seismic"):
         stop = "Calcula el pórtico con sismo en ambos ejes antes de redimensionar."
+    elif before.get("spectralPending"):
+        stop = "Recalcula los modos y revisa la estabilidad antes de dimensionar con el espectro."
     elif any(p["name"] not in cages for p in model["parts"] if p["kind"] in (geo.BEAM, geo.COLUMN)):
         stop = "Completa primero el armado de vigas y columnas del pórtico."
     elif before["unstable"]:

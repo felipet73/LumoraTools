@@ -99,14 +99,16 @@ def stories(model):
 
 def design_model(model, rows):
     """Envelope the magnifier for each action over all stories, preserving equilibrium."""
+    from .frame_design import augment
+
     if not rows:
-        return model
+        return augment(model)
     factors = np.ones(9)
     for r in rows:
         if r["factor"] is None:
             return None
         j = model["result"]["basis"].index(r["action"])
         factors[j] = max(factors[j], r["factor"])
-    return dict(
+    return augment(dict(
         model, bars=[dict(b, actions=(np.asarray(b["actions"]) * factors).tolist()) for b in model["bars"]]
-    )
+    ))

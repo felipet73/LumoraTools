@@ -163,5 +163,6 @@ def correction(model):
         pending=after["pending"],
         outside=after["outside"],
         steps=[h["action"] for h in change["history"]],
+        columnStudies=[h["columns"] for h in change["history"] if "columns" in h],
         stop=change["stop"],
     )

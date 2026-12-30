@@ -1,4 +1,4 @@
-# Espectro horizontal del pórtico espacial · 0.256
+# Espectro horizontal del pórtico espacial · 0.257
 
 ## En Blender y Lumora
 
@@ -32,6 +32,37 @@ Se aplican las fuerzas de inercia con signo a la estructura original, por modo y
 La combinación CQC conserva las covarianzas Vz–My y Vy–Mz. La inercia se concentra en los nudos. Para un corte a distancia x, My = My₀ + x Vz y Mz = Mz₀ − x Vy. Se envuelven los dos signos de desplazamiento de masa y se forma la raíz de la suma de cuadrados de X e Y por componente. En muros se combina el salto modal de cortante en cada planta antes de tomar máximos.
 
 Se mantienen las combinaciones originales y se agregan las familias 5 y 7 con la misma gravedad y demanda sísmica espectral en lugar del sismo estático. Las ocho esquinas de P, My y Mz dan cotas conservadoras para la interacción. Sus signos no representan una historia física simultánea. En vigas se comprueban las caras de apoyo y la flexión interior. Se acotan por separado los extremos gravitatorios y espectrales en ocho subintervalos de cada tramo libre. La norma de un momento modal lineal es convexa, por lo que su máximo en cada subintervalo se alcanza en un extremo. Se requiere revisar torsión resistente, flexión lateral, interacción cortante-torsión, ductilidad y detallado constructivo.
+
+## Optimización de columnas
+
+En **Estructuras → Pórtico → Redimensionar**, con el pórtico calculado, sismo X/Y, **Dimensionar con espectro** y jaulas de todas las vigas y columnas, pulsa **Optimizar columnas P–Mx–My**. También entra desde **Calcular propuesta** si solo quedan excesos biaxiales y quedan iteraciones. Para limitar el alcance activa la selección. Con aumento máximo cero se prueba solo el armado. Permite reajustar las vigas contiguas si deben moverse sus caras de apoyo.
+
+Compara en la vista previa el armado, la sección en los ejes del edificio, el uso máximo y los avisos. Confirma solo después de revisar la propuesta. Al aplicar, Blender reconstruye las jaulas, recalcula y revierte la edición si el resultado deja de ser admisible o distinto del previsto. La memoria HTML y el vínculo de Lumora muestran las cantidades del conjunto y el nudo y la combinación determinantes de cada columna antes y después. Los casos críticos pueden cambiar. Tras una edición se debe recalcular.
+
+### Criterios del optimizador
+
+- Se evalúa primero la sección actual. Se prueban incrementos centrados en X, Y o ambos por paso, manteniendo ejes, conectividad y restricciones de edición. Se actualizan las caras y los anclajes de vigas afectados. Se excluyen del cambio de distribución las columnas con empalmes o arranques declarados y los modelos con malla local, refinamiento o aberturas.
+- En cada sección se ensayan hasta 96 distribuciones por columna, priorizando áreas de acero próximas a la inicial. Se considera el diámetro existente y Ø16, 18, 20, 22, 25, 28 y 32 mm, con cuantía entre 1 % y 3 %, recubrimiento mínimo de búsqueda de 40 mm y separación libre según barra y árido. Se prueban cercos de diámetro igual o mayor que el actual, con ganchos y trabas, y pasos entre 50 y 100 mm en incrementos de 5 mm, sin relajar el paso anterior ni los límites geométricos. Son opciones de búsqueda. Verifica disponibilidad, durabilidad, doblado y separación efectiva en obra.
+- Se reutilizan el diagrama de interacción por compatibilidad de deformaciones, la magnificación de momentos y el diseño por capacidad (NEC-SE-HM §4.3 y ACI 318S-14 §§6.6.4, 18.7–18.8 y capítulos 21 y 22). Se conserva la terna P, Mx, My de cada combinación en cada extremo, incluidas las cotas espectrales descritas arriba. La preselección comprueba detallado y cortante por momentos probables. Se comparan hasta cuatro jaulas por columna, ordenadas por masa y uso, combinadas por posición en la lista.
+- Por cada geometría se recalculan rigidez, peso, fuerzas, espectro y estabilidad. Para cada conjunto candidato se vuelven a verificar todos los elementos y nudos. Se descartan pérdidas de cobertura, nuevos incumplimientos, aumentos de controles pendientes y exceso nuevo o agravado de deriva en cualquier piso o dirección, tanto estática como espectral (límite 2 % para este sistema, NEC-SE-DS 2015, tabla 7 y §§6.3.8–9). Se minimizan primero los excesos biaxiales y totales, luego el incremento bruto de hormigón en columnas y el peso de sus jaulas. La búsqueda es acotada. No garantiza el mínimo global ni evalúa precios.
+- Revisa cambios de sección entre plantas, continuidad de barras, longitudes de desarrollo y empalmes, interferencias, cimentaciones, requisitos de confinamiento y la edición contractual. Un resultado sin excesos calculados conserva los controles que requieren revisión profesional.
+
+### Ensayo reproducible de una planta
+
+En `tests/test_steel_columns.py` se parte de la primera iteración del pórtico armado de `IterativeSearch`, con espectro, paso de 50 mm y aumento disponible de 150 mm. Es un caso diferente del ensayo modal de ocho pisos. En Blender se puede reproducir la aplicación con `tests/check_blender_columns.py`. La variable opcional `FRAME_DEMO` indica la carpeta de salida de ambas escenas, la memoria y el JSON.
+
+| Indicador del ensayo | Antes | Después |
+| --- | ---: | ---: |
+| C00, C04, C60 y C64, sección X × Y | 400 × 400 mm | 450 × 400 mm |
+| Barras longitudinales | 12 Ø22 | 6 Ø32 |
+| Estribo y paso máximo | Ø12 cada 90 mm | Ø12 cada 65 mm |
+| Extremos con exceso biaxial | 4 | 0 |
+| Uso máximo P–Mx–My | 104,16 % | 91,34 % |
+| Deriva espectral máxima | 0,1413 % | 0,1230 % |
+| Acero del conjunto | 1 937,95 kg | 1 864,40 kg |
+| Hormigón del conjunto | 16,6944 m³ | 16,9184 m³ |
+
+Se revisaron 28 combinaciones en cada uno de ocho extremos y 16 casos de nudo. Pasar de 36 a 180 divisiones angulares dio 91,32 % de uso máximo. La comprobación de sensibilidad usa el mismo motor. El aumento en columnas fue de 0,240 m³ y el incremento neto de 0,224 m³ al reajustar las vigas B0 y B4. Se mantienen 53 controles por revisar, entre ellos cierres, empalmes, nudos, arranques y zapatas. Estos resultados corresponden al ensayo y requieren validación profesional antes de trasladarlos a una obra.
 
 ## Criterios y resultados
 

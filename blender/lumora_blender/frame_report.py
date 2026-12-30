@@ -132,7 +132,12 @@ El cálculo de tracción contempla la torsión concurrente. Revisa cortante, com
 <small>Amortiguamiento del 5 %. CQC incluye interacción modal. SRSS sirve para contraste.
 Revisa la cobertura de los modos significativos y las condiciones de aplicación de R.
 La tabla de amplitudes por barra incluye P-Δ y combinación direccional.</small>
-<p id="designNote"></p><p id="correction"></p></section>
+<p id="designNote"></p><p id="correction"></p>
+<div id="columnReview" hidden>
+<h3>Flexocompresión biaxial · columnas optimizadas</h3>
+<p>La utilización se evalúa en el extremo y la combinación crítica de cada versión. El 100 % corresponde a la capacidad calculada. Verifica los controles pendientes y el detallado de los nudos.</p>
+<div class="scroll" id="materials"></div><div class="scroll" id="columnStudy"></div>
+</div></section>
 <section id="eccentric" hidden><h2>Torsión accidental, P-Δ y direcciones</h2>
 <div id="necNotes"></div>
 <div id="necControls"><nav>
@@ -243,6 +248,24 @@ if(r.modal?.percentages || r.spectrumPending){
  ' · '+design.beams+' vigas · '+design.columns+' columnas · '+design.walls+' muros · '+design.excluded+' excluidos. Deriva crítica '+fmt(100*design.drift,3)+' % en piso '+design.level+' '+design.axis+' · '+design.outside+' excesos.');
  if(trace)$('correction').textContent='Deriva CQC '+fmt(trace.before*100,3)+' % → '+fmt(trace.after*100,3)+' %. '+trace.steps.join(' / ')+
  ' · '+trace.missing+' piezas sin armado · '+trace.pending+' controles por revisar.';
+ if(trace?.columnStudies?.length){
+   $('columnReview').hidden=false;
+   const rows=[], totals=[];
+   trace.columnStudies.forEach((s,i)=>{
+     const a=s.materialsBefore,b=s.materialsAfter;
+     totals.push([i+1,s.sections,s.layouts,fmt(a.steel)+' → '+fmt(b.steel),fmt(a.concrete,4)+' → '+fmt(b.concrete,4),
+       fmt(100*s.beforeDrift,4)+' → '+fmt(100*s.afterDrift,4)]);
+     for(const c of s.columns){
+       for(const [label,v] of [['Antes',c.before],['Después',c.after]]){
+         rows.push([i+1,c.host,label,fmt(v.x,0)+' × '+fmt(v.y,0),v.bars+' Ø'+v.diameter,
+           'Ø'+v.tie+' cada '+v.pitch,fmt(v.kg),'N'+v.node+' · '+v.case,fmt(v.Pu),fmt(v.Mx),fmt(v.My),
+           v.ratio==null?'Pendiente':fmt(100*v.ratio)+' %']);
+       }
+     }
+   });
+   table('materials',['Paso','Configuraciones','Armados examinados','Acero total kg','Hormigón total m³','Deriva máx. %'],totals);
+   table('columnStudy',['Paso','Columna','Versión','Sección mm','Barras','Estribos mm','Acero kg','Nudo y caso','Pu kN','Mx kN·m','My kN·m','Uso'],rows);
+ }
  const d=r.modal, sp=r.spectrum;
  const note=d?.percentages?d.method+' · '+d.periods.length+' modos · masa X '+fmt(d.coverage[0])+' % · Y '+fmt(d.coverage[1])+' % · objetivo '+fmt(d.target)+' % · '+(d.reached?'alcanzado':'pendiente'):'';
  $('spectralNote').textContent=note+' '+(r.spectrumPending||'');

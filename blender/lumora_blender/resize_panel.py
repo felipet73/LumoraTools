@@ -68,7 +68,7 @@ def proposed_details(model, cages, names):
     return result
 
 
-def prepare(ctx, model, cages, drift=False):
+def prepare(ctx, model, cages, drift=False, columns=False):
     from . import frame_drift
     from .rebar_panel import host
 
@@ -87,6 +87,7 @@ def prepare(ctx, model, cages, drift=False):
         locked,
         fixed,
         interactive=True,
+        **({"columns_only": True} if columns else {}),
     )
     names = stats["changed"]
     before = proposed_details(model, cages, names)
@@ -242,6 +243,12 @@ def apply(ctx, model, cages, plan):
             report, solved, rebuilt
         ) != plan["signature"]:
             raise ValueError("El resultado aplicado difiere del recálculo. Se revierte la operación.")
+        if any("columns" in step for step in plan.get("history", [])):
+            # Revalidate every storey and end against the live reconstruction.
+            original = steel_checks.audit(model, cages)
+            reason = steel_resize.rejection(original, report)
+            if reason:
+                raise ValueError("Se revierte la optimización · " + reason)
         # Compare counts exactly. Last-bit differences may arise when the
         # saved model was solved with a different linear algebra backend.
         if any(
@@ -468,6 +475,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             for v in (
                 "PREVIEW",
                 "DRIFT",
+                "COLUMNS",
                 "APPLY",
                 "CANCEL",
                 "REVIEW",
@@ -492,10 +500,10 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             return compare.calculate(ctx)
         clear()
         model = frame_panel.solved(ctx)
-        return prepare(ctx, model, collect(ctx.scene, model), self.action == "DRIFT")
+        return prepare(ctx, model, collect(ctx.scene, model), self.action == "DRIFT", self.action == "COLUMNS")
 
     def invoke(self, ctx, event):
-        if self.action not in ("PREVIEW", "DRIFT", "COMPUTE") or bpy.app.background:
+        if self.action not in ("PREVIEW", "DRIFT", "COLUMNS", "COMPUTE") or bpy.app.background:
             return self.execute(ctx)
         try:
             self.search = self.start(ctx)
@@ -578,7 +586,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             redraw(ctx)
             return {"FINISHED"}
         try:
-            if self.action in ("PREVIEW", "DRIFT"):
+            if self.action in ("PREVIEW", "DRIFT", "COLUMNS"):
                 review(ctx, steel_resize.finish(self.start(ctx)), True)
                 return {"FINISHED"}
             model = frame_panel.solved(ctx)
@@ -684,6 +692,8 @@ def draw(ui, ctx):
         box.operator("lumora.steel_resize", text="Calcular propuesta", icon="VIEWZOOM").action = "PREVIEW"
         if model and model.get("result"):
             if model["input"].get("spectralDesign"):
+                box.operator("lumora.steel_resize", text="Optimizar columnas P–Mx–My", icon="MOD_BUILD").action = "COLUMNS"
+                _line(box, "Prueba secciones en X e Y, barras por cara y estribos. Requiere el armado del pórtico.")
                 box.operator("lumora.steel_resize", text="Corregir derivas NEC", icon="MOD_BUILD").action = "DRIFT"
                 _line(box, "Prueba secciones de columnas, muros macizos y vigas. Admite piezas sin armado.")
             compare.draw_entry(box, opts)
@@ -706,6 +716,18 @@ def draw(ui, ctx):
         _line(box, f"Excesos por piso y eje   {first['spectralOutside']} → {last['spectralOutside']}")
         if last["missing"]:
             _line(box, f"{last['missing']} piezas sin armado. Falta comprobar la resistencia.", "INFO")
+    for iteration in state["history"]:
+        if study := iteration.get("columns"):
+            _line(box, f"{study['sections']} secciones · {study['layouts']} opciones de armado")
+            a, b = study["materialsBefore"], study["materialsAfter"]
+            _line(box, f"Acero total · {a['steel']:.2f} → {b['steel']:.2f} kg")
+            _line(box, f"Hormigón · {a['concrete']:.3f} → {b['concrete']:.3f} m³")
+            if PLAN and PLAN["changed"]:
+                name = PLAN["changed"][min(opts.change_index, len(PLAN["changed"]))-1]
+                for item in study["columns"]:
+                    if item["host"] == name:
+                        end = item["after"]
+                        _line(box, f"{name} · N{end['node']} · {end['case']} · uso {end['ratio']:.2%}")
     if first["maxBiaxial"] is not None and last["maxBiaxial"] is not None:
         box.label(text=f"Uso máx.   {first['maxBiaxial']:.1%} → {last['maxBiaxial']:.1%}")
     if state["history"]:

@@ -588,7 +588,7 @@ def check_columns(model, cages, axes, factors, combos, site, reports, sections):
             )
 
 
-def biaxial_checks(model, cages, sections, combos, reports):
+def biaxial_checks(model, cages, sections, combos, reports, demands=None):
     results = []
     for b in model["bars"]:
         if b["axis"] != 2 or b.get("wall") or b["name"] not in cages:
@@ -609,6 +609,10 @@ def biaxial_checks(model, cages, sections, combos, reports):
                 if case[6] or (len(case) > 9 and case[9]):
                     mx = max(abs(mx), s["minimum"][1]) * (-1 if mx < 0 else 1)
                 loads[key] = (s["loads"][key], mx, my)
+            if demands is not None:
+                # Keep each end and all signed concurrent forces. The column
+                # search reuses these only for this exact frame geometry.
+                demands.setdefault(host, {})[b["id"], end] = (s["length"], loads)
             critical, failed = steel_biaxial.evaluate(cages[host], b["fc"], s["length"], loads)
             title = f"N{n + 1} · biaxial {end}"
             record = dict(
@@ -641,7 +645,7 @@ def biaxial_checks(model, cages, sections, combos, reports):
     return results
 
 
-def check(model, cages, review):
+def check(model, cages, review, *, demands=None):
     """Emit findings against physical hosts and numeric records for each joint sense."""
     parts = {p["name"]: p for p in model["parts"]}
     reports = {name: review(name) for name in parts}
@@ -671,5 +675,5 @@ def check(model, cages, review):
         strengths, faces = check_beams(model, parts, cages, cols, beams, combos, reports)
         results, factors = check_joints(parts, beams, cols, strengths, faces, axes, combos, reports)
         check_columns(model, cages, axes, factors, combos, site, reports, sections)
-    biaxial = biaxial_checks(model, cages, sections, combos, reports)
+    biaxial = biaxial_checks(model, cages, sections, combos, reports, demands)
     return [row for r in reports.values() for row in r.rows], results, biaxial

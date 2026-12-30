@@ -18,7 +18,7 @@ def solve(data, version):
     return frame_solver.solve(m, data["site"], data["beam"], data["column"], data["rigid"])
 
 
-def geometry(model, targets, increment, width_only=False, *, dimensions=None):
+def geometry(model, targets, increment, width_only=False, *, dimensions=None, column_steps=None):
     """Hold column centre lines and beam tops. Follow previously flush support faces."""
     data = deepcopy(model["input"])
     new = {p["name"]: p for p in data["parts"]}
@@ -36,6 +36,10 @@ def geometry(model, targets, increment, width_only=False, *, dimensions=None):
             if j == old[name]["axis"]:
                 continue
             delta = (depth if j == 2 else width) / 1000
+            if p["kind"] == geo.COLUMN and column_steps is not None:
+                delta = column_steps[name][j] / 1000
+                if not delta:
+                    continue
             p["lo"][j] = round(p["lo"][j] - delta / (1 if j == 2 else 2), 5)
             if j != 2:
                 p["hi"][j] = round(p["hi"][j] + delta / 2, 5)
@@ -52,7 +56,9 @@ def geometry(model, targets, increment, width_only=False, *, dimensions=None):
                 and abs(q[near][k] - old[name][side][k]) < 1e-5
             ]
             if len(supports) == 1:
-                p[side][k] = new[supports[0]["name"]][near][k]
+                face = new[supports[0]["name"]][near][k]
+                if column_steps is None or face != supports[0][near][k]:
+                    p[side][k] = face
     return data
 
 
@@ -309,6 +315,17 @@ def excess(report):
 def rejection(before, report):
     """Require monotone progress without trading a check for a missing result."""
     start, result = before["summary"], report["summary"]
+    if before.get("spectralDrifts"):
+        from .steel_columns import drift_rejection
+
+        def cases(r):
+            return Counter((b["host"], b["node"], b["end"], b["cases"]) for b in r["biaxial"])
+
+        if cases(before) != cases(report):
+            return "cambió la cobertura de combinaciones en los extremos de columna"
+        reason = drift_rejection(before, report)
+        if reason:
+            return reason
     if result.get("spectralPending") or result.get("spectralMembers", 0) < start.get("spectralMembers", 0):
         return "se perdería cobertura espectral"
     if start.get("maxSpectralDrift") and (result.get("maxSpectralDrift") or 0) > max(0.02, start["maxSpectralDrift"]) + 1e-10:
@@ -465,6 +482,8 @@ def search(
     locked=None,
     fixed=None,
     interactive=False,
+    *,
+    columns_only=False,
 ):
     """Yield progress between trials. Each accepted state becomes the next starting point."""
     if not 10 <= step <= 100 or not 0 <= max_growth <= 500 or not 1 <= rounds <= 20:
@@ -481,7 +500,9 @@ def search(
     report = checks.audit(model, cages)
     before = report["summary"]
     stop = ""
-    if not model.get("result", {}).get("seismic"):
+    if columns_only and not model.get("input", {}).get("spectralDesign"):
+        stop = "Activa Dimensionar con espectro y vuelve a generar y calcular."
+    elif not model.get("result", {}).get("seismic"):
         stop = "Calcula el pórtico con sismo en ambos ejes antes de redimensionar."
     elif before.get("spectralPending"):
         stop = "Recalcula los modos y revisa la estabilidad antes de dimensionar con el espectro."
@@ -506,6 +527,30 @@ def search(
             break
         reasons = {}
         best = None
+        summary = report["summary"]
+        biaxial = {e["host"] for e in report["biaxial"] if e["ratio"] is None or e["ratio"] > 1}
+        if columns_only or (
+            model.get("input", {}).get("spectralDesign")
+            and biaxial
+            and summary["outside"] == summary["biaxialOutside"]
+        ):
+            from . import steel_columns
+
+            scope = biaxial & targets
+            if not scope:
+                stop = "Sin excesos biaxiales corregibles en el alcance elegido."
+                break
+            best, attempts, detail = yield from steel_columns.optimize(
+                current, steel_now, report, scope, step, max_growth, spent, fixed, neighbours,
+                len(history) + 1, attempts,
+            )
+            if best is None:
+                stop = detail
+                break
+            _, current, steel_now, report, item, growth = best
+            spent.update(growth)
+            history.append(item)
+            continue
         subsets = groups(targets, issues, report, allowed, neighbours)
         for names, width_only, growth, label in alternatives(
             subsets, steel_now, fixed, spent, step, max_growth

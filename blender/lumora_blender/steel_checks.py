@@ -693,6 +693,10 @@ def audit(model, cages):
         biaxial=biaxial,
         stability=stability,
     )
+    if enabled:
+        report["spectralDrifts"] = [
+            dict(level=i, axis=a, value=v) for i, a, v in values
+        ]
     if "fem" in model:
         report["fem"] = model["fem"]
     if walls:

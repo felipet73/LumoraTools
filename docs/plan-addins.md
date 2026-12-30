@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Optimización de columnas de hormigón · 0.257](espectro-espacial.md#optimización-de-columnas) · Comparar secciones X/Y, longitudinales, cercos y trabas en Blender. Verificar P–Mx–My y derivas estáticas y espectrales por piso y dirección antes de aplicar. Consultar el cambio por columna en Lumora y en la memoria. En el ensayo armado de una planta se resolvieron los cuatro excesos. Siguen abiertos los controles profesionales del detalle, la continuidad entre pisos y la comprobación externa del diseño.
+
 [Dimensionamiento espectral y corrección de derivas · 0.256](espectro-espacial.md#dimensionamiento-y-derivas) · En Blender, revisar vigas, columnas y muros macizos con las envolventes CQC, recalcular secciones y aprobar la propuesta. En Lumora, consultar el cambio de deriva y los controles pendientes. Quedan el contraste de esfuerzos espectrales de diseño con ETABS nativo, los muros con vanos y la revisión de torsión resistente.
 
 [Torsión accidental, P-Δ y direcciones · 0.255](espectro-espacial.md#torsión-accidental-y-estabilidad) · Recalcular masas desplazadas y comparar los resultados por piso mediante las flexibilidades de Blender, ETABS y OpenSees. Quedan la componente vertical, las curvas de sitio completas, la verificación nativa en ETABS y las envolventes espectrales para dimensionar miembros.

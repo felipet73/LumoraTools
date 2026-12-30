@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Bibliotecas de nudos y suministro · 0.262](catalogo-nudos.md) · Reutilizar fichas y comparar ofertas de cabezas y acopladores por precio, existencias y entrega. Separar los ensayos y requisitos de cada obra. Pendientes la disponibilidad en vivo, reservas y enlace a MRP, fletes fijos y tarifas por volumen.
+
 [Rediseño comercial de nudos · 0.261](catalogo-nudos.md) · Lectura asistida por IA de fichas y ensayos de LumoraCloud por página, revisión de unidades y lote, alternativas físicas en Blender con vista previa y recálculo. Pendientes la validación con documentos de proveedores reales, la lectura de tablas entre páginas y la revisión sísmica especializada.
 
 [Catálogos y ensayos de nudos · 0.260](catalogo-nudos.md) · Verificar fichas y ensayos por proyecto desde LumoraCloud, revisar lotes por grupo y conservar evidencia en Blender e IFC. Quedan por cubrir lotes distintos dentro de un mismo grupo, autenticidad de certificados, protocolos cíclicos completos e inspección en obra.

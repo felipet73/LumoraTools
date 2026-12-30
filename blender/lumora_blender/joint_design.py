@@ -1,8 +1,9 @@
 """Detached commercial joint trials. AI transcriptions never become geometry instructions."""
 
 from collections import Counter, defaultdict
+from itertools import islice
 from heapq import heappop, heappush
-from . import joint_catalog as catalog, steel_checks as checks, steel_joints, steel_resize
+from . import joint_catalog as catalog, joint_market, steel_checks as checks, steel_joints, steel_resize
 
 LIMIT = 12
 
@@ -11,14 +12,20 @@ class Unavailable(ValueError):
     """Incomplete evidence, or no feasible complete assignment within the search budget."""
 
 
-def ranked(groups, rules, today):
-    """One compatible SKU per role and bar size. Rank by total dimensional change in mm."""
+def ranked(groups, rules, today, library=None, offers=None):
+    """Enumerate best-first by additive cost/time across all required role/diameter groups."""
+    sourcing = library is not None and "market" in library
+    if sourcing and not library.get("terms"):
+        raise Unavailable("Indica las fechas y la prioridad comercial.")
+    if offers is None:
+        offers = {}
     choices = defaultdict(list)
     for group in groups:
         choices[group["role"], group["bar"]].append(group)
     pools = []
     for key, rows in sorted(choices.items()):
         options = []
+        shortages = []
         for option in rows[0]["options"]:
             p = option["product"]
             outer, length = p["exteriorMM"], p["largoMM"]
@@ -39,25 +46,51 @@ def ranked(groups, rules, today):
             score = sum(
                 row["count"] * (abs(row["outer"] - outer) + abs(row["length"] - length)) for row in rows
             )
-            options.append((score, option["id"], p))
+            rank = (score,)
+            if sourcing:
+                if any(
+                    t.get("validoHasta") and t["validoHasta"] < library["terms"]["need"]
+                    for t in option["tests"]
+                ):
+                    shortages.append(p["referencia"] + " · ensayo vencido a la fecha requerida")
+                    continue
+                line = joint_market.allocate(library, option, sum(r["count"] for r in rows))
+                offers[option["id"]] = line
+                if line["shortage"]:
+                    shortages.append(f"{p['referencia']} · faltan {line['shortage']} unidades en plazo")
+                    continue
+                rank = (*joint_market.score(line, library["terms"]), score)
+            options.append((rank, option["id"], p))
         if not options:
+            if shortages:
+                raise Unavailable(f"{key[0]} Ø{key[1]:g} · " + ". ".join(shortages[:4]))
             raise Unavailable(
                 f"Sin ficha y ensayo compatibles para {key[0]} Ø{key[1]:g}. Revisa el lote y la selección."
             )
-        pools.append((key, sorted(options)))
+        # References of the same dimensions lead to identical geometric trials.
+        best = {}
+        for item in sorted(options):
+            p = item[2]
+            best.setdefault((p["exteriorMM"], p["largoMM"]), item)
+        pools.append((key, list(best.values())))
     if not pools:
         raise Unavailable("Primero detalla las cabezas y los acopladores en Blender.")
     start = (0,) * len(pools)
-    seen, heap = {start}, [(sum(options[0][0] for _, options in pools), start)]
+
+    def total(index):
+        scores = [options[i][0] for (_, options), i in zip(pools, index)]
+        return tuple(sum(column) for column in zip(*scores))
+
+    seen, heap = {start}, [(total(start), start)]
     while heap:
-        score, index = heappop(heap)
+        _, index = heappop(heap)
         yield {key: options[i][1:] for (key, options), i in zip(pools, index)}
         for k, (_, options) in enumerate(pools):
             i = index[k]
             nxt = index[:k] + (i + 1,) + index[k + 1 :]
             if i + 1 < len(options) and nxt not in seen:
                 seen.add(nxt)
-                heappush(heap, (score - options[i][0] + options[i + 1][0], nxt))
+                heappush(heap, (total(nxt), nxt))
 
 
 def distribution(report):
@@ -84,9 +117,9 @@ def search(model, cages, library, locked, clear):
         raise Unavailable("Faltan columnas con continuidad.")
     gap = max([clear] + [cages[n]["options"].get("joint", {}).get("clear", 0) for n in active])
     rejected = []
-    for attempt, choice in enumerate(ranked(groups, library["rules"], library["asOf"]), 1):
-        if attempt > LIMIT:
-            break
+    offers = {}
+    candidates = ranked(groups, library["rules"], library["asOf"], library, offers)
+    for attempt, choice in enumerate(islice(candidates, LIMIT), 1):
         products = {key: p for key, (_, p) in choice.items()}
         assignments = {
             catalog.key(*key, p["exteriorMM"], p["largoMM"]): code for key, (code, p) in choice.items()
@@ -103,6 +136,10 @@ def search(model, cages, library, locked, clear):
                     _, new, stats = done.value
                     break
             saved = dict(library, chosen=assignments, revision=checks.fingerprint(base, new))
+            if offers:
+                saved["supply"] = joint_market.summary(
+                    library["terms"], [offers[code] for code, _ in choice.values()]
+                )
             updated = dict(base, jointLibrary=saved)
             report = checks.audit(updated, new)
             if reason := steel_resize.rejection(before, report, allow_equal=True):
@@ -141,6 +178,10 @@ def search(model, cages, library, locked, clear):
                 gap=gap,
                 previous=[dict(group=g["group"], count=g["count"]) for g in groups],
             )
+            if offers:
+                design["alternatives"] = [
+                    v for code, v in offers.items() if code not in assignments.values()
+                ]
             return updated, new, stats, report, design
         except ValueError as exc:
             rejected.append(dict(products=[p["referencia"] for p in products.values()], reason=str(exc)))

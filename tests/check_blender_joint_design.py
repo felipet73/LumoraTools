@@ -27,6 +27,13 @@ files = documents()
 if evidence := os.environ.get("FRAME_JOINT_FILES"):
     files = json.loads(Path(evidence).read_text(encoding="utf-8"))
 payload = dict(source, revision=before["revision"], files=files, rules=RULES)
+market = any(f["kind"] == "market" for f in files)
+if market:
+    from datetime import date, timedelta
+
+    payload["terms"] = dict(
+        order=date.today().isoformat(), need=(date.today() + timedelta(days=8)).isoformat(), priority="cost"
+    )
 original = ctx.scene[frame_panel.KEY]
 trial = action(dict(payload, operation="design"))
 while "turn" in trial:
@@ -50,6 +57,11 @@ def stale(request):
 stale(request)
 stale(dict(commit, rules=dict(RULES, ciclos=45)))
 stale(dict(commit, proof="bogus"))
+if market:
+    stale(dict(commit, terms=dict(payload["terms"], priority="speed")))
+    supply = trial["review"]["supply"]
+    assert supply["cents"] == 65250 and supply["quantity"] == 216
+    assert all(len([o for o in line["offers"] if o["units"]]) == 2 for line in supply["lines"])
 assert action(commit) == trial
 stale(commit)
 if folder := os.environ.get("FRAME_DEMO"):
@@ -66,7 +78,20 @@ if folder := os.environ.get("FRAME_DEMO"):
     )
 updated = action(dict(source, operation="read"))
 assert updated["linked"] and updated["count"] == before["count"] == 216
-assert len(updated["sources"]) == 6 and updated["sources"][0]["extraction"]["reviewed"]
+assert len(updated["sources"]) == len(files) and updated["sources"][0]["extraction"]["reviewed"]
 assert updated["review"] == trial["review"]
+if market:
+    assert updated["terms"] == payload["terms"]
+    assert updated["sources"][-1]["source"]["shelf"] == files[-1]["source"]["shelf"]
+    # New delivery priorities can change the allocation without replacing any geometry.
+    originalObjects = {x.as_pointer() for x in ctx.scene.objects}
+    again = dict(payload, revision=updated["revision"], terms=dict(payload["terms"], priority="speed"))
+    another = action(dict(again, operation="design"))
+    while "turn" in another:
+        another = action(dict(source, revision=updated["revision"], operation="step", turn=another["turn"]))
+    assert not another["design"]["changed"] and another["review"]["supply"]["cents"] == 75600
+    assert action(dict(again, operation="confirmDesign", proof=another["proof"])) == another
+    assert originalObjects == {x.as_pointer() for x in ctx.scene.objects}
+    print("PASS · price USD 652.50 · speed USD 756.00 · no duplicate objects")
 assert [g["length"] for g in updated["review"]["groups"]] == [90, 13, 16]
 print("PASS · commercial joint design · 216 devices · 27 reviews · no new failures")

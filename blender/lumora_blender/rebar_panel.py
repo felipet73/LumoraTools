@@ -661,6 +661,8 @@ class LUMORA_OT_steel_review(bpy.types.Operator):
                 total = sum(g["count"] for g in groups)
                 verified = sum(g["count"] for g in groups if g["state"] == "OK")
                 ui.label(text=f"Control documental · {verified} de {total} dispositivos · versión consultada el {review['asOf']}")
+                if supply := review.get("supply"):
+                    ui.label(text=f"Oferta guardada · USD {supply['cents']/100:,.2f} · entrega {supply['arrival']} · sin reserva")
                 ui.label(text="Revalida las fuentes en LumoraCloud antes de usar el resultado. Revisa también montaje y geometría.")
         name = self.names[min(self.index, len(self.names)) - 1]
         ui.label(text=name, icon="MOD_ARRAY")

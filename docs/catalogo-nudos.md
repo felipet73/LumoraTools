@@ -1,4 +1,4 @@
-# Catálogos y ensayos por proyecto · 0.261
+# Catálogos y ensayos por proyecto · 0.262
 
 ## Flujo de trabajo
 
@@ -10,6 +10,33 @@
 6. Para cambiar las dimensiones pulsa **Redimensionar y previsualizar en Blender**. Cada selección explícita fija una referencia. Para comparar alternativas deja el grupo sin asignar. Revisa las medidas anteriores, combinación, intentos descartados, holgura, anfitriones y controles pendientes. En Blender activa la superposición en el panel de redimensionamiento. Las cabezas se muestran en rosa y los acopladores en verde.
 7. Pulsa **Confirmar rediseño y recalcular en Blender** desde Lumora tras revisar la geometría. Para conservar el armado elige en su lugar **Verificar conexiones** y **Confirmar y guardar expediente en Blender**. En Blender abre **Verificar armado · NEC y ACI** y elige la pieza. Desactiva **Solo alertas y pendientes** para ver también las comprobaciones satisfactorias. Guarda el .blend. **Desvincular expediente** conserva la geometría y los archivos fuente.
 
+## Bibliotecas comerciales entre proyectos
+
+En **Catálogo de nudos**, lee los dispositivos de Blender y abre **Bibliotecas comerciales · LumoraCloud**.
+
+1. Elige la biblioteca desde tus archivos personales o desde el espacio de trabajo autorizado. Puedes consultar archivos de empresa o recibidos si tu perfil tiene acceso. Para crear una, pulsa **Crear biblioteca en Documentos**. Introduce los datos técnicos o toma los de una ficha PDF revisada. Completa el proveedor, la oferta y su vigencia. **Otro proveedor** reutiliza las dimensiones y el lote de una fila.
+2. Guarda el archivo en Documentos de tu contexto. También puedes descargar la plantilla comercial, completar el CSV UTF-8 y subirlo. Elige un nombre nuevo para cada edición que quieras conservar. Los permisos de esa ubicación rigen la lectura. Confirma que puedes compartir los datos transcritos antes de guardarlos.
+3. Al pasar a otro proyecto usa **Buscar bibliotecas CSV** y selecciona el mismo archivo. Conserva un expediente propio para cada proyecto. Los PDF originales, las reglas y los ensayos se mantienen en la obra de origen. Vincula los ensayos del proyecto actual por fabricante, referencia, lote, grado y diámetro. Si agregas la ficha de proyecto para una referencia de la biblioteca, las especificaciones deben coincidir.
+4. Indica la fecha de pedido, la fecha límite en obra y la prioridad. Usa **Optimizar selección y previsualizar en Blender**. Revisa costos por referencia, cantidades por proveedor, stock, fechas, faltantes y motivos de exclusión. Una selección manual fija la referencia durante ese cálculo. Una fecha o prioridad nueva requiere volver a optimizar.
+5. Confirma desde Lumora tras revisar los nudos. La versión y la huella de todos los archivos se vuelven a comprobar. Si solo cambian las ofertas, se conserva la geometría coincidente. Guarda el .blend. **Verificar conexiones** permite realizar únicamente el contraste documental y guardar un expediente sin optimización comercial.
+
+El CSV de biblioteca contiene las columnas del catálogo seguidas de las siguientes, separadas por punto y coma.
+
+| Columnas | Interpretación |
+| --- | --- |
+| proveedor, oferta | Identificación del vendedor y de su cotización. Una fila por vendedor y producto con el mismo lote y diámetro, incluso si se cargan varias bibliotecas. |
+| precioUSD | Precio unitario final entregado en obra, en USD positivos con hasta dos decimales. Revisa que transporte e impuestos correspondan al destino actual. |
+| disponibles, plazoDias | Existencias declaradas en unidades enteras y plazo de entrega en días calendario desde el pedido. |
+| desde, hasta | Vigencia de la cotización, ambas fechas incluidas en formato AAAA-MM-DD. |
+
+### Criterio de selección
+
+El motor filtra primero los productos por la evidencia del proyecto y aplica el control geométrico a las combinaciones propuestas. Un ensayo con caducidad debe seguir vigente en la fecha requerida. Se suman las piezas de cada tipo y diámetro de barra. Solo se agrupan existencias de proveedores de la misma referencia y lote. Cada unidad de la oferta se cuenta una vez dentro de la propuesta. La fecha de pedido debe ser hoy o posterior. Solo se consideran ofertas vigentes al pedir y entregables hasta la fecha límite.
+
+Con prioridad de costo se minimiza el total en centavos y después la espera media por unidad. Con prioridad de rapidez se invierte ese orden. La espera se calcula sumando las unidades de cada entrega multiplicadas por sus días y dividiendo por todas las unidades solicitadas. También se informa la última llegada. En empate se prefiere mayor disponibilidad en plazo y después menor cambio dimensional. Se comparan hasta 12 combinaciones geométricas distintas en el orden elegido. Si una falla, se prueba la siguiente. Si se agota la búsqueda no se aprueba un reparto incompleto.
+
+El cálculo supone precio lineal por unidad, sin mínimos, descuentos de volumen ni fletes fijos. Los archivos aportan una instantánea de la oferta. El usuario debe confirmar vigencia y stock con el proveedor antes de contratar. No se reserva inventario entre proyectos ni se generan órdenes de pedido. El .blend guarda las cotizaciones, incluso ofertas descartadas, junto con la selección y sus fuentes. Revisa la confidencialidad al compartirlo. La exportación IFC mantiene las propiedades técnicas y omite los precios.
+
 ## Lectura de fichas y ensayos
 
 Se usa el proveedor de visión configurado en el contexto de Lumora. Del archivo se envía únicamente la página elegida como PDF de una imagen. Revisa las políticas de tu contexto antes de enviar información. Comprueba la transcripción, los signos de cargas, el grado y la identificación de cada fila frente al original. Corrige los campos y pulsa **Revisé la fila · adjuntar** o descarta esa fila. Vuelve a abrir el documento para agregar otra página. Se admiten hasta ocho filas por respuesta. Para tablas largas o respuestas incompletas utiliza CSV o transcripción manual.
@@ -18,7 +45,7 @@ Las magnitudes se convierten a mm, mm², MPa y kN. Los valores ambiguos o sin un
 
 ## Rediseño físico del armado
 
-El cálculo parte de nudos detallados con dispositivos en vigas y columnas de hormigón armado de Lumora. Busca una referencia por tipo de dispositivo y diámetro de barra para el conjunto de líneas detalladas. Solo entran productos con controles documentales satisfactorios en las dimensiones propuestas. Se ordenan las combinaciones por la suma de cambios absolutos de diámetro exterior y espesor o longitud en mm, ponderada por la cantidad de piezas. Se prueban hasta 12 y se propone la primera compatible. Este orden reduce cambios dimensionales, sin optimizar precio ni certificar disponibilidad.
+El cálculo parte de nudos detallados con dispositivos en vigas y columnas de hormigón armado de Lumora. Busca una referencia por tipo de dispositivo y diámetro de barra para el conjunto de líneas detalladas. Solo entran productos con controles documentales satisfactorios en las dimensiones propuestas. Sin biblioteca comercial se ordenan las combinaciones por la suma de cambios absolutos de diámetro exterior y espesor o longitud en mm, ponderada por la cantidad de piezas. Se prueban hasta 12 y se propone la primera compatible. Este orden reduce cambios dimensionales, sin optimizar precio ni certificar disponibilidad.
 
 El cálculo conserva el stock de cada línea, usa la mayor holgura de cruce entre la configurada y las existentes, y vuelve a trazar conexiones, capas, anclajes, remates y cortes. Se descartan alternativas con líneas omitidas, pérdida o traslado de dispositivos entre anfitriones, interferencias de nudo, nuevos fallos o pérdida de cobertura de cálculo. Se comprueba la revisión antes de guardar y se contrasta la firma del recálculo con la vista previa. Si difiere, se revierten las sustituciones. Una búsqueda sin solución conserva el modelo y permite revisar los datos o elegir otro producto. La inspección y la aprobación del especialista siguen pendientes.
 
@@ -55,3 +82,5 @@ Las pruebas `tests/test_joint_catalog.py` y `tests/check_blender_joint_catalog.p
 
 
 En `tests/test_joint_design.py` se comprueba también el descarte de un manguito que invade el recubrimiento. En `tests/check_blender_joint_design.py` el ejemplo sintético pasa de cabezas Ø32 × 12 y Ø45 × 15 a Ø32 × 13 y Ø45 × 16 mm, y de acopladores Ø38 × 80 a Ø38 × 90 mm. Se mantienen 216 dispositivos, 27 revisiones y cero controles fuera de límite en el caso de prueba.
+
+En `tests/test_joint_market.py` los 216 dispositivos cuestan USD 652,50 con plazo de ocho días y prioridad de costo. Se asignan 90 unidades al proveedor A y 126 a B. La prioridad de rapidez asigna las 216 a B por USD 756,00. La oferta C tarda nueve días y se excluye. Son datos ficticios.

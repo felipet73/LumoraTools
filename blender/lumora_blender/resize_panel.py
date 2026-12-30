@@ -781,6 +781,13 @@ def draw(ui, ctx):
         return
     first, last = state["before"], state["after"]
     box.label(text="Vista previa" if PLAN else "Resultado aplicado")
+    if supply := state.get("jointLibrary", {}).get("supply"):
+        _line(box, f"{supply['quantity']} dispositivos · USD {supply['cents']/100:,.2f} · entrega {supply['arrival']}")
+        for line in supply["lines"]:
+            _line(box, f"{line['item']} · {line['quantity']} uds. · USD {line['cents']/100:,.2f}")
+            for offer in line["offers"]:
+                if offer["units"]:
+                    _line(box, f"{offer['vendor']} · {offer['units']} de {offer['available']} · {offer['arrival']}")
     box.label(text=f"{len(state['history'])} intervenciones · {state['attempts']} alternativas")
     for label, key in [
         ("Fuera de límite", "outside"),

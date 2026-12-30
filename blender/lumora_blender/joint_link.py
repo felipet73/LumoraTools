@@ -9,6 +9,7 @@ import bpy
 
 from . import (
     joint_design,
+    joint_market,
     steel_compare,
     frame_panel,
     joint_catalog as catalog,
@@ -51,7 +52,7 @@ def advance(ctx, message):
     cages = rebar_panel.collect(ctx.scene, model)
     if frozen["token"] != current(ctx, model, cages) or frozen["gap"] != ctx.scene.lumora_steel.joint_clear:
         raise LinkError("JOINT_STALE")
-    if not stats["changed"]:
+    if not stats["changed"] and "supply" not in updated["jointLibrary"]:
         return dict(
             blocked="Las dimensiones ya coinciden. Utiliza Verificar conexiones para guardar las fichas."
         )
@@ -98,8 +99,16 @@ def commercial(ctx, operation, token, model, cages, library, proof):
         or proof != digest([request, plan["signature"], plan["jointLibrary"]])
     ):
         raise LinkError("JOINT_STALE")
-    trace = resize_panel.apply(ctx, model, cages, plan)
-    resize_panel.review(ctx, trace)
+    if plan["changed"]:
+        trace = resize_panel.apply(ctx, model, cages, plan)
+        resize_panel.review(ctx, trace)
+    else:
+        updated = dict(model, jointLibrary=plan["jointLibrary"])
+        report = steel_checks.audit(updated, cages)
+        if steel_compare.signature(report, updated, cages) != plan["signature"]:
+            raise LinkError("JOINT_STALE")
+        frame_panel.save(ctx, updated)
+        resize_panel.clear()
     return result
 
 
@@ -120,9 +129,11 @@ def handle(ctx, message):
         report = steel_checks.audit(model, cages)
         docs = {}
         if saved:
-            for kind in catalog.HEADERS:
-                for line in saved[kind]:
+            for kind in (*catalog.HEADERS, "market"):
+                for line in saved.get(kind, ()):
                     source = line["source"]
+                    if kind == "catalog" and "shelf" in source:
+                        continue
                     entry = dict(kind=kind, source=source)
                     if source["location"] == "página":
                         entry.update(
@@ -138,6 +149,8 @@ def handle(ctx, message):
                         docs[source["id"]] = entry
         return dict(
             revision=token,
+            marketVersion=1,
+            terms=saved.get("terms") if saved else None,
             linked=bool(saved),
             sources=list(docs.values()),
             rules=saved["rules"] if saved else None,
@@ -160,6 +173,8 @@ def handle(ctx, message):
         isinstance(library["chosen"], dict) and all(isinstance(v, str) for v in library["chosen"].values())
     )
     if operation in ("design", "confirmDesign"):
+        if "market" in library:
+            library["terms"] = joint_market.terms(message.get("terms"), date.today())
         return commercial(ctx, operation, token, model, cages, library, message.get("proof"))
     updated = dict(model, jointLibrary=library)
     report = steel_checks.audit(updated, cages)

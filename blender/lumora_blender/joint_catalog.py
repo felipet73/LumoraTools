@@ -134,6 +134,8 @@ def extraction(raw, kind):
 
 
 def parse(project, context, files, rules):
+    from . import joint_market
+
     require(isinstance(files, list) and 1 <= len(files) <= 12)
     info = dict(
         schema=SCHEMA,
@@ -149,7 +151,8 @@ def parse(project, context, files, rules):
         f = packet["source"]
         kind = packet["kind"]
         name = text(f["name"], 300)
-        require(kind in HEADERS and type(f["version"]) is int and f["version"] >= 0)
+        is_market = kind == "market"
+        require((kind in HEADERS or is_market) and type(f["version"]) is int and f["version"] >= 0)
         require(re.fullmatch("[a-f0-9]{64}", f["digest"]))
         source = dict(
             id=uid(f["id"]),
@@ -158,12 +161,16 @@ def parse(project, context, files, rules):
             digest=f["digest"],
             folderId=text(f["folderId"], 200),
         )
+        if is_market:
+            require(name.lower().endswith(".csv") and f["shelf"] in joint_market.SHELVES)
+            source["shelf"] = f["shelf"]
+            info.setdefault("market", [])
         if name.lower().endswith(".csv"):
             require(source["id"] not in ids)
             data = b64decode(packet["content"], validate=True)
             require(0 < len(data) <= LIMIT and sha256(data).hexdigest() == source["digest"])
             reader = csv.DictReader(StringIO(data.decode("utf-8-sig")), delimiter=";", strict=True)
-            require(reader.fieldnames == list(HEADERS[kind]))
+            require(reader.fieldnames == list(joint_market.COLUMNS if is_market else HEADERS[kind]))
             records = list(reader)
             location = "registro"
         else:
@@ -179,7 +186,7 @@ def parse(project, context, files, rules):
         require(records and len(info[kind]) + len(records) <= 200)
         for i, record in enumerate(records, 1):
             try:
-                entry = row(record, kind)
+                entry = joint_market.quote(record) if is_market else row(record, kind)
             except (KeyError, TypeError, ValueError) as exc:
                 raise ValueError(
                     f"Revisa {name}, {location} {i if location=='registro' else packet['page']}"
@@ -200,6 +207,8 @@ def parse(project, context, files, rules):
                     ),
                 )
             )
+    if "market" in info:
+        joint_market.merge(info)
     require(info["catalog"])
     require(len(encode(info).encode()) <= 512 * 1024)
     return info
@@ -405,7 +414,7 @@ def report(model, cages, rows, studies):
     if saved["revision"] != checks.fingerprint(model, cages):
         return dict(stale=True, groups=[])
     groups = apply_checks(saved, rows, studies)
-    return dict(stale=False, groups=groups, asOf=saved["asOf"])
+    return dict(stale=False, groups=groups, asOf=saved["asOf"], supply=saved.get("supply"))
 
 
 def ifc_properties(groups, role, db, diameter, length):

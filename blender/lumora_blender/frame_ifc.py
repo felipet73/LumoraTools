@@ -5,6 +5,10 @@ from .ifc_step import aggregate, export, guid, label, real
 
 
 def snapshot(m, cages=None):
+    if cages:
+        from .steel_continuity import validate
+
+        validate(m["parts"], cages)
     faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
     objects = []
     for p in m["parts"]:
@@ -382,7 +386,8 @@ def write_bars(step, ctx, m, products):
                 "RecubrimientoMM": cage["cover"],
                 "Estribos": len(cage["stations"]) + 2 * len(cage.get("levels", [])),
                 "Tipo": cage["kind"],
-                "Barras": len(cage["bars"]) + cage.get("splices", 0) + len(cage.get("horizontal", [])),
+                "Barras": len(cage["pieces"]) if "pieces" in cage else
+                    len(cage["bars"]) + cage.get("splices", 0) + len(cage.get("horizontal", [])),
                 "Empalmes": cage.get("splices", 0),
                 "Amarres": len(cage.get("crosses", [])) * len(cage["stations"]),
                 "Arranques": len(cage["bars"])
@@ -391,6 +396,17 @@ def write_bars(step, ctx, m, products):
                 "PasoCentralMM": cage["middle"],
             },
         )
+        if "pieces" in cage:
+            run = cage["options"]["stack"]
+            step.pset(host, "Lumora_Continuidad", {
+                "Linea": " → ".join(run["names"]),
+                "BarrasEnSeccion": len(cage["bars"]),
+                "PiezasConInicioAqui": len(cage["pieces"]),
+                "LargoComercialMM": run["stock"],
+                "TraslapesDesdeBaseMM": " / ".join(
+                    f"{'AB'[k]} · {at}–{at+lap}" for n, k, at, lap in run["cuts"] if n == cage["name"]
+                ) or "Sin traslape en este tramo",
+            })
         all_bars.extend(bars)
     if all_bars:
         add("IfcRelAssociatesMaterial", guid(), "$", "$", "$", aggregate(all_bars), material)

@@ -255,6 +255,9 @@ def anchors(r, p, c, columns, cages):
         near = "lo" if end else "hi"
         pos = p[face][k]
         supports = [q for q in columns if q["lo"][k] - 1e-6 <= pos <= q["hi"][k] + 1e-6]
+        if any("pieces" in cages.get(q["name"], {}) for q in supports):
+            # A column starting exactly at the beam top is not a second anchorage.
+            supports = [q for q in supports if min(p["hi"][2], q["hi"][2]) - max(p["lo"][2], q["lo"][2]) > 1e-6]
         if len(supports) != 1:
             r.pending(
                 "Anclaje " + side,
@@ -316,11 +319,15 @@ def anchors(r, p, c, columns, cages):
                     inside,
                     f"Proyección {reach:g} mm. Límite físico {far:g} mm en {col['name']}.",
                 )
-            r.pending(
-                "Cara opuesta · " + title,
-                "NEC 4.2.7",
-                "Revisar cara opuesta y cruces en el núcleo confinado.",
-            )
+            note = "Revisar cara opuesta y cruces en el núcleo confinado."
+            verified = False
+            if support and "pieces" in support and inside:
+                from .steel_continuity import hook_evidence
+
+                verified, note = hook_evidence(p["name"], support, cages, group, end, reach, far)
+            r.add("Cara opuesta · " + title, "NEC 4.2.7", "OK" if verified else "REVISAR", note)
+            if support and "pieces" in support:
+                r.rows[-1]["support"] = col["name"]
 
 
 def foundation(r, p, c, parts, cages):
@@ -594,8 +601,9 @@ def audit(model, cages):
         rows.extend(r.rows)
     stability = frame_stability.stories(model)
     design = frame_stability.design_model(model, stability)
+    forces = {} if any("pieces" in c for c in cages.values()) else None
     if design is not None:
-        capacity, joints, biaxial = steel_capacity.check(design, cages, Review)
+        capacity, joints, biaxial = steel_capacity.check(design, cages, Review, demands=forces)
     else:
         capacity, joints, biaxial = [], [], []
     for level in stability:
@@ -657,6 +665,9 @@ def audit(model, cages):
 
     wall_rows, walls, wall_summary = wall_design.audit(model, design, cages)
     rows.extend(wall_rows)
+    from . import steel_continuity
+
+    continuity = steel_continuity.audit(model["parts"], cages, rows, forces)
     summary = dict(
         spectralMembers=spec.get("segments",0) if enabled else 0,
         spectralPending=pending,
@@ -693,6 +704,8 @@ def audit(model, cages):
         biaxial=biaxial,
         stability=stability,
     )
+    if continuity:
+        report["continuity"] = continuity
     if enabled:
         report["spectralDrifts"] = [
             dict(level=i, axis=a, value=v) for i, a, v in values

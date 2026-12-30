@@ -166,6 +166,12 @@ class SteelOptions(bpy.types.PropertyGroup):
     wall_max: IntProperty(name="Espesor límite (mm)", min=300, max=600, default=450, step=50)
     soil_kpa: bpy.props.FloatProperty(name="q adm. bruta (kPa)", min=0, max=10000, default=0, precision=1)
     expand_resize: bpy.props.BoolProperty()
+    stack_index: IntProperty(name="Línea", min=1, default=1, options={"SKIP_SAVE"})
+    stack_check: IntProperty(name="Aviso", min=1, default=1, options={"SKIP_SAVE"})
+    stock_mm: IntProperty(name="Largo comercial (mm)", default=6000, min=3000, max=24000,
+        description="Longitud disponible de cada barra. Incluye dobleces y traslapes físicos")
+    auto_foot: bpy.props.BoolProperty(name="Proponer arranques en L", default=True,
+        description="Solo con zapata y malla verificables. Revisa la transferencia y los dobleces")
     increment: IntProperty(name="Incremento", min=10, max=100, default=50)
     growth: IntProperty(name="Aumento máximo", min=0, max=500, default=150)
     rounds: IntProperty(name="Máx. iteraciones", min=1, max=20, default=8)
@@ -245,7 +251,8 @@ def recognize(obj, ctx, *, guided=False):
 
 def set_options(opts, values):
     for k, v in values.items():
-        setattr(opts, k, bool(v) if k in SWITCHES else v)
+        if k != "stack":
+            setattr(opts, k, bool(v) if k in SWITCHES else v)
 
 
 class LUMORA_OT_rebar_start(bpy.types.Operator):
@@ -408,6 +415,10 @@ def collect(scene, model, skip=(), *, replace_net=False, only=None):
         cages[obj.name] = cage
     if groups:
         raise ValueError("Hay armados fuera del pórtico · " + next(iter(groups)))
+    if only is None and any("pieces" in c for c in cages.values()):
+        from .steel_continuity import validate
+
+        validate(model["parts"], cages)
     return cages
 
 
@@ -507,6 +518,11 @@ class LUMORA_OT_steel(bpy.types.Operator):
             targets = list(dict.fromkeys(host(o) for o in ctx.selected_objects)) if self.batch else [active]
             if not targets or None in targets:
                 raise ValueError("Selecciona solo anfitriones o su armado")
+            if self.action != "REBUILD":
+                for obj in targets:
+                    stack = json.loads(obj.get(KEY, "{}")).get("stack")
+                    if stack and set(stack["names"]) - {target.name for target in targets}:
+                        raise ValueError("Selecciona la línea completa para sustituir sus barras continuas.")
             draft = proposal(opts)
             pending = []
             inferred = None

@@ -137,6 +137,8 @@ def inspect(message):
         info["frame"].update(detailRevision=detail_revision(model, cages), hosts=len(cages))
         report = steel_checks.audit(model, cages)
         info["frame"]["steelReview"] = report["summary"]
+        if "continuity" in report:
+            info["frame"]["columnContinuity"] = report["continuity"]
         if "resize" in report:
             trace = report["resize"]
             if "spectral" in info["frame"]:

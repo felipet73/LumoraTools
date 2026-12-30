@@ -8,7 +8,7 @@ from math import ceil, dist, isfinite, pi
 
 from .frame_geometry import world
 from . import wall_steel
-from .steel_detail import cross_levels, longitudinal, prepare
+from .steel_detail import cross_levels, longitudinal, prepare, lift_up
 from .steel_shapes import centrelength, hoop, mesh_layout
 
 DEFAULTS = dict(
@@ -140,6 +140,9 @@ def layout(part, options):
         return wall_steel.layout(part, options)
     kind = role(part)
     opt = {**DEFAULTS, **options}
+    stack = opt.pop("stack", None)
+    if stack is not None and kind != "Columna":
+        raise ValueError("La continuidad requiere una columna")
     if set(opt) != set(DEFAULTS):
         raise ValueError("Parámetros de armado desconocidos")
     for k in DEFAULTS:
@@ -210,6 +213,10 @@ def layout(part, options):
     )
 
     prepare(cage)
+    if stack is not None:
+        from .steel_continuity import install
+
+        install(cage, stack)
     return cage
 
 
@@ -247,7 +254,7 @@ def paths(cage, basis):
     for i, z in enumerate(cage["stations"]):
         if cage["lifts"]:
             # Alternate closures and keep the final hook inside end cover.
-            sign = 1 if z <= cage["length"] / 2 else -1
+            sign = 1 if lift_up(cage, z) else -1
             yield (
                 "Estribo",
                 opt["tie"],

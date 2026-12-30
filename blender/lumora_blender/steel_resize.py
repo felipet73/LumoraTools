@@ -312,7 +312,7 @@ def excess(report):
     return sum(max(0, row.get("usage", 1) - 1) for row in report["rows"] if row["state"] == "FUERA")
 
 
-def rejection(before, report):
+def rejection(before, report, *, allow_equal=False):
     """Require monotone progress without trading a check for a missing result."""
     start, result = before["summary"], report["summary"]
     if before.get("spectralDrifts"):
@@ -347,6 +347,10 @@ def rejection(before, report):
         (result["maxBiaxial"] or 0) > max(1, start["maxBiaxial"] or 0) + 1e-6
     ):
         return "empeoraría la flexocompresión biaxial"
+    if allow_equal:
+        if result["outside"] <= start["outside"] and excess(report) <= excess(before) + 1e-9:
+            return ""
+        return "aumentaría la cantidad o la suma de excesos"
     if result["outside"] < start["outside"]:
         return ""
     if result["outside"] == start["outside"] and excess(report) < excess(before) - 1e-4:

@@ -13,6 +13,7 @@ from .steel_checks import fingerprint
 # Only one outstanding preview. Keep Blender objects and computed matrices
 # out of both the .blend and the preview, including across undo/file changes.
 PLAN = {}
+COMMERCIAL_RUN = {}
 WALL_PLAN = {}
 FEM_PLAN = {}
 LAST = {}
@@ -24,6 +25,7 @@ ERRORS = (ValueError, KeyError, RuntimeError, TypeError, np.linalg.LinAlgError)
 def clear(*_):
     compare.clear()
     PLAN.clear()
+    COMMERCIAL_RUN.clear()
     WALL_PLAN.clear()
     FEM_PLAN.clear()
     LAST.clear()
@@ -103,6 +105,10 @@ def prepare(ctx, model, cages, drift=False, columns=False, continuity=False, joi
             opts.neighbours, locked, fixed, interactive=True,
             **({"columns_only": True} if columns else {}),
         )
+    return proposal(ctx, model, cages, updated, new, stats)
+
+
+def proposal(ctx, model, cages, updated, new, stats):
     names = stats["changed"]
     before = proposed_details(model, cages, names)
     after = proposed_details(updated, new, names)
@@ -239,7 +245,11 @@ def apply(ctx, model, cages, plan):
         if actual != plan["data"]:
             raise ValueError("Las dimensiones obtenidas no coinciden con la propuesta")
         solved = steel_resize.solve(actual, model["format"])
-        if "jointLibrary" in model:
+        if "jointLibrary" in plan:
+            if actual != model["input"]:
+                raise ValueError("El rediseño comercial solo modifica el armado de los nudos.")
+            solved = {**model, **solved, "jointLibrary": plan["jointLibrary"]}
+        elif "jointLibrary" in model:
             solved["jointLibrary"] = model["jointLibrary"]
         if "netSettings" in plan:
             from . import wall_fem
@@ -645,6 +655,9 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
                     raise ValueError("Repite el cálculo para localizar la pieza.")
                 focus(ctx, state)
             else:
+                if "jointLibrary" in PLAN:
+                    self.report({"WARNING"}, "Confirma el rediseño desde el catálogo de Lumora.")
+                    return {"CANCELLED"}
                 trace = apply(ctx, model, cages, PLAN)
                 review(ctx, trace)
                 self.report({"INFO"}, f"Pórtico recalculado · {trace['after']['outside']} fuera de límite")
@@ -840,5 +853,8 @@ def draw(ui, ctx):
     if PLAN and PLAN["changed"]:
         draw_changes(box, opts, PLAN)
         label = "Aplicar mejora parcial" if last["outside"] else "Aplicar y recalcular"
-        box.operator("lumora.steel_resize", text=label, icon="CHECKMARK").action = "APPLY"
+        if "jointLibrary" in PLAN:
+            _line(box, "Confirma desde Catálogo de nudos en Lumora para revalidar las fichas.")
+        else:
+            box.operator("lumora.steel_resize", text=label, icon="CHECKMARK").action = "APPLY"
     box.operator("lumora.steel_resize", text="Descartar" if PLAN else "Cerrar revisión").action = "CANCEL"

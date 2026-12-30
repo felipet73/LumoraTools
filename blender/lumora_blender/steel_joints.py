@@ -69,6 +69,9 @@ def global_line(c, line):
 
 
 def head_size(d, settings):
+    if "products" in settings:
+        item = settings["products"].get(("cabeza", d))
+        return dict(outer=item["exteriorMM"], thickness=item["largoMM"]) if item else None
     return dict(
         outer=settings.get("head_d", 0) or ceil(sqrt(5) * d),
         thickness=settings.get("head_t", 0) or max(12, ceil(0.75 * d)),
@@ -226,6 +229,15 @@ def beam_closure(c):
 
 
 def sleeve_data(d, c, settings):
+    if "products" in settings:
+        item = settings["products"][("acoplador", d)]
+        settings = dict(
+            sleeve_d=item["exteriorMM"],
+            sleeve_l=item["largoMM"],
+            fu=item["fuMPa"],
+            capacity=item["resistenciaKN"],
+            ref=item["fabricante"] + " · " + item["referencia"],
+        )
     outer = settings.get("sleeve_d", 0) or ceil(1.9 * d)
     length = settings.get("sleeve_l", 0) or 4 * d
     fu = settings.get("fu", 630)
@@ -269,7 +281,12 @@ def fit_stack(parts, group, cages, stock, auto_foot, settings, slabs):
     first = cages[base]
     d = first["options"]["vertical_d"]
     info = dict(clear=settings.get("clear", 1))
-    if settings.get("mechanical"):
+    commercial = "products" in settings
+    original = first["options"].get("joint", {})
+    if commercial:
+        stock = first["options"]["stack"]["stock"]
+    use_coupler = "coupler" in original if commercial else settings.get("mechanical")
+    if use_coupler:
         info["coupler"] = sleeve_data(d, first, settings)
     new = stack.candidate(parts, group, cages, stock, auto_foot, info)
     if "coupler" in info and not new[base]["options"]["stack"]["cuts"]:
@@ -288,9 +305,13 @@ def fit_stack(parts, group, cages, stock, auto_foot, settings, slabs):
     depth = max([0] + [c["length"] - x for x, y, _ in zones if x < c["length"] <= y + 1e-5])
     free = depth - c["cover"]
     fc = last.get("fc", 28)
-    head = head_size(d, dict(head_d=settings.get("top_d"), head_t=settings.get("top_t")))
+    head = head_size(
+        d, settings if commercial else dict(head_d=settings.get("top_d"), head_t=settings.get("top_t"))
+    )
     if (
-        not settings.get("heads", True)
+        not head
+        or (commercial and "top" not in original)
+        or not settings.get("heads", True)
         or not 0 < free < max(300, checks.required_lap(c, fc) / 1.3)
         or c["clearance"] < 4 * d
         or d > 36
@@ -375,9 +396,11 @@ def row_candidates(c, bars, end, p, q, settings):
     if not settings.get("heads", True) or d > 36:
         return
     size = head_size(d, settings)
-    if size["outer"] ** 2 < 5 * d * d or min(
-        (b[2] - a[2] for a, b in zip(bars, bars[1:])), default=0
-    ) < max(5 * d, size["outer"] + 1):
+    if (
+        not size
+        or size["outer"] ** 2 < 5 * d * d
+        or min((b[2] - a[2] for a, b in zip(bars, bars[1:])), default=0) < max(5 * d, size["outer"] + 1)
+    ):
         return
     for inset in (0.18 * w, 0.22 * w, 0.26 * w, 0.30 * w):
         reach = int(w - inset - size["thickness"])
@@ -767,6 +790,9 @@ def search(model, cages, stock, auto_foot, selection, locked, settings):
                 )
         new.update(changes)
     yield 3, attempts, "Recalculando capacidad, anclajes e interferencias"
+    if skipped and "products" in settings:
+        name = sorted(skipped)[0]
+        raise ValueError(name + " · " + skipped[name])
     stack.validate(parts, new)
     return stack.finish_plan(
         model, cages, new, stock, auto_foot, before, attempts, skipped, "Rediseño de nudos"

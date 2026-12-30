@@ -1,5 +1,7 @@
 # Plan de los complementos de Lumora
 
+[Rediseño comercial de nudos · 0.261](catalogo-nudos.md) · Lectura asistida por IA de fichas y ensayos de LumoraCloud por página, revisión de unidades y lote, alternativas físicas en Blender con vista previa y recálculo. Pendientes la validación con documentos de proveedores reales, la lectura de tablas entre páginas y la revisión sísmica especializada.
+
 [Catálogos y ensayos de nudos · 0.260](catalogo-nudos.md) · Verificar fichas y ensayos por proyecto desde LumoraCloud, revisar lotes por grupo y conservar evidencia en Blender e IFC. Quedan por cubrir lotes distintos dentro de un mismo grupo, autenticidad de certificados, protocolos cíclicos completos e inspección en obra.
 
 [Rediseño de nudos · 0.259](nudos-columnas.md) · En Blender, coordinar filas de vigas, ganchos, cabezas de anclaje y acopladores de columnas con vista previa y recálculo. Consultar conflictos por línea en Lumora y dispositivos por separado en IFC4. Pendientes la calificación sísmica de cada producto, las transiciones de sección y los encuentros no ortogonales.

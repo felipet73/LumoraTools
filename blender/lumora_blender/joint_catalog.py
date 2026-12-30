@@ -1,6 +1,6 @@
 """Project evidence for the physical heads and couplers in a concrete frame.
 
-SI inputs: mm, mm², MPa and kN. No document content is stored in the model.
+SI inputs: mm, mm², MPa and kN. Only reviewed snippets, never PDF bytes, are stored in the model.
 A dated documentary check is separate from geometry and field inspection.
 """
 
@@ -117,6 +117,22 @@ def row(raw, kind):
     return result
 
 
+def extraction(raw, kind):
+    """Keep the AI transcription next to the reviewed value, never use it as the calculation input."""
+    require(raw.get("reviewed") is True)
+    values = raw["values"]
+    require(isinstance(values, dict) and values and set(values) <= set(HEADERS[kind]))
+    return dict(
+        provider=label(raw["provider"]),
+        model=label(raw["model"]),
+        reviewed=True,
+        values={
+            k: dict(value="" if v["value"] == "" else label(v["value"]), quote=text(v["quote"], 180))
+            for k, v in values.items()
+        },
+    )
+
+
 def parse(project, context, files, rules):
     require(isinstance(files, list) and 1 <= len(files) <= 12)
     info = dict(
@@ -127,14 +143,14 @@ def parse(project, context, files, rules):
         catalog=[],
         test=[],
     )
-    ids = set()
+    ids = {}
+    pages = set()
     for packet in files:
         f = packet["source"]
         kind = packet["kind"]
         name = text(f["name"], 300)
         require(kind in HEADERS and type(f["version"]) is int and f["version"] >= 0)
-        require(re.fullmatch("[a-f0-9]{64}", f["digest"]) and f["id"] not in ids)
-        ids.add(f["id"])
+        require(re.fullmatch("[a-f0-9]{64}", f["digest"]))
         source = dict(
             id=uid(f["id"]),
             version=f["version"],
@@ -143,6 +159,7 @@ def parse(project, context, files, rules):
             folderId=text(f["folderId"], 200),
         )
         if name.lower().endswith(".csv"):
+            require(source["id"] not in ids)
             data = b64decode(packet["content"], validate=True)
             require(0 < len(data) <= LIMIT and sha256(data).hexdigest() == source["digest"])
             reader = csv.DictReader(StringIO(data.decode("utf-8-sig")), delimiter=";", strict=True)
@@ -155,8 +172,10 @@ def parse(project, context, files, rules):
                 and type(packet["page"]) is int
                 and 1 <= packet["page"] <= 100000
             )
+            require(ids.get(source["id"], source) == source)
             records = [packet["record"]]
             location = "página"
+        ids[source["id"]] = source
         require(records and len(info[kind]) + len(records) <= 200)
         for i, record in enumerate(records, 1):
             try:
@@ -165,6 +184,14 @@ def parse(project, context, files, rules):
                 raise ValueError(
                     f"Revisa {name}, {location} {i if location=='registro' else packet['page']}"
                 ) from exc
+            if location == "página":
+                key = (kind, source["id"], packet["page"], identity(entry), entry.get("informe"))
+                require(key not in pages)
+                pages.add(key)
+                if "extraction" in packet:
+                    entry["extraction"] = extraction(packet["extraction"], kind)
+                    if "validoHasta" in entry["extraction"]["values"]:
+                        require(entry.get("validoHasta"))
             info[kind].append(
                 dict(
                     entry,

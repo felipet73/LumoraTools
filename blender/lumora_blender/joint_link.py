@@ -3,10 +3,19 @@
 import csv
 from datetime import date
 from hashlib import sha256
+from uuid import uuid4
 
 import bpy
 
-from . import frame_panel, joint_catalog as catalog, rebar_panel, resize_panel, steel_checks
+from . import (
+    joint_design,
+    steel_compare,
+    frame_panel,
+    joint_catalog as catalog,
+    rebar_panel,
+    resize_panel,
+    steel_checks,
+)
 from .frame_exchange import encode
 from .link import LinkError
 
@@ -15,7 +24,88 @@ def digest(value):
     return sha256(encode(value).encode()).hexdigest()
 
 
+def advance(ctx, message):
+    run = resize_panel.COMMERCIAL_RUN
+    if (
+        not run
+        or run["turn"] != message.get("turn")
+        or run["scope"]
+        != (ctx.scene.as_pointer(), message["projectId"], message["contextId"], message["revision"])
+    ):
+        raise LinkError("JOINT_STALE")
+    run["turn"] = uuid4().hex
+    try:
+        progress = next(run["iterator"])
+        return dict(progress=progress, turn=run["turn"])
+    except joint_design.Unavailable as error:
+        run.clear()
+        return dict(blocked=str(error))
+    except StopIteration as done:
+        updated, new, stats, report, design = done.value
+    except Exception:
+        run.clear()
+        raise
+    frozen = run.copy()
+    run.clear()
+    model = frame_panel.solved(ctx)
+    cages = rebar_panel.collect(ctx.scene, model)
+    if frozen["token"] != current(ctx, model, cages) or frozen["gap"] != ctx.scene.lumora_steel.joint_clear:
+        raise LinkError("JOINT_STALE")
+    if not stats["changed"]:
+        return dict(
+            blocked="Las dimensiones ya coinciden. Utiliza Verificar conexiones para guardar las fichas."
+        )
+    stats["signature"] = steel_compare.signature(report, updated, new)
+    plan = resize_panel.proposal(ctx, model, cages, updated, new, stats)
+    proof = digest([frozen["request"], plan["signature"], plan["jointLibrary"]])
+    result = dict(proof=proof, review=report["jointReview"], summary=report["summary"], design=design)
+    plan.update(commercial=result)
+    ctx.scene.lumora_struct_view = "REBAR"
+    ctx.scene.lumora_steel.proposed = True
+    resize_panel.review(ctx, plan, True)
+    return result
+
+
+def current(ctx, model, cages):
+    return digest(
+        [ctx.scene.as_pointer(), steel_checks.fingerprint(model, cages), model.get("jointLibrary")]
+    )
+
+
+def commercial(ctx, operation, token, model, cages, library, proof):
+    if ctx.mode != "OBJECT":
+        raise LinkError("JOINT_MODE")
+    gap = ctx.scene.lumora_steel.joint_clear
+    request = digest([token, library, gap])
+    if operation == "design":
+        locked, _ = resize_panel.restrictions(ctx.scene, cages)
+        resize_panel.clear()
+        turn = uuid4().hex
+        resize_panel.COMMERCIAL_RUN.update(
+            turn=turn,
+            token=token,
+            gap=gap,
+            request=request,
+            scope=(ctx.scene.as_pointer(), library["projectId"], library["contextId"], token),
+            iterator=joint_design.search(model, cages, library, locked, gap),
+        )
+        return dict(turn=turn, progress=dict(attempt=1, stage="Contrastando productos y ensayos"))
+    plan = resize_panel.PLAN
+    result = plan.get("commercial")
+    if (
+        not result
+        or result["proof"] != proof
+        or proof != digest([request, plan["signature"], plan["jointLibrary"]])
+    ):
+        raise LinkError("JOINT_STALE")
+    trace = resize_panel.apply(ctx, model, cages, plan)
+    resize_panel.review(ctx, trace)
+    return result
+
+
 def handle(ctx, message):
+    if message["operation"] == "step":
+        return advance(ctx, message)
     model = frame_panel.solved(ctx)
     cages = rebar_panel.collect(ctx.scene, model)
     saved = model.get("jointLibrary")
@@ -24,7 +114,7 @@ def handle(ctx, message):
     if saved and (saved["projectId"], saved["contextId"]) != (project, context):
         raise LinkError("JOINT_PROJECT")
     revision = steel_checks.fingerprint(model, cages)
-    token = digest([ctx.scene.as_pointer(), revision, saved])
+    token = current(ctx, model, cages)
     operation = message["operation"]
     if operation == "read":
         report = steel_checks.audit(model, cages)
@@ -41,7 +131,11 @@ def handle(ctx, message):
                                 k: line[k] if line[k] is not None else "" for k in catalog.HEADERS[kind]
                             },
                         )
-                    docs[source["id"]] = entry
+                        if "extraction" in line:
+                            entry["extraction"] = line["extraction"]
+                        docs[len(docs)] = entry
+                    else:
+                        docs[source["id"]] = entry
         return dict(
             revision=token,
             linked=bool(saved),
@@ -58,13 +152,15 @@ def handle(ctx, message):
         frame_panel.save(ctx, updated)
         resize_panel.clear()
         return dict(removed=True)
-    if operation not in ("preview", "apply"):
+    if operation not in ("preview", "apply", "design", "confirmDesign"):
         raise LinkError("JOINT_INPUT")
     library = catalog.parse(project, context, message["files"], message["rules"])
     library.update(revision=revision, asOf=date.today().isoformat(), chosen=message.get("chosen", {}))
     catalog.require(
         isinstance(library["chosen"], dict) and all(isinstance(v, str) for v in library["chosen"].values())
     )
+    if operation in ("design", "confirmDesign"):
+        return commercial(ctx, operation, token, model, cages, library, message.get("proof"))
     updated = dict(model, jointLibrary=library)
     report = steel_checks.audit(updated, cages)
     review = report["jointReview"]

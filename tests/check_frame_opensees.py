@@ -5,6 +5,7 @@ from importlib import import_module
 
 import openseespy.opensees as ops
 from test_frame import SITE, bay, exchange, fe, geo, part
+from test_frame_spectrum import building as tower
 
 frame_opensees = import_module("analytical_addon.frame_opensees")
 
@@ -32,22 +33,63 @@ def portal():
     return parts
 
 
-for fixture in (portal, building):
+def check_modes(study):
+    stats = study["stats"][0]
+    # A close pair is assessed as a subspace, never approved as two isolated periods.
+    groups = [g for g in study["matches"][0] if g["state"] == "Grupo por revisar"]
+    assert all(g.get("subspace", 0) > 0.99999 for g in groups)
+    assert stats["outside"] == 0 and stats["missing"] == len(groups)
+
+
+for fixture in (portal, building, tower):
     for rigid in (False, True):
         parts = fixture()
-        model = fe.solve(geo.generate(parts), SITE, 0.5, 0.8, rigid)
-        model.update(format="lumora-frame/1", input=dict(parts=parts, site=SITE, rigid=rigid), basis=[1.0, 0.0])
+        model = geo.generate(parts)
+        target = 95 if fixture is tower else 90
+        model["input"] = dict(modalTarget=target)
+        fe.solve(model, SITE, 0.5, 0.8, rigid)
+        model.update(format="lumora-frame/1", input=dict(parts=parts, site=SITE, rigid=rigid, modalTarget=target), basis=[1.0, 0.0])
         results = frame_opensees.resolve(ops, exchange.exchange_data(model))
         comparison = exchange.compare(model, results)
         print(fixture.__name__, rigid, comparison["summary"])
-        assert comparison["count"] == len(model["nodes"]) * (9 if fixture is portal else 6)
+        assert comparison["count"] == len(model["nodes"]) * (9 if fixture is portal else 4 if fixture is tower else 6)
         assert {row["station"] for row in comparison["rows"] if row["kind"] == "section"} == {0, 0.5, 1}
         assert max(abs(row["difference"]) for row in comparison["rows"]) < 1e-6
-        stats = exchange.review(model, results)["stats"][0]
-        modes = 3 if rigid and fixture is portal else 6
-        assert len(model["result"]["modal"]["periods"]) == modes
-        assert stats["compared"] == (2180 if fixture is portal else 4312) + modes
-        assert stats["outside"] == stats["missing"] == 0
+        review = exchange.review(model, results)
+        stats = review["stats"][0]
+        lateral = review["seismic"][0]["groups"]
+        assert all(g["outside"] == g["missing"] == 0 for g in lateral), lateral[0]["notes"]
+        for axis in ("x", "y"):
+            case = next(g for g in lateral if g["case"] == "E" + axis.upper())
+            component = "xy".index(axis)
+            shear = model["result"]["seismic"]["directions"][axis]["base"]
+            assert math.isclose(case["rows"][component]["b"], shear, rel_tol=1e-6)
+            last, z = 0, 0
+            for floor in model["result"]["floors"]:
+                drift = next(r for r in case["rows"] if f"z {floor['z']:g} m" in r["label"]
+                             and r["label"].endswith(axis.upper()))
+                mean = floor[axis]["displacement"]
+                assert math.isclose(drift["b"], 1e6*(mean-last)/(floor["z"]-z), abs_tol=1e-6)
+                last, z = mean, floor["z"]
+        assert review["design"]
+        for combo in [*review["design"], review["service"]]:
+            pair = combo["stats"][0]
+            assert {"reaction", "displacement", "section"}.issubset(pair["byKind"])
+            assert pair["compared"] > 0 and pair["outside"] == pair["missing"] == 0
+        modal = model["result"]["modal"]
+        modes = len(modal["periods"])
+        assert modal["reached"] and min(modal["coverage"]) >= target - 1e-8
+        if fixture is tower:
+            assert modes > 6 and modal["method"] == "Krylov disperso"
+        else:
+            assert stats["compared"] == (2180 if fixture is portal else 4312) + modes
+        check_modes(review)
+
+        assert len([g for g in lateral if g["case"].startswith("NEC ")]) == 12
+        if rigid and fixture is tower:
+            from reference_frame_nec import check
+            for key in ("X+", "X-", "Y+", "Y-"):
+                check(ops, exchange.exchange_data(model), model, key)
 
         # Independent native eigen check without chained diaphragm constraints.
         if not rigid:
@@ -60,6 +102,29 @@ for fixture in (portal, building):
             eigenvalues = ops.eigen("-fullGenLapack", modes)
             for value, period in zip(eigenvalues, model["result"]["modal"]["periods"]):
                 assert math.isclose(2 * math.pi / math.sqrt(value), period, rel_tol=1e-6)
+            # Independent OpenSees eigenvectors and modal masses (percent, per horizontal axis).
+            from analytical_addon.frame_seismic import participation
+            props = ops.modalProperties("-return")
+            expected = participation(spec, model["result"]["modal"])
+            for k, axis in enumerate("XY"):
+                ratios = props["partiMassRatiosM"+axis]
+                assert len(ratios) == len(expected)
+                assert all(math.isclose(value, row[k], abs_tol=1e-6) for value, row in zip(ratios, expected))
+                total = next(r for r in lateral[0]["rows"] if r["label"] == "Acumulada · masa " + axis)
+                assert math.isclose(total["b"], props["partiMassRatiosCumuM"+axis][-1], abs_tol=1e-6)
+                # Base reaction from native modal mass ratios and frequencies, before reduction.
+                spectrum = model["result"]["spectrum"]
+                design = spectrum["directions"][axis.lower()]
+                weight = 9.80665 * sum(spec["masses"][k::2])
+                loads = [weight * p * sa / 100 for p, sa in zip(ratios, spectrum["Sa"])]
+                srss = math.sqrt(sum(f*f for f in loads))
+                cqc = 0.
+                for i, fi in enumerate(loads):
+                    for j, fj in enumerate(loads):
+                        r = math.sqrt(eigenvalues[i] / eigenvalues[j])
+                        cqc += fi*fj * .02*(1+r)*r**1.5 / ((1-r*r)**2 + .01*r*(1+r)**2)
+                assert math.isclose(srss, design["SRSS"]["elasticBase"], rel_tol=1e-6)
+                assert math.isclose(math.sqrt(cqc), design["CQC"]["elasticBase"], rel_tol=1e-6)
             ops.wipe()
 
 
@@ -68,7 +133,7 @@ def check_surfaces(model):
     results = frame_opensees.resolve(ops, packet)
     study = exchange.review(model, results)
     print("Q4", study["summary"])
-    assert not study["stats"][0]["outside"] and not study["stats"][0]["missing"]
+    check_modes(study)
     assert all(item["mac"] > .999999 for item in study["matches"][0])
     rows = exchange.compare(model, results)["rows"]
     assert max(abs(row["difference"]) for row in rows) < 1e-6
@@ -106,7 +171,8 @@ for fixture, n, rigid in [(bay, 2, False), (bay, 3, True), (building, 3, False)]
     results = frame_opensees.resolve(ops, exchange.exchange_data(model))
     study = exchange.review(model, results)
     print("MITC4", n, rigid, study["summary"])
-    for item in [study, *study["design"]]:
+    check_modes(study)
+    for item in study["design"]:
         pair = item["stats"][0]
         assert pair["outside"] == pair["missing"] == 0
     for row in exchange.benchmark.design_matrix(model, study):

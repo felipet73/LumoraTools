@@ -9,8 +9,9 @@ import numpy as np
 from .frame_sparse import Assembly, add
 
 from .structural_loads import checked, seismic
-from . import frame_components
+from . import frame_components, frame_spectrum
 
+SPARSE_MASS_NODES = 24
 CASES = ("D", "L", "Lr", "S", "R", "EX", "EY", "WX", "WY")
 # Local x follows the member. Local y is horizontal, z is up for beams.
 AXES = np.array([np.eye(3), [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]])
@@ -199,7 +200,7 @@ def _lateral(nodes, weights, site, F):
     return floors, reference
 
 
-def _solve(K, F, nodes, floors, rigid):
+def _solve(K, F, nodes, floors, rigid, *, reuse=False):
     """Enforce supports and optional in-plane rigid-body kinematics by projection."""
     free = np.ones(len(K), dtype=bool)
     for i, n in enumerate(nodes):
@@ -216,7 +217,7 @@ def _solve(K, F, nodes, floors, rigid):
             groups.append(floor)
     idx = np.flatnonzero(free)
     if isinstance(K, Assembly):
-        return K.solve(F, nodes, idx, groups)
+        return K.solve(F, nodes, idx, groups, reuse=reuse)
     if groups:
         P = np.zeros((len(K), len(idx) + 3 * len(groups)))
         P[idx, np.arange(len(idx))] = 1.0
@@ -265,7 +266,7 @@ def modal_spec(floors):
                 continue
             dofs.extend([[j, 0], [j, 1]])
             masses.extend([weight * share / 9.80665] * 2)
-    if not 0 < len(dofs) <= 48:
+    if not dofs:
         return None
     return dict(method="lumora-flex-xy/1", dofs=dofs, masses=masses)
 
@@ -274,7 +275,7 @@ def periods(spec, columns):
     return modes(spec, columns)["periods"]
 
 
-def modes(spec, columns):
+def modes(spec, columns, target=90):
     """Eigenvalues of sqrt(M) C sqrt(M) are 1/omega² for flexibility C.
 
     This eliminates massless coordinates statically. Rigid diaphragm constraints
@@ -296,9 +297,16 @@ def modes(spec, columns):
     cutoff = 1e-10 * values[-1]
     if not np.isfinite(values).all() or values[-1] <= 0 or values[0] < -cutoff:
         raise ValueError("Flexibilidad incompatible con una estructura estable")
-    indices = np.flatnonzero(values > cutoff)[::-1][:6]
-    return dict(periods=(2 * math.pi * np.sqrt(values[indices])).tolist(),
-                shapes=(vectors[:, indices].T / root).tolist())
+    indices = np.flatnonzero(values > cutoff)[::-1]
+    if "dofs" not in spec:  # Standalone periods() without directional data.
+        return dict(periods=(2 * math.pi * np.sqrt(values[indices])).tolist(),
+                    shapes=(vectors[:, indices].T / root).tolist())
+    mu, q = values[indices], vectors[:, indices]
+    residuals = np.linalg.norm(matrix @ q - q * mu, axis=0) / mu
+    selected = frame_spectrum.select(spec, mu, q, target, residuals, "Flexibilidad directa")
+    if not selected:
+        raise ValueError("No se recuperaron modos convergentes")
+    return selected
 
 
 def _balance(nodes, F, reaction):
@@ -374,13 +382,14 @@ def _envelopes(bar, cases):
     return result
 
 
-def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, panels=None, design=True):
+def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, panels=None, design=True, dynamic=True):
     """Populate the reviewed topology with signed, fully superposable basic responses."""
     nodes = model["nodes"]
     bars = model["bars"]
     for factor in (beam_factor, column_factor):
         checked(factor, "factor de inercia", 0.05, 1.0)
     sparse = bool(model.get("bearings")) or len(nodes) > 300 or model.get("input", {}).get("refinement", {}).get("local")
+    sparse = sparse or sum(not n["support"] and not n.get("wallMassTo") for n in nodes) > SPARSE_MASS_NODES
     K = Assembly(len(nodes)) if sparse else np.zeros((6 * len(nodes), 6 * len(nodes)))
     F = np.zeros((len(K), len(CASES)))
     weights = np.zeros((len(nodes), 2))
@@ -462,16 +471,33 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
         spread(model,F)
     else:
         nodal_wind=F[:,7:]
-    spec = modal_spec(floors)
+    spec = modal_spec(floors) if dynamic else None
+    target = model.get("input", {}).get("modalTarget", 90)
     modal = None
-    if spec:
+    if spec and len(spec["dofs"]) > 48 and isinstance(K, Assembly):
+        U, apply = _solve(K, F, nodes, floors, rigid, reuse=True)
+        try:
+            modal = dict(spec=spec, **frame_spectrum.sparse_modes(spec, len(K), apply, target))
+        except (ValueError, np.linalg.LinAlgError, MemoryError) as exc:
+            model["warnings"].append("Modos pendientes · " + str(exc))
+        flexibility = frame_spectrum.xy_operator(spec, len(K), apply)
+        indices = [6 * j + axis for j, axis in spec["dofs"]]
+
+        def solve_xy(loads):
+            rhs = np.zeros((len(K), loads.shape[1]))
+            rhs[indices] = loads
+            return apply(rhs)
+    elif spec:
         indices = [6 * j + axis for j, axis in spec["dofs"]]
         probes = np.zeros((len(K), len(indices)))
         probes[indices, np.arange(len(indices))] = 1.0
         response = _solve(K, np.column_stack((F, probes)), nodes, floors, rigid)
         U = response[:, :len(CASES)]
+        solve_xy = response[:, len(CASES):].__matmul__
         try:
-            modal = dict(spec=spec, **modes(spec, response[indices, len(CASES):].T.tolist()))
+            matrix = response[indices, len(CASES):]
+            flexibility = matrix.__matmul__
+            modal = dict(spec=spec, **modes(spec, matrix.T.tolist(), target))
         except ValueError as exc:
             model["warnings"].append("Períodos pendientes · " + str(exc))
     else:
@@ -526,6 +552,24 @@ def solve(model, site=None, beam_factor=1.0, column_factor=1.0, rigid=False, *, 
     )
     if isinstance(K, Assembly):
         model["result"]["sparse"] = K.stats
+    if dynamic and site:
+        result = model["result"]
+        try:
+            if not modal:
+                raise ValueError("No hay modos convergentes con masa XY")
+            result["spectrum"] = frame_spectrum.response(
+                modal, floors, min(n["xyz"][2] for n in nodes), reference, site
+            )
+        except ValueError as exc:
+            result["spectrumPending"] = str(exc)
+            model["warnings"].append("Espectro pendiente · " + str(exc))
+        else:
+            from . import frame_nec
+
+            result["spectralSite"] = dict(site)
+            result["nec"] = frame_nec.evaluate(model, flexibility, (solve_xy, elements, set(panels or ())))
+            model["warnings"].extend(result["nec"]["warnings"])
+            del flexibility
     if design and model.get("shells") and model.get("input",{}).get("refinement"):
         model["warnings"].append("Armado de láminas pendiente. Este cálculo alternativo requiere su propia verificación de convergencia.")
     elif design and model.get("shells"):

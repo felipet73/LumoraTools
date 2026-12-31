@@ -5,6 +5,10 @@ from .ifc_step import aggregate, export, guid, label, real
 
 
 def snapshot(m, cages=None):
+    if cages:
+        from .steel_continuity import validate
+
+        validate(m["parts"], cages)
     faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
     objects = []
     for p in m["parts"]:
@@ -296,6 +300,11 @@ def write_bars(step, ctx, m, products):
     cages = m.get("reinforcement")
     if not cages:
         return
+    from . import joint_catalog, steel_checks
+    verified = {}
+    if m.get("jointLibrary"):
+        verification = steel_checks.audit(m, cages)["jointReview"]
+        verified = {g["group"]: g for g in verification["groups"]}
     add = step.add
     material = add("IfcMaterial", label("Acero de refuerzo"), "$", "$")
     all_bars = []
@@ -358,7 +367,25 @@ def write_bars(step, ctx, m, products):
                     "$",
                 )
             )
-        add("IfcRelAggregates", guid(), "$", "$", "$", host, aggregate(bars))
+        hardware = []
+        if cage.get("devices"):
+            from .steel_joints import device_paths
+
+            for i, (role, diameter, pts, db) in enumerate(device_paths(cage, m["basis"]), 1):
+                start = tuple(v - u for v, u in zip(pts[0], offset))
+                length = dist(*pts)
+                hardware.append(add(
+                    "IfcMechanicalFastener", guid(identity("hardware", item["frameId"], i)), "$",
+                    label(f"{role} Ø{diameter} · {item['name']} · {i}"),
+                    label("Envolvente preliminar. Confirmar producto y montaje."), label(role),
+                    step.placement(place, start), shape_for(False, diameter, pts), label(str(i)),
+                    real(db / 1000), real(length), ".USERDEFINED.",
+                ))
+                step.pset(hardware[-1], "Lumora_Dispositivo", dict(
+                    DiametroExteriorMM=diameter, BarraMM=db, LargoMM=length * 1000, Estado="Por verificar",
+                    **joint_catalog.ifc_properties(verified, role, db, diameter, length * 1000),
+                ))
+        add("IfcRelAggregates", guid(), "$", "$", "$", host, aggregate(bars + hardware))
         if cage.get("fem"):
             ties = sum(r.startswith("Estribo") for r, _, _ in cage["paths"])
             step.pset(
@@ -382,7 +409,8 @@ def write_bars(step, ctx, m, products):
                 "RecubrimientoMM": cage["cover"],
                 "Estribos": len(cage["stations"]) + 2 * len(cage.get("levels", [])),
                 "Tipo": cage["kind"],
-                "Barras": len(cage["bars"]) + cage.get("splices", 0) + len(cage.get("horizontal", [])),
+                "Barras": len(cage["pieces"]) if "pieces" in cage else
+                    len(cage["bars"]) + cage.get("splices", 0) + len(cage.get("horizontal", [])),
                 "Empalmes": cage.get("splices", 0),
                 "Amarres": len(cage.get("crosses", [])) * len(cage["stations"]),
                 "Arranques": len(cage["bars"])
@@ -391,6 +419,18 @@ def write_bars(step, ctx, m, products):
                 "PasoCentralMM": cage["middle"],
             },
         )
+        if "pieces" in cage:
+            run = cage["options"]["stack"]
+            step.pset(host, "Lumora_Continuidad", {
+                "Linea": " → ".join(run["names"]),
+                "BarrasEnSeccion": len(cage["bars"]),
+                "PiezasConInicioAqui": len(cage["pieces"]),
+                "LargoComercialMM": run["stock"],
+                ("AcopladoresDesdeBaseMM" if "coupler" in cage["options"].get("joint", {})
+                 else "TraslapesDesdeBaseMM"): " / ".join(
+                    f"{'AB'[k]} · {at}–{at+lap}" for n, k, at, lap in run["cuts"] if n == cage["name"]
+                ) or "Sin unión en este tramo",
+            })
         all_bars.extend(bars)
     if all_bars:
         add("IfcRelAssociatesMaterial", guid(), "$", "$", "$", aggregate(all_bars), material)

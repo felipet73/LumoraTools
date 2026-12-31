@@ -52,7 +52,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
     depsgraph = context.evaluated_depsgraph_get()
     tool, source = _bonsai_file()
     project_id, product_ids = ifc_identity.blender_ids(scene, source if skip_represented else None, tool if skip_represented else None) if for_ifc else (None, {})
-    from . import technical, structural_panel, bim_parameters, revit_ifc_data
+    from . import technical, structural_panel, bim_parameters, revit_ifc_data, road_ifc
     objects: List[Dict[str, Any]] = []
     surfaces = {}
     images = {}
@@ -69,6 +69,13 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             if changes is None or not entity.is_a("IfcElement"):
                 continue
             override = dict(bim.edits(obj))
+            if for_ifc and (obj.get("Lumora.Elemento") or obj.get("Lumora.Componente") or bim.properties(obj).get("Lumora.RubroVial")):
+                road_props=bim.properties(obj)
+                obj.data.calc_loop_triangles()
+                road_ifc.evidence(scene,obj,road_props,[tuple(c*scale for c in obj.matrix_world @ v.co) for v in obj.data.vertices],
+                                  [tuple(t.vertices) for t in obj.data.loop_triangles])
+                if "VialDatos" in road_props:
+                    override["props"]={**override.get("props",{}),"VialDatos":road_props["VialDatos"]}
             if structural := structural_panel.properties(obj):
                 override["props"] = {**override.get("props", {}), **structural}
             if sheet := technical.stored(obj):
@@ -92,6 +99,7 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
             vertices = [tuple(c * scale for c in (mw @ v.co)) for v in mesh.vertices]
             mesh.calc_loop_triangles()
             faces = [tuple(triangle.vertices) for triangle in mesh.loop_triangles]
+            edges=[tuple(e.vertices) for e in mesh.edges] if for_ifc and not faces else []
             indices, slots = appearance.faces_by_material(evaluated, mesh, surfaces)
             mirrored = mw.to_3x3().determinant() < 0
             uvs = ifc_texture.collect_uvs(evaluated, mesh, indices, mirrored, images) if textures else {}
@@ -99,11 +107,17 @@ def collect(context=None, *, skip_represented=False, changes=None, ifc_only=Fals
                 faces = [tuple(reversed(face)) for face in faces]
         finally:
             evaluated.to_mesh_clear()
-        if not faces:
-            continue
         explicit, storey = bim.metadata(obj, entity)
         props = {k: v for k, v in bim.properties(obj).items() if not k.startswith(structural_panel.PREFIX)}
         props.update(structural_panel.properties(obj))
+        if for_ifc:
+            generated = road_ifc.evidence(scene, obj, props, vertices, faces, edges)
+            if generated:
+                vertices, faces = generated
+                indices, slots, uvs = [0] * len(faces), {}, {}
+                explicit = "IfcBuildingElementProxy" if obj.get("Lumora.Componente") else "IfcPipeSegment"
+        if not faces:
+            continue
         material = obj.active_material.name if obj.active_material else None
         objects.append(
             {

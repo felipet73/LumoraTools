@@ -8,6 +8,23 @@ namespace Lumora.Civil3D;
 
 public sealed partial class CivilApplication
 {
+    static void DrawWorkGuides(Database db,Transaction tx,RoadProject project,double unit)
+    {
+        var table=(BlockTable)tx.GetObject(db.BlockTableId,OpenMode.ForRead);
+        var space=(BlockTableRecord)tx.GetObject(table[BlockTableRecord.ModelSpace],OpenMode.ForWrite);
+        foreach(var guide in project.Guides)
+        {
+            var pts=new Autodesk.AutoCAD.Geometry.Point3dCollection();
+            foreach(var p in guide.Points)
+                pts.Add(new Autodesk.AutoCAD.Geometry.Point3d(p.X/unit,p.Y/unit,p.Z/unit));
+            using var line=new Polyline3d(Poly3dType.SimplePoly,pts,false);
+            line.SetDatabaseDefaults(db);
+            line.ColorIndex=guide.Label.StartsWith("Armado · ")?(short)3:guide.Label.StartsWith("PK ")?(short)4:(short)30;
+            space.AppendEntity(line);
+            tx.AddNewlyCreatedDBObject(line,true);
+        }
+    }
+
     // Civil 3D assemblies are resolved by the host at runtime, like CivilReader.
     [CommandMethod("LUMORARASANTE", CommandFlags.Modal)]
     public static void Grade()
@@ -24,6 +41,7 @@ public sealed partial class CivilApplication
                 throw new InvalidOperationException("Archivo demasiado grande.");
             var proposal = GradeProposal.Parse(System.IO.File.ReadAllText(dialog.FileName), Guid.Parse(db.FingerprintGuid));
             var chart = proposal.Chart;
+            var inventory=proposal.Project==null ? null : CivilReader.Read(doc,true,networksOnly:true);
             using var tx = db.TransactionManager.StartTransaction();
             var corridorId=db.GetObjectId(false,new Handle(chart.Handle),0);
             var corridor = tx.GetObject(corridorId, OpenMode.ForRead);
@@ -35,6 +53,23 @@ public sealed partial class CivilApplication
             var unit = db.Insunits == UnitsValue.Undefined ? 1d :
                 UnitsConverter.GetConversionFactor(db.Insunits, UnitsValue.Meters);
             proposal.VerifySections(data.Sections, unit);
+            if (proposal.Project is { } project)
+            {
+                project.VerifyNetworks(inventory!.Items,unit);
+                VerifyParcels(db,tx,project,unit);
+                editor.WriteMessage($"\nTierras USD {project.Earth:0.00} · Predios USD {project.Acquisition:0.00} · Área sin catastro {project.Unmapped:0.00} m²");
+                editor.WriteMessage($"\nInterferencias a revisar {project.Conflicts} · FS inicial mínimo {project.Safety:0.00} · Estimación preliminar.");
+                if (project.Guides.Count>0)
+                {
+                    editor.WriteMessage($"\nObras incluidas USD {project.WorksCost:0.00} · {project.Guides.Count} guías 3D de anteproyecto.");
+                    foreach(var guide in project.Guides.Take(20)) editor.WriteMessage("\n"+guide.Label);
+                }
+                foreach(var result in project.HydraulicResults) editor.WriteMessage("\n"+result);
+                if(project.Conduits.Count+project.Supports.Count>0)
+                    editor.WriteMessage($"\nSe generarán cuerpos de anteproyecto para {project.Conduits.Count} conductos y {project.Supports.Count} tratamientos.");
+                foreach(var warning in project.Warnings.Concat(inventory.Warnings))
+                    editor.WriteMessage("\nAviso · "+warning);
+            }
             var baseline = baselines.Cast<object>().ElementAt(index);
             if (CivilGeometry.Property(baseline,"AlignmentId") is not ObjectId axisId || axisId.IsNull ||
                 CivilGeometry.Property(baseline,"ProfileId") is not ObjectId profileId || profileId.IsNull)
@@ -62,6 +97,7 @@ public sealed partial class CivilApplication
             var extra = roll == null ? "" : $" y dos perfiles de borde con {roll.Count} curvas horizontales";
             if (roll?.Alignment is { } design)
                 extra += $" sobre un eje nuevo · desplazamiento máx. {design.Shift:0.###} m";
+            if (proposal.Project?.Guides.Count>0) extra+=" y guías 3D de obras";
             var answer = editor.GetKeywords(
                 $"\n{name} · {z.Length} puntos · {proposal.Hours:0.##} h · USD {chart.Cost:0.00}. ¿Crear perfil alternativo con {proposal.Curves.Count} parábolas{extra} sin cambiar el corredor? [Si/No] <No>: ","Si No");
             if (answer.Status != PromptStatus.OK || answer.StringResult != "Si") return;
@@ -111,6 +147,10 @@ public sealed partial class CivilApplication
                             !(Math.Abs(actual*unit-offset-(side==1 ? point.Left : point.Right))<.001))
                             throw new InvalidOperationException($"Verifica el borde en PK {point.Station:0.###}.");
                 }
+            }
+            if (proposal.Project?.Guides.Count>0) {
+                DrawWorkGuides(db,tx,proposal.Project,unit);
+                DrawBodies(db,tx,proposal.Project,proposal.Terrain,unit);
             }
             tx.Commit();
             editor.WriteMessage($"\nPerfil {name} creado. Revisa curvas verticales, drenaje y gálibos.");

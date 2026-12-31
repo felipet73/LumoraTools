@@ -162,6 +162,8 @@ def design(model, cages, soil, selection=None, *, limit=450):
                     p[key][axis] = round(hosts[n]["center"][axis] + sign * target[n] / 2000, 5)
         trial = steel_resize.solve(data, model["format"])
         steel_resize.check_topology(model, trial)
+        if data.get("spectralDesign") and not trial["result"].get("memberSpectrum"):
+            raise ValueError("Envolvente espectral pendiente. Revisa modos y estabilidad antes de dimensionar.")
         design_model = frame_stability.design_model(trial, frame_stability.stories(trial))
         if design_model is None:
             raise ValueError("Resolver inestabilidad P-Delta")

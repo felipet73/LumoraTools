@@ -8,11 +8,13 @@ import bpy
 
 from . import (
     cycle_link,
+    joint_link,
     member_sync,
     steel_compare,
     frame_benchmark,
     frame_exchange,
     frame_panel,
+    frame_review,
     municipal,
     rebar_panel,
     steel_checks,
@@ -92,6 +94,16 @@ def inspect(message):
     if "fem" not in model or "analysis" in model["fem"]:
         result = frame_exchange.reference(model)["result"]
         blocks = result.get("interfaces", [])
+        modal = result.get("modal") or {}
+        if "percentages" in modal:
+            info["frame"]["spectral"] = dict(
+                **{k: modal[k] for k in ("target", "method", "percentages", "periods", "coverage", "reached", "residual")},
+                levels=[f["z"] for f in result["floors"]],
+                spectrum=result.get("spectrum"),
+                nec=result.get("nec"),
+                pending=result.get("spectrumPending"),
+                externalModal=frame_exchange.external_modal(frame_exchange.reference(model)),
+            )
         info["frame"].update(
             stationReview=True, periodCount=len((result.get("modal") or {}).get("periods", [])),
             shellSteel=[dict(name=host["name"],plane=host["plane"],pending=host["pending"],
@@ -126,8 +138,22 @@ def inspect(message):
         info["frame"].update(detailRevision=detail_revision(model, cages), hosts=len(cages))
         report = steel_checks.audit(model, cages)
         info["frame"]["steelReview"] = report["summary"]
+        if "continuity" in report:
+            # The generic CSI inspection has no active Lumora project. Keep commercial
+            # details in the project-bound jointCatalog action.
+            info["frame"]["columnContinuity"] = [
+                dict(run, issues=[
+                    dict(row, detail="Consulta la evidencia del proyecto en Catálogo de nudos.")
+                    if row.get("device") and "evidencia" in row["item"] else row
+                    for row in run["issues"]
+                ]) for run in report["continuity"]
+            ]
         if "resize" in report:
             trace = report["resize"]
+            if "spectral" in info["frame"]:
+                from .frame_design import correction
+
+                info["frame"]["spectral"]["correction"] = correction(model)
             info["frame"]["resize"] = dict(
                 iterations=len(trace["history"]),
                 attempts=trace["attempts"],
@@ -231,7 +257,35 @@ def package(message):
 
 
 def review_summary(study):
-    return {key: study[key] for key in ("summary", "sources", "stats", "matches", "design") if key in study}
+    report = {key: study[key] for key in ("summary", "sources", "stats", "matches", "design", "service", "limits", "seismic") if key in study}
+    report["evaluation"] = study.get("evaluation", "legacy")
+    report["needsRefresh"] = not study.get("evaluation") or study["limits"] != frame_panel.review_limits(bpy.context)
+    active = frame_review.visible(bpy.context)
+    if active:
+        report["highlight"] = active["result"]
+    return report
+
+
+def differences(message):
+    model = current(message)
+    study = model.get("comparison", {})
+    if (not study.get("reports") or study.get("revision") != message["revision"]
+            or message.get("evaluation") != study.get("evaluation", "legacy")):
+        raise LinkError("CSI_STALE")
+    action = message.get("operation")
+    try:
+        if action == "refresh":
+            study, _ = frame_review.refresh(bpy.context, model)
+        elif action == "hide":
+            frame_review.hide(bpy.context)
+        elif action in ("show", "focus"):
+            frame_review.show(bpy.context, model, message.get("case"), message.get("pair"),
+                              message.get("kind"), action == "focus")
+        else:
+            raise ValueError("Operación desconocida")
+    except (KeyError, ValueError, IndexError, TypeError) as exc:
+        raise LinkError("CSI_REVIEW") from exc
+    return review_summary(study)
 
 
 def compare(message):
@@ -249,7 +303,7 @@ def compare(message):
         comparison = frame_exchange.review(model, data, frame_panel.review_limits(bpy.context))
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
         raise LinkError("CSI_RESULTS") from exc
-    frame_panel.save(bpy.context, dict(model, comparison=comparison))
+    frame_review.save(bpy.context, model, comparison)
     return review_summary(comparison)
 
 
@@ -257,7 +311,9 @@ HANDLERS = {
     **member_sync.HANDLERS,
     **steel_compare.HANDLERS,
     "cycleReview": cycle_link.review,
+    "jointCatalog": joint_link.review,
     "csiInspect": inspect,
     "csiPackage": package,
     "csiCompare": compare,
+    "csiDifferences": differences,
 }

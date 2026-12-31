@@ -3,7 +3,7 @@ Screening of one continuous pier per host, without openings or coupling beams.
 """
 
 from math import sqrt, hypot
-from . import steel_biaxial, steel_capacity, frame_stability
+from . import steel_biaxial, steel_capacity, frame_stability, frame_design
 from .steel_checks import Review, area, development
 from .structural_concrete import FY
 
@@ -20,6 +20,8 @@ def demands(model, p):
     )
     if not bars or not model["result"].get("seismic"):
         raise ValueError("Calcula el muro y activa el sismo en ambos ejes")
+    if any("spectral" in bar and bar["spectral"] is None for bar in bars):
+        raise ValueError("Muro con vanos o membrana. Comprueba la envolvente en su modelo local.")
     cases = model["result"]["cases"]
     axis = int(p["size"][1] > p["size"][0])
     k = "xy"[axis]
@@ -41,8 +43,8 @@ def demands(model, p):
                 if case[0].isdigit():
                     label = f"{case} · T{i + 1} {'ij'[j]}"
                     loads[label] = (pu, m2, m1)
-                    cuts.append((label, pu, v1, v2, m1, m2, bool(v[5] or v[6])))
-    seismic = [vals for name, vals in base.items() if cases[name][5] or cases[name][6]]
+                    cuts.append((label, pu, v1, v2, m1, m2, frame_design.seismic(v)))
+    seismic = [vals for name, vals in base.items() if frame_design.seismic(cases[name])]
     if not seismic:
         raise ValueError("Sin combinaciones sísmicas")
     # A floor connection receives the jump in shear in the SAME combination.
@@ -54,6 +56,9 @@ def demands(model, p):
             if bar["j"] != bars[i + 1]["i"]:
                 raise ValueError("El muro no es continuo entre plantas")
             jump -= steel_capacity.section(bars[i + 1], 0)
+        if bar.get("spectral"):
+            # Use the combination of modal jumps, never the difference of peaks.
+            jump[1, 10], jump[2, 11] = bar["spectral"]["jump"]
         force, case = max((hypot(*(jump[1:3] @ v)), name) for name, v in cases.items() if name[0].isdigit())
         transfers.append(dict(z=bar["end"][2], case=case, force=force))
     # Top displacement relative to support, amplified by the global action factor.
@@ -71,7 +76,11 @@ def demands(model, p):
         period=model["result"]["seismic"]["directions"][k]["period"],
         length=max(b["length"] for b in bars),
         R=R,
-        drift=0.75 * R * abs(du) * mag / p["size"][2],
+        drift=max(
+            0.75 * R * abs(du) * mag / p["size"][2],
+            max((v for _, direction, v in frame_design.drifts(model["result"])
+                 if bar.get("spectral") and direction == k and v is not None), default=0),
+        ),
         V=max(abs(row[1]) for row in seismic),
         M=max(abs(row[3]) for row in seismic),
         axial=tuple(sorted({row[0] for row in seismic})),

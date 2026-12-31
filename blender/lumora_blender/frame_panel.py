@@ -18,7 +18,7 @@ from bpy.props import (
 )
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import bim, frame_benchmark, frame_solver, frame_stability
+from . import bim, frame_benchmark, frame_solver, frame_stability, frame_review
 from . import frame_geometry as geo
 
 KEY = "_lumora_frame"
@@ -40,9 +40,9 @@ def changed(self, ctx):
 
 def review_limits(ctx):
     o = ctx.scene.lumora_frame
-    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s", "mac", "kN/m", "kN·m/m"), (
+    return dict(zip(("percent", "m", "rad", "kN", "kN·m", "ratio", "s", "mac", "kN/m", "kN·m/m", "pp"), (
         o.diff_percent, o.diff_mm / 1000, o.diff_mrad / 1000, o.diff_force, o.diff_moment, o.diff_ppm / 1e6,
-        o.diff_ms / 1000, o.diff_mac, o.diff_line, o.diff_bending,
+        o.diff_ms / 1000, o.diff_mac, o.diff_line, o.diff_bending, o.diff_pp,
     )))
 
 
@@ -90,6 +90,9 @@ class FrameOptions(bpy.types.PropertyGroup):
         description="Ubica la franja de control en el muro o losa seleccionados")
     preview_steel: BoolProperty(name="Vista previa del armado de lámina", default=False, options={"SKIP_SAVE"},
         description="Malla preliminar del anfitrión activo. No crea barras en el modelo")
+    diff_case: IntProperty(name="N.º de combinación", default=1, min=1, options={"SKIP_SAVE"})
+    diff_pair: IntProperty(name="Par de motores", default=1, min=1, options={"SKIP_SAVE"})
+    diff_kind: EnumProperty(name="Resultado", items=frame_review.KINDS, default="all", options={"SKIP_SAVE"})
     show_limits: BoolProperty(name="Tolerancias de comparación")
     diff_percent: FloatProperty(name="Relativa · %", min=0, max=100, default=1)
     diff_mm: FloatProperty(name="Traslación · mm", min=0, precision=4, default=0.01)
@@ -103,12 +106,27 @@ class FrameOptions(bpy.types.PropertyGroup):
     diff_mac: FloatProperty(name="MAC mínimo", default=0.90, min=0, max=1, precision=3,
         description="Coincidencia mínima entre formas XY ponderadas por masa. Los modos casi repetidos se revisan aparte")
     diff_ms: FloatProperty(name="Período · ms", min=0, precision=3, default=1)
+    diff_pp: FloatProperty(name="Masa modal · puntos porcentuales", default=0.5, min=0, max=100, precision=3,
+        description="Diferencia absoluta admisible de masa participante X o Y, sin sumar margen relativo")
+    lateral_open: BoolProperty(name="Derivas, modos y espectro NEC")
+    lateral_pair: IntProperty(name="Par de motores", default=1, min=1, options={"SKIP_SAVE"})
+    lateral_case: IntProperty(name="Grupo de resultados", default=1, min=1, options={"SKIP_SAVE"})
+    lateral_page: IntProperty(name="Página", default=1, min=1, options={"SKIP_SAVE"})
     diff_ppm: FloatProperty(name="Deriva · ppm", min=0, default=10)
     tolerance: FloatProperty(update=changed, name="Tolerancia · mm", min=1, max=100, default=10)
     infer: BoolProperty(
         update=changed, name="Empotrar bases sin zapata", description="Solo en la cota mínima"
     )
-    earthquake: BoolProperty(update=changed, name="Sismo estático X/Y")
+    earthquake: BoolProperty(update=changed, name="Sismo estático y espectral X/Y")
+    modal_target: FloatProperty(name="Objetivo de masa por eje (%)", min=90, max=100, default=90, precision=2,
+        update=changed, description="Extrae modos hasta cubrir este porcentaje en ambos ejes. Revisa también los modos significativos")
+    spectral_design: BoolProperty(name="Dimensionar con espectro", default=True, update=changed,
+        description="Añade CQC espacial con excentricidad, P-Δ y raíz X² + Y² al diseño estático. Desactiva para reproducir el cálculo anterior")
+    spectral_method: EnumProperty(name="Combinación de modos", items=[
+        ("CQC", "CQC", "Incluye la correlación entre modos"),
+        ("SRSS", "SRSS", "Contraste sin correlación modal")], default="CQC")
+    spectral_axis: EnumProperty(name="Dirección", items=[("x", "X", ""), ("y", "Y", "")], default="x")
+    spectral_floor: IntProperty(name="Piso desde la base", min=1, default=1)
     rigid: BoolProperty(
         update=changed,
         name="Diafragma rígido por cota",
@@ -306,6 +324,10 @@ def inputs(ctx):
     if len(ids) != len(set(ids)):
         raise ValueError("GlobalId de origen repetido. Revisa las copias IFC.")
     settings = {}
+    if opts.earthquake and opts.spectral_design:
+        settings["spectralDesign"] = True
+    if opts.modal_target != 90:
+        settings["modalTarget"] = float(opts.modal_target)
     if opts.refine and any(p.get("shell") for p in parts):
         settings["refinement"] = {k: getattr(opts, "refine_" + k)
                                   for k in ("percent", "steps", "limit", "force", "moment", "mm")}
@@ -380,6 +402,12 @@ def calculate(ctx, solve):
     from . import frame_refine
 
     model = frame_refine.generate(data)
+    # Retain the dated file references on regeneration. Only an identical frame and cages can use them.
+    raw = ctx.scene.get(KEY)
+    if raw:
+        library = json.loads(raw).get("jointLibrary")
+        if library:
+            model["jointLibrary"] = library
     if solve:
         if "refinement" in data:
             wm=ctx.window_manager
@@ -404,7 +432,10 @@ def calculate(ctx, solve):
             )
     for i in range(0, len(data["ignored"]), 6):
         model["warnings"].append("Fuera del análisis · " + ", ".join(data["ignored"][i : i + 6]))
-    save(ctx, model)
+    if "comparison" in model:
+        frame_review.save(ctx, model, model["comparison"])
+    else:
+        save(ctx, model)
 
 
 class LUMORA_OT_frame_generate(bpy.types.Operator):
@@ -524,7 +555,7 @@ class LUMORA_OT_frame_compare(bpy.types.Operator, ImportHelper):
             comparison = frame_exchange.review(
                 m, json.loads(f.read_text(encoding="utf-8-sig")), review_limits(ctx)
             )
-            save(ctx, dict(m, comparison=comparison))
+            frame_review.save(ctx, m, comparison)
             return {"FINISHED"}
         except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as exc:
             self.report({"WARNING"}, "Comparación inválida · " + str(exc))
@@ -650,22 +681,37 @@ def draw_overlay():
     rebar_preview.draw_overlay(ctx)
     resize_panel.draw_overlay(ctx)
     fem_panel.draw_overlay(ctx)
-    if not opts.overlay or ctx.mode != "OBJECT":
+    if ctx.mode != "OBJECT" or (not opts.overlay and "difference" not in CACHE):
         return
-    if not CACHE.get("valid") or CACHE.get("raw") != ctx.scene.get(KEY):
+    if CACHE.get("raw") != ctx.scene.get(KEY):
+        return
+    if "difference" in CACHE and "valid" not in CACHE:
+        try:
+            state(ctx)
+        except ValueError:
+            return
+    if not CACHE.get("valid"):
+        return
+    review = frame_review.visible(ctx)
+    if not opts.overlay and not review:
         return
     import gpu
     from gpu_extras.batch import batch_for_shader
 
     host = ctx.active_object.name if opts.preview_steel and ctx.active_object else None
-    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host, opts.refine_zone, opts.solid_view)
+    settings = (opts.view, opts.gain, ctx.scene.unit_settings.scale_length, host, opts.refine_zone, opts.solid_view, opts.overlay, bool(review))
     if CACHE.get("settings") != settings:
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        layers = overlay_geometry(CACHE["data"], settings[2], *settings[:2], host, opts.refine_zone, opts.solid_view) if opts.overlay else []
         batches = [
-            (shader, batch_for_shader(shader, kind, {"pos": coords}), color)
-            for kind, coords, color in overlay_geometry(CACHE["data"], settings[2], *settings[:2], host, opts.refine_zone, opts.solid_view)
-            if coords
+            (shader, batch_for_shader(shader, kind, {"pos": coords}), color, False)
+            for kind, coords, color in layers if coords
         ]
+        if review:
+            stroke = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+            for kind, coords, color in review["groups"]:
+                program = stroke if kind == "LINES" else shader
+                batches.append((program, batch_for_shader(program, kind, {"pos": coords}), color, kind == "LINES"))
         CACHE.update(batches=batches, settings=settings)
     depth = gpu.state.depth_test_get()
     mask = gpu.state.depth_mask_get()
@@ -675,8 +721,11 @@ def draw_overlay():
         gpu.state.depth_mask_set(False)
         gpu.state.blend_set("ALPHA")
         gpu.state.point_size_set(8)
-        for shader, batch, color in CACHE["batches"]:
+        for shader, batch, color, thick in CACHE["batches"]:
             shader.bind()
+            if thick:
+                shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+                shader.uniform_float("lineWidth", 3.0)
             shader.uniform_float("color", color)
             batch.draw(shader)
     finally:
@@ -684,6 +733,93 @@ def draw_overlay():
         gpu.state.blend_set(blend)
         gpu.state.depth_test_set(depth)
         gpu.state.depth_mask_set(mask)
+
+
+def draw_spectrum(ui, opts, result):
+    from .structural_panel import _line
+
+    modal = result.get("modal") or {}
+    box = ui.box()
+    box.label(text="Respuesta modal · Pórtico 3D")
+    if "coverage" not in modal:
+        _line(box, result.get("spectrumPending", "Recalcula el pórtico para revisar la participación XY."))
+        return
+    periods = modal["periods"]
+    _line(box, f"{len(periods)} modos · {modal['method']} · residuo {modal['residual']:.2g}")
+    x, y = modal["coverage"]
+    _line(box, f"Masa X {x:.2f} % · Y {y:.2f} % · objetivo {modal['target']:g} % por eje")
+    _line(box, "Períodos iniciales (s) · " + " / ".join(f"{t:.4g}" for t in periods[:6]))
+    if not modal["reached"]:
+        _line(box, "Objetivo o convergencia pendiente. Revisa las masas y la malla.", "ERROR")
+    if result.get("spectrumPending"):
+        _line(box, result["spectrumPending"], "INFO")
+    spectrum = result.get("spectrum")
+    if not spectrum:
+        return
+    _line(box, "NEC-SE-DS · 5 % de amortiguamiento · referencia centrada de primer orden")
+    box.prop(opts, "spectral_axis", expand=True)
+    direction = spectrum["directions"][opts.spectral_axis]
+    _line(box, f"Estático {direction['static']:.2f} kN · mínimo {direction['minimumBase']:.2f} kN")
+    floors = result["floors"]
+    box.prop(opts, "spectral_floor", text=f"Piso (1–{len(floors)})")
+    i = opts.spectral_floor - 1
+    if i >= len(floors):
+        _line(box, "Selecciona un piso del pórtico actual.")
+        return
+    _line(box, f"Cota {floors[i]['z']:.3f} m · deriva media amplificada")
+    for key in ("CQC", "SRSS"):
+        case = direction[key]
+        _line(box, f"{key} · basal {case['base']:.2f} kN · ajuste ×{case['adjustment']:.3f}")
+        _line(box, f"Cortante {case['shears'][i]:.2f} kN · {case['displacements'][i]*1000:.2f} mm · deriva {case['drifts'][i]*100:.3f} %")
+    nec = result.get("nec")
+    if not nec:
+        _line(box, "Recalcula para revisar la torsión accidental y el efecto P-Δ.")
+        return
+    box.separator()
+    box.label(text="Torsión accidental y P-Δ")
+    for text in nec["warnings"]:
+        _line(box, text, "INFO")
+    if not nec["combined"]:
+        return
+    box.prop(opts, "spectral_method", expand=True)
+    method = opts.spectral_method
+    axis = opts.spectral_axis
+    _line(box, f"Mínimo {100 * nec['minimum']:.0f} % · e perpendicular a {axis.upper()}")
+    for sign in ("+", "-"):
+        key = axis.upper() + sign
+        data = nec["cases"][key]
+        row = data["rows"][i]
+        c = row[method]
+        _line(box, f"{key} · e {row['e']:+.3f} m · Ax {row['Ax']:.3f} · {data['modes']} modos")
+        _line(box, f"P {row['P']:.1f} kN · V inicial {c['firstShear']:.1f} kN")
+        if c["factor"] is None:
+            _line(box, "Estabilidad pendiente · Qi " + ("indefinido" if c["q"] is None else f"{c['q']:.4f}"), "ERROR")
+            continue
+        _line(box, f"Qi {c['q']:.4f} · fP-Δ ×{c['factor']:.3f} · Mz {c['torque']:.2f} kN·m")
+        _line(box, f"Derivas de borde − / + · {100*c['low']:.3f} / {100*c['high']:.3f} %")
+    for rule, label in (("independent","Ejes no concurrentes"), ("srss","±√(Ex² + Ey²)")):
+        values = nec["combined"][method][rule][i]
+        part = values[axis]
+        if values["torque"] is None:
+            _line(box, label + " · pendiente de estabilidad")
+        else:
+            _line(box, f"{label} · V{axis} {part['shear']:.2f} kN · Mz {values['torque']:.2f} kN·m")
+            _line(box, f"Vuelco {part['moment']:.1f} kN·m · deriva máx. {100*part['drift']:.3f} %")
+    design = nec.get("design", {})
+    if design.get("pending"):
+        _line(box, "Dimensionamiento pendiente · " + design["pending"], "ERROR")
+    elif design.get("active"):
+        _line(box, f"Diseño CQC · {design['beams']} vigas · {design['columns']} columnas · {design['walls']} muros")
+        _line(box, f"Deriva máx. {design['drift']:.3%} · piso {design['level']} {design['axis']} · límite 2 %",
+              "ERROR" if design["outside"] else "CHECKMARK")
+        if design["excluded"]:
+            _line(box, f"{design['excluded']} muros requieren análisis local.", "INFO")
+        if design["outside"]:
+            box.operator("lumora.steel_resize", text="Corregir derivas NEC").action = "DRIFT"
+            _line(box, "Revisa la propuesta en Redimensionar antes de aplicar.")
+    else:
+        _line(box, "Diseño estático. Para usar CQC activa Dimensionar con espectro, genera y calcula.")
+    _line(box, "Envolventes por piso. Revisa el detalle en la memoria y en el ZIP.")
 
 
 def draw(ui, ctx):
@@ -697,6 +833,9 @@ def draw(ui, ctx):
     )
     for prop in ("tolerance", "infer", "rigid", "beam", "column", "earthquake"):
         ui.prop(opts, prop)
+    ui.prop(opts, "modal_target")
+    if opts.earthquake:
+        ui.prop(opts, "spectral_design")
     if opts.earthquake:
         site_fields(ui.box(), ctx.scene.lumora_site)
     obj = ctx.active_object
@@ -847,6 +986,14 @@ def draw(ui, ctx):
             box.label(text=f"B{i + 1} · N{b['i'] + 1} → N{b['j'] + 1} · {b['length']:.2f} m")
             if b["area"]:
                 box.label(text=f"Tributación · {b['area']:.2f} m²")
+            if res and res.get("memberSpectrum") and res["memberSpectrum"][i]:
+                from .frame_design import amplitude
+                box.label(text="CQC ± · extremos i / j")
+                ends = [amplitude(res["memberSpectrum"][i], x) for x in (0, b["length"])]
+                for j, key in enumerate(("N", "Vy", "Vz", "T", "My", "Mz")):
+                    unit = "kN" if j < 3 else "kN·m"
+                    box.label(text=f"{key} {ends[0][j]:.2f} / {ends[1][j]:.2f} {unit}")
+                box.label(text="Estática · primer orden")
             for key, pair in b.get("envelope", {}).items():
                 val = max(pair.values(), key=lambda x: abs(x["value"]))
                 unit = "kN" if key in ("N", "Vy", "Vz") else "kN·m"
@@ -1064,19 +1211,22 @@ def draw(ui, ctx):
                                 _line(box, " ↔ ".join(names) + f" · {pair['compared']} comparados · {pair['outside']} fuera · {pair['missing']} pendientes")
                 else:
                     _line(box, "Selecciona una combinación del listado vigente.")
-        if result.get("modal"):
-            _line(ui, "Períodos XY · s · " + " / ".join(f"{t:.4g}" for t in result["modal"]["periods"]))
-        else:
-            _line(ui, "Sin períodos XY. Requiere recalcular un pórtico de hasta 24 nudos libres con masa.")
+        draw_spectrum(ui, opts, result)
+        if m["input"].get("spectralDesign"):
+            from . import resize_panel
+
+            resize_panel.draw(ui, ctx)
         ui.prop(opts, "show_limits")
         if opts.show_limits:
             box = ui.box()
-            for field in ("percent", "mm", "mrad", "force", "moment", "line", "bending", "ppm", "ms", "mac"):
+            for field in ("percent", "mm", "mrad", "force", "moment", "line", "bending", "ppm", "ms", "mac", "pp"):
                 box.prop(opts, "diff_" + field)
-            _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Se actualiza al importar o recalcular.")
+            _line(box, "Margen absoluto + porcentaje del mayor valor absoluto. Para la masa solo se usan puntos porcentuales. Reevalúa sin importar de nuevo.")
         _line(ui, "Importa un JSON por motor de la misma revisión. Guarda el .blend para conservarlos.")
         ui.operator("lumora.frame_compare", icon="IMPORT")
         if "comparison" in m:
+            if m["comparison"].get("reports"):
+                frame_review.panel(ui, ctx, m["comparison"])
             for line in m["comparison"]["summary"]:
                 _line(ui, line)
             if m["comparison"].get("reports"):
@@ -1090,6 +1240,7 @@ CLASSES = (
     LUMORA_OT_frame_solids,
     LUMORA_OT_frame_export,
     LUMORA_OT_frame_compare,
+    frame_review.LUMORA_OT_frame_differences,
 )
 
 

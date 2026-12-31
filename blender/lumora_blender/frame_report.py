@@ -13,10 +13,19 @@ def render(model):
 
         detail = {key: study[key] for key in ("revision", "sources", "limits", "summary", "stats")}
         detail["matches"] = study.get("matches", [])
+        detail["seismic"] = study.get("seismic", [])
         detail["shapes"] = [r.get("shapes", []) for r in study["reports"]]
         detail["periods"] = [r.get("periods", []) for r in study["reports"]]
         detail["matrix"] = list(matrix(model, study))
         model = dict(model, comparison=detail)
+    from .frame_design import stations, correction
+
+    result = model["result"]
+    if result.get("memberSpectrum"):
+        result = dict(result)
+        result["samples"] = stations(result, model["bars"])
+        del result["memberSpectrum"]
+        model = dict(model, result=result, correction=correction(model))
     # The data island must remain inert for arbitrary object names and imported labels.
     payload = json.dumps(
         dict(model, stability=stories(model), designFactors=design_factors(model)), ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -38,8 +47,8 @@ strong{font-size:20px;display:block}.layout{display:grid;grid-template-columns:1
 article{color:white;background:#102c40;border:none}article small{color:#bbd6df}
 .row{justify-content:space-between}select,button{padding:8px 12px;color:inherit;background:transparent;font:inherit;font-weight:600;border:1px solid #92acb9;border-radius:8px;max-width:100%;cursor:pointer}
 option{color:#163248;background:white}#diagram{width:100%;display:block;margin:8px 0}line{cursor:pointer}line:hover,line:focus{stroke:#fbb76d}
-#diff tr[data-status="Revisar"]{background:#ffebdc;color:#803400}
-#diff tr[data-status="Pendiente"]{background:#f2f3f6;color:#475569}
+#lateralRows tr[data-status="Revisar"],#diff tr[data-status="Revisar"]{background:#ffebdc;color:#803400}
+#lateralRows tr[data-status="Pendiente"],#diff tr[data-status="Pendiente"]{background:#f2f3f6;color:#475569}
 #diff button{padding:2px 6px;border:none;color:#0b655f;text-decoration:underline}
 #reviewFilters nav{margin:10px 0}#reviewFilters button:disabled{opacity:.5;cursor:default}
 #legend{font-size:12px;color:#b2d5dd}aside{padding:10px 14px;border-left:3px solid #d77b26;background:#fff4df;margin:8px 0;overflow-wrap:anywhere}
@@ -70,6 +79,8 @@ td,th{padding:3px 5px;font-size:9px}article{print-color-adjust:exact}tr,article{
 <section>
 <b>SECCIÓN Y ENVOLVENTES</b><select id="member" aria-label="Barra"></select>
 <div id="info"></div><div id="values" class="scroll"></div>
+<div id="demand" hidden><h3>Amplitudes sísmicas locales ±CQC · X e Y</h3>
+<div id="sample" class="scroll"></div><small>Sin gravedad. El diseño recupera los esfuerzos en las caras físicas y agrega gravedad en las combinaciones 5 y 7.</small></div>
 <small>Valores firmados en ejes locales. N positivo a tracción. V en kN, momentos y torsión en kN·m. Entre paréntesis figura la combinación.</small>
 </section></div>
 <section id="plates" hidden><h2>Muros y losas · resultantes por lámina</h2>
@@ -113,6 +124,30 @@ El cálculo de tracción contempla la torsión concurrente. Revisa cortante, com
 <svg id="motion" viewBox="0 0 820 320" width="100%" role="img" aria-label="Formas XY comparadas en planta"></svg>
 <small>Gris · configuración inicial. Verde · Blender. Violeta · motor elegido con signo alineado. Desplazamientos amplificados con una escala común. Los grupos próximos requieren revisión de su subespacio.</small>
 </div></section>
+<section id="spectral" hidden><h2>Participación y espectro horizontal · NEC-SE-DS</h2>
+<p id="spectralNote"></p>
+<details><summary>Períodos y masa efectiva por modo</summary><div class="scroll" id="spectralModes"></div></details>
+<h3>Masas centradas · primer orden</h3>
+<div id="spectralBase" class="scroll"></div><div class="scroll" id="spectralStoreys"></div>
+<small>Amortiguamiento del 5 %. CQC incluye interacción modal. SRSS sirve para contraste.
+Revisa la cobertura de los modos significativos y las condiciones de aplicación de R.
+La tabla de amplitudes por barra incluye P-Δ y combinación direccional.</small>
+<p id="designNote"></p><p id="correction"></p>
+<div id="columnReview" hidden>
+<h3>Flexocompresión biaxial · columnas optimizadas</h3>
+<p>La utilización se evalúa en el extremo y la combinación crítica de cada versión. El 100 % corresponde a la capacidad calculada. Verifica los controles pendientes y el detallado de los nudos.</p>
+<div class="scroll" id="materials"></div><div class="scroll" id="columnStudy"></div>
+</div></section>
+<section id="eccentric" hidden><h2>Torsión accidental, P-Δ y direcciones</h2>
+<div id="necNotes"></div>
+<div id="necControls"><nav>
+<label>Modos <select id="necMode"><option>CQC</option><option>SRSS</option></select></label>
+<label>Excitación <select id="necSign"></select></label>
+<label>Direcciones <select id="necRule"><option value="independent">Ejes no concurrentes</option><option value="srss">±√(Ex² + Ey²)</option></select></label></nav>
+<p id="necSummary"></p><div class="scroll" id="necRows"></div>
+<small>El signo indica el desplazamiento de las masas en la coordenada perpendicular. La razón de derivas se calcula con el 5 % inicial. Ax usa los desplazamientos de los extremos. El índice Qi usa la deriva elástica del centro de masas y la carga vertical sin mayorar.</small>
+<h3>Envolvente de los cuatro casos</h3><div class="scroll" id="necEnvelope"></div>
+<small>Máximos independientes por componente. Las derivas de borde incluyen 0,75 R y P-Δ. Mz se mide respecto al centro original del piso. Una celda sin resultado requiere revisar la estabilidad.</small></div></section>
 <section id="parts179" hidden><h2>Superficies y conexiones</h2>
 <p id="surfaceNote"></p><div class="scroll" id="surfaceTable"></div>
 <div class="scroll" id="arms"></div></section>
@@ -121,6 +156,12 @@ El cálculo de tracción contempla la torsión concurrente. Revisa cortante, com
 <details><summary>Acciones de losa</summary><div id="slabs" class="scroll"></div></details>
 </section>
 <div id="femReview"></div>
+<section id="lateral" hidden><h2>Derivas, cortante basal y participación modal</h2>
+<small>Derivas medias de primer orden · 1000 ppm = 0,1 %. Cortante basal = −Σ reacciones horizontales.
+En los grupos NEC se usa la flexibilidad de cada motor y el mismo posproceso espectral con P-Δ. Masa común XY · modos por objetivo de participación. Diferencia y margen de masa en puntos porcentuales. El ZIP incluye respuesta.csv.</small>
+<nav><label>Motores <select id="lateralPair"></select></label>
+<label>Modos o carga <select id="lateralCase"></select></label></nav>
+<div id="lateralNotes"></div><div class="scroll" id="lateralRows"></div></section>
 <section id="compare" hidden><h2>Comparación externa</h2><p id="summary"></p>
 <div id="reviewFilters" hidden>
 <p id="margin"></p>
@@ -182,6 +223,10 @@ function choose(i){
  if($('floor').value!=='all'&&(b.axis===2||b.start[2]!==+$('floor').value))$('floor').value='all';
  $('info').textContent='N'+(b.i+1)+' → N'+(b.j+1)+' · '+fmt(b.length)+' m · '+fmt(b.b*1000,0)+' × '+fmt(b.h*1000,0)+' mm · '+fmt(b.area)+' m²';
  table('values',['Acción','Mín.','x m','Máx.','x m'],Object.entries(b.envelope).map(([k,p])=>[k,...[p.min,p.max].flatMap(a=>[fmt(a.value)+' ('+a.case+')',fmt(a.x)])]));
+ const sample=r.samples?.[i];
+ $('demand').hidden=!sample;
+ if(sample)table('sample',['x m','N kN','Vy kN','Vz kN','T kN·m','My kN·m','Mz kN·m'],
+ sample.map((row,j)=>[fmt(j*b.length/2),...row.map(v=>fmt(v))]));
  Array.from(body.rows).forEach((tr,j)=>tr.classList.toggle('on',i===j));actions();draw()
 }
 const body=table('bars',['Barra','Pieza','i','j','L m','b mm','h mm','Área m²','f’c MPa'],bars.map((b,i)=>['B'+(i+1),b.name,b.i+1,b.j+1,fmt(b.length),fmt(b.b*1000,0),fmt(b.h*1000,0),fmt(b.area),fmt(b.fc)]));
@@ -196,7 +241,69 @@ $('method').textContent='Inercias relativas · vigas '+fmt(r.beamFactor)+' · co
 m.warnings.forEach(w=>el('aside',$('warnings'),w));
 table('factors',['Caso',...r.basis],Object.entries(r.cases).map(([k,v])=>[k,...v]));
 $('balance').textContent='Residuo máximo de equilibrio · '+Math.max(...r.balance.slice(0,3)).toExponential(2)+' kN · '+Math.max(...r.balance.slice(3)).toExponential(2)+' kN·m';
-$('modes').textContent=r.modal?'Períodos XY en s · '+r.modal.periods.map(t=>fmt(t,5)).join(' / ')+'. Masas sísmicas nodales, flexibilidad lineal. Orden por período decreciente. Revisar formas modales próximas.':'Sin períodos XY de referencia.';
+if(r.modal?.percentages || r.spectrumPending){
+ $('spectral').hidden=false;
+ const design=r.nec?.design, trace=m.correction;
+ if(design)$('designNote').textContent=design.pending||((design.active?'Dimensionamiento CQC':'Solo contraste')+
+ ' · '+design.beams+' vigas · '+design.columns+' columnas · '+design.walls+' muros · '+design.excluded+' excluidos. Deriva crítica '+fmt(100*design.drift,3)+' % en piso '+design.level+' '+design.axis+' · '+design.outside+' excesos.');
+ if(trace)$('correction').textContent='Deriva CQC '+fmt(trace.before*100,3)+' % → '+fmt(trace.after*100,3)+' %. '+trace.steps.join(' / ')+
+ ' · '+trace.missing+' piezas sin armado · '+trace.pending+' controles por revisar.';
+ if(trace?.columnStudies?.length){
+   $('columnReview').hidden=false;
+   const rows=[], totals=[];
+   trace.columnStudies.forEach((s,i)=>{
+     const a=s.materialsBefore,b=s.materialsAfter;
+     totals.push([i+1,s.sections,s.layouts,fmt(a.steel)+' → '+fmt(b.steel),fmt(a.concrete,4)+' → '+fmt(b.concrete,4),
+       fmt(100*s.beforeDrift,4)+' → '+fmt(100*s.afterDrift,4)]);
+     for(const c of s.columns){
+       for(const [label,v] of [['Antes',c.before],['Después',c.after]]){
+         rows.push([i+1,c.host,label,fmt(v.x,0)+' × '+fmt(v.y,0),v.bars+' Ø'+v.diameter,
+           'Ø'+v.tie+' cada '+v.pitch,fmt(v.kg),'N'+v.node+' · '+v.case,fmt(v.Pu),fmt(v.Mx),fmt(v.My),
+           v.ratio==null?'Pendiente':fmt(100*v.ratio)+' %']);
+       }
+     }
+   });
+   table('materials',['Paso','Configuraciones','Armados examinados','Acero total kg','Hormigón total m³','Deriva máx. %'],totals);
+   table('columnStudy',['Paso','Columna','Versión','Sección mm','Barras','Estribos mm','Acero kg','Nudo y caso','Pu kN','Mx kN·m','My kN·m','Uso'],rows);
+ }
+ const d=r.modal, sp=r.spectrum;
+ const note=d?.percentages?d.method+' · '+d.periods.length+' modos · masa X '+fmt(d.coverage[0])+' % · Y '+fmt(d.coverage[1])+' % · objetivo '+fmt(d.target)+' % · '+(d.reached?'alcanzado':'pendiente'):'';
+ $('spectralNote').textContent=note+' '+(r.spectrumPending||'');
+ let x=0,y=0;
+ table('spectralModes',['Modo','T (s)','Sa (g)','X (%)','Y (%)','Σ X (%)','Σ Y (%)'],(d?.percentages||[]).map(([a,b],i)=>{
+   x+=a;y+=b;return [i+1,fmt(d.periods[i],5),fmt(sp?.Sa[i],4),fmt(a,3),fmt(b,3),fmt(x,3),fmt(y,3)]
+ }));
+ if(sp){
+   const base=[],stories=[];
+   for(const [axis,v] of Object.entries(sp.directions))for(const method of ['CQC','SRSS']){
+     const c=v[method],label=axis.toUpperCase()+' · '+method;
+     base.push([label,fmt(v.static),fmt(v.minimumBase),fmt(c.elasticBase),fmt(c.reducedBase),fmt(c.adjustment,4),fmt(c.base)]);
+     r.floors.forEach((f,i)=>stories.push([label,fmt(f.z,3),fmt(c.forces[i]),fmt(c.shears[i]),fmt(c.moments[i]),fmt(1000*c.displacements[i]),fmt(100*c.elasticDrifts[i],4),fmt(100*c.drifts[i],4)]));
+   }
+   table('spectralBase',['Eje · método','Estático kN','Mínimo kN','Elástico kN','Reducido kN','Ajuste ×','Basal kN'],base);
+   table('spectralStoreys',['Eje · método','Cota m','Fuerza kN','Cortante kN','Vuelco kN·m','Despl. mm','Deriva elástica %','Amplificada %'],stories);
+ }
+}
+if(r.nec){
+ $('eccentric').hidden=false;
+ r.nec.warnings.forEach(text=>el('aside',$('necNotes'),text));
+ const sign=$('necSign'), rule=$('necRule'), method=$('necMode');
+ Object.keys(r.nec.cases).forEach(k=>opt('necSign',k,k));
+ $('necControls').hidden=!sign.options.length;
+ function drawNec(){
+   const key=method.value, c=r.nec.cases[sign.value], pct=v=>v==null?'—':fmt(v*100,4);
+   $('necSummary').textContent=c.modes+' modos · X '+fmt(c.coverage[0])+' % · Y '+fmt(c.coverage[1])+' % · mínimo basal '+fmt(100*r.nec.minimum,0)+' %';
+   table('necRows',['Cota m','e m','Razón','Ax','P kN','V inicial kN','Qi','fP-Δ','Cortante kN','Vuelco kN·m','Mz kN·m','Borde − %','Borde + %'],c.rows.map(f=>{
+     const s=f[key];
+     return [fmt(f.z),fmt(f.e,4),fmt(f.ratio,3),fmt(f.Ax,3),fmt(f.P),fmt(s.firstShear),fmt(s.q,4),fmt(s.factor,4),fmt(s.shear),fmt(s.moment),fmt(s.torque),pct(s.low),pct(s.high)]
+   }));
+   table('necEnvelope',['Cota m','Vx kN','Vy kN','Vuelco por X kN·m','Vuelco por Y kN·m','Mz kN·m','Deriva X %','Deriva Y %'],r.nec.combined[key][rule.value].map(f=>
+     [fmt(f.z),fmt(f.x.shear),fmt(f.y.shear),fmt(f.x.moment),fmt(f.y.moment),fmt(f.torque),pct(f.x.drift),pct(f.y.drift)]));
+ }
+ sign.onchange=rule.onchange=method.onchange=drawNec;
+ if(sign.options.length)drawNec();
+}
+$('modes').textContent=r.modal?'Primeros períodos XY en s · '+r.modal.periods.slice(0,6).map(t=>fmt(t,5)).join(' / ')+'. Masas sísmicas nodales, flexibilidad lineal. Orden por período decreciente. Revisar formas modales próximas.':'Sin períodos XY de referencia.';
 if(m.fem?.summary){
  const s=m.fem.summary;
  el('aside',$('femReview'),'Verificación del muro · '+s.outside+' fuera de límite · '+s.pending+' por revisar. La coincidencia entre motores no certifica el diseño.');
@@ -252,7 +359,7 @@ if(m.comparison?.matches?.length){
 const series=new Map(), basic=m.comparison?.matrix||[];
 for(const row of basic){
  const [load,kind,name,id,x,field]=row;
- if(!['shell','section','wall','slab'].includes(kind)||!r.basis.includes(load))continue;
+ if(!['reaction','displacement','shell','section','wall','slab'].includes(kind)||!r.basis.includes(load))continue;
  const key=JSON.stringify([kind,id,x,field]);
  if(!series.has(key))series.set(key,{info:row.slice(1,7),cases:new Map()});
  series.get(key).cases.set(load,row[7]);
@@ -483,8 +590,34 @@ if(m.comparison?.matrix){
  $('compare').hidden=$('reviewFilters').hidden=false;
  $('summary').textContent=study.summary.join(' · ');
  const number=v=>v==null?'—':v!==0&&Math.abs(v)<1e-6?v.toExponential(3):v.toLocaleString('es-EC',{maximumSignificantDigits:7});
+ if(study.seismic?.length){
+  $('lateral').hidden=false;
+  const pairs=study.seismic;
+  const select=$('lateralPair'), load=$('lateralCase');
+  pairs.forEach(({pair:[i,j]},k)=>opt('lateralPair',k,sources[i]+' → '+sources[j]));
+  select.value=String(Math.max(0,pairs.findIndex(p=>p.groups.some(g=>g.outside))));
+  function response(){
+   const {pair:[i,j],groups}=pairs[+select.value];
+   const {notes,rows}=groups[+load.value], box=$('lateralNotes');
+   box.replaceChildren();
+   if(notes.length)el('strong',box,'Posibles causas y comprobaciones');
+   notes.forEach(note=>el('p',box,note));
+   const body=table('lateralRows',['Estado','Magnitud','Unidad',sources[i],sources[j],'Δ B−A','Margen','MAC o subespacio'],
+     rows.map(r=>[r.state,r.label,r.unit,...[r.a,r.b,r.delta,r.limit,r.mac].map(number)]));
+   Array.from(body.rows).forEach((tr,k)=>tr.dataset.status=rows[k].state);
+  }
+  select.onchange=()=>{
+   const groups=pairs[+select.value].groups;
+   load.replaceChildren();
+   groups.forEach((g,k)=>opt('lateralCase',k,g.case+' · '+g.outside+' fuera · '+g.missing+' pendientes'));
+   load.value=String(Math.max(0,groups.findIndex(g=>g.outside)));
+   response();
+  };
+  load.onchange=response;
+  select.onchange();
+ }
  $('margin').textContent='Tolerancia de revisión = '+number(limits.percent)+' % del mayor valor absoluto + margen según unidad ('+
-  Object.keys(limits).filter(u=>!['mac','percent'].includes(u)).map(u=>number(limits[u])+' '+u).join(', ')+').';
+  Object.keys(limits).filter(u=>!['mac','percent','pp'].includes(u)).map(u=>number(limits[u])+' '+u).join(', ')+').'+(limits.pp!=null?' Masa · '+number(limits.pp)+' puntos porcentuales sin porcentaje adicional.':'');
  stats.forEach(({pair:[i,j]},k)=>opt('pair',k,sources[i]+' → '+sources[j]));
  for(const c of new Set(matrix.map(row=>row[0])))opt('load',c,c);
  for(const c of Object.keys(m.designFactors))opt('load',c,'Diseño · '+c);

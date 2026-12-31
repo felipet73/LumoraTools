@@ -25,6 +25,7 @@ if (column.normal[1] != 1 || axis.CsiNormal(0)[1] != -1 || Math.Abs(axis.CsiNorm
     throw new Exception("Rotación incorrecta");
 foreach (var host in new[] { "Tekla", "ETABS" })
 {
+    column.sourceGroup = host == "Tekla" ? "17" : "Nivel 1";
     column.loads = new[] { new LineLoad { key = "LL", pattern = "LL", axis = host == "Tekla" ? "LZ" : "G", value = 9.5 } };
     var terms = new[] { new Factor { combo = "U", caseName = "D", factor = 1.2 } };
     Reject(() => Factor.Validate(new[] { terms[0], terms[0] }));
@@ -36,6 +37,10 @@ foreach (var host in new[] { "Tekla", "ETABS" })
     stream.Position = 0;
     var result = Packet.Read(stream, host, packet.model);
     Packet.Match(column, result.members[0]);
+    result.members[0].sourceGroup = "Cambiado";
+    Reject(() => Sync.Match(column, result.members[0]));
+    Reject(() => Assignment.Check(column, result.members[0], packet.members, host));
+    result.members[0].sourceGroup = column.sourceGroup;
     result.members[0].loads[0].value = 5;
     Assignment.Check(column, result.members[0], packet.members, host);
     Reject(() => Sync.Match(column, result.members[0]));

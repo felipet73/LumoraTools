@@ -21,8 +21,9 @@ class Sparse(unittest.TestCase):
                 model = geo.generate(p)
                 local = deepcopy(model)
                 local["input"] = dict(refinement=dict(local=True))
-                for m in (model, local):
-                    fe.solve(m, SITE, 0.5, 0.8, rigid, design=False)
+                with patch.object(fe, "SPARSE_MASS_NODES", 300):
+                    fe.solve(model, SITE, 0.5, 0.8, rigid, design=False)
+                fe.solve(local, SITE, 0.5, 0.8, rigid, design=False)
                 self.assertNotIn("sparse", model["result"])
                 self.assertLess(local["result"]["sparse"]["residual"], 1e-7)
                 for key, value in (

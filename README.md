@@ -1,5 +1,43 @@
 # LumoraTools
 
+[IFC vial · Presupuestos, Planificación y Planillas](docs/medicion-vial-ifc.md)
+
+[Franjas de rodadura y extremos · 0.246](docs/verificacion-puente.md) · Recalcular la comparación con OpenSees. La lectura de tensiones 0.242 quedó sustituida.
+
+[Submodelo jerárquico Q9 · 0.241](docs/submodelo-q9.md) · Detalle de cortes, equilibrio local y contraste de mallas con los ejes finales.
+
+[Refinamiento por errores de torsión y fatiga · 0.240](docs/refinamiento-dirigido.md) · Cortes pendientes, paneles intervenidos y nuevas posiciones de ejes móviles.
+
+[Lámina Q9 y puntos de Gauss · 0.239](docs/lamina-q9.md) · Torsión y rangos de fatiga por vano con integración 3×3 y control de malla.
+
+[Cortes físicos de la unión · 0.238](docs/cortes-union.md) · Acoplamiento sobre el ancho del alma y recuperación de esfuerzos y rangos en cinco cortes por viga y vano.
+
+[Uniones losa–viga · 0.237](docs/lamina-local.md) · Matrices dispersas, refinamiento local independiente y recuperación equilibrada para comparar esfuerzos y fatiga.
+
+[Apoyo parcial y barrido vehicular · 0.236](docs/apoyo-parcial.md) · Contacto sin tracción, refinamiento por bordes y verificación conjunta.
+
+[Contacto y refinamiento adaptativo · 0.235](docs/contacto-tablero.md) · Huellas de neumáticos, placas de apoyo y convergencia por alternativa.
+
+[Tablero de lámina · 0.234](docs/tablero-lamina.md) · Continuidad, radio, esviaje, fatiga y redimensionamiento de apoyos y cimentaciones.
+
+[Parrilla espacial de puentes · 0.233](docs/puente-espacial.md) · Cargas móviles, torsión, espectro multimodal CQC y redimensionamiento de vigas y cabezales.
+
+[Estructura de puentes · 0.232](docs/estructura-puente.md) · Anteproyecto de hormigón armado con trenes móviles, interacción suelo–estructura y ejes de barras en Blender y Civil 3D.
+
+[Estribos y cimentaciones · 0.231](docs/cimentaciones-puente.md) · Predimensionamiento de estribos, encepados, pilotes perforados, enrocado y filtro. Pendientes el estudio geotécnico por apoyo, las verificaciones estructurales y sísmicas y el ensayo en DWG real.
+
+[Puentes · 0.230](docs/puentes-acoplados.md) · Comparación de luces y pilas, socavación preliminar, transporte de fondo y retorno del cauce a las alcantarillas. Pendientes la calibración de campo, la verificación de estribos y la validación normativa del proyecto.
+
+[Cauces 2D · 0.229](docs/cauces-2d.md) · Envolvente de diseño por período, obstrucción por cruce y recálculo hidráulico del puente en Blender y Civil 3D.
+
+[Red de drenaje · 0.228](docs/drenaje-integral.md) · Cunetas, bajantes, disipación, enrocado y simulación de desbordes sobre el terreno.
+
+[Hidrología vial · 0.227](docs/hidrologia-vial.md) · Cuencas en TIN, IDF, control de alcantarillas, socavación y obras físicas de anteproyecto.
+
+[Obras viales · 0.226](docs/obras-transversales.md) · Alcantarillas, muros y estabilización por alternativa. Guías 3D de anteproyecto y costos por tramo.
+
+[Planta y rasante · 0.225](docs/proyecto-vial.md) · LUMORAPREDIOS, costos por tramo, drenaje, estabilidad e interferencias. Pendiente validación con DWG real.
+
 [Ejes y vehículos articulados · 0.224](docs/eje-articulado.md) · Alternativas de trazado, seguridad y movimiento de tierras.
 
 [Clotoides, sobreanchos y camión de diseño · 0.223](docs/clotoides.md) · Barrido por sentido y asignación de objetivos.

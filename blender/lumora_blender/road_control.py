@@ -152,6 +152,45 @@ def rules(scene, namespace, key):
     return json.loads(scene.get(rules_key(namespace, key), "{}"))
 
 
+def impact_context(ctx, namespace, frame, plan, parts=None, bodies=None):
+    if not plan.get("nevi", {}).get("roll", {}).get("alignment", {}).get("project"):
+        return None
+    sources=[]
+    if parts is not None:
+        for key,part in parts.items():
+            if part.civil and part.civil["kind"] in NETWORK:
+                sources.append((key,part.points,part.civil["diameter"]))
+    else:
+        for obj in ctx.scene.objects:
+            key=obj.get(site.PART,"")
+            if obj.get(site.SOURCE)==namespace and key.startswith("NETWORK/"):
+                if not _intact(ctx.scene,obj):
+                    raise ValueError("Hay una red modificada. Revisa el vínculo antes de recalcular.")
+                info=json.loads(obj.data["Lumora.Civil"])
+                if not info.get("route"):
+                    raise ValueError("Actualiza las redes desde Civil 3D para recuperar los ejes.")
+                sources.append((key,info["route"],info["diameter"]))
+    lines=[]
+    for key,points,d in sorted(sources):
+        for a,b in zip(points,points[1:] or points):
+            lines.append(dict(id=key,a=list(a),b=list(b),radius=d/2,civil=True))
+    for body in bodies if bodies is not None else _bodies(ctx,namespace):
+        if body.obj is None or body.kind!="network" or not body.tree:
+            continue
+        # Conservative capsule of the evaluated local BIM mesh.
+        lo=[min(p[k] for p in body.points) for k in range(3)]
+        hi=[max(p[k] for p in body.points) for k in range(3)]
+        axis=max(range(3),key=lambda k:hi[k]-lo[k])
+        a=[(x+y)/2 for x,y in zip(lo,hi)]
+        b=a.copy()
+        a[axis],b[axis]=lo[axis],hi[axis]
+        radius=sum((hi[k]-lo[k])**2 for k in range(3) if k!=axis)**.5/2
+        lines.append(dict(id="BIM/"+body.obj.name,a=a,b=b,radius=radius,civil=False))
+    if len(lines)>5000:
+        raise ValueError("Divide el estudio en zonas con hasta 5000 segmentos de red.")
+    return frame, sorted(lines,key=lambda item:item["id"])
+
+
 def preview(namespace, parts, frame, request, identity):
     require(isinstance(request, dict))
     corridor = parts[request["key"]]
@@ -162,7 +201,21 @@ def preview(namespace, parts, frame, request, identity):
     if terrain:
         ground = parts[terrain]
         require(ground.terrain, "SITE_TIN_INVALID")
-        tin = road.terrain(ground.points, ground.faces)
+        points = ground.points
+        spec = request.get("mass")
+        for key in ("grade", "nevi", "roll", "alignment", "project", "works", "hydro"):
+            spec = spec.get(key) if isinstance(spec, dict) else None
+        if isinstance(spec, dict):
+            # Use the same relative float32 vertices and translation as site_review.apply.
+            # D8 must see identical flats when the proposal is replayed on the accepted mesh.
+            scale = bpy.context.scene.unit_settings.scale_length
+            base = points[0]
+            offset = Vector(tuple(v / scale for v in base))
+            points = [
+                tuple(v * scale for v in offset + Vector(tuple((a-b) / scale for a,b in zip(p,base))))
+                for p in points
+            ]
+        tin = road.terrain(points, ground.faces)
     index = request.get("index", 0)
     require(type(index) is int and 0 <= index < len(sections))
     result = road.quantities(sections, tin)
@@ -195,7 +248,8 @@ def preview(namespace, parts, frame, request, identity):
                 if isinstance(config["grade"],dict) and isinstance(config["grade"].get("nevi"),dict) and "sight" in config["grade"]["nevi"]:
                     from .road_visibility import Obstacles
                     obstacles = Obstacles(bpy.context)
-                plan=optimise(sections,tin,config,frame["origin"][2],rows,obstacles=obstacles)
+                context=impact_context(bpy.context,namespace,frame,config["grade"],parts,others)
+                plan=optimise(sections,tin,config,frame["origin"][2],rows,obstacles=obstacles,context=context)
                 sight = plan["grade"].get("nevi",{}).get("sight")
                 if sight:
                     sight["origin"]=frame["origin"]

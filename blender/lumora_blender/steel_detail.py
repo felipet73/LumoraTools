@@ -32,6 +32,9 @@ def starter(x, y, d, c):
 
 def longitudinal(c):
     """Preserve end hooks. Each selected line is replaced by exactly two lengths."""
+    if "pieces" in c:
+        yield from c["pieces"]
+        return
     o = c["options"]
     col = c["kind"] == "Columna"
     start = col and o["starters"]
@@ -118,6 +121,11 @@ def cross_section(c):
     return lines
 
 
+def lift_up(c, z):
+    stack = c["options"].get("stack")
+    return bool(stack and stack["names"][-1] != c["name"]) or z <= c["length"] / 2
+
+
 def cross_levels(c):
     # One set per hoop. Reserve actual axial hook lift on both sides.
     d = c["options"]["tie"]
@@ -128,7 +136,7 @@ def cross_levels(c):
     for z in c["stations"]:
         # Keep both end sets inside the cover. Reverse at mid-height, where
         # the opposing sets must both fit. Never drop a set to make them fit.
-        plus = z <= c["length"] / 2
+        plus = lift_up(c, z)
         lo = z + 2 * d if plus else z - (1 + len(axes)) * d
         hi = lo + (len(axes) - 1) * d
         if prior is not None and lo - prior < d - 1e-6:
@@ -144,9 +152,9 @@ def count(c):
     if c.get("wall"):
         return len(c["bars"]) + 2 * len(c["levels"]) + len(c["horizontal"])
     return (
-        len(c["bars"])
+        (len(c["pieces"]) if "pieces" in c else len(c["bars"]) + c.get("splices", 0))
+        + len(c.get("devices", ()))
         + len(c["stations"])
-        + c.get("splices", 0)
         + len(c.get("crosses", [])) * len(c["stations"])
     )
 

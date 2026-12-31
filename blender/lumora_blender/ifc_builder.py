@@ -288,6 +288,8 @@ def merge_bonsai(source, objects, changes=None):
             else:
                 pset = api.pset.add_pset(f, product=product, name=name)
             props = dict(change["props"])
+            if "VialDatos" in props:
+                props["VialDatos"] = f.createIfcText(props["VialDatos"])
             if existing and "LM.Struct.Status" in props:
                 # Remove obsolete forces on this occurrence, including stale returns.
                 for key in existing:
@@ -422,6 +424,8 @@ def append_meshes(f, items, body, storeys, *, live=None):
             source = api.pset.add_pset(f, product=element, name="Lumora_Revit")
             api.pset.edit_pset(f, pset=source, properties=revit)
         if extra:
+            if "VialDatos" in extra:
+                extra["VialDatos"] = f.createIfcText(extra["VialDatos"])
             custom = api.pset.add_pset(f, product=element, name="Lumora_Propiedades")
             api.pset.edit_pset(f, pset=custom, properties=extra)
     cad_ports.write_ifc(f, products)

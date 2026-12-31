@@ -53,6 +53,7 @@ def stamp(obj, scope, offset, scale, frame=None):
 def same(a, b):
     return (
         actions.load_match(a.get("loads", []), b.get("loads", []))
+        and a.get("sourceGroup") == b.get("sourceGroup")
         and a.get("overrideName") == b.get("overrideName")
         and all(a[k] == b[k] for k in ("id", "profile", "name", "material"))
         and all(math.dist(a[k], b[k]) <= 0.05 for k in ("start", "end"))
@@ -275,12 +276,14 @@ def apply_rows(msg, rows, found, placement, assign=False):
                 copy = old.modifiers.new(mod.name, mod.type)
                 if mod.type == "BEVEL":
                     copy.width, copy.segments, copy.harden_normals = mod.width, mod.segments, True
-        for k in ("Canto_mm", "Ancho_mm", "Ala_mm", "Alma_mm", "Longitud_mm", "ifc_class"):
+        for k in ("Lumora.FaseTekla", "Lumora.PlantaETABS", "Canto_mm", "Ancho_mm", "Ala_mm", "Alma_mm", "Longitud_mm", "ifc_class"):
             if k not in new and k in old:
                 del old[k]
         for k in (
             KEY,
             STAMP,
+            "Lumora.FaseTekla",
+            "Lumora.PlantaETABS",
             "Perfil",
             "Material de origen",
             "Cargas de intercambio",

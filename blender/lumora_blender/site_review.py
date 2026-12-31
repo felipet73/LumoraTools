@@ -284,7 +284,10 @@ def _apply(scene, message, result, data):
                 obj.data = mesh
             obj.location = tuple(v/scale for v in base)
             if part.civil:
-                mesh["Lumora.Civil"] = _dump(dict(part.civil, name=part.name))
+                details = dict(part.civil, name=part.name)
+                if key.startswith("NETWORK/"):
+                    details["route"]=part.points
+                mesh["Lumora.Civil"] = _dump(details)
             mesh["Lumora.Revision"] = record["revision"]
             mesh["Lumora.Archivo"] = record["name"]
             mesh["Lumora.Huella"] = record["fileHash"]
@@ -325,6 +328,10 @@ def review(message):
                                   **({"control": s["control"]} if "control" in s else {}))
                            for k,s in _sites(scene)]}
     try:
+        if action in ("auditSources", "audit", "auditSelect"):
+            from .coordination_audit import review as audit
+
+            return audit(bpy.context, message)
         require(action in ("preview", "apply"))
         result, data = _inspect(scene, message)
         return result if action == "preview" else _apply(scene, message, result, data)

@@ -13,6 +13,7 @@ from .steel_checks import fingerprint
 # Only one outstanding preview. Keep Blender objects and computed matrices
 # out of both the .blend and the preview, including across undo/file changes.
 PLAN = {}
+COMMERCIAL_RUN = {}
 WALL_PLAN = {}
 FEM_PLAN = {}
 LAST = {}
@@ -24,6 +25,7 @@ ERRORS = (ValueError, KeyError, RuntimeError, TypeError, np.linalg.LinAlgError)
 def clear(*_):
     compare.clear()
     PLAN.clear()
+    COMMERCIAL_RUN.clear()
     WALL_PLAN.clear()
     FEM_PLAN.clear()
     LAST.clear()
@@ -46,38 +48,77 @@ def describe(c):
     if o["cross"] and c["kind"] == "Columna":
         lines.append(f"Amarres por estribo · {len(c['crosses'])}")
     lines.append(f"Recubrimiento {o['cover']} · Eje {o['offset']}")
+    if "pieces" in c:
+        lines.append(f"Continuidad · {len(c['pieces'])} inicios · {c['splices']} traslapes")
     if o["lap"]:
         lines.append(f"Traslape {o['lap']} en {o['lap_at']} / {o['lap_next']}")
-    if o["anchor_start"] or o["anchor_end"]:
+    joint = o.get("joint", {})
+    if "ends" in joint:
+        lines.append(f"Capas · subir {joint['up']} / bajar {joint['down']} mm")
+        for label, end in zip(("Inicio", "Fin"), joint["ends"]):
+            for face, spec in end.items():
+                kind = "cabeza" if "head" in spec else f"gancho girado {spec['angle']}°"
+                lines.append(f"{label} · {face} · {spec['reach']:g} mm · {kind}")
+    elif o["anchor_start"] or o["anchor_end"]:
         lines.append(f"Anclajes {o['anchor_start']} / {o['anchor_end']}")
     return lines
 
 
-def prepare(ctx, model, cages):
+def proposed_details(model, cages, names):
+    parts = {p["name"]: p for p in model["parts"]}
+    result = {}
+    for name in names:
+        dims = " × ".join(f"{v*1000:.0f}" for v in parts[name]["size"])
+        cage = cages.get(name)
+        if not cage:
+            result[name] = [dims, "Sin armado"]
+        elif cage.get("wall"):
+            result[name] = [dims, "Jaula de muro reajustada"]
+        else:
+            result[name] = describe(cage)
+    return result
+
+
+def prepare(ctx, model, cages, drift=False, columns=False, continuity=False, joints=False):
+    from . import frame_drift
     from .rebar_panel import host
 
     opts = ctx.scene.lumora_steel
     selection = {h.name for obj in ctx.selected_objects if (h := host(obj))} if opts.selected_only else None
-    locked, fixed = restrictions(ctx.scene, cages)
-    updated, new, stats = yield from steel_resize.search(
-        model,
-        cages,
-        opts.increment,
-        opts.growth,
-        selection,
-        opts.rounds,
-        opts.neighbours,
-        locked,
-        fixed,
-        interactive=True,
-    )
+    locked, fixed = restrictions(ctx.scene, [p["name"] for p in model["parts"]] if drift else cages)
+    if continuity or joints:
+        from . import steel_continuity, steel_joints
+        search = steel_joints.search if joints else steel_continuity.search
+        settings = {k: getattr(opts, "joint_" + k) for k in (
+            "heads", "head_d", "head_t", "top_d", "top_t", "mechanical", "clear", "sleeve_d", "sleeve_l", "fu", "capacity", "ref"
+        )} if joints else {}
+        updated, new, stats = yield from search(
+            model, cages, opts.stock_mm, opts.auto_foot, selection, locked,
+            **({"settings": settings} if joints else {})
+        )
+        stats["stackPlan"] = True
+        stats["signature"] = compare.signature(steel_checks.audit(updated, new), updated, new)
+    else:
+        search = frame_drift.correct if drift else steel_resize.search
+        updated, new, stats = yield from search(
+            model, cages, opts.increment, opts.growth, selection, opts.rounds,
+            opts.neighbours, locked, fixed, interactive=True,
+            **({"columns_only": True} if columns else {}),
+        )
+    return proposal(ctx, model, cages, updated, new, stats)
+
+
+def proposal(ctx, model, cages, updated, new, stats):
     names = stats["changed"]
+    before = proposed_details(model, cages, names)
+    after = proposed_details(updated, new, names)
     return dict(
         scene=ctx.scene.as_pointer(),
         source=fingerprint(model, cages),
         data=updated["input"],
-        recipes={n: new[n]["options"] for n in names},
-        details={n: (describe(cages[n]), describe(new[n])) for n in names},
+        recipes={n: new[n]["options"] for n in names if n in new},
+        bare=[n for n in names if n not in new],
+        details={n: (before[n], after[n]) for n in names},
         **stats,
     )
 
@@ -175,7 +216,8 @@ def apply(ctx, model, cages, plan):
     shapes = {
         p["name"]: p for p in plan["data"]["parts"] if p["name"] in old_parts and p != old_parts[p["name"]]
     }
-    if not shapes.keys() <= plan["recipes"].keys():
+    bare = {n for n in plan.get("bare", []) if n not in cages and n in plan["changed"]}
+    if not shapes.keys() <= plan["recipes"].keys() | bare:
         raise ValueError("Hay cambios geométricos fuera de la propuesta")
     originals = {}
     old = []
@@ -203,6 +245,12 @@ def apply(ctx, model, cages, plan):
         if actual != plan["data"]:
             raise ValueError("Las dimensiones obtenidas no coinciden con la propuesta")
         solved = steel_resize.solve(actual, model["format"])
+        if "jointLibrary" in plan:
+            if actual != model["input"]:
+                raise ValueError("El rediseño comercial solo modifica el armado de los nudos.")
+            solved = {**model, **solved, "jointLibrary": plan["jointLibrary"]}
+        elif "jointLibrary" in model:
+            solved["jointLibrary"] = model["jointLibrary"]
         if "netSettings" in plan:
             from . import wall_fem
 
@@ -217,10 +265,16 @@ def apply(ctx, model, cages, plan):
         rebuilt = steel_ui.collect(scene, solved, skip=set(old))
         report = steel_checks.audit(solved, rebuilt)
         summary = report["summary"]
-        if ("comparison" in plan or "wallInputs" in plan or "netSettings" in plan) and compare.signature(
+        if any(k in plan for k in ("comparison", "wallInputs", "netSettings", "stackPlan")) and compare.signature(
             report, solved, rebuilt
         ) != plan["signature"]:
             raise ValueError("El resultado aplicado difiere del recálculo. Se revierte la operación.")
+        if any("columns" in step for step in plan.get("history", [])):
+            # Revalidate every storey and end against the live reconstruction.
+            original = steel_checks.audit(model, cages)
+            reason = steel_resize.rejection(original, report)
+            if reason:
+                raise ValueError("Se revierte la optimización · " + reason)
         # Compare counts exactly. Last-bit differences may arise when the
         # saved model was solved with a different linear algebra backend.
         if any(
@@ -235,6 +289,11 @@ def apply(ctx, model, cages, plan):
             if "netSettings" in plan
             else {k: plan[k] for k in ("before", "history", "stop", "limits", "attempts", "unresolved")}
         )
+        if plan.get("stackPlan") and "resize" in model:
+            previous = steel_checks.audit(model, cages).get("resize")
+            if previous:
+                trace["before"] = previous["before"]
+                trace["history"] = [h for h in previous["history"] if "continuity" not in h] + trace["history"]
         trace["after"] = summary
         if "comparison" in plan:
             trace["comparison"] = plan["comparison"]
@@ -289,6 +348,7 @@ def review(ctx, record, preview=False):
     target = PLAN if preview else LAST
     target.update(record, scene=ctx.scene.as_pointer())
     opts = ctx.scene.lumora_steel
+    opts.expand_resize = True
     opts.change_index = opts.issue_index = opts.check_index = 1
     redraw(ctx)
 
@@ -325,7 +385,7 @@ def draw_overlay(ctx):
     if not record or ctx.mode != "OBJECT":
         return
     opts = ctx.scene.lumora_steel
-    proposed = opts.proposed and (record is WALL_PLAN or compare.selected(ctx) is record)
+    proposed = opts.proposed and (record is WALL_PLAN or record is PLAN or compare.selected(ctx) is record)
     if not (proposed or (opts.highlight and record["unresolved"])) or not current_review(ctx, record):
         return
     from mathutils import Vector
@@ -386,6 +446,25 @@ def draw_overlay(ctx):
                     ("LINES", edges, 1),
                 ):
                     batches.append((batch_for_shader(shader, kind, {"pos": coords}), (*rgb, alpha)))
+        if changed and record.get("stackPlan"):
+            from . import reinforcement as steel
+
+            from .steel_joints import outlines
+            lines = [[], [], [], [], []]
+            for name in changed:
+                cage = steel.layout(parts[name], record["recipes"][name])
+                for label, _, points in steel.paths(cage, record["data"]["basis"]):
+                    i = 1 if label.startswith("Empalme") else 2 if label.startswith(("Amarre", "Estribo")) else 0
+                    pts = [Vector(pt) / ctx.scene.unit_settings.scale_length for pt in points]
+                    lines[i].extend(v for a, b in zip(pts, pts[1:]) for v in (a, b))
+                for label, a, b in outlines(cage, record["data"]["basis"]):
+                    lines[3 if label == "Acoplador" else 4].extend(
+                        Vector(pt) / ctx.scene.unit_settings.scale_length for pt in (a, b)
+                    )
+            colors = ((0, 1, .9, 1), (1, .35, .04, 1), (.55, .7, 1, .35), (.45, .96, .07, 1), (.92, .1, .48, 1))
+            for coords, color in zip(lines, colors):
+                if coords:
+                    batches.append((batch_for_shader(shader, "LINES", {"pos": coords}), color))
         BATCHES.update(key=key, shader=shader, batches=batches)
     depth, mask, blend = gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get()
     try:
@@ -445,6 +524,10 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             (v, v, "")
             for v in (
                 "PREVIEW",
+                "DRIFT",
+                "COLUMNS",
+                "CONTINUITY",
+                "JOINTS",
                 "APPLY",
                 "CANCEL",
                 "REVIEW",
@@ -469,10 +552,11 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             return compare.calculate(ctx)
         clear()
         model = frame_panel.solved(ctx)
-        return prepare(ctx, model, collect(ctx.scene, model))
+        return prepare(ctx, model, collect(ctx.scene, model), self.action == "DRIFT",
+                       self.action == "COLUMNS", self.action == "CONTINUITY", self.action == "JOINTS")
 
     def invoke(self, ctx, event):
-        if self.action not in ("PREVIEW", "COMPUTE") or bpy.app.background:
+        if self.action not in ("PREVIEW", "DRIFT", "COLUMNS", "CONTINUITY", "JOINTS", "COMPUTE") or bpy.app.background:
             return self.execute(ctx)
         try:
             self.search = self.start(ctx)
@@ -555,7 +639,7 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
             redraw(ctx)
             return {"FINISHED"}
         try:
-            if self.action == "PREVIEW":
+            if self.action in ("PREVIEW", "DRIFT", "COLUMNS", "CONTINUITY", "JOINTS"):
                 review(ctx, steel_resize.finish(self.start(ctx)), True)
                 return {"FINISHED"}
             model = frame_panel.solved(ctx)
@@ -571,6 +655,9 @@ class LUMORA_OT_steel_resize(bpy.types.Operator):
                     raise ValueError("Repite el cálculo para localizar la pieza.")
                 focus(ctx, state)
             else:
+                if "jointLibrary" in PLAN:
+                    self.report({"WARNING"}, "Confirma el rediseño desde el catálogo de Lumora.")
+                    return {"CANCELLED"}
                 trace = apply(ctx, model, cages, PLAN)
                 review(ctx, trace)
                 self.report({"INFO"}, f"Pórtico recalculado · {trace['after']['outside']} fuera de límite")
@@ -660,6 +747,32 @@ def draw(ui, ctx):
         box.prop(opts, "neighbours")
         box.operator("lumora.steel_resize", text="Calcular propuesta", icon="VIEWZOOM").action = "PREVIEW"
         if model and model.get("result"):
+            panel = box.box()
+            panel.prop(opts, "stock_mm")
+            panel.prop(opts, "auto_foot")
+            panel.operator("lumora.steel_resize", text="Continuar columnas entre pisos", icon="LINKED").action = "CONTINUITY"
+            _line(panel, "Para rediseñar nudos selecciona las vigas y las líneas completas o desactiva el límite de selección.")
+            if catalog := model.get("jointLibrary"):
+                _line(panel, f"Fichas guardadas · {catalog['asOf']}. Comprueba su vigencia en LumoraCloud.")
+            _line(panel, "Lumora → Ensayos de anclajes → Catálogo de nudos. Revisa las conexiones en Verificar armado.")
+            panel.prop(opts, "joint_heads")
+            if opts.joint_heads:
+                for key in ("head_d", "head_t", "top_d", "top_t"):
+                    panel.prop(opts, "joint_" + key)
+                _line(panel, "0 estima la dimensión según la barra. Confirma el producto.")
+            panel.prop(opts, "joint_clear")
+            panel.prop(opts, "joint_mechanical")
+            if opts.joint_mechanical:
+                for key in ("sleeve_d", "sleeve_l", "fu", "capacity", "ref"):
+                    panel.prop(opts, "joint_" + key)
+                _line(panel, "0 usa dimensiones estimadas o deja la resistencia pendiente.")
+            panel.operator("lumora.steel_resize", text="Rediseñar nudos", icon="MOD_BUILD").action = "JOINTS"
+            _line(panel, "Propuesta preliminar. Confirma cabezas, manguitos y ensayos sísmicos antes de fabricar.")
+            if model["input"].get("spectralDesign"):
+                box.operator("lumora.steel_resize", text="Optimizar columnas P–Mx–My", icon="MOD_BUILD").action = "COLUMNS"
+                _line(box, "Prueba secciones en X e Y, barras por cara y estribos. Requiere el armado del pórtico.")
+                box.operator("lumora.steel_resize", text="Corregir derivas NEC", icon="MOD_BUILD").action = "DRIFT"
+                _line(box, "Prueba secciones de columnas, muros macizos y vigas. Admite piezas sin armado.")
             compare.draw_entry(box, opts)
         if model and model.get("resize"):
             box.operator(
@@ -668,6 +781,13 @@ def draw(ui, ctx):
         return
     first, last = state["before"], state["after"]
     box.label(text="Vista previa" if PLAN else "Resultado aplicado")
+    if supply := state.get("jointLibrary", {}).get("supply"):
+        _line(box, f"{supply['quantity']} dispositivos · USD {supply['cents']/100:,.2f} · entrega {supply['arrival']}")
+        for line in supply["lines"]:
+            _line(box, f"{line['item']} · {line['quantity']} uds. · USD {line['cents']/100:,.2f}")
+            for offer in line["offers"]:
+                if offer["units"]:
+                    _line(box, f"{offer['vendor']} · {offer['units']} de {offer['available']} · {offer['arrival']}")
     box.label(text=f"{len(state['history'])} intervenciones · {state['attempts']} alternativas")
     for label, key in [
         ("Fuera de límite", "outside"),
@@ -675,6 +795,45 @@ def draw(ui, ctx):
         ("Por revisar", "pending"),
     ]:
         box.label(text=f"{label}   {first[key]} → {last[key]}")
+    if first.get("maxSpectralDrift") is not None and last.get("maxSpectralDrift") is not None:
+        _line(box, f"Deriva CQC   {first['maxSpectralDrift']:.3%} → {last['maxSpectralDrift']:.3%} · límite 2 %")
+        _line(box, f"Excesos por piso y eje   {first['spectralOutside']} → {last['spectralOutside']}")
+        if last["missing"]:
+            _line(box, f"{last['missing']} piezas sin armado. Falta comprobar la resistencia.", "INFO")
+    if PLAN and state.get("stackPlan"):
+        box.prop(opts, "proposed")
+        _line(box, "Turquesa · barras continuas. Naranja · traslapes. Azul · confinamiento.")
+    for iteration in state["history"]:
+        if runs := iteration.get("continuity"):
+            _line(box, f"{len(runs)} líneas · {sum(s['connections'] for s in runs)} uniones de piso")
+            _line(box, f"{last['splices']} traslapes · {last['starters']} arranques del modelo")
+            _line(box, f"Barras sin dispositivos · {iteration['steelBefore']:.2f} → {iteration['steelAfter']:.2f} kg")
+            box.prop(opts, "stack_index", text=f"Línea de {len(runs)}")
+            run = runs[min(opts.stack_index, len(runs))-1]
+            _line(box, " → ".join(run["hosts"]))
+            _line(box, f"{run['bars']} Ø{run['diameter']} · corte máx. {run['longest']:.1f} / {run['stock']} mm")
+            if joint := run.get("joint"):
+                _line(box, f"{joint['rows']} filas · {joint['clashes']} con cruces · {joint['hooks']} ganchos")
+                _line(box, f"Cabezas en rosa · {joint['beamHeads']} en vigas · {joint['topHeads']} superiores")
+                _line(box, f"{joint['couplers']} acopladores en verde · confirmar productos y montaje")
+            for host, group, start, lap in run["cuts"]:
+                _line(box, f"{host} · {'AB'[group]} · {start:g} a {start+lap:g} mm desde la base")
+            if run["issues"]:
+                box.prop(opts, "stack_check", text=f"Aviso de {len(run['issues'])}")
+                row = run["issues"][min(opts.stack_check, len(run["issues"]))-1]
+                _line(box, f"{row['host']} · {row['state']} · {row['item']}")
+                _line(box, row["detail"])
+        if study := iteration.get("columns"):
+            _line(box, f"{study['sections']} secciones · {study['layouts']} opciones de armado")
+            a, b = study["materialsBefore"], study["materialsAfter"]
+            _line(box, f"Acero total · {a['steel']:.2f} → {b['steel']:.2f} kg")
+            _line(box, f"Hormigón · {a['concrete']:.3f} → {b['concrete']:.3f} m³")
+            if PLAN and PLAN["changed"]:
+                name = PLAN["changed"][min(opts.change_index, len(PLAN["changed"]))-1]
+                for item in study["columns"]:
+                    if item["host"] == name:
+                        end = item["after"]
+                        _line(box, f"{name} · N{end['node']} · {end['case']} · uso {end['ratio']:.2%}")
     if first["maxBiaxial"] is not None and last["maxBiaxial"] is not None:
         box.label(text=f"Uso máx.   {first['maxBiaxial']:.1%} → {last['maxBiaxial']:.1%}")
     if state["history"]:
@@ -701,5 +860,8 @@ def draw(ui, ctx):
     if PLAN and PLAN["changed"]:
         draw_changes(box, opts, PLAN)
         label = "Aplicar mejora parcial" if last["outside"] else "Aplicar y recalcular"
-        box.operator("lumora.steel_resize", text=label, icon="CHECKMARK").action = "APPLY"
+        if "jointLibrary" in PLAN:
+            _line(box, "Confirma desde Catálogo de nudos en Lumora para revalidar las fichas.")
+        else:
+            box.operator("lumora.steel_resize", text=label, icon="CHECKMARK").action = "APPLY"
     box.operator("lumora.steel_resize", text="Descartar" if PLAN else "Cerrar revisión").action = "CANCEL"

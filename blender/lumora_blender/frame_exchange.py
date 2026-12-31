@@ -27,6 +27,20 @@ def revision(model):
     return identity(*keys)
 
 
+def external_modal(model):
+    from .frame_interfaces import probes
+
+    result = model["result"]
+    modal = result.get("modal")
+    if not modal:
+        return False
+    try:
+        probes(dict(modal=modal["spec"], nodes=model["nodes"], interfaces=result.get("interfaces", [])))
+    except ValueError:
+        return False
+    return True
+
+
 def exchange_data(model):
     model = reference(model)
     result = model["result"]
@@ -59,8 +73,10 @@ def exchange_data(model):
         if "fem" in model:
             data["wallMesh"] = [{k: p[k] for k in ("host", "axis", "origin", "points", "holes", "cells", "thickness")}
                                 for p in model["fem"]["panels"]]
-    if result.get("modal"):
+    if external_modal(model):
         data["modal"] = result["modal"]["spec"]
+    elif result.get("modal"):
+        data["modalNotice"] = "Comparación modal externa pendiente. Más de 192 cargas unitarias XY e interfaz."
     return data
 
 
@@ -103,6 +119,90 @@ def _csv(rows):
     w = csv.writer(output)
     w.writerows(rows)
     return output.getvalue().encode("utf-8-sig")
+
+
+def spectral_csv(model):
+    result = model["result"]
+    modal = result.get("modal") or {}
+    if "percentages" not in modal:
+        return
+    rev = revision(model)
+    spectrum = result.get("spectrum")
+    rows = [["revision", "modo", "T_s", "masa_X_pct", "masa_Y_pct", "acum_X_pct", "acum_Y_pct",
+             "objetivo_pct", "objetivo_alcanzado", "Sa_g", "aviso"]]
+    x = y = 0.0
+    for i, (mx, my) in enumerate(modal["percentages"]):
+        x += mx
+        y += my
+        rows.append([rev, i + 1, modal["periods"][i], mx, my, x, y, modal["target"], modal["reached"],
+                     spectrum["Sa"][i] if spectrum else "", result.get("spectrumPending", "")])
+    yield "modal.csv", rows
+    if not spectrum:
+        return
+    rows = [["revision", "eje", "metodo", "cota_m", "estatico_kN", "minimo_kN", "elastico_kN",
+             "reducido_kN", "ajuste", "basal_kN", "fuerza_kN", "cortante_kN", "vuelco_kNm",
+             "desplazamiento_mm", "deriva_elastica_pct", "deriva_amplificada_pct"]]
+    for axis, data in spectrum["directions"].items():
+        for method in ("CQC", "SRSS"):
+            case = data[method]
+            for i, floor in enumerate(result["floors"]):
+                rows.append([rev, axis.upper(), method, floor["z"], data["static"], data["minimumBase"],
+                             case["elasticBase"], case["reducedBase"], case["adjustment"], case["base"],
+                             case["forces"][i], case["shears"][i], case["moments"][i],
+                             1000 * case["displacements"][i], 100 * case["elasticDrifts"][i],
+                             100 * case["drifts"][i]])
+    yield "espectro.csv", rows
+
+
+def nec_csv(model):
+    from .frame_nec import DRIFT_LIMIT
+
+    nec = model["result"].get("nec")
+    if not nec or not nec["combined"]:
+        return
+    rev = revision(model)
+    rows = [["revision", "caso", "modos", "masa_X_pct", "masa_Y_pct", "metodo", "cota_m",
+             "e_m", "relacion_derivas_5pct", "Ax", "P_kN", "V_inicial_kN", "deriva_CM_inicial",
+             "Qi", "fP_delta", "V_kN", "vuelco_kNm", "torsion_kNm", "deriva_borde_menos_pct",
+             "deriva_borde_mas_pct", "estado"]]
+    for key, case in nec["cases"].items():
+        for row in case["rows"]:
+            for method in ("CQC", "SRSS"):
+                c = row[method]
+                ends = [None if c[k] is None else 100*c[k] for k in ("low", "high")]
+                rows.append([rev, key, case["modes"], *case["coverage"], method, row["z"], row["e"],
+                             row["ratio"], row["Ax"], row["P"], c["firstShear"], c["firstDrift"],
+                             c["q"], c["factor"], c["shear"], c["moment"], c["torque"], *ends,
+                             "Estabilidad pendiente" if c["factor"] is None else "Calculado"])
+    yield "torsion-pdelta.csv", rows
+    rows = [["revision", "metodo_modal", "regla_horizontal", "cota_m", "componente", "V_kN",
+             "vuelco_kNm", "torsion_kNm", "deriva_max_borde_pct", "estado"]]
+    for method, rules in nec["combined"].items():
+        for rule, floors in rules.items():
+            for f in floors:
+                for axis in "xy":
+                    c = f[axis]
+                    rows.append([rev, method, rule, f["z"], axis, c["shear"], c["moment"], f["torque"],
+                                 100*c["drift"] if c["drift"] is not None else None,
+                                 "Estabilidad pendiente" if c["shear"] is None else
+                                 "Deriva superior al 2 %" if c["drift"] > DRIFT_LIMIT else "Calculado"])
+    yield "direcciones.csv", rows
+    if model["result"].get("memberSpectrum"):
+        from .frame_design import stations
+
+        samples = stations(model["result"], model["bars"])
+        rows = [["revision", "id", "pieza", "x_m", "metodo", "N_kN", "Vy_kN", "Vz_kN",
+                 "T_kNm", "My_kNm", "Mz_kNm"]]
+        for bar, values in zip(model["bars"], samples):
+            name = bar["name"]
+            if name.lstrip().startswith(("=", "+", "-", "@")):
+                name = "'" + name
+            if values is None:
+                rows.append([rev, bar["id"], name, "", "Pendiente · modelo local"] + [""] * 6)
+                continue
+            for x, sample in zip((0, 0.5, 1), values):
+                rows.append([rev, bar["id"], name, x * bar["length"], "±CQC XY con P-Delta", *sample])
+        yield "envolventes.csv", rows
 
 
 def steel_csv(model):
@@ -312,6 +412,10 @@ def export(model, mode, cages=None):
         if "fem" in model:
             z.writestr("muros-mef.json", encode(model["fem"]))
         z.writestr("frame.json", encode(exchange_data(model)))
+        for filename, rows in nec_csv(model):
+            z.writestr(filename, _csv(rows))
+        for filename, rows in spectral_csv(model):
+            z.writestr(filename, _csv(rows))
         z.writestr("conexiones.csv", _csv(
             [["id", "X_m", "Y_m", "Z_m", "My_I_libre", "Mz_I_libre", "My_J_libre", "Mz_J_libre"]] +
             [[b["id"], *b.get("offset", [0]*3), *[int(i in b.get("released", [])) for i in (4,5,10,11)]]
@@ -345,6 +449,9 @@ def export(model, mode, cages=None):
             study = model["comparison"]
             _write_csv(z, "comparacion.csv", comparison_csv(model, study))
             _write_csv(z, "diseno.csv", comparison_csv(model, study, design=True))
+            if study.get("seismic"):
+                from .frame_seismic import csv_rows
+                _write_csv(z, "respuesta.csv", csv_rows(study))
             if study.get("matches"):
                 z.writestr("formas.csv", _csv(
                     [["motor", "modo_Blender", "modo_externo", "MAC", "subespacio", "signo", "estado"]] +
@@ -448,8 +555,15 @@ zonas rígidas, cortante, torsión, convenciones de cargas y diafragmas antes de
 Importa después el JSON del otro motor para comparar por pares en la memoria HTML.
 Se contrastan desplazamientos, reacciones, derivas medias sin amplificar y esfuerzos
 locales en x/L = 0, 0.5 y 1 por caso simple y servicio D+L por superposición.
-Hasta 24 nudos libres con masa, ambos scripts incluyen casos unitarios XY para
-calcular hasta seis períodos en Blender por flexibilidad. En CSI los casos LM_FLEX
+Blender extrae modos por objetivo de masa XY. Consulta modal.csv y, con espectro
+disponible, espectro.csv (masa centrada). CQC es la referencia 3D y SRSS sirve para contraste.
+Consulta torsion-pdelta.csv y direcciones.csv para las masas desplazadas, índices de
+estabilidad y envolventes horizontales. Envolventes.csv contiene las amplitudes sísmicas
+locales ±CQC con SRSS direccional en 0, L/2 y L, sin gravedad. El dimensionamiento
+evalúa las caras físicas por separado con las combinaciones 5 y 7. La comparación NEC de respuesta.csv aplica
+un posproceso común a las flexibilidades de cada motor. No incluye la componente vertical.
+La comparación externa por flexibilidad admite hasta 192 cargas unitarias XY e
+interfaz en total. Revisa modalNotice en frame.json. En CSI los casos LM_FLEX
 son auxiliares y deben excluirse de combinaciones de diseño. Las masas son las del
 modelo de Blender. Comprueba la correspondencia de las formas modales en formas.csv
 y en la memoria HTML. Los grupos próximos requieren revisar el subespacio.

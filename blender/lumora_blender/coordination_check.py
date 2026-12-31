@@ -83,22 +83,39 @@ def samples(obj, scale):
                 yield "Base " + str(i + 1), point
 
 
+def checked_frame(scene, obj):
+    scale = scene.unit_settings.scale_length
+    ledger = json.loads(scene["_lm_terrain_" + obj[site_review.SOURCE][:32]])
+    stamp = ledger["parts"][obj[site_review.PART]]["stamp"]
+    if ledger["scale"] != scale or not stamp or site_review._stamp(obj) != stamp:
+        raise ValueError("La referencia o la escala cambió en Blender. Revisa el TIN de referencia.")
+    frame = check_frame(json.loads(obj.data["Lumora.Marco"]))
+    if (
+        frame != ledger["frame"]
+        or ledger["parts"][obj[site_review.PART]]["revision"] != obj.data["Lumora.Revision"]
+    ):
+        raise ValueError("La revisión o el marco de la referencia cambió.")
+    return frame
+
+
+def checked_terrain(scene, tin):
+    height = terrain(tin, scene.unit_settings.scale_length)
+    return height, checked_frame(scene, tin)
+
+
 def survey(ctx, tolerance, target, selected):
     if ctx.mode != "OBJECT":
         raise ValueError("Vuelve al modo Objeto.")
     ctx.view_layer.update()
     tin = ctx.active_object
     scale = ctx.scene.unit_settings.scale_length
-    height = terrain(tin, scale)
-    ledger = json.loads(ctx.scene["_lm_terrain_" + tin[site_review.SOURCE][:32]])
-    stamp = ledger["parts"][tin[site_review.PART]]["stamp"]
-    if ledger["scale"] != scale or not stamp or site_review._stamp(tin) != stamp:
-        raise ValueError("La superficie o la escala cambió en Blender. Revisa el TIN de referencia.")
-    frame = check_frame(json.loads(tin.data["Lumora.Marco"]))
+    height, frame = checked_terrain(ctx.scene, tin)
     rows, flagged = [], set()
     objects = ctx.selected_objects if selected else ctx.view_layer.objects
     for obj in objects:
-        if KEY not in obj and not (site_review.PART in obj and not obj[site_review.PART].startswith("TIN/")):
+        if KEY not in obj and not (
+            site_review.PART in obj and not obj[site_review.PART].startswith("TIN/")
+        ):
             continue
         if obj.type == "MESH" and "Lumora.Civil" in obj.data:
             continue  # Civil axes and networks are not solid CAD foundations.

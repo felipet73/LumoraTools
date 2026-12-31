@@ -8,7 +8,7 @@ from math import ceil, dist, isfinite, pi
 
 from .frame_geometry import world
 from . import wall_steel
-from .steel_detail import cross_levels, longitudinal, prepare
+from .steel_detail import cross_levels, longitudinal, prepare, lift_up
 from .steel_shapes import centrelength, hoop, mesh_layout
 
 DEFAULTS = dict(
@@ -140,6 +140,12 @@ def layout(part, options):
         return wall_steel.layout(part, options)
     kind = role(part)
     opt = {**DEFAULTS, **options}
+    stack = opt.pop("stack", None)
+    joint = opt.pop("joint", None)
+    if joint is not None and (kind not in ("Viga","Columna") or (kind=="Columna" and not stack)):
+        raise ValueError("Detalle de nudo sin anfitrión compatible")
+    if stack is not None and kind != "Columna":
+        raise ValueError("La continuidad requiere una columna")
     if set(opt) != set(DEFAULTS):
         raise ValueError("Parámetros de armado desconocidos")
     for k in DEFAULTS:
@@ -210,6 +216,15 @@ def layout(part, options):
     )
 
     prepare(cage)
+    if joint is not None:
+        cage["options"]["joint"] = joint
+        if kind == "Viga":
+            from .steel_joints import install_beam
+            install_beam(cage, joint)
+    if stack is not None:
+        from .steel_continuity import install
+
+        install(cage, stack)
     return cage
 
 
@@ -244,17 +259,20 @@ def paths(cage, basis):
                             for x, y in line
                         ],
                     )
+    # Alternating closures rotate about the centre of the shifted cage.
+    joint = opt.get("joint", {})
+    flip_y = cage["depth"] + joint.get("up", 0) - joint.get("down", 0)
     for i, z in enumerate(cage["stations"]):
         if cage["lifts"]:
             # Alternate closures and keep the final hook inside end cover.
-            sign = 1 if z <= cage["length"] / 2 else -1
+            sign = 1 if lift_up(cage, z) else -1
             yield (
                 "Estribo",
                 opt["tie"],
                 [
                     point(
                         cage["width"] - x if i % 2 else x,
-                        cage["depth"] - y if i % 2 else y,
+                        flip_y - y if i % 2 else y,
                         z + sign * lift,
                     )
                     for (x, y), lift in zip(cage["ring"], cage["lifts"])

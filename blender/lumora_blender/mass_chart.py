@@ -43,12 +43,12 @@ def _truck_lines(ctx, uid, plan, sections, previous, site):
         # Trailer PK records the position of the leading axle. Locate each
         # following point independently on the banked, graded pavement.
         for _ in range(4):
-            i = max(0, min(len(stations)-1, bisect_right(stations, pk)-1))
-            j = min(i+1, len(stations)-1)
-            i = min((i, j), key=lambda k: abs(pk-stations[k]))
+            i = max(0, min(len(stations) - 1, bisect_right(stations, pk) - 1))
+            j = min(i + 1, len(stations) - 1)
+            i = min((i, j), key=lambda k: abs(pk - stations[k]))
             u, v, angle = frames[i]
-            pk = stations[i] - (x-u)*sin(angle) + (y-v)*cos(angle)
-        return height(max(stations[0], min(pk, stations[-1])), (x-u)*cos(angle) + (y-v)*sin(angle))
+            pk = stations[i] - (x - u) * sin(angle) + (y - v) * cos(angle)
+        return height(max(stations[0], min(pk, stations[-1])), (x - u) * cos(angle) + (y - v) * sin(angle))
 
     for sweep in report["sweeps"]:
         origin = len(verts)
@@ -94,6 +94,55 @@ def _truck_lines(ctx, uid, plan, sections, previous, site):
     line["Lumora.Sello"] = site._stamp(line)
 
 
+def _work_lines(ctx, uid, works, guides, revision, site):
+    """Display inverts, crowns, toe and top lines separately from measured surfaces."""
+    coords, edges = [], []
+    scale = ctx.scene.unit_settings.scale_length
+    for row in (works or {}).get("culverts", []) + (works or {}).get("treatments", []):
+        path = row["path"]
+        count = row.get("count", 1)
+        height = row.get("diameter", row.get("height", 0) if row.get("kind") == "wall" else 0)
+        a, b = path[0], path[-1]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        for j in range(count):
+            f = (
+                (j - (count - 1) / 2)
+                * (height + 2 * row.get("thickness", 0) + 0.3)
+                / max(1e-9, (dx * dx + dy * dy) ** 0.5)
+            )
+            for dz in [0, height] if height else [0]:
+                start = len(coords)
+                coords.extend(
+                    ((x - f * dy) / scale, (y + f * dx) / scale, (z + dz) / scale) for x, y, z in path
+                )
+                edges.extend((k - 1, k) for k in range(start + 1, len(coords)))
+                if dz:
+                    edges.extend((k - len(path), k) for k in [start, len(coords) - 1])
+    if not coords:
+        if guides:
+            bpy.data.objects.remove(guides[0], do_unlink=True)
+        return
+    mesh = bpy.data.meshes.new("Obras viales · Guías")
+    mesh.from_pydata(coords, edges, [])
+    mesh.update()
+    if guides:
+        guide = guides[0]
+        old = guide.data
+        guide.data = mesh
+        if not old.users:
+            bpy.data.meshes.remove(old)
+    else:
+        guide = bpy.data.objects.new("Alcantarillas y estabilización · Anteproyecto", mesh)
+        ctx.collection.objects.link(guide)
+        guide.show_in_front = True
+        guide.color = (0.12, 0.48, 1.0, 1.0)
+    guide["Lumora.ObrasViales"] = uid
+    guide["Lumora.Revision"] = revision
+    guide["Lumora.Detalle"] = json.dumps(works, ensure_ascii=False)
+    ctx.view_layer.update()
+    guide["Lumora.Sello"] = site._stamp(guide)
+
+
 def draw(ctx, plan, diagnostic=False):
     from . import road_control, site_review as site, mass_haul
 
@@ -133,6 +182,9 @@ def draw(ctx, plan, diagnostic=False):
             plan,
             obstacles=obstacles,
             diagnostic=diagnostic,
+            context=road_control.impact_context(
+                ctx, obj[site.SOURCE], json.loads(obj.data["Lumora.Marco"]), plan["config"]["grade"]
+            ),
         )
     else:
         verified = mass_haul.solve(current["intervals"], plan["config"])
@@ -160,8 +212,35 @@ def draw(ctx, plan, diagnostic=False):
     ):
         raise ValueError("El diagrama fue modificado o copiado. Se conserva la edición local.")
     if proposed is not None:
-        from . import road_geometry
+        from . import road_geometry, road_bodies
 
+        config = (
+            plan["config"]["grade"]
+            .get("nevi", {})
+            .get("roll", {})
+            .get("alignment", {})
+            .get("project", {})
+            .get("works", {})
+        )
+        proposal = verified["grade"].get("nevi", {}).get("project", {}).get("works")
+        bodies = road_bodies.prepare(
+            ctx,
+            uid,
+            config.get("hydro"),
+            proposal,
+            tin,
+            site,
+            shell=config.get("network", {}).get("river", {}).get("shell"),
+        )
+        guides = [o for o in ctx.scene.objects if o.get("Lumora.ObrasViales") == uid]
+        if (
+            len(guides) > 1
+            or guides
+            and (not site._stamp(guides[0]) or site._stamp(guides[0]) != guides[0].get("Lumora.Sello"))
+        ):
+            raise ValueError(
+                "Se conservan las obras editadas localmente. Revisa la guía antes de actualizar."
+            )
         paths = [o for o in ctx.scene.objects if o.get("Lumora.Barrido") == uid]
         if (
             len(paths) > 1
@@ -192,6 +271,11 @@ def draw(ctx, plan, diagnostic=False):
             bpy.data.meshes.remove(geom)
             raise ValueError("Geometría de rasante inválida.")
         geom.update()
+        try:
+            road_bodies.install(ctx, uid, ledger["revision"], site, bodies)
+        except Exception:
+            bpy.data.meshes.remove(geom)
+            raise
         if alt:
             model = alt[0]
             previous = model.data
@@ -209,6 +293,37 @@ def draw(ctx, plan, diagnostic=False):
         model["Lumora.Propuesta"] = json.dumps(plan, ensure_ascii=False)
         model["Costo USD"] = verified["cost"]
         model["Horas de equipo"] = verified["hours"]
+        project = verified["grade"].get("nevi", {}).get("project")
+        values = (
+            {
+                "Área por adquirir m²": sum(
+                    lot["area"] for lot in project["lots"] if lot["use"] == "acquire"
+                ),
+                "Avalúo estimado USD": project["costs"]["acquisition"],
+                "Redes por revisar": len(project["hits"]),
+                "FS mínimo": project["fs"],
+                "Cuneta izquierda m³/s": project["capacities"][0],
+                "Cuneta derecha m³/s": project["capacities"][1],
+            }
+            if project
+            else {}
+        )
+        works = (project or {}).get("works")
+        if works:
+            values.update(
+                {
+                    "Alcantarillas USD": works["pipes"],
+                    "Muros USD": works["walls"],
+                    "Estabilización USD": works["stabilization"],
+                }
+            )
+        _work_lines(ctx, uid, works, guides, ledger["revision"], site)
+        for key in list(model.keys()):
+            if key.startswith("Lumora.Vial · "):
+                del model[key]
+        for key, value in values.items():
+            if value is not None:
+                model["Lumora.Vial · " + key] = value
         ctx.view_layer.update()
         model["Lumora.Sello"] = site._stamp(model)
         _truck_lines(ctx, uid, plan, proposed, paths, site)

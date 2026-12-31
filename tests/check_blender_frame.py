@@ -79,6 +79,34 @@ assert len(model["slabs"]) == 2 and not model["warnings"]
 assert bpy.ops.lumora.frame_generate(solve=True) == {"FINISHED"}
 model = ui.solved(ctx)
 assert len(model["result"]["floors"]) == 2
+assert model["result"]["modal"]["target"] == 90
+assert model["result"]["modal"]["reached"]
+assert model["result"]["spectrum"]["damping"] == 0.05
+design = model["result"]["nec"]["design"]
+assert design["active"] and design["segments"] == 26 and design["limit"] == 0.02
+assert design["beams"] == 10 and design["columns"] == 6
+assert len(model["result"]["memberSpectrum"]) == 26
+assert bpy.ops.lumora.steel_resize(action="DRIFT") == {"FINISHED"}
+from lumora_blender import resize_panel
+assert not resize_panel.PLAN["changed"] and not resize_panel.PLAN["after"]["spectralOutside"]
+assert bpy.ops.lumora.steel_resize(action="CANCEL") == {"FINISHED"}
+opts.spectral_design = False
+try:
+    ui.solved(ctx)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Static-only sizing must not reuse a spectral design")
+opts.spectral_design = True
+opts.modal_target = 95
+try:
+    ui.solved(ctx)
+except ValueError:
+    pass
+else:
+    raise AssertionError("A change to the mass target must invalidate the solved model")
+opts.modal_target = 90
+assert ui.solved(ctx)["result"]["modal"]["target"] == 90
 assert abs(model["result"]["totals"][1] - 192) < 0.001
 assert max(model["result"]["balance"]) < 1e-6
 assert sum(n["support"] == "FIXED" for n in model["nodes"]) == 6
@@ -96,6 +124,12 @@ if os.environ.get("FRAME_DEMO"):
         target = folder / ("Portico." + mode)
         assert bpy.ops.lumora.frame_export(mode=mode, filepath=str(target)) == {"FINISHED"}
         assert target.is_file()
+        if mode == "zip":
+            with ZipFile(target) as z:
+                assert {"espectro.csv", "modal.csv", "torsion-pdelta.csv", "direcciones.csv"} <= set(z.namelist())
+                assert len(z.read("torsion-pdelta.csv").splitlines()) == 1 + 4 * 2 * 2
+                assert len(z.read("direcciones.csv").splitlines()) == 1 + 2 * 2 * 2 * 2
+                assert len(z.read("espectro.csv").splitlines()) == 1 + 2 * 2 * 2
     comparison = folder / "comparacion-prueba.json"
     from lumora_blender.frame_exchange import exchange_data
 
@@ -117,6 +151,11 @@ for product in ("ETABS", "SAP2000"):
     info = frame_link.inspect({"product": product})
     assert info["api"] in ("REGISTERED", "NOT_FOUND", "NOT_WINDOWS")
     assert info["frame"]["bars"] == 26
+    spectral = info["frame"]["spectral"]
+    assert set(spectral["nec"]["cases"]) == {"X+", "X-", "Y+", "Y-"}
+    assert len(spectral["nec"]["combined"]["CQC"]["srss"]) == 2
+    assert spectral["externalModal"] and min(spectral["coverage"]) >= 90
+    assert len(spectral["spectrum"]["directions"]["x"]["CQC"]["shears"]) == 2
     msg = dict(product=product, revision=info["frame"]["revision"])
     for ext, marker in (("ifc", b"IFCSTRUCTURALANALYSISMODEL"), ("html", b"<html")):
         document = frame_link.package(dict(msg, format=ext))
@@ -135,6 +174,41 @@ for product in ("ETABS", "SAP2000"):
     study = frame_link.compare(dict(msg, reference="OpenSees", json=json.dumps(ref)))
     assert product in study["sources"] and "OpenSees simulación" in study["sources"]
     assert study["stats"][0]["compared"] == 6 and study["stats"][0]["missing"]
+    assert study["seismic"][0]["groups"][0]["missing"]
+    assert study["seismic"][0]["groups"][1]["rows"][0]["state"] == "Pendiente"
+    if product == "ETABS":
+        request = dict(msg, operation="show", evaluation=study["evaluation"],
+                       case="1", pair=[0, 1], kind="reaction")
+        shown = frame_link.differences(request)
+        assert shown["highlight"]["locations"] == 1
+        assert shown["highlight"]["missing"] > 0
+        assert opts.diff_kind == "reaction" and opts.diff_pair == 1
+        assert bpy.ops.lumora.frame_differences(action="hide") == {"FINISHED"}
+        assert "highlight" not in frame_link.inspect(msg)["frame"]["comparison"]
+        assert bpy.ops.lumora.frame_differences(action="show") == {"FINISHED"}
+        assert frame_link.inspect(msg)["frame"]["comparison"]["highlight"] == shown["highlight"]
+        for patch, code in [({"evaluation": "old"}, "CSI_STALE"), ({"pair": [0, 42]}, "CSI_REVIEW")]:
+            try:
+                frame_link.differences(dict(request, **patch))
+                raise AssertionError("Invalid review accepted")
+            except LinkError as error:
+                assert error.code == code
+        force, moment = opts.diff_force, opts.diff_moment
+        opts.diff_pp = 0.25
+        assert frame_link.inspect(msg)["frame"]["comparison"]["needsRefresh"]
+        opts.diff_force = opts.diff_moment = 1e5
+        stale = frame_link.inspect(msg)["frame"]["comparison"]
+        assert stale["needsRefresh"] and "highlight" not in stale
+        assert bpy.ops.lumora.frame_differences(action="show") == {"CANCELLED"}
+        fresh = frame_link.differences(dict(request, operation="refresh"))
+        assert fresh["evaluation"] != study["evaluation"] and not fresh["needsRefresh"]
+        assert "highlight" not in fresh and fresh["stats"][0]["missing"]
+        assert fresh["limits"]["pp"] == 0.25 and fresh["seismic"] == study["seismic"]
+        opts.diff_pp = 0.5
+        opts.diff_force, opts.diff_moment = force, moment
+        assert bpy.ops.lumora.frame_differences(action="refresh") == {"FINISHED"}
+        assert ui.CACHE["difference"]["result"]["locations"] == 1
+
     assert bpy.ops.lumora.frame_generate(solve=True) == {"FINISHED"}
     assert ui.solved(ctx)["comparison"]["sources"] == study["sources"]
     for patch, code in [

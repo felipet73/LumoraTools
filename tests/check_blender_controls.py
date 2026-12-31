@@ -64,6 +64,7 @@ def batch(source):
     bar = dict(
         id=source[0],
         name="C1",
+        sourceGroup="12" if source == "Tekla" else "PB",
         material="A36",
         profile="I",
         section=[580, 320, 20, 26],
@@ -95,6 +96,94 @@ for req in (tek, eta):
     open_batch(req, "same")
 assert len([o for o in scene.objects if sync.STAMP in o]) == 2
 assert (bar("T").location - bar("E").location).length < 0.0001
+assert bar("T")["Lumora.FaseTekla"] == "12"
+assert bar("E")["Lumora.PlantaETABS"] == "PB"
+from lumora_blender.coordination_audit import station_lookup, compare
+
+locate = station_lookup([(0, 0), (10, 0), (10, 10)], [1000, 1010, 1020])
+assert locate((3, -2)) == (1003, 2) and locate((12, 6)) == (1016, 2)
+assert locate((2, 1)) == (1002, -1)
+assert locate((-1, 0)) == (None, None)
+assert locate((10, 0))[0] == 1010
+crossing = station_lookup([(0, 0), (2, 2), (2, 0), (0, 2)], [0, 3, 5, 8])
+assert crossing((1, 1)) == (None, None)
+apply("Avenida-R1.xml", "Avenida", frame["id"])
+sources = site.review(dict(action="auditSources"))
+audit = dict(
+    action="audit",
+    alignment=sources["axes"][0]["key"],
+    surface=next(x["key"] for x in sources["surfaces"] if x["part"] == "TIN/B2"),
+    etabs=next(x["key"] for x in sources["models"] if x["host"] == "ETABS"),
+    tekla=next(x["key"] for x in sources["models"] if x["host"] == "Tekla"),
+    radius=100,
+    tolerance=5,
+    vertical=10,
+    target=0,
+)
+report = site.review(audit)
+(pair,) = report["rows"]
+assert pair["alerts"] == [] and pair["distance"] < 0.01, report
+assert pair["e"]["group"] == "PB" and pair["t"]["group"] == "12"
+(foot,) = pair["t"]["points"]
+assert abs(foot["station"] - 1000) < 0.001 and abs(foot["offset"]) < 0.001, foot
+assert report["datum"] == p.datum
+assert math.dist(foot["xyz"], [785321.1, 9978123.65, 2810]) < 0.001
+a = dict(eta["packet"]["members"][0])
+b = dict(
+    a,
+    id="T",
+    start=a["end"],
+    end=a["start"],
+    normal=[0, -1, 0],
+    profile="IPE",
+    material="A572",
+    section=[400, 260, 12, 16],
+)
+(diff,) = compare([(a, a, set())], [(b, b, set())], audit)
+assert set(diff["alerts"]) == {"reversed", "material", "section", "profile", "orientation"}
+(without_axis,) = site.review(dict(audit, alignment=""))["rows"]
+assert without_axis["e"]["points"][0]["station"] is None
+route = next(x for x in scene.objects if x.get(site.PART, "").startswith("AXIS/"))
+route.location.x += 1
+try:
+    site.review(audit)
+    raise AssertionError("edited alignment")
+except LinkError as exc:
+    assert exc.code == "SITE_AUDIT_AXIS"
+route.location.x -= 1
+pick = dict(audit, action="auditSelect", token=report["token"], indices=[0])
+assert site.review(pick)["selected"] == 2
+assert set(ctx.selected_objects) == {bar("T"), bar("E")}
+bar("T").location.z += 2
+(row,) = site.review(audit)["rows"]
+assert set(row["alerts"]) == {"local", "offset", "elevation"}, row
+assert abs(row["distance"] - 20) < 0.01
+assert len(site.review(dict(audit, radius=15))["rows"]) == 2
+assert len(site.review(dict(audit, target=20))["rows"]) == 1
+try:
+    site.review(pick)
+    raise AssertionError("stale selection")
+except LinkError as exc:
+    assert exc.code == "SITE_STALE"
+bar("T").location.z -= 2
+tin.location.z += 1
+try:
+    site.review(audit)
+    raise AssertionError("edited TIN")
+except LinkError as exc:
+    assert exc.code == "SITE_AUDIT_TIN"
+tin.location.z -= 1
+duplicate = bar("T").copy()
+duplicate.data = bar("T").data.copy()
+ctx.collection.objects.link(duplicate)
+ambiguous = site.review(audit)["rows"]
+assert len(ambiguous) == 3 and all("ambiguous" in x["alerts"] for x in ambiguous), ambiguous
+assert sum("duplicate" in x["alerts"] for x in ambiguous) == 2
+bpy.data.objects.remove(duplicate, do_unlink=True)
+assert site.review(audit)["token"] == report["token"]
+tek["packet"]["members"][0]["sourceGroup"] = "14"
+assert sync.pull(open_batch(tek, "incoming"))["rows"][0]["state"] == "same"
+assert bar("T")["Lumora.FaseTekla"] == "14" and len(site.review(audit)["rows"]) == 1
 read = open_batch(tek, "same")
 sample = dict(id="T", station=0.5, caseName="U1", step="Max", values=[1, 2, 3, 4, 5, 6])
 args = dict(read, operation="preview", samples=[sample])
@@ -140,6 +229,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert test["Datum vertical"] == p.datum
     assert any(r["Estado"] == "Sin cobertura" and r["Aplicación"] == "AutoCAD" for r in records)
     bar("T").location.x += 25000
+    assert any("outside" in r["alerts"] for r in site.review(audit)["rows"])
     assert any(r[-1] == "Sin cobertura" for r in checks.survey(ctx, 5, 0, False)[0])
     bar("T").location.x -= 25000
     p.model = "Archivo"

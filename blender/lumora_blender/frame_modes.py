@@ -1,7 +1,5 @@
 """Pair in-plane shapes using the common seismic mass, without assuming mode order."""
 
-from itertools import permutations
-
 import numpy as np
 
 
@@ -17,17 +15,48 @@ def _close(a, b):
     return abs(a - b) <= 0.005 * max(a, b)
 
 
+def _assignment(cost):
+    """Minimum-cost perfect matching by shortest augmenting paths, O(n³)."""
+    n = len(cost)
+    u, v = np.zeros(n + 1), np.zeros(n + 1)
+    partner = np.zeros(n + 1, dtype=int)
+    previous = np.zeros_like(partner)
+    for row in range(1, n + 1):
+        partner[0] = row
+        slack = np.full(n + 1, np.inf)
+        used = np.zeros(n + 1, dtype=bool)
+        col = 0
+        while partner[col]:
+            used[col] = True
+            i = partner[col]
+            free = np.flatnonzero(~used)
+            delta = cost[i - 1, free - 1] - u[i] - v[free]
+            better = delta < slack[free]
+            slack[free[better]] = delta[better]
+            previous[free[better]] = col
+            col = free[np.argmin(slack[free])]
+            step = slack[col]
+            u[partner[used]] += step
+            v[used] -= step
+            slack[free] -= step
+        while col:
+            parent = previous[col]
+            partner[col] = partner[parent]
+            col = parent
+    return np.argsort(partner[1:]).tolist()
+
+
 def assign(base, other, root, minimum):
-    """Maximise total MAC for up to six modes. Penalise neither sign nor scale."""
+    """Maximise total MAC independently of sign and scale. Break ties by period."""
     a, b = _unit(base, root), _unit(other, root)
     dots = np.clip(a @ b.T, -1.0, 1.0)
     mac = dots**2
     ta, tb = base["periods"], other["periods"]
     size = max(len(a), len(b))
-    def score(order):
-        pairs = [(i, j) for i, j in enumerate(order[:len(a)]) if j < len(b)]
-        return sum(mac[i, j] for i, j in pairs), -sum(abs(ta[i] - tb[j]) for i, j in pairs)
-    order = max(permutations(range(size)), key=score)
+    cost = np.zeros((size, size))
+    distance = abs(np.subtract.outer(ta, tb))
+    cost[:len(a), :len(b)] = -mac + 1e-12 * distance / max(1.0, distance.max())
+    order = _assignment(cost)
     matched = []
     for i, j in enumerate(order):
         item = dict(index=j + 1 if j < len(b) else None, mac=None, sign=1, state="Pendiente")

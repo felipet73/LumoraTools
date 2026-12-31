@@ -19,7 +19,8 @@ LIMITS = [
     "DBF y sección rectangular simétrica. Verificar torsión, losa participante, rigidez efectiva y efectos no lineales.",
     "Cortante de piezas con Vc = 0, dos ramas y factor 0.75. Confirmar cierre y anclaje del acero transversal.",
     "Nudos con factor 0.85. Cota conservadora Tpr + |Vcol| con Vcol del análisis. Revisar equilibrio plástico y confinamiento.",
-    "NEC-SE-DS 6.3.8–9. Deriva media. Para esfuerzos se usa el mayor factor de cada acción lateral en todos los pisos.",
+    "NEC-SE-DS 6.3.8–9. Deriva estática media y espectral de borde. Factor máximo por acción y signo.",
+    "CQC espacial y raíz X² + Y². Extremos conservadores de P, My y Mz con gravedad, sin simultaneidad física.",
     "ACI 6.6.4. K y Cm de curvatura local iguales a 1, EI = 0.2 Ec Ig. Confirmar restricción y longitud libre en cada eje.",
     "P-Mx-My por combinación y extremo. Verificar torsión accidental, simultaneidad sísmica, derivas de borde y máximos interiores.",
     "Sin certificación. Revisar punzonamiento, suelo y validación profesional de la edición y del proyecto.",
@@ -254,6 +255,9 @@ def anchors(r, p, c, columns, cages):
         near = "lo" if end else "hi"
         pos = p[face][k]
         supports = [q for q in columns if q["lo"][k] - 1e-6 <= pos <= q["hi"][k] + 1e-6]
+        if any("pieces" in cages.get(q["name"], {}) for q in supports):
+            # A column starting exactly at the beam top is not a second anchorage.
+            supports = [q for q in supports if min(p["hi"][2], q["hi"][2]) - max(p["lo"][2], q["lo"][2]) > 1e-6]
         if len(supports) != 1:
             r.pending(
                 "Anclaje " + side,
@@ -262,7 +266,7 @@ def anchors(r, p, c, columns, cages):
             )
             continue
         col = supports[0]
-        if not o["anchor_end" if end else "anchor_start"]:
+        if "joint" not in o and not o["anchor_end" if end else "anchor_start"]:
             r.check(
                 "Anclaje " + side,
                 "NEC 4.2.7",
@@ -281,6 +285,11 @@ def anchors(r, p, c, columns, cages):
         for group in ("Superior", "Inferior"):
             group_bars = [bar for bar in c["bars"] if bar[0] == group]
             d = group_bars[0][1]
+            if "joint" in o:
+                from .steel_joints import check_end
+
+                check_end(r, c, group_bars, end, col, support)
+                continue
             bend = hooked_end(c, group_bars[0], end)
             z = bend[-1][2]
             r.bound(
@@ -315,11 +324,15 @@ def anchors(r, p, c, columns, cages):
                     inside,
                     f"Proyección {reach:g} mm. Límite físico {far:g} mm en {col['name']}.",
                 )
-            r.pending(
-                "Cara opuesta · " + title,
-                "NEC 4.2.7",
-                "Revisar cara opuesta y cruces en el núcleo confinado.",
-            )
+            note = "Revisar cara opuesta y cruces en el núcleo confinado."
+            verified = False
+            if support and "pieces" in support and inside:
+                from .steel_continuity import hook_evidence
+
+                verified, note = hook_evidence(p["name"], support, cages, group, end, reach, far)
+            r.add("Cara opuesta · " + title, "NEC 4.2.7", "OK" if verified else "REVISAR", note)
+            if support and "pieces" in support:
+                r.rows[-1]["support"] = col["name"]
 
 
 def foundation(r, p, c, parts, cages):
@@ -593,8 +606,9 @@ def audit(model, cages):
         rows.extend(r.rows)
     stability = frame_stability.stories(model)
     design = frame_stability.design_model(model, stability)
+    forces = {} if any("pieces" in c for c in cages.values()) else None
     if design is not None:
-        capacity, joints, biaxial = steel_capacity.check(design, cages, Review)
+        capacity, joints, biaxial = steel_capacity.check(design, cages, Review, demands=forces)
     else:
         capacity, joints, biaxial = [], [], []
     for level in stability:
@@ -625,6 +639,30 @@ def audit(model, cages):
         for row in r.rows:
             row["storeyZ"] = z
         capacity.extend(r.rows)
+    from .frame_design import drifts, DRIFT_LIMIT
+
+    result = model.get("result", {})
+    enabled = model.get("input", {}).get("spectralDesign")
+    spec = result.get("nec", {}).get("design", {})
+    values = drifts(result) if enabled else []
+    pending = bool(enabled and result and (not spec.get("segments") or not result.get("memberSpectrum")))
+    if pending:
+        r = Review(model["bars"][0]["name"])
+        r.pending("Envolvente espectral", "NEC-SE-DS 6.3",
+                  spec.get("pending") or result.get("spectrumPending") or "Recalcula el pórtico y revisa los modos.")
+        capacity.extend(r.rows)
+    for i, axis, value in values:
+        z = result["floors"][i-1]["z"]
+        col = next((b for b in model["bars"] if b["axis"] == 2 and b["start"][2] < z <= b["end"][2]), model["bars"][0])
+        r = Review(col["name"])
+        label = f"Piso {i} {axis.upper()} · deriva CQC"
+        ref = "NEC-SE-DS tabla 7 · CQC y SRSS direccional"
+        if value is None:
+            r.pending(label, ref, "Revisa la estabilidad de segundo orden.")
+        else:
+            r.check(label, ref, value <= DRIFT_LIMIT, f"{value:.4%} / máx. {DRIFT_LIMIT:.2%}", value/DRIFT_LIMIT)
+        r.rows[-1]["storeyZ"] = z
+        capacity.extend(r.rows)
     for row in capacity:
         row["category"] = "capacity"
     rows.extend(capacity)
@@ -632,7 +670,19 @@ def audit(model, cages):
 
     wall_rows, walls, wall_summary = wall_design.audit(model, design, cages)
     rows.extend(wall_rows)
+    from . import steel_continuity
+
+    if any("joint" in c.get("options", {}) for c in cages.values()):
+        from .steel_joints import review
+        review(model["parts"], cages, rows)
+    continuity = steel_continuity.audit(model["parts"], cages, rows, forces)
+    from . import joint_catalog
+    documentary = joint_catalog.report(model, cages, rows, continuity)
     summary = dict(
+        spectralMembers=spec.get("segments",0) if enabled else 0,
+        spectralPending=pending,
+        spectralOutside=sum(v is not None and v>DRIFT_LIMIT for _,_,v in values),
+        maxSpectralDrift=max((v for _,_,v in values if v is not None),default=None),
         splices=sum(c.get("splices", 0) for c in cages.values()),
         starters=sum(
             len(c["bars"]) for c in cages.values() if c["kind"] == "Columna" and c["options"]["starters"]
@@ -664,6 +714,14 @@ def audit(model, cages):
         biaxial=biaxial,
         stability=stability,
     )
+    if documentary:
+        report["jointReview"] = documentary
+    if continuity:
+        report["continuity"] = continuity
+    if enabled:
+        report["spectralDrifts"] = [
+            dict(level=i, axis=a, value=v) for i, a, v in values
+        ]
     if "fem" in model:
         report["fem"] = model["fem"]
     if walls:

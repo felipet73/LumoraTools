@@ -4,6 +4,66 @@
 
 Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y **GLB**.
 
+## Panorámicas 16K en Recorridos 360°
+
+Desde Lumora para Blender 0.275.0, inicia el vínculo y abre en LumoraNet **Recorridos 360° › Generar desde un modelo** o el asistente desde Interiorismo. Elige las vistas del modelo BIM o diseño, **Calidad › Blender Cycles fotorrealista › 16K** y las muestras. También puedes usar el motor del navegador. En modo navegador, mantén la pestaña abierta.
+
+Para usar un archivo nativo, guarda el archivo .blend con al menos una cámara. En el paso **Origen** pulsa **Usar cámaras de Blender** y marca las vistas que quieres generar. Cada cámara conserva su posición y rumbo, con el horizonte nivelado. El proceso usa la escena activa guardada, sus materiales y sus luces, con scripts, secuenciador y composición desactivados. Si cambias el modelo, vuelve a guardar y selecciona otra vez las cámaras.
+
+Para archivos BIM y diseños, el complemento recibe el GLB en bloques. Un segundo proceso de Blender importa la escena por vista y calcula los 512 mosaicos de 512 × 512 con Cycles en CPU. Conserva disponible la GPU de la sesión interactiva y no sustituye la escena abierta. El coste de CPU y la duración dependen de las muestras, luces y geometría. Solo se procesa una panorámica por vínculo. **Cancelar captura** interrumpe el trabajo en curso. En el modo de pestaña, si se pierde el vínculo, los temporales se eliminan al cerrar el vínculo o tras cinco minutos sin consultas.
+
+### Continuar con el navegador cerrado
+
+Elige **Blender Cycles** y **16K**. Activa **Continuar con el navegador cerrado** y espera el mensaje **Blender recibió el lote**. El proceso local necesita el equipo encendido, espacio en disco y acceso a la API para entregar el resultado. Conserva la misma revisión del .blend y sus texturas. La captura WebGL sigue disponible en la página.
+
+El proceso guarda cada JPEG en el perfil de Blender y reintenta los envíos interrumpidos. Retira cada vista del disco tras su confirmación. La API comprueba el contexto, permisos y versión antes de incorporar todas las escenas juntas. Consulta **Notificaciones → Panorámicas 16K listas** para abrir el recorrido. Tras una interrupción, vuelve a enlazar Blender y abre el mismo modelo y perfil de navegador para consultar o reanudar. La autorización específica caduca en 14 días y se renueva al reanudar desde Lumora. Si hay un cambio de versión, revisa el recorrido antes de descartar el lote.
+
+Se usa la API del sitio configurado en el complemento, o el puerto 3001 en desarrollo. Para una API separada configura la variable de entorno LUMORA_API_URL con la dirección HTTPS completa, incluido /api, antes de abrir Blender.
+
+### Procesar varias cámaras en la pestaña y reanudar
+
+Marca las vistas y pulsa **Generar**. Lumora procesa una vista cada vez. Con **Segundo plano** puedes seguir trabajando en la misma página mientras una tarjeta muestra la vista y el avance del lote. **Pausar** deja terminar el mosaico en curso. **Reanudar** continúa en la misma escena. Cycles conserva el modelo cargado mientras el vínculo está activo.
+
+**Detener y guardar** interrumpe el proceso y conserva el avance local. Si cierras o recargas la pestaña, vuelve a entrar en el mismo contexto, elige la misma revisión del modelo o del .blend y abre el paso de calidad. Pulsa **Reanudar lote**. Se recuperan las vistas, muestras, motor y destino del lote original. Los JPEG de la vista en curso se guardan en IndexedDB de este navegador y se eliminan al confirmar la subida. Las vistas anteriores se reutilizan por su identificador. Una segunda pestaña no puede ejecutar el mismo lote a la vez.
+
+Mantén disponible el almacenamiento del sitio. Al borrarlo se pierde el avance local. Si cambió el recorrido en el servidor, revisa el conflicto antes de generar un nuevo lote. **Descartar lote** borra el avance local y conserva el recorrido en Lumora. El procesamiento del navegador requiere mantener abierta la página y puede ralentizarse en pestañas inactivas.
+
+El servidor genera un JPEG de 16.384 × 8.192 y sus niveles para el visor. Se mantiene el límite de 128 MiB por panorámica comprimida. Si se supera, reduce la resolución o el ruido del renderizado.
+
+## Escenas grandes en Interiorismo
+
+Con Lumora para Blender 0.272.0, en modo Objeto abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
+Los modelos grandes se agrupan automáticamente por planta y habitación en un archivo .lglb de Lumora.
+Cada grupo contiene los datos de un glTF 2.0 con sus materiales, imágenes y propiedades.
+Para reconocer la habitación se utiliza el IfcSpace de Bonsai, una propiedad como Habitación o Room
+o una colección como «Habitación Sala». Las piezas sin habitación quedan en el grupo común del nivel.
+Mantén las piezas visibles y seleccionables. Cada grupo admite hasta 4095 MiB. Si una sola pieza
+supera ese límite, divídela en Blender. Reserva espacio temporal para dos copias del paquete y el grupo en curso.
+Los modelos de más de 2047 MiB comparten una reserva de 16 GiB por biblioteca, independiente de la cuota ordinaria.
+Tras verificar la transferencia, el visor usa la posición de la cámara y los límites de las piezas
+para solicitar geometría y texturas de la vista. Al alejarse de una zona se liberan recursos
+que ya no se usan. Mantén la conexión con LumoraCloud al recorrer el modelo.
+Se conservan las texturas y materiales compatibles incluidos en el GLB y las propiedades BIM
+exportadas. Los nodos procedimentales exclusivos de Blender deben hornearse antes de exportar.
+Los archivos de más de 8 MiB viajan en bloques de 8 MiB. El panel muestra el porcentaje, los MiB y
+los bloques que LumoraCloud confirmó. Al llegar al 100 % se verifica el archivo. Espera a que aparezca
+el modelo y guarda el proyecto para conservar el nuevo origen.
+
+- **Pausar** permite terminar el bloque en curso. Para continuar tras un corte o una recarga, vuelve
+  al mismo proyecto en el mismo navegador y cuenta, abre **Blender** y elige **Reanudar glTF**.
+  Si el vínculo se perdió, vuelve a introducir el código de Blender.
+- La reserva dura 24 horas. Blender conserva hasta dos copias temporales mientras el vínculo siga
+  activo. Si se cerró, se puede reexportar la escena para continuar solo si coincide su SHA-256.
+  Si cambió, usa **Descartar transferencia** y vuelve a importar. Descartar libera la reserva pendiente.
+- La versión 0.268.0 mantiene el envío directo de hasta 512 MiB. Las familias, los IFC y los envíos
+  hacia Blender conservan los límites anteriores.
+
+Para habilitarlo, instalar primero la API con las migraciones de Archivos 348, 349, 350, 351 y 352 y actualizar
+Interiorismo. El almacenamiento S3 debe admitir carga multiparte, finalización condicional y lectura
+por rangos. Configura el abandono de cargas multipartes incompletas después de dos días como
+respaldo de la limpieza automática. El proxy debe aceptar bloques de 8 MiB y permitir que termine
+la verificación del archivo completo.
+
 ## Instalación
 
 1. Para el panel integrado, descarga `lumora_blender_windows_x64.zip` de una ejecución exitosa en [GitHub Actions](https://github.com/felipet73/LumoraTools/actions/workflows/ci.yml). Puedes seleccionar ese archivo directamente en Blender. Si tienes una descarga anterior llamada `lumora-blender-windows-x64.zip`, extrae ese archivo para obtener el instalador con guiones bajos. Requiere Windows x64 y [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).

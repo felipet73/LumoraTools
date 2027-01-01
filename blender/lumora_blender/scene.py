@@ -14,6 +14,7 @@ import mathutils
 
 from . import cad_live, cad_ports, ifc_texture, appearance, bim, ifc_builder, ifc_identity, ifc_step, model_files, lumora_scene
 from .link import LinkError
+from . import glb_transfer
 
 
 def _bonsai_file():
@@ -241,7 +242,7 @@ def _bim_extras(obj, tool):
     return extras
 
 
-def _with_bim_metadata(raw, *, selected=False):
+def _with_bim_metadata(raw, *, selected=False, output=None, spatial=None):
     # Enrich only the JSON chunk. No temporary ID properties on linked objects,
     # no changes to the binary geometry, embedded textures, or animation tracks.
     size = int.from_bytes(raw[12:16], "little")
@@ -260,8 +261,15 @@ def _with_bim_metadata(raw, *, selected=False):
     for scene in doc.get("scenes", []):
         for private in (ifc_identity.KEY, "_lumora_scene_revision", structural_panel.GLOBAL, "_lumora_frame", "lumora_frame", "lumora_site", "lumora_struct_view"):
             scene.get("extras", {}).pop(private, None)
-    tool, source = _bonsai_file()
-    project_id, product_ids = ifc_identity.blender_ids(bpy.context.scene, source if tool is not None else None)
+    if spatial is not None:
+        tool, project_id, product_ids, (level, room, room_id), batch = spatial
+        expected = {obj.name for obj in batch if obj.type == "MESH" and obj.data.polygons}
+        actual = {node.get("name") for node in doc.get("nodes", []) if "mesh" in node}
+        if not actual or not expected.issubset(actual):
+            raise LinkError("GLB_PART_SELECTION")
+    else:
+        tool, source = _bonsai_file()
+        project_id, product_ids = ifc_identity.blender_ids(bpy.context.scene, source if tool is not None else None)
     for exported_scene in doc.get("scenes", []):
         exported_scene.setdefault("extras", {})["Lumora.IfcProject"] = project_id
     for node in doc.get("nodes", []):
@@ -293,29 +301,46 @@ def _with_bim_metadata(raw, *, selected=False):
         if obj in product_ids:
             metadata.setdefault("GlobalId", product_ids[obj])
         extras.update(metadata)
+        if spatial is not None:
+            extras["lumoraLevel"] = level
+            if room:
+                extras["lumoraRoom"] = room
+            if room_id:
+                extras["lumoraRoomId"] = room_id
         for field, value in ifc_identity.revit_fields(bim.properties(obj)).items():
             extras["Lumora_Revit." + field] = value
         for key in tuple(extras):
             if key.startswith((structural_panel.PREFIX, "Lumora_Propiedades." + structural_panel.PREFIX)):
                 del extras[key]
         extras.update(structural_panel.properties(obj))
-    return _json_chunk(raw, size, doc)
+    return _json_chunk(raw, size, doc, output)
 
 
-def _json_chunk(raw, size, doc):
+def _json_chunk(raw, size, doc, output=None):
     chunk = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     chunk += b" " * (-len(chunk) % 4)
     total = len(raw) - size + len(chunk)
-    return b"".join((raw[:8], total.to_bytes(4, "little"), len(chunk).to_bytes(4, "little"),
-                     b"JSON", chunk, memoryview(raw)[20 + size:]))
+    if total > 0xffffffff or (output is not None and total > glb_transfer.LIMIT):
+        raise LinkError("INTERIOR_CHUNK_LIMIT")
+    head = (raw[:8], total.to_bytes(4, "little"), len(chunk).to_bytes(4, "little"), b"JSON", chunk)
+    if output is not None:
+        output.writelines(head)
+        for pos in range(20 + size, len(raw), glb_transfer.BLOCK):
+            output.write(raw[pos:pos + glb_transfer.BLOCK])
+        return
+    return b"".join((*head, memoryview(raw)[20 + size:]))
 
 
-def _glb_bytes(selected: bool = False) -> bytes:
+INTERIOR_GLB_BYTES = 512 * 1024 * 1024
+
+
+def _glb_bytes(selected: bool = False, *, interior=False, output=None, spatial=None):
     """Binary glTF of the visible scene, or only of the selected objects (families)."""
-    cad_live.sync(bpy.context.scene)
-    if not selected:
-        from .bim_ai import restore_view
-        restore_view()
+    if spatial is None:
+        cad_live.sync(bpy.context.scene)
+        if not selected:
+            from .bim_ai import restore_view
+            restore_view()
     if selected and not bpy.context.selected_objects:
         raise LinkError("NOTHING_SELECTED")
     with tempfile.TemporaryDirectory() as tmp:
@@ -341,19 +366,41 @@ def _glb_bytes(selected: bool = False) -> bytes:
                     for child in added:
                         child.select_set(False)
             else:
-                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True, export_extras=True)
+                bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True,
+                                          use_selection=spatial is not None, export_extras=True)
+        if output is not None:
+            import mmap
+            if os.path.getsize(path) > glb_transfer.LIMIT:
+                raise LinkError("INTERIOR_CHUNK_LIMIT")
+            with open(path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as raw:
+                return _with_bim_metadata(raw, output=output, spatial=spatial)
+        if interior and os.path.getsize(path) > INTERIOR_GLB_BYTES:
+            raise LinkError("INTERIOR_GLB_LIMIT")
         with open(path, "rb") as fh:
             raw = fh.read()
             return _with_bim_metadata(raw, selected=selected)
 
 
-def export(message: Dict[str, Any]) -> Dict[str, str]:
+def _spatial_snapshot(output):
+    from . import glb_spatial
+    from .bim_ai import restore_view
+    cad_live.sync(bpy.context.scene)
+    restore_view()
+    return glb_spatial.snapshot(output, _glb_bytes, _bonsai_file)
+
+
+def export(message: Dict[str, Any]) -> Dict[str, Any]:
     fmt = message.get("format")
     base = os.path.splitext(_document())[0]
     if fmt == "ifc":
         data, name, mime = ifc_bytes(), base + ".ifc", "application/x-step"
     elif fmt == "glb":
         selected = message.get("selected") is True
+        if not selected and message.get("transfer") == "interior-glb-v1":
+            data = _glb_bytes(interior=True)
+            if len(data) > INTERIOR_GLB_BYTES:
+                raise LinkError("INTERIOR_GLB_LIMIT")
+            return {"name": base[:196] + ".glb", "binary": data}
         data = _glb_bytes(selected)
         name = (_selection_name() if selected else base) + ".glb"
         mime = "model/gltf-binary"
@@ -496,6 +543,9 @@ HANDLERS = {
     "info": info,
     "takeoff": takeoff,
     "export": export,
+    "glbStart": lambda msg: glb_transfer.start(msg, _document(), _spatial_snapshot if msg.get("spatialVersion") == 1 else _glb_bytes),
+    "glbPart": glb_transfer.part,
+    "glbRelease": glb_transfer.release,
     "import": import_model,
     "importFamily": import_family,
     "openUrl": open_url,

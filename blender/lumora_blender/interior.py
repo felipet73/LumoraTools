@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, Optional
 import bpy
 
 from . import interior_plan as plan
-from . import model_files
+from . import model_files, panorama_jobs
 from .link import LinkError
 
 COLLECTION = "Lumora"
@@ -75,6 +75,17 @@ def _camera(message: Dict[str, Any], settings: Dict[str, Any]) -> None:
     pos = plan.to_blender(cam.get("position"))
     target = plan.to_blender(cam.get("target"))
     obj.location = pos
+    raw = message.get("settings")
+    if isinstance(raw, dict) and raw.get("panorama") is True:
+        # Keep the horizon level. Scene links use the horizontal heading.
+        data.type = "PANO"
+        pano = data if hasattr(data, "panorama_type") else data.cycles
+        pano.panorama_type = "EQUIRECTANGULAR"
+        target = (target[0], target[1], pos[2])
+        if pos == target:
+            target = (pos[0], pos[1] + 1, pos[2])
+    else:
+        data.type = "PERSP"
     obj.rotation_euler = plan.look_rotation(pos, target)
     # three.js fov is vertical.
     data.sensor_fit = "VERTICAL"
@@ -268,5 +279,6 @@ def run_script(message: Dict[str, Any]) -> Dict[str, str]:
 HANDLERS = {
     "interiorScene": scene,
     "interiorRender": render,
+    **panorama_jobs.HANDLERS,
     "runScript": run_script,
 }

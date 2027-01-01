@@ -67,6 +67,40 @@ class PanoramaLinkTest(unittest.TestCase):
         jobs.cancel(token)
         self.assertFalse(root.exists())
 
+    def test_resume_and_pause_drain_completed_cells(self):
+        jobs = self.jobs
+        for offset in (-1, 512, "1", True):
+            with self.assertRaises(LinkError):
+                jobs.start({"bytes": 20, "camera": {}, "first": offset})
+        token = jobs.start({"bytes": 20, "camera": {}, "first": 510})
+        self.assertEqual(token["first"], 510)
+        job = jobs._active
+        job.process = types.SimpleNamespace(poll=lambda: 0)
+        for n in [510, 511]:
+            (job.root / f"{n}.jpg").write_bytes(str(n).encode())
+        with self.assertRaises(LinkError):
+            jobs.read({**token, "index": 509})
+        cells = jobs.read({**token, "index": 510, "paused": True})["cells"]
+        self.assertEqual([base64.b64decode(c) for c in cells], [b"510", b"511"])
+        self.assertTrue((job.root / "pause").exists())
+        jobs.read({**token, "index": 511, "paused": False})
+        self.assertFalse((job.root / "pause").exists())
+
+    def test_reconnect_rotates_the_worker_lease(self):
+        jobs = self.jobs
+        body = {"bytes": 20, "camera": {}, "resumeKey": "a" * 36}
+        first = jobs.start(body)
+        worker = jobs._active
+        worker.process = types.SimpleNamespace(poll=lambda: 0)
+        with self.assertRaisesRegex(LinkError, "PANORAMA_BUSY"):
+            jobs.start({**body, "resumeKey": "b" * 36})
+        second = jobs.start({**body, "first": 50})
+        self.assertTrue(second["attached"])
+        self.assertIs(worker, jobs._active)
+        with self.assertRaises(LinkError):
+            jobs.cancel(first)
+        jobs.cancel(second)
+
     def test_lease_and_worker_exit(self):
         jobs = self.jobs
         token = jobs.start({"bytes": 20, "camera": {}})

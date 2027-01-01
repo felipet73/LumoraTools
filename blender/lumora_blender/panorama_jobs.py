@@ -1,5 +1,6 @@
 """One cancellable 16K Cycles worker per authenticated Lumora Link session."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -55,11 +56,14 @@ def cameras(_msg):
         raise LinkError("PANORAMA_NO_CAMERA")
     token = secrets.token_hex(16)
     _selection = (token, revision, poses)
-    return {"selection": token, "title": scene.name, "points": items}
+    fingerprint = hashlib.sha256(json.dumps([revision, poses]).encode()).hexdigest()
+    return {"selection": token, "revision": fingerprint, "title": scene.name, "points": items}
 
 
 class _Capture:
-    def __init__(self, size):
+    def __init__(self, size, first=0, resume=None):
+        self.resume = resume
+        self.first = first
         self.token = secrets.token_hex(16)
         self.size = size
         self.offset = 0
@@ -109,8 +113,22 @@ def _job(msg):
 def start(msg):
     global _active
     expire()
+    first = msg.get("first", 0)
+    if type(first) is not int or not 0 <= first < 512:
+        raise LinkError("BAD_REQUEST")
+    resume = msg.get("resumeKey")
+    if resume is not None and (not isinstance(resume, str) or len(resume) != 36):
+        raise LinkError("BAD_REQUEST")
     if _active:
-        raise LinkError("PANORAMA_BUSY")
+        # Reconnect a refreshed browser to its own worker. Rotate the lease
+        # so late requests from the old page cannot cancel the resumed view.
+        if not resume or resume != _active.resume or first < _active.first:
+            raise LinkError("PANORAMA_BUSY")
+        if _active.process and _active.process.poll() in (None, 0):
+            _active.token = secrets.token_hex(16)
+            _active.touched = time.monotonic()
+            return {"job": _active.token, "first": first, "attached": True}
+        clear()  # the previous tab only sent part of the GLB
     if "selection" in msg:
         if not _selection or msg["selection"] != _selection[0] or _saved() != _selection[1]:
             raise LinkError("PANORAMA_CHANGED")
@@ -118,23 +136,23 @@ def start(msg):
         if not pose:
             raise LinkError("PANORAMA_NO_CAMERA")
         path, _, _, scene, frame = _selection[1]
-        job = _Capture(0)
-        metadata = {"camera": pose, "settings": {"samples": msg.get("samples")},
+        job = _Capture(0, first, resume)
+        metadata = {"first": first, "camera": pose, "settings": {"samples": msg.get("samples")},
                     "blend": path, "scene": scene, "frame": frame}
         (job.root / "scene.json").write_text(json.dumps(metadata), encoding="utf8")
         job.launch()
         _active = job
-        return {"job": job.token}
+        return {"job": job.token, "first": first}
     size = msg.get("bytes")
     if type(size) is not int or not 20 <= size <= 0xffffffff or not isinstance(msg.get("camera"), dict):
         raise LinkError("BAD_REQUEST")
-    meta = json.dumps({k: msg.get(k) for k in ("camera", "settings", "light", "sky")})
+    meta = json.dumps(dict(first=first, **{k: msg.get(k) for k in ("camera", "settings", "light", "sky")}))
     if len(meta) > 1024 * 1024:
         raise LinkError("BAD_REQUEST")
-    job = _Capture(size)
+    job = _Capture(size, first, resume)
     (job.root / "scene.json").write_text(meta, encoding="utf8")
     _active = job
-    return {"job": job.token}
+    return {"job": job.token, "first": first}
 
 
 def append(msg):
@@ -159,8 +177,15 @@ def append(msg):
 def read(msg):
     job = _job(msg)
     index = msg.get("index")
-    if not job.process or type(index) is not int or not 0 <= index < 512:
+    if not job.process or type(index) is not int or not job.first <= index < 512:
         raise LinkError("BAD_REQUEST")
+    # Pause at a JPEG boundary. Keep serving the already completed cells
+    # until the browser has committed them, even while rendering is paused.
+    marker = job.root / "pause"
+    if msg.get("paused") is True:
+        marker.touch(exist_ok=True)
+    else:
+        marker.unlink(missing_ok=True)
     status = job.process.poll()
     if status:
         clear()

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import types
+import time
 
 
 def render(root):
@@ -77,7 +78,16 @@ def render(root):
     cam = scene.camera.data
     if not hasattr(cam, "longitude_min"):
         cam = cam.cycles
-    for i in range(512):
+    for i in range(msg.get("first", 0), 512):
+        marker = root / "pause"
+        while True:
+            try:
+                heartbeat = marker.stat().st_mtime
+            except FileNotFoundError:
+                break
+            if time.time() - heartbeat > 300:
+                raise RuntimeError("Expired panorama session")
+            time.sleep(0.2)
         cam.longitude_min, cam.longitude_max, cam.latitude_min, cam.latitude_max = plan.panorama_patch(i)
         if "FINISHED" not in bpy.ops.render.render(write_still=True):
             raise RuntimeError("Tile failed")

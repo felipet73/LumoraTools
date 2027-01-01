@@ -92,6 +92,16 @@ def look_rotation(position: Vec, target: Vec) -> Tuple[float, float, float]:
     return (math.pi / 2 + pitch, 0.0, heading - math.pi / 2)
 
 
+def panorama_patch(index: int) -> Tuple[float, float, float, float]:
+    """Cycles equirectangular longitude and latitude in radians, north row first."""
+    if not 0 <= index < 512:
+        raise ValueError("Invalid panorama tile")
+    row, column = divmod(index, 32)
+    step = math.pi / 16
+    return ((column - 16) * step, (column - 15) * step,
+            (7 - row) * step, (8 - row) * step)
+
+
 ENGINES = ("CYCLES", "BLENDER_EEVEE_NEXT", "BLENDER_EEVEE")
 
 

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Lumora",
     "author": "Lumora",
-    "version": (0, 272, 0),
+    "version": (0, 273, 0),
     "blender": (3, 6, 0),
     "location": "Vista 3D › Barra lateral (N) › Lumora",
     "description": "Vincula Blender con LumoraNet para exportar IFC y GLB, importar familias y renderizar Interiorismo.",
@@ -44,6 +44,7 @@ def _drain():
         return 0.1
     revit_link.expire()
     scene.glb_transfer.expire()
+    interior.panorama_jobs.expire()
     _queue.drain()
     return 0.1 if _server is not None else None
 
@@ -103,6 +104,7 @@ def start_link() -> LinkServer:
 
 def stop_link():
     scene.glb_transfer.clear()
+    interior.panorama_jobs.clear()
     native_guide.disconnect()
     revit_review.cancel()
     revit_link.revit_retessellate.clear()

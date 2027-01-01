@@ -1,6 +1,11 @@
 """Interiorismo → Blender: coordinates, sky, settings, scripts and links (no bpy needed)."""
 
+import base64
 import importlib.util
+import types
+from pathlib import Path
+from unittest.mock import patch
+
 import math
 import os
 import sys
@@ -27,7 +32,75 @@ def rotate(euler, v):
     return (x, y, z)
 
 
+class PanoramaLinkTest(unittest.TestCase):
+    def setUp(self):
+        package = types.ModuleType("_panorama_test")
+        package.__path__ = [str(Path(__file__).resolve().parents[1] / "blender" / "lumora_blender")]
+        sys.modules[package.__name__] = package
+        self.addCleanup(sys.modules.pop, package.__name__)
+        from _panorama_test import panorama_jobs
+        self.jobs = panorama_jobs
+        self.addCleanup(self.jobs.clear)
+
+    def test_ordered_upload_and_cleanup(self):
+        jobs = self.jobs
+        data = b"glTF" + (2).to_bytes(4, "little") + (jobs.BLOCK + 12).to_bytes(4, "little") + bytes(jobs.BLOCK)
+        first = base64.b64encode(data[:jobs.BLOCK]).decode()
+        last = base64.b64encode(data[jobs.BLOCK:]).decode()
+        start = {"bytes": len(data), "camera": {}, "blend": "/untrusted"}
+        token = jobs.start(start)
+        root = jobs._active.root
+        self.assertNotIn("untrusted", (root / "scene.json").read_text())
+        with self.assertRaises(LinkError):
+            jobs.start(start)
+        with self.assertRaises(LinkError):
+            jobs.cancel({"job": "wrong"})
+        with self.assertRaises(LinkError):
+            jobs.append({**token, "data": first, "offset": 1})
+        jobs.append({**token, "data": first, "offset": 0})
+        with self.assertRaises(LinkError):
+            jobs.append({**token, "data": first, "offset": 0})
+        with patch.object(jobs._Capture, "launch") as launch:
+            jobs.append({**token, "data": last, "offset": jobs.BLOCK})
+            launch.assert_called_once()
+        self.assertEqual((root / "scene.glb").read_bytes(), data)
+        jobs.cancel(token)
+        self.assertFalse(root.exists())
+
+    def test_lease_and_worker_exit(self):
+        jobs = self.jobs
+        token = jobs.start({"bytes": 20, "camera": {}})
+        root = jobs._active.root
+        jobs._active.touched -= 301
+        jobs.expire()
+        self.assertFalse(root.exists())
+        with self.assertRaises(LinkError):
+            jobs.read({**token, "index": 0})
+        token = jobs.start({"bytes": 20, "camera": {}})
+        jobs._active.process = types.SimpleNamespace(poll=lambda: 1)
+        with self.assertRaisesRegex(LinkError, "PANORAMA_RENDER_FAILED"):
+            jobs.read({**token, "index": 0})
+        self.assertIsNone(jobs._active)
+
+
 class InteriorPlanTest(unittest.TestCase):
+    def test_panorama_16k_covers_the_sphere_in_reader_order(self):
+        for i in range(512):
+            west, east, south, north = plan.panorama_patch(i)
+            self.assertAlmostEqual(east - west, math.pi / 16)
+            self.assertAlmostEqual(north - south, math.pi / 16)
+            if i % 32:
+                self.assertEqual(west, plan.panorama_patch(i - 1)[1])
+            if i >= 32:
+                self.assertEqual(north, plan.panorama_patch(i - 32)[2])
+        self.assertEqual(plan.panorama_patch(0)[0], -math.pi)
+        self.assertEqual(plan.panorama_patch(0)[3], math.pi / 2)
+        self.assertEqual(plan.panorama_patch(511)[1], math.pi)
+        self.assertEqual(plan.panorama_patch(511)[2], -math.pi / 2)
+        for i in (-1, 512):
+            with self.assertRaises(ValueError):
+                plan.panorama_patch(i)
+
     def test_three_to_blender_axes(self):
         # three: Y up, -Z north → Blender: Z up, +Y north.
         self.assertEqual(plan.to_blender([1, 2, 3]), (1.0, -3.0, 2.0))

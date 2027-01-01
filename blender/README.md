@@ -4,6 +4,16 @@
 
 Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y **GLB**.
 
+## Panorámicas 16K en Recorridos 360°
+
+Desde Lumora para Blender 0.273.0, inicia el vínculo y abre en LumoraNet **Recorridos 360° › Desde modelo** o el asistente desde Interiorismo. Elige las vistas del modelo BIM o diseño, **Calidad › Blender Cycles fotorrealista › 16K** y las muestras. También puedes usar el motor del navegador. Mantén la pestaña y el vínculo abiertos.
+
+Para usar un archivo nativo, guarda el archivo .blend con al menos una cámara. En el paso **Origen** pulsa **Usar cámaras de Blender** y marca las vistas que quieres generar. Cada cámara conserva su posición y rumbo, con el horizonte nivelado. El proceso usa la escena activa guardada, sus materiales y sus luces, con scripts, secuenciador y composición desactivados. Si cambias el modelo, vuelve a guardar y selecciona otra vez las cámaras.
+
+Para archivos BIM y diseños, el complemento recibe el GLB en bloques. Un segundo proceso de Blender importa la escena una vez y calcula los 512 mosaicos de 512 × 512 con Cycles en CPU. Conserva disponible la GPU de la sesión interactiva y no sustituye la escena abierta. El coste de CPU y la duración dependen de las muestras, luces y geometría. Solo se procesa una panorámica por vínculo. **Cancelar captura** interrumpe el trabajo en curso. Si se pierde el vínculo, los temporales se eliminan al cerrar el vínculo o tras cinco minutos sin consultas.
+
+El servidor genera un JPEG de 16.384 × 8.192 y sus niveles para el visor. Se mantiene el límite de 128 MiB por panorámica comprimida. Si se supera, reduce la resolución o el ruido del renderizado.
+
 ## Escenas grandes en Interiorismo
 
 Con Lumora para Blender 0.272.0, en modo Objeto abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.

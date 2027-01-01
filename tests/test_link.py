@@ -76,6 +76,28 @@ class LinkTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_glb_part_is_authenticated_and_bound_to_transfer(self):
+        data = b"\xff\0" * 2048
+        payload = {"type": "lumora.blender.glbPart", "id": "g2", "transferId": "x", "index": 3}
+        self.server.handlers["glbPart"] = lambda m: {
+            "transferId": m["transferId"], "index": m["index"], "digest": "checksum", "binary": data,
+        }
+        for forbidden, status in [({"X-Lumora-Token": "bad"}, 401), ({"Origin": "http://localhost:4302"}, 403)]:
+            res, _ = request(self.server, body=payload, headers={**self.auth, **forbidden})
+            self.assertEqual(res.status, status)
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        try:
+            conn.request("POST", "/lumora", json.dumps(payload), self.auth)
+            res = conn.getresponse()
+            self.assertEqual(res.status, 200)
+            self.assertEqual(res.getheader("Content-Type"), "model/gltf-binary")
+            meta = json.loads(res.getheader("X-Lumora-Export"))
+            self.assertEqual(meta["id"], "g2")
+            self.assertEqual(meta["result"], {"transferId": "x", "index": 3, "digest": "checksum"})
+            self.assertEqual(res.read(), data)
+        finally:
+            conn.close()
+
     def test_errors_are_codes(self):
         _, reply = request(self.server, body={"type": "lumora.blender.nodoc", "id": "3"}, headers=self.auth)
         self.assertEqual((reply["ok"], reply["error"]), (False, "NO_DOCUMENT"))

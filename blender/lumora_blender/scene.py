@@ -14,6 +14,7 @@ import mathutils
 
 from . import cad_live, cad_ports, ifc_texture, appearance, bim, ifc_builder, ifc_identity, ifc_step, model_files, lumora_scene
 from .link import LinkError
+from . import glb_transfer
 
 
 def _bonsai_file():
@@ -241,7 +242,7 @@ def _bim_extras(obj, tool):
     return extras
 
 
-def _with_bim_metadata(raw, *, selected=False):
+def _with_bim_metadata(raw, *, selected=False, output=None):
     # Enrich only the JSON chunk. No temporary ID properties on linked objects,
     # no changes to the binary geometry, embedded textures, or animation tracks.
     size = int.from_bytes(raw[12:16], "little")
@@ -299,21 +300,26 @@ def _with_bim_metadata(raw, *, selected=False):
             if key.startswith((structural_panel.PREFIX, "Lumora_Propiedades." + structural_panel.PREFIX)):
                 del extras[key]
         extras.update(structural_panel.properties(obj))
-    return _json_chunk(raw, size, doc)
+    return _json_chunk(raw, size, doc, output)
 
 
-def _json_chunk(raw, size, doc):
+def _json_chunk(raw, size, doc, output=None):
     chunk = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     chunk += b" " * (-len(chunk) % 4)
     total = len(raw) - size + len(chunk)
-    return b"".join((raw[:8], total.to_bytes(4, "little"), len(chunk).to_bytes(4, "little"),
-                     b"JSON", chunk, memoryview(raw)[20 + size:]))
+    head = (raw[:8], total.to_bytes(4, "little"), len(chunk).to_bytes(4, "little"), b"JSON", chunk)
+    if output is not None:
+        output.writelines(head)
+        for pos in range(20 + size, len(raw), glb_transfer.BLOCK):
+            output.write(raw[pos:pos + glb_transfer.BLOCK])
+        return
+    return b"".join((*head, memoryview(raw)[20 + size:]))
 
 
 INTERIOR_GLB_BYTES = 512 * 1024 * 1024
 
 
-def _glb_bytes(selected: bool = False, *, interior=False) -> bytes:
+def _glb_bytes(selected: bool = False, *, interior=False, output=None):
     """Binary glTF of the visible scene, or only of the selected objects (families)."""
     cad_live.sync(bpy.context.scene)
     if not selected:
@@ -345,6 +351,12 @@ def _glb_bytes(selected: bool = False, *, interior=False) -> bytes:
                         child.select_set(False)
             else:
                 bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True, export_extras=True)
+        if output is not None:
+            import mmap
+            if os.path.getsize(path) > glb_transfer.LIMIT:
+                raise LinkError("INTERIOR_CHUNK_LIMIT")
+            with open(path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as raw:
+                return _with_bim_metadata(raw, output=output)
         if interior and os.path.getsize(path) > INTERIOR_GLB_BYTES:
             raise LinkError("INTERIOR_GLB_LIMIT")
         with open(path, "rb") as fh:
@@ -506,6 +518,9 @@ HANDLERS = {
     "info": info,
     "takeoff": takeoff,
     "export": export,
+    "glbStart": lambda msg: glb_transfer.start(msg, _document(), _glb_bytes),
+    "glbPart": glb_transfer.part,
+    "glbRelease": glb_transfer.release,
     "import": import_model,
     "importFamily": import_family,
     "openUrl": open_url,

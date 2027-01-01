@@ -284,12 +284,14 @@ class LinkServer:
                     return
                 reply = link.handle(message)
                 result = reply.get("result")
-                if (message.get("type") == "lumora.blender.export"
-                        and message.get("transfer") == "interior-glb-v1"
-                        and isinstance(result, dict) and isinstance(result.get("binary"), bytes)):
+                binary_export = (message.get("type") == "lumora.blender.export"
+                                 and message.get("transfer") == "interior-glb-v1")
+                part = message.get("type") == "lumora.blender.glbPart"
+                if (binary_export or part) and isinstance(result, dict) and isinstance(result.get("binary"), bytes):
                     # Keep the envelope (including request id) separate from
                     # the payload. JSON escaping keeps the header ASCII-only.
-                    envelope = {**reply, "result": {"name": result["name"]}}
+                    fields = ("transferId", "index", "digest") if part else ("name",)
+                    envelope = {**reply, "result": {k: result[k] for k in fields}}
                     self._send(200, result["binary"], origin=origin, mime="model/gltf-binary", extra={
                         "X-Lumora-Export": json.dumps(envelope, ensure_ascii=True),
                         "Access-Control-Expose-Headers": "X-Lumora-Export",

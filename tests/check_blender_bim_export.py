@@ -36,6 +36,44 @@ assert by_name["Muro Norte"]["lumoraClass"] == "IfcWall"
 assert by_name["Muro Norte"]["lumoraLevel"] == cube.users_collection[0].name
 assert by_name["Mesa"]["lumoraClass"] == "IfcFurnishingElement"
 assert by_name["Mesa"]["lumoraLevel"] == "Planta alta"
+import hashlib
+from uuid import uuid4
+
+transfer = {"transferId": str(uuid4())}
+block = scene.glb_transfer.BLOCK
+try:
+    scene.glb_transfer.BLOCK = 256
+    meta = scene.HANDLERS["glbStart"](transfer)
+    assert meta["size"] > 512
+    cube.name = "Otra versión"
+    assert scene.HANDLERS["glbStart"](transfer) == meta
+    content = []
+    for index in range((meta["size"] + 255) // 256):
+        msg = {**transfer, "digest": meta["digest"], "index": index}
+        result = scene.HANDLERS["glbPart"](msg)
+        assert result == scene.HANDLERS["glbPart"](msg)
+        assert hashlib.sha256(result["binary"]).hexdigest() == result["digest"]
+        content.append(result["binary"])
+    received = b"".join(content)
+    assert len(received) == meta["size"] and hashlib.sha256(received).hexdigest() == meta["digest"]
+    assert b"Muro Norte" in received and b"lumoraClass" in received
+    for bad, code in [({"index": -1}, "BAD_REQUEST"), ({"digest": "changed"}, "GLB_SNAPSHOT_CHANGED")]:
+        try:
+            scene.HANDLERS["glbPart"]({**msg, **bad})
+        except scene.LinkError as exc:
+            assert exc.code == code
+        else:
+            raise AssertionError("Invalid block accepted")
+    scene.HANDLERS["glbRelease"](transfer)
+    try:
+        scene.HANDLERS["glbPart"](msg)
+    except scene.LinkError as exc:
+        assert exc.code == "GLB_SNAPSHOT_EXPIRED"
+    else:
+        raise AssertionError("Released snapshot still available")
+finally:
+    scene.glb_transfer.BLOCK = block
+    scene.glb_transfer.clear()
 legacy = scene.export({"format": "glb"})
 assert "base64" in legacy and "binary" not in legacy
 limit = scene.model_files.MAX_BYTES

@@ -6,12 +6,26 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 
 ## Escenas grandes en Interiorismo
 
-Desde la versión 0.268.0, abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
-Lumora transfiere la escena visible como GLB binario de hasta 512 MiB y la guarda en Archivos.
-Espera a que aparezca en el visor y guarda el proyecto para conservar el nuevo origen.
-Se requiere la versión de Interiorismo y del servidor que admite este límite, espacio en la cuenta
-y memoria suficiente para abrir las mallas y texturas descomprimidas.
-Los envíos de familias, IFC y modelos hacia Blender conservan sus límites anteriores.
+Con Lumora para Blender 0.269.0, abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
+El límite de la escena visible es de 1 GiB, sujeto al espacio libre en Archivos y a la memoria del visor.
+Los archivos de más de 8 MiB viajan en bloques de 8 MiB. El panel muestra el porcentaje, los MiB y
+los bloques que LumoraCloud confirmó. Al llegar al 100 % se verifica el archivo. Espera a que aparezca
+el modelo y guarda el proyecto para conservar el nuevo origen.
+
+- **Pausar** permite terminar el bloque en curso. Para continuar tras un corte o una recarga, vuelve
+  al mismo proyecto en el mismo navegador y cuenta, abre **Blender** y elige **Reanudar glTF**.
+  Si el vínculo se perdió, vuelve a introducir el código de Blender.
+- La reserva dura 24 horas. Blender conserva hasta dos copias temporales mientras el vínculo siga
+  activo. Si se cerró, se puede reexportar la escena para continuar solo si coincide su SHA-256.
+  Si cambió, usa **Descartar transferencia** y vuelve a importar. Descartar libera la reserva pendiente.
+- La versión 0.268.0 mantiene el envío directo de hasta 512 MiB. Las familias, los IFC y los envíos
+  hacia Blender conservan los límites anteriores.
+
+Para habilitarlo, instalar primero la API con las migraciones de Archivos 348 y 349 y actualizar
+Interiorismo. El almacenamiento S3 debe admitir carga multiparte, finalización condicional y lectura
+por rangos. Configura el abandono de cargas multipartes incompletas después de dos días como
+respaldo de la limpieza automática. El proxy debe aceptar bloques de 8 MiB y permitir que termine
+la verificación del archivo completo.
 
 ## Instalación
 

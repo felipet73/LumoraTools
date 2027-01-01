@@ -6,13 +6,21 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 
 ## Panorámicas 16K en Recorridos 360°
 
-Desde Lumora para Blender 0.274.0, inicia el vínculo y abre en LumoraNet **Recorridos 360° › Generar desde un modelo** o el asistente desde Interiorismo. Elige las vistas del modelo BIM o diseño, **Calidad › Blender Cycles fotorrealista › 16K** y las muestras. También puedes usar el motor del navegador. Mantén la pestaña y el vínculo abiertos.
+Desde Lumora para Blender 0.275.0, inicia el vínculo y abre en LumoraNet **Recorridos 360° › Generar desde un modelo** o el asistente desde Interiorismo. Elige las vistas del modelo BIM o diseño, **Calidad › Blender Cycles fotorrealista › 16K** y las muestras. También puedes usar el motor del navegador. En modo navegador, mantén la pestaña abierta.
 
 Para usar un archivo nativo, guarda el archivo .blend con al menos una cámara. En el paso **Origen** pulsa **Usar cámaras de Blender** y marca las vistas que quieres generar. Cada cámara conserva su posición y rumbo, con el horizonte nivelado. El proceso usa la escena activa guardada, sus materiales y sus luces, con scripts, secuenciador y composición desactivados. Si cambias el modelo, vuelve a guardar y selecciona otra vez las cámaras.
 
-Para archivos BIM y diseños, el complemento recibe el GLB en bloques. Un segundo proceso de Blender importa la escena una vez y calcula los 512 mosaicos de 512 × 512 con Cycles en CPU. Conserva disponible la GPU de la sesión interactiva y no sustituye la escena abierta. El coste de CPU y la duración dependen de las muestras, luces y geometría. Solo se procesa una panorámica por vínculo. **Cancelar captura** interrumpe el trabajo en curso. Si se pierde el vínculo, los temporales se eliminan al cerrar el vínculo o tras cinco minutos sin consultas.
+Para archivos BIM y diseños, el complemento recibe el GLB en bloques. Un segundo proceso de Blender importa la escena por vista y calcula los 512 mosaicos de 512 × 512 con Cycles en CPU. Conserva disponible la GPU de la sesión interactiva y no sustituye la escena abierta. El coste de CPU y la duración dependen de las muestras, luces y geometría. Solo se procesa una panorámica por vínculo. **Cancelar captura** interrumpe el trabajo en curso. En el modo de pestaña, si se pierde el vínculo, los temporales se eliminan al cerrar el vínculo o tras cinco minutos sin consultas.
 
-### Procesar varias cámaras y reanudar
+### Continuar con el navegador cerrado
+
+Elige **Blender Cycles** y **16K**. Activa **Continuar con el navegador cerrado** y espera el mensaje **Blender recibió el lote**. El proceso local necesita el equipo encendido, espacio en disco y acceso a la API para entregar el resultado. Conserva la misma revisión del .blend y sus texturas. La captura WebGL sigue disponible en la página.
+
+El proceso guarda cada JPEG en el perfil de Blender y reintenta los envíos interrumpidos. Retira cada vista del disco tras su confirmación. La API comprueba el contexto, permisos y versión antes de incorporar todas las escenas juntas. Consulta **Notificaciones → Panorámicas 16K listas** para abrir el recorrido. Tras una interrupción, vuelve a enlazar Blender y abre el mismo modelo y perfil de navegador para consultar o reanudar. La autorización específica caduca en 14 días y se renueva al reanudar desde Lumora. Si hay un cambio de versión, revisa el recorrido antes de descartar el lote.
+
+Se usa la API del sitio configurado en el complemento, o el puerto 3001 en desarrollo. Para una API separada configura la variable de entorno LUMORA_API_URL con la dirección HTTPS completa, incluido /api, antes de abrir Blender.
+
+### Procesar varias cámaras en la pestaña y reanudar
 
 Marca las vistas y pulsa **Generar**. Lumora procesa una vista cada vez. Con **Segundo plano** puedes seguir trabajando en la misma página mientras una tarjeta muestra la vista y el avance del lote. **Pausar** deja terminar el mosaico en curso. **Reanudar** continúa en la misma escena. Cycles conserva el modelo cargado mientras el vínculo está activo.
 

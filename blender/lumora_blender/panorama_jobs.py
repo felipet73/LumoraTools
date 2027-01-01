@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 
+from . import panorama_batch as batch
 from .link import LinkError
 from .model_files import decode
 
@@ -61,14 +62,15 @@ def cameras(_msg):
 
 
 class _Capture:
-    def __init__(self, size, first=0, resume=None):
+    def __init__(self, size, first=0, resume=None, parent=None):
+        self.destination = None
         self.resume = resume
         self.first = first
         self.token = secrets.token_hex(16)
         self.size = size
         self.offset = 0
         self.touched = time.monotonic()
-        self.folder = tempfile.TemporaryDirectory(prefix="lumora-pano-")
+        self.folder = tempfile.TemporaryDirectory(dir=parent, prefix="lumora-pano-")
         self.root = Path(self.folder.name)
         self.process = None
 
@@ -113,6 +115,8 @@ def _job(msg):
 def start(msg):
     global _active
     expire()
+    if batch.running():
+        raise LinkError("PANORAMA_BUSY")
     first = msg.get("first", 0)
     if type(first) is not int or not 0 <= first < 512:
         raise LinkError("BAD_REQUEST")
@@ -156,6 +160,7 @@ def start(msg):
 
 
 def append(msg):
+    global _active
     job = _job(msg)
     data = msg.get("data")
     if (job.process or job.offset != msg.get("offset") or not isinstance(data, str)
@@ -170,7 +175,11 @@ def append(msg):
         f.write(block)
     job.offset += len(block)
     if job.offset == job.size:
-        job.launch()
+        if job.destination:
+            _active = None
+            _handoff(job)
+        else:
+            job.launch()
     return {"offset": job.offset}
 
 
@@ -208,7 +217,71 @@ def cancel(msg):
     return {}
 
 
+def batch_status(msg):
+    try:
+        return batch.status(batch.directory(msg), msg.get("action"))
+    except (ValueError, OSError) as exc:
+        raise LinkError(str(exc) if isinstance(exc, ValueError) else "PANORAMA_STORAGE") from exc
+
+
+def _handoff(job):
+    target = job.destination
+    batch.write(job.root, "state", {"stage": "starting", "index": 0, "count": 0})
+    # Expose the queue only when every input is on disk.
+    job.root.rename(target)
+    job.folder.cleanup()
+    batch.launch(target)
+
+
+def dispatch(msg):
+    global _active
+    expire()
+    try:
+        dest = batch.directory(msg)
+        api = batch.api_base(msg.get("api"))
+    except (TypeError, ValueError, OSError) as exc:
+        raise LinkError("PANORAMA_API") from exc
+    if dest.is_dir():
+        return {"attached": True, **batch_status({**msg, "action": "resume"})}
+    if _active and getattr(_active, "destination", None) == dest:
+        clear()
+    if _active or batch.running():
+        raise LinkError("PANORAMA_BUSY")
+    items = msg.get("views")
+    if not isinstance(items, list) or not 1 <= len(items) <= 500 or not all(isinstance(i, dict) for i in items):
+        raise LinkError("BAD_REQUEST")
+    views = []
+    size = msg.get("bytes")
+    if size is None:
+        if not _selection or _saved() != _selection[1]:
+            raise LinkError("PANORAMA_CHANGED")
+        path, mtime, length, scene, frame = _selection[1]
+        for item in items:
+            pose = _selection[2].get(str(item.get("cameraId")))
+            if not pose or item.get("selection") != _selection[0]:
+                raise LinkError("PANORAMA_NO_CAMERA")
+            views.append(dict(camera=pose, settings={"samples": item.get("samples")}, blend=path,
+                              scene=scene, frame=frame, revision=[mtime, length]))
+    else:
+        if type(size) is not int or not 20 <= size <= 0xffffffff:
+            raise LinkError("BAD_REQUEST")
+        for item in items:
+            if not isinstance(item.get("camera"), dict):
+                raise LinkError("BAD_REQUEST")
+            views.append({k: item.get(k) for k in ("camera", "settings", "light", "sky")})
+    job = _Capture(size or 0, parent=dest.parent)
+    job.destination = dest
+    batch.write(job.root, "job", dict(api=api, batch=msg["batch"], key=msg["key"], views=views))
+    if not size:
+        _handoff(job)
+        return {"attached": True}
+    _active = job
+    return {"job": job.token, "attached": False}
+
+
 HANDLERS = {
+    "panoramaBatch": dispatch,
+    "panoramaBatchStatus": batch_status,
     "panoramaCameras": cameras,
     "panoramaStart": start,
     "panoramaAppend": append,

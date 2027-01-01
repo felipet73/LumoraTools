@@ -7,7 +7,8 @@ import types
 import time
 
 
-def render(root):
+def render(root, meta=None, folder=None, wait=None, progress=None):
+    folder = folder or root
     import bpy
     import _cycles
     # Resolve sibling modules in both an installed extension and a source tree
@@ -17,7 +18,7 @@ def render(root):
     sys.modules[package.__name__] = package
     from _lumora_capture import interior, interior_plan as plan
 
-    msg = json.loads((root / "scene.json").read_text(encoding="utf8"))
+    msg = meta or json.loads((root / "scene.json").read_text(encoding="utf8"))
     settings = plan.render_settings(msg, ["CYCLES"])
     settings.update(width=512, height=512, samples=min(512, settings["samples"]))
     msg["settings"] = {"panorama": True}
@@ -74,13 +75,15 @@ def render(root):
     scene.render.use_persistent_data = True
     scene.render.image_settings.file_format = "JPEG"
     scene.render.image_settings.quality = 96
-    scene.render.filepath = str(root / "pending.jpg")
+    scene.render.filepath = str(folder / "pending.jpg")
     cam = scene.camera.data
     if not hasattr(cam, "longitude_min"):
         cam = cam.cycles
     for i in range(msg.get("first", 0), 512):
         marker = root / "pause"
-        while True:
+        if wait:
+            wait()
+        while not wait:
             try:
                 heartbeat = marker.stat().st_mtime
             except FileNotFoundError:
@@ -92,7 +95,9 @@ def render(root):
         if "FINISHED" not in bpy.ops.render.render(write_still=True):
             raise RuntimeError("Tile failed")
         # Readers only see fully closed JPEGs.
-        os.replace(scene.render.filepath, root / f"{i}.jpg")
+        os.replace(scene.render.filepath, folder / f"{i}.jpg")
+        if progress:
+            progress(i + 1)
 
 
 if __name__ == "__main__":

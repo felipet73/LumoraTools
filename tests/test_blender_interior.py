@@ -42,6 +42,36 @@ class PanoramaLinkTest(unittest.TestCase):
         self.jobs = panorama_jobs
         self.addCleanup(self.jobs.clear)
 
+    def test_detached_queue_restarts_at_first_missing_tile(self):
+        import json
+        import tempfile
+        batch = self.jobs.batch
+        calls = []
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            batch.write(root, "job", {"views": [{}, {}], "batch": "b"})
+            batch.write(root, "state", {"stage": "starting", "index": 0})
+            def render(_root, meta, folder, _wait, _progress):
+                calls.append(meta["first"])
+                for i in range(meta["first"], 512):
+                    (folder / f"{i}.jpg").write_bytes(b"jpg")
+                    if len(calls) == 1 and i == 15:
+                        raise RuntimeError("interrupted")
+
+            with patch.object(batch, "post", side_effect=[OSError(), None, None, None]) as post, patch.object(batch.time, "sleep"):
+                with self.assertRaises(RuntimeError):
+                    batch.run(root, render)
+                batch.run(root, render)
+            self.assertEqual(calls, [0, 16, 0])
+            self.assertEqual(post.call_args_list[0], post.call_args_list[1])
+            self.assertEqual(post.call_args_list[-1].args[1], "render/b/complete")
+            self.assertEqual(json.loads((root / "state").read_text())["stage"], "done")
+            self.assertFalse((root / "job").exists())
+
+    def test_detached_destinations_are_pinned(self):
+        with self.assertRaises(ValueError):
+            self.jobs.batch.api_base("https://other.example/api")
+
     def test_ordered_upload_and_cleanup(self):
         jobs = self.jobs
         data = b"glTF" + (2).to_bytes(4, "little") + (jobs.BLOCK + 12).to_bytes(4, "little") + bytes(jobs.BLOCK)

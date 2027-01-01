@@ -307,6 +307,8 @@ def _json_chunk(raw, size, doc, output=None):
     chunk = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     chunk += b" " * (-len(chunk) % 4)
     total = len(raw) - size + len(chunk)
+    if total > 0xffffffff or (output is not None and total > glb_transfer.LIMIT):
+        raise LinkError("INTERIOR_CHUNK_LIMIT")
     head = (raw[:8], total.to_bytes(4, "little"), len(chunk).to_bytes(4, "little"), b"JSON", chunk)
     if output is not None:
         output.writelines(head)

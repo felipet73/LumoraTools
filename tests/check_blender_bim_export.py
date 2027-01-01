@@ -42,8 +42,19 @@ from uuid import uuid4
 transfer = {"transferId": str(uuid4())}
 # Seek over a sparse region to test a distant offset without reading a gigabyte.
 block = scene.glb_transfer.BLOCK
-assert scene.glb_transfer.LIMIT == 2047 * 1024 * 1024
-far = 128 * block
+assert scene.glb_transfer.LIMIT == 4095 * 1024 * 1024
+far = 256 * block
+class LargeSnapshot:
+    def __len__(self):
+        return 2 ** 32 - 8
+
+
+try:
+    scene._json_chunk(LargeSnapshot(), 0, {"extras": {"GlobalId": "test"}}, output=True)
+except scene.LinkError as exc:
+    assert exc.code == "INTERIOR_CHUNK_LIMIT"
+else:
+    raise AssertionError("Unsigned length overflow after BIM enrichment")
 def oversized(*, output):
     output.seek(scene.glb_transfer.LIMIT)
     output.write(b"X")
@@ -64,7 +75,7 @@ with tempfile.TemporaryFile() as file:
     info = {"size": far + 4, "digest": "fixture"}
     scene.glb_transfer._snapshots[key] = (file, info, time.monotonic() + 30)
     try:
-        assert scene.glb_transfer.part({**transfer, "index": 128, "digest": "fixture"})["binary"] == b"test"
+        assert scene.glb_transfer.part({**transfer, "index": 256, "digest": "fixture"})["binary"] == b"test"
     finally:
         scene.glb_transfer.release(transfer)
 try:

@@ -6,11 +6,12 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 
 ## Escenas grandes en Interiorismo
 
-Con Lumora para Blender 0.270.0, abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
-El límite de la escena visible es de 2047 MiB, sujeto al espacio libre en Archivos y a la memoria del visor.
-Una vez verificada la transferencia, el visor carga las piezas por grupos. Para GLB de más de
-512 MiB solicita por separado la geometría y las texturas necesarias. Puedes navegar mientras
-llegan las demás piezas. Espera a que termine el recuento antes de editar o renderizar.
+Con Lumora para Blender 0.271.0, abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
+El límite del GLB es de 4095 MiB, incluidas las texturas y propiedades. Los modelos de más de
+2047 MiB usan una reserva de 4 GiB por biblioteca, independiente de la cuota ordinaria.
+Tras verificar la transferencia, el visor usa la posición de la cámara y los límites de las piezas
+para solicitar geometría y texturas de la vista. Al alejarse de una zona se liberan recursos
+que ya no se usan. Mantén la conexión con LumoraCloud al recorrer el modelo.
 Se conservan las texturas y materiales compatibles incluidos en el GLB y las propiedades BIM
 exportadas. Los nodos procedimentales exclusivos de Blender deben hornearse antes de exportar.
 Los archivos de más de 8 MiB viajan en bloques de 8 MiB. El panel muestra el porcentaje, los MiB y
@@ -26,7 +27,7 @@ el modelo y guarda el proyecto para conservar el nuevo origen.
 - La versión 0.268.0 mantiene el envío directo de hasta 512 MiB. Las familias, los IFC y los envíos
   hacia Blender conservan los límites anteriores.
 
-Para habilitarlo, instalar primero la API con las migraciones de Archivos 348, 349 y 350 y actualizar
+Para habilitarlo, instalar primero la API con las migraciones de Archivos 348, 349, 350 y 351 y actualizar
 Interiorismo. El almacenamiento S3 debe admitir carga multiparte, finalización condicional y lectura
 por rangos. Configura el abandono de cargas multipartes incompletas después de dos días como
 respaldo de la limpieza automática. El proxy debe aceptar bloques de 8 MiB y permitir que termine

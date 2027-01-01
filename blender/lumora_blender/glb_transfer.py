@@ -8,8 +8,8 @@ import uuid
 from .link import LinkError
 
 BLOCK = 8 * 1024 * 1024
-# Largest whole MiB below the signed 32-bit file column, including the BIM chunk.
-LIMIT = 2047 * 1024 * 1024
+# GLB v2 has an unsigned 32-bit length, including JSON and embedded textures.
+LIMIT = 4095 * 1024 * 1024
 _snapshots = {}
 
 

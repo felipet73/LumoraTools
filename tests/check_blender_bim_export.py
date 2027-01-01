@@ -40,7 +40,33 @@ import hashlib
 from uuid import uuid4
 
 transfer = {"transferId": str(uuid4())}
+# Seek over a sparse region to test a distant offset without reading a gigabyte.
 block = scene.glb_transfer.BLOCK
+assert scene.glb_transfer.LIMIT == 2047 * 1024 * 1024
+far = 128 * block
+def oversized(*, output):
+    output.seek(scene.glb_transfer.LIMIT)
+    output.write(b"X")
+
+
+try:
+    scene.glb_transfer.start(transfer, "test.blend", oversized)
+except scene.LinkError as exc:
+    assert exc.code == "INTERIOR_CHUNK_LIMIT"
+else:
+    raise AssertionError("Oversized transfer accepted")
+import tempfile
+import time
+with tempfile.TemporaryFile() as file:
+    file.seek(far)
+    file.write(b"test")
+    key = transfer["transferId"]
+    info = {"size": far + 4, "digest": "fixture"}
+    scene.glb_transfer._snapshots[key] = (file, info, time.monotonic() + 30)
+    try:
+        assert scene.glb_transfer.part({**transfer, "index": 128, "digest": "fixture"})["binary"] == b"test"
+    finally:
+        scene.glb_transfer.release(transfer)
 try:
     scene.glb_transfer.BLOCK = 256
     meta = scene.HANDLERS["glbStart"](transfer)

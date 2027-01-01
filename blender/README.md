@@ -6,8 +6,13 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 
 ## Escenas grandes en Interiorismo
 
-Con Lumora para Blender 0.269.0, abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
-El límite de la escena visible es de 1 GiB, sujeto al espacio libre en Archivos y a la memoria del visor.
+Con Lumora para Blender 0.270.0, abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
+El límite de la escena visible es de 2047 MiB, sujeto al espacio libre en Archivos y a la memoria del visor.
+Una vez verificada la transferencia, el visor carga las piezas por grupos. Para GLB de más de
+512 MiB solicita por separado la geometría y las texturas necesarias. Puedes navegar mientras
+llegan las demás piezas. Espera a que termine el recuento antes de editar o renderizar.
+Se conservan las texturas y materiales compatibles incluidos en el GLB y las propiedades BIM
+exportadas. Los nodos procedimentales exclusivos de Blender deben hornearse antes de exportar.
 Los archivos de más de 8 MiB viajan en bloques de 8 MiB. El panel muestra el porcentaje, los MiB y
 los bloques que LumoraCloud confirmó. Al llegar al 100 % se verifica el archivo. Espera a que aparezca
 el modelo y guarda el proyecto para conservar el nuevo origen.
@@ -21,7 +26,7 @@ el modelo y guarda el proyecto para conservar el nuevo origen.
 - La versión 0.268.0 mantiene el envío directo de hasta 512 MiB. Las familias, los IFC y los envíos
   hacia Blender conservan los límites anteriores.
 
-Para habilitarlo, instalar primero la API con las migraciones de Archivos 348 y 349 y actualizar
+Para habilitarlo, instalar primero la API con las migraciones de Archivos 348, 349 y 350 y actualizar
 Interiorismo. El almacenamiento S3 debe admitir carga multiparte, finalización condicional y lectura
 por rangos. Configura el abandono de cargas multipartes incompletas después de dos días como
 respaldo de la limpieza automática. El proxy debe aceptar bloques de 8 MiB y permitir que termine

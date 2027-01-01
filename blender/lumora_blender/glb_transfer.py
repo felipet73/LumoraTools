@@ -8,7 +8,8 @@ import uuid
 from .link import LinkError
 
 BLOCK = 8 * 1024 * 1024
-LIMIT = 1024 * 1024 * 1024
+# Largest whole MiB below the signed 32-bit file column, including the BIM chunk.
+LIMIT = 2047 * 1024 * 1024
 _snapshots = {}
 
 

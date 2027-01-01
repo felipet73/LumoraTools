@@ -15,7 +15,8 @@ Security:
 - request bodies are limited and only ``lumora.<kind>.*`` actions are served.
 
 The program never receives Lumora credentials: files it produces go back to
-the panel as base64 and the panel uploads them with the user's session.
+the panel as base64 or an explicitly negotiated binary GLB. The panel
+uploads them with the user's session.
 """
 
 from __future__ import annotations
@@ -216,7 +217,8 @@ class LinkServer:
                 origin = self.headers.get("Origin")
                 return origin if origin in link.origins else None
 
-            def _send(self, status: int, body: bytes = b"", origin: Optional[str] = None, extra: Optional[dict] = None) -> None:
+            def _send(self, status: int, body: bytes = b"", origin: Optional[str] = None, extra: Optional[dict] = None,
+                      mime: str = "application/json; charset=utf-8") -> None:
                 self.send_response(status)
                 if origin:
                     self.send_header("Access-Control-Allow-Origin", origin)
@@ -226,7 +228,7 @@ class LinkServer:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(body)))
                 if body:
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Type", mime)
                 self.end_headers()
                 if body:
                     self.wfile.write(body)
@@ -275,11 +277,25 @@ class LinkServer:
                     return
                 if origin in link.cad_origins and not (
                     message.get("type") == "lumora.blender.hello"
-                    or (message.get("type") == "lumora.blender.export" and message.get("format") == "glb")
+                    or (message.get("type") == "lumora.blender.export" and message.get("format") == "glb"
+                        and message.get("transfer") != "interior-glb-v1")
                 ):
                     self._send(403, origin=origin)
                     return
                 reply = link.handle(message)
+                result = reply.get("result")
+                if (message.get("type") == "lumora.blender.export"
+                        and message.get("transfer") == "interior-glb-v1"
+                        and isinstance(result, dict) and isinstance(result.get("binary"), bytes)):
+                    # Keep the envelope (including request id) separate from
+                    # the payload. JSON escaping keeps the header ASCII-only.
+                    envelope = {**reply, "result": {"name": result["name"]}}
+                    self._send(200, result["binary"], origin=origin, mime="model/gltf-binary", extra={
+                        "X-Lumora-Export": json.dumps(envelope, ensure_ascii=True),
+                        "Access-Control-Expose-Headers": "X-Lumora-Export",
+                        "X-Content-Type-Options": "nosniff",
+                    })
+                    return
                 self._send(200, json.dumps(reply, ensure_ascii=False).encode("utf-8"), origin=origin)
 
             def do_GET(self) -> None:

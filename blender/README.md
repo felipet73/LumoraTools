@@ -4,6 +4,15 @@
 
 Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y **GLB**.
 
+## Escenas grandes en Interiorismo
+
+Desde la versión 0.268.0, abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
+Lumora transfiere la escena visible como GLB binario de hasta 512 MiB y la guarda en Archivos.
+Espera a que aparezca en el visor y guarda el proyecto para conservar el nuevo origen.
+Se requiere la versión de Interiorismo y del servidor que admite este límite, espacio en la cuenta
+y memoria suficiente para abrir las mallas y texturas descomprimidas.
+Los envíos de familias, IFC y modelos hacia Blender conservan sus límites anteriores.
+
 ## Instalación
 
 1. Para el panel integrado, descarga `lumora_blender_windows_x64.zip` de una ejecución exitosa en [GitHub Actions](https://github.com/felipet73/LumoraTools/actions/workflows/ci.yml). Puedes seleccionar ese archivo directamente en Blender. Si tienes una descarga anterior llamada `lumora-blender-windows-x64.zip`, extrae ese archivo para obtener el instalador con guiones bajos. Requiere Windows x64 y [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).

@@ -310,7 +310,10 @@ def _json_chunk(raw, size, doc):
                      b"JSON", chunk, memoryview(raw)[20 + size:]))
 
 
-def _glb_bytes(selected: bool = False) -> bytes:
+INTERIOR_GLB_BYTES = 512 * 1024 * 1024
+
+
+def _glb_bytes(selected: bool = False, *, interior=False) -> bytes:
     """Binary glTF of the visible scene, or only of the selected objects (families)."""
     cad_live.sync(bpy.context.scene)
     if not selected:
@@ -342,18 +345,25 @@ def _glb_bytes(selected: bool = False) -> bytes:
                         child.select_set(False)
             else:
                 bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_visible=True, export_extras=True)
+        if interior and os.path.getsize(path) > INTERIOR_GLB_BYTES:
+            raise LinkError("INTERIOR_GLB_LIMIT")
         with open(path, "rb") as fh:
             raw = fh.read()
             return _with_bim_metadata(raw, selected=selected)
 
 
-def export(message: Dict[str, Any]) -> Dict[str, str]:
+def export(message: Dict[str, Any]) -> Dict[str, Any]:
     fmt = message.get("format")
     base = os.path.splitext(_document())[0]
     if fmt == "ifc":
         data, name, mime = ifc_bytes(), base + ".ifc", "application/x-step"
     elif fmt == "glb":
         selected = message.get("selected") is True
+        if not selected and message.get("transfer") == "interior-glb-v1":
+            data = _glb_bytes(interior=True)
+            if len(data) > INTERIOR_GLB_BYTES:
+                raise LinkError("INTERIOR_GLB_LIMIT")
+            return {"name": base[:196] + ".glb", "binary": data}
         data = _glb_bytes(selected)
         name = (_selection_name() if selected else base) + ".glb"
         mime = "model/gltf-binary"

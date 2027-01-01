@@ -36,6 +36,23 @@ assert by_name["Muro Norte"]["lumoraClass"] == "IfcWall"
 assert by_name["Muro Norte"]["lumoraLevel"] == cube.users_collection[0].name
 assert by_name["Mesa"]["lumoraClass"] == "IfcFurnishingElement"
 assert by_name["Mesa"]["lumoraLevel"] == "Planta alta"
+legacy = scene.export({"format": "glb"})
+assert "base64" in legacy and "binary" not in legacy
+limit = scene.model_files.MAX_BYTES
+try:
+    scene.model_files.MAX_BYTES = 1
+    payload = {"format": "glb", "transfer": "interior-glb-v1"}
+    binary = scene.export(payload)
+    assert binary["binary"].startswith(b"glTF") and "base64" not in binary
+    for msg in ({"format": "glb"}, {**payload, "selected": True}):
+        try:
+            scene.export(msg)
+        except scene.LinkError as exc:
+            assert exc.code == "FILE_TOO_LARGE"
+        else:
+            raise AssertionError("Only Interiorismo may exceed the legacy limit")
+finally:
+    scene.model_files.MAX_BYTES = limit
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete()
 try:

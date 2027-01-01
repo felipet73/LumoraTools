@@ -54,6 +54,28 @@ class LinkTest(unittest.TestCase):
         _, reply = request(self.server, body={"type": "lumora.blender.info", "id": "2", "x": 5}, headers=self.auth)
         self.assertEqual(reply["result"], {"document": "casa.blend", "echo": 5})
 
+    def test_authenticated_interior_glb(self):
+        payload = {"type": "lumora.blender.export", "id": "glb1", "format": "glb", "transfer": "interior-glb-v1"}
+        data = b"glTF\0\xff" * 1024
+        self.server.handlers["export"] = lambda m: {"name": "Salón.glb", "binary": data}
+        for blocked, status in [({"X-Lumora-Token": "wrong"}, 401), ({"Origin": "http://localhost:4302"}, 403)]:
+            res, _ = request(self.server, body=payload, headers={**self.auth, **blocked})
+            self.assertEqual(res.status, status)
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        try:
+            conn.request("POST", "/lumora", json.dumps(payload), self.auth)
+            res = conn.getresponse()
+            self.assertEqual(res.status, 200)
+            self.assertEqual(res.getheader("Content-Type"), "model/gltf-binary")
+            self.assertEqual(int(res.getheader("Content-Length")), len(data))
+            self.assertEqual(res.getheader("Access-Control-Expose-Headers"), "X-Lumora-Export")
+            self.assertEqual(json.loads(res.getheader("X-Lumora-Export")), {
+                "id": "glb1", "type": "lumora.blender.export.result", "ok": True, "result": {"name": "Salón.glb"},
+            })
+            self.assertEqual(res.read(), data)
+        finally:
+            conn.close()
+
     def test_errors_are_codes(self):
         _, reply = request(self.server, body={"type": "lumora.blender.nodoc", "id": "3"}, headers=self.auth)
         self.assertEqual((reply["ok"], reply["error"]), (False, "NO_DOCUMENT"))

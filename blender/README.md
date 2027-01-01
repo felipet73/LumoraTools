@@ -6,9 +6,14 @@ Complemento de Blender que vincula la escena con LumoraNet y exporta **IFC 4** y
 
 ## Escenas grandes en Interiorismo
 
-Con Lumora para Blender 0.271.0, abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
-El límite del GLB es de 4095 MiB, incluidas las texturas y propiedades. Los modelos de más de
-2047 MiB usan una reserva de 4 GiB por biblioteca, independiente de la cuota ordinaria.
+Con Lumora para Blender 0.272.0, en modo Objeto abre **N › Lumora › Interiorismo en Blender** y elige **Blender › Traer glTF**.
+Los modelos grandes se agrupan automáticamente por planta y habitación en un archivo .lglb de Lumora.
+Cada grupo contiene los datos de un glTF 2.0 con sus materiales, imágenes y propiedades.
+Para reconocer la habitación se utiliza el IfcSpace de Bonsai, una propiedad como Habitación o Room
+o una colección como «Habitación Sala». Las piezas sin habitación quedan en el grupo común del nivel.
+Mantén las piezas visibles y seleccionables. Cada grupo admite hasta 4095 MiB. Si una sola pieza
+supera ese límite, divídela en Blender. Reserva espacio temporal para dos copias del paquete y el grupo en curso.
+Los modelos de más de 2047 MiB comparten una reserva de 16 GiB por biblioteca, independiente de la cuota ordinaria.
 Tras verificar la transferencia, el visor usa la posición de la cámara y los límites de las piezas
 para solicitar geometría y texturas de la vista. Al alejarse de una zona se liberan recursos
 que ya no se usan. Mantén la conexión con LumoraCloud al recorrer el modelo.
@@ -27,7 +32,7 @@ el modelo y guarda el proyecto para conservar el nuevo origen.
 - La versión 0.268.0 mantiene el envío directo de hasta 512 MiB. Las familias, los IFC y los envíos
   hacia Blender conservan los límites anteriores.
 
-Para habilitarlo, instalar primero la API con las migraciones de Archivos 348, 349, 350 y 351 y actualizar
+Para habilitarlo, instalar primero la API con las migraciones de Archivos 348, 349, 350, 351 y 352 y actualizar
 Interiorismo. El almacenamiento S3 debe admitir carga multiparte, finalización condicional y lectura
 por rangos. Configura el abandono de cargas multipartes incompletas después de dos días como
 respaldo de la limpieza automática. El proxy debe aceptar bloques de 8 MiB y permitir que termine

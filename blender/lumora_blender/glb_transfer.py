@@ -10,6 +10,7 @@ from .link import LinkError
 BLOCK = 8 * 1024 * 1024
 # GLB v2 has an unsigned 32-bit length, including JSON and embedded textures.
 LIMIT = 4095 * 1024 * 1024
+PACKAGE_LIMIT = 16 * 1024**3
 _snapshots = {}
 
 
@@ -50,17 +51,19 @@ def start(msg, document, export):
         raise LinkError("GLB_SNAPSHOTS_BUSY")
     file = tempfile.TemporaryFile()
     try:
-        export(output=file)
+        package = export(output=file)
         size = file.tell()
-        if not 28 <= size <= LIMIT:
+        if not 28 <= size <= (PACKAGE_LIMIT if package else LIMIT):
             raise LinkError("INTERIOR_CHUNK_LIMIT")
         file.seek(0)
         digest = hashlib.sha256()
         for data in iter(lambda: file.read(BLOCK), b""):
             digest.update(data)
         base = os.path.splitext(os.path.basename(document))[0].strip() or "Modelo"
-        info = {"name": base[:196] + ".glb", "size": size, "digest": digest.hexdigest(),
+        info = {"name": base[:195] + ".lglb" if package else base[:196] + ".glb", "size": size, "digest": digest.hexdigest(),
                 "blockSize": BLOCK, "transferId": key}
+        if package:
+            info["zones"] = package["zones"]
         _snapshots[key] = (file, info, time.monotonic() + 86400)
         return info
     except BaseException:

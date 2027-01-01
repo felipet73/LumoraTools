@@ -128,6 +128,53 @@ try:
             raise AssertionError("Only Interiorismo may exceed the legacy limit")
 finally:
     scene.model_files.MAX_BYTES = limit
+# Exercise the actual add-on with small boundaries so the sample crosses
+# multiple room exports and the same resumable link as large buildings.
+from lumora_blender import glb_spatial as spatial
+import struct
+cube.name = "Muro Norte"
+objs = [obj for obj in bpy.context.visible_objects if obj.type == "MESH"]
+assert len(objs)==2
+saved = [(obj,obj.select_get(),obj.matrix_world.copy()) for obj in objs]
+active = bpy.context.view_layer.objects.active
+objs[0]["Habitación"]="Sala"
+objs[1]["Room"]="Estudio"
+original_target = spatial.TARGET
+spatial.TARGET = 128
+scene.glb_transfer.BLOCK = 512
+msg = {"transferId":str(uuid4()),"spatialVersion":1}
+try:
+    info = scene.HANDLERS["glbStart"](msg)
+    assert info["zones"]==2 and info["name"].endswith(".lglb")
+    assert scene.HANDLERS["glbStart"](msg)==info
+    payload=b"".join(scene.HANDLERS["glbPart"]({**msg,"index":i,"digest":info["digest"]})["binary"]
+                      for i in range((info["size"]+511)//512))
+    assert hashlib.sha256(payload).hexdigest()==info["digest"]
+    assert struct.unpack_from("<4sIQII",payload)==(b"LGLB",1,len(payload),2,0)
+    start=40
+    found={}
+    total=0
+    for i in range(2):
+        length, binary=struct.unpack_from("<II",payload,24+i*8)
+        data=json.loads(payload[start:start+length])
+        total+=binary
+        start+=length
+        nodes=[v for v in data["nodes"] if "mesh" in v]
+        assert len(nodes)==1, nodes
+        node=nodes[0]
+        props=node["extras"]
+        assert props["GlobalId"]==by_name[node["name"]]["GlobalId"]
+        assert props["lumoraLevel"]==by_name[node["name"]]["lumoraLevel"]
+        found[node["name"]]=props["lumoraRoom"]
+    assert start+total==len(payload) and set(found.values())=={"Sala","Estudio"}
+    assert bpy.context.view_layer.objects.active==active
+    assert all(obj.select_get()==sel and obj.matrix_world==matrix for obj,sel,matrix in saved)
+    print("PASS spatial GLB", info["zones"], "members",found)
+finally:
+    scene.HANDLERS["glbRelease"](msg)
+    spatial.TARGET=original_target
+    scene.glb_transfer.BLOCK=block
+
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete()
 try:
